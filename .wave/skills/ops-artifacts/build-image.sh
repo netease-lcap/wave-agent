@@ -62,9 +62,10 @@ done
 # ─── 前置校验：bundle 与 docker 能力 ────────────────────────────────────────
 [ -n "$BUNDLE" ] || die "缺 bundle 目录（SKILL.md 步骤 5 的 \$WORK/bundle/\$BUNDLE）"
 [ -d "$BUNDLE" ] || die "bundle 目录不存在: $BUNDLE"
-for f in MANIFEST.tsv sha256sums.txt upload-all.sh release-notes.md; do
-  [ -f "$BUNDLE/$f" ] || die "bundle 里缺 $f —— 传错目录了？（要的是 SKILL.md 步骤 5 组装出的 bundle 目录；release-notes.md 允许为空文件但必须存在）"
+for f in MANIFEST.tsv sha256sums.txt upload-all.sh; do
+  [ -f "$BUNDLE/$f" ] || die "bundle 里缺 $f —— 传错目录了？（要的是 SKILL.md 步骤 5 组装出的 bundle 目录）"
 done
+[ -d "$BUNDLE/release-notes" ] || die "bundle 里缺 release-notes/ 目录 —— 传错目录了？（要的是 SKILL.md 步骤 5 组装出的 bundle 目录）"
 [ -d "$BUNDLE/artifacts" ] || die "bundle 里缺 artifacts/ 目录"
 
 SKILL_DIR=$(cd "$(dirname "$0")" && pwd)

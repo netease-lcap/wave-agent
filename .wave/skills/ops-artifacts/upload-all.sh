@@ -26,7 +26,9 @@ LC_ALL=C
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 ARTIFACT_DIR="$SCRIPT_DIR/artifacts"
 MANIFEST="$SCRIPT_DIR/MANIFEST.tsv"
-NOTES_FILE="$SCRIPT_DIR/release-notes.md"
+# 每版一份变更记录，文件名即版本号（release-notes/1.7.11.md）：私有化客户常常跳过几十版
+# 直跳，只带本版那一份补不上中间版本（见 .wave/skills/ops-artifacts/SKILL.md 步骤 5）。
+NOTES_DIR="$SCRIPT_DIR/release-notes"
 
 BASE=""
 TOKEN="${PUBLISH_TOKEN:-}"
@@ -44,10 +46,9 @@ OK_COUNT=0
 SKIP_COUNT=0
 FAIL_COUNT=0
 FAILED_ITEMS=""
-# 变更记录（release-notes.md）转义成 JSON 字符串体后的内容；空串 = 本版本没有记录。
-RELEASE_NOTES_BODY=""
-RELEASE_NOTES_COUNT=0
-RELEASE_NOTES_BYTES=0
+# 变更记录：包内 release-notes/ 的版本数与总字节（只用于预检打印）
+NOTES_VERSIONS=0
+NOTES_BYTES=0
 
 usage() {
   cat <<'EOF'
@@ -75,9 +76,12 @@ usage() {
   --delete <id>         删一条桌面端台账记录（= 回退一个版本）后退出
 
 变更记录（桌面端）:
-  包根 release-notes.md 若存在且非空，会在 desktop init 时随请求提交（按版本存，
-  与通道无关，客户端「重启以完成更新」里展示）。空文件/缺失 = 本版本没有记录，
-  不提交该字段，其余行为不变。
+  包内 release-notes/<版本号>.md 每版一份、全量随镜像分发（见出包技能步骤 5）。部署时：
+  · 本版那一份随 desktop init 提交（服务端还没有批量接口时，这是唯一能显示记录的路）；
+  · 其余全部一次批量补录到 /api/publish/desktop/release-notes（服务端按 version 覆盖写，
+    幂等 —— 每次部署全量重发即自愈）。
+  客户实例的 codechat 没有批量补录接口（404）时只告警、不算失败；release-notes/ 缺失或
+  为空则整段跳过，其余行为不变。
 
 环境变量:
   CURL_OPTS             追加给 curl 的参数（Git Bash 撞证书吊销检查时用 --ssl-no-revoke）
@@ -199,10 +203,11 @@ sha256_hex() {
   printf ''
 }
 
-# ─── 变更记录（release-notes.md）─────────────────────────────────────────────
-# 出包时生成、随镜像分发（见 .wave/skills/ops-artifacts/SKILL.md 步骤 5）。桌面端 init 时
-# 一并提交，服务端按**版本**维度存进台账，feed（latest*.yml）里带出去，客户端「重启以完成
-# 更新」里展示（vusion/codechat#50）。
+# ─── 变更记录（release-notes/）───────────────────────────────────────────────
+# 出包时按「上一个 tag → 该 tag」逐版生成，随镜像分发（见 .wave/skills/ops-artifacts/
+# SKILL.md 步骤 5）。服务端按**版本**维度存，feed（latest*.yml）里带出去，客户端「重启以
+# 完成更新」里展示（vusion/codechat#50）。本版那一份随 desktop init 提交，其余走批量补录
+# （upload_release_notes）。
 #
 # 文件 → 能直接塞进 JSON 字符串体的**单行**文本（不含外层引号）：`\` 与 `"` 转义、去掉
 # CR、tab 换成空格、行间换行变字面 `\n`。只依赖 tr/sed —— 容器里没有 node/python/jq。
@@ -214,13 +219,22 @@ json_escape_file() {
     | sed -e '$!s/$/\\n/' | tr -d '\n'
 }
 
-load_release_notes() {
-  [ -f "$NOTES_FILE" ] || return 0
-  [ -s "$NOTES_FILE" ] || return 0
-  RELEASE_NOTES_BODY=$(json_escape_file "$NOTES_FILE")
-  [ -n "$RELEASE_NOTES_BODY" ] || return 0
-  RELEASE_NOTES_BYTES=$(file_size "$NOTES_FILE")
-  RELEASE_NOTES_COUNT=$(grep -c '' "$NOTES_FILE" 2>/dev/null || printf '0')
+# 包内 release-notes/ 的规模（文件数 + 总字节；不读内容）
+count_notes() {
+  [ -d "$NOTES_DIR" ] || return 0
+  for f in "$NOTES_DIR"/*.md; do
+    [ -f "$f" ] || continue
+    NOTES_VERSIONS=$((NOTES_VERSIONS + 1))
+    NOTES_BYTES=$((NOTES_BYTES + $(file_size "$f")))
+  done
+}
+
+# 某个版本的那一份记录 → 可直接塞进 JSON 字符串体的单行文本；没有该文件时输出空串
+notes_body_for_version() {
+  [ -n "${1:-}" ] || return 0
+  f="$NOTES_DIR/$1.md"
+  [ -s "$f" ] || return 0
+  json_escape_file "$f"
 }
 
 # ─── 预检：令牌 / 接口可用性 ─────────────────────────────────────────────────
@@ -228,10 +242,10 @@ preflight() {
   printf '目标部署   %s\n' "$BASE"
   printf '发布令牌   已提供（长度 %s，值不显示）\n' "${#TOKEN}"
 
-  if [ -n "$RELEASE_NOTES_BODY" ]; then
-    printf '变更记录   %s 条（%s 字节，随 desktop init 提交）\n' "$RELEASE_NOTES_COUNT" "$RELEASE_NOTES_BYTES"
+  if [ "$NOTES_VERSIONS" -gt 0 ]; then
+    printf '变更记录   %s 个版本（共 %s 字节；本版随 init 提交，其余部署时批量补录）\n' "$NOTES_VERSIONS" "$NOTES_BYTES"
   else
-    printf '变更记录   无（release-notes.md 缺失或为空 ⇒ 客户端不显示「本次更新内容」）\n'
+    printf '变更记录   无（release-notes/ 缺失或为空 ⇒ 客户端最多只看到本版增量）\n'
   fi
 
   if [ "$LIST" = 1 ] || [ -n "$DELETE_ID" ]; then return 0; fi
@@ -299,16 +313,22 @@ upload_desktop() { # $1=version $2=platform $3=channels(csv) $4=file
   fi
 
   # init：通道传成 JSON 数组，与服务端 parseChannels 的两种入参都兼容。
-  # 变更记录也在这里提交（三个平台行共用同一份文本，服务端按 version 存一份）——老服务端
-  # 逐字段读请求体、未知字段一律忽略，所以带上不会报错，只是存不下来。
   channels_json=$(printf '%s' "$channels" | sed 's/[^,]*/"&"/g')
+  # 本版那一份仍然随 init 提交：客户实例的 codechat 若还没有批量补录接口，这条路是唯一能
+  # 让「重启以完成更新」显示记录的方式（老服务端逐字段读请求体、未知字段一律忽略，所以带
+  # 上不会 400，只是存不下来）；三个平台行共用同一份文本，服务端按 version 存一份。
+  version_notes=$(notes_body_for_version "$version")
   notes_field=""
-  if [ -n "$RELEASE_NOTES_BODY" ]; then
-    notes_field=$(printf ',"releaseNotes":"%s"' "$RELEASE_NOTES_BODY")
+  if [ -n "$version_notes" ]; then
+    notes_field=$(printf ',"releaseNotes":"%s"' "$version_notes")
   fi
-  init_body=$(printf '{"platform":"%s","version":"%s","fileName":"%s","fileSize":%s,"channels":[%s]%s}' \
-    "$platform" "$version" "$name" "$size" "$channels_json" "$notes_field")
-  http POST /api/publish/desktop/init -H 'Content-Type: application/json' -d "$init_body"
+  # 请求体一律走文件（--data-binary @file）而不是 -d "长串"：变更记录是中文，而 Git Bash 下的
+  # curl 是**原生 Windows 程序**，命令行参数会被按 ANSI 代码页重编一遍 —— 实测中文到服务端变成
+  # GBK 乱码（容器里是 Linux curl，不受影响；SRE 在 Windows 上手工跑时会中）。顺带也免了参数长度上限。
+  printf '{"platform":"%s","version":"%s","fileName":"%s","fileSize":%s,"channels":[%s]%s}' \
+    "$platform" "$version" "$name" "$size" "$channels_json" "$notes_field" > "$TMP/init.json"
+  http POST /api/publish/desktop/init -H 'Content-Type: application/json' \
+    --data-binary "@$TMP/init.json"
   if [ "$CODE" != 201 ] && [ "$CODE" != 200 ]; then
     fail_item "desktop/$platform $version" "init 失败 HTTP $CODE $(body)"; return 1
   fi
@@ -352,6 +372,65 @@ upload_desktop() { # $1=version $2=platform $3=channels(csv) $4=file
   fi
   OK_COUNT=$((OK_COUNT + 1))
   info "✓ desktop/$platform $version 已发布（sha512 ${server_sha%%=*}…）"
+}
+
+# ─── 变更记录批量补录 ────────────────────────────────────────────────────────
+# 私有化一次交付只真传一个新版本，而客户常常跳过几十版直跳；本版随 init 提交只覆盖
+# 「客户实例的 codechat 还没有本接口」这一种情况，历史版本得靠这一次批量提交补进它的
+# desktop_release_notes（服务端按 version 主键覆盖写 ⇒ 每次部署全量重发即幂等，顺带把
+# 人工改动、漏传都纠正回来）。
+#
+# 接口语义（CodeChat packages/shared/src/publish/router.ts）：
+#   POST /api/publish/desktop/release-notes  {"notes":[{"version":"1.7.11","note":"…"}]}
+#   200 {"stored":N,"skipped":[{"version":"…","reason":"…"}]} —— 单条不合格只跳过、不整批失败。
+upload_release_notes() {
+  [ -d "$NOTES_DIR" ] || return 0
+
+  # 一次请求装下全部版本（实测 60 版约 79KB）。用文件而不是 -d "长串"：版本再多也不会
+  # 撞参数长度上限，且 json_escape_file 的输出本身就是单行，不必再转义一次。
+  payload="$TMP/release-notes.json"
+  printf '{"notes":[' > "$payload"
+  first=1
+  for f in "$NOTES_DIR"/*.md; do
+    [ -f "$f" ] || continue
+    [ -s "$f" ] || continue
+    body=$(json_escape_file "$f")
+    [ -n "$body" ] || continue
+    version=$(basename "$f" .md)
+    [ "$first" = 1 ] || printf ',' >> "$payload"
+    printf '{"version":"%s","note":"%s"}' "$version" "$body" >> "$payload"
+    first=0
+  done
+  printf ']}' >> "$payload"
+  # 一份都没有就别发空数组（服务端按 400 处理，会把一次正常部署变成失败项）
+  [ "$first" = 1 ] && return 0
+
+  if [ "$DRY_RUN" = 1 ]; then
+    info "将批量补录 $NOTES_VERSIONS 个版本的变更记录（一次请求）"
+    return 0
+  fi
+
+  http POST /api/publish/desktop/release-notes \
+    -H 'Content-Type: application/json' --data-binary "@$payload"
+  case "$CODE" in
+    200)
+      stored=$(json_num stored)
+      skipped=$(grep -o '"reason"' "$BODY_FILE" 2>/dev/null | wc -l | tr -d ' ')
+      if [ "${skipped:-0}" -gt 0 ]; then
+        warn "变更记录已补录 ${stored:-0} 版，跳过 $skipped 版（服务端判定不合格，见响应体）"
+      else
+        info "✓ 变更记录已补录 ${stored:-0} 版"
+      fi
+      ;;
+    404)
+      # 接口不存在 = 客户实例的 codechat 还没升到带批量补录的版本。这是环境差异，不是
+      # 本次交付的错误：本版记录仍随 init 提交，老版本段补不上而已。
+      warn "该部署没有批量补录接口（codechat 版本过低），历史版本的记录本次未补"
+      ;;
+    *)
+      fail_item release-notes "补录失败 HTTP $CODE $(body)"
+      ;;
+  esac
 }
 
 # ─── 单次 multipart 的三条线 ─────────────────────────────────────────────────
@@ -445,7 +524,7 @@ curl_err() { [ -s "$TMP/curl.err" ] && printf '
 ' ' ')"; }
 
 # ─── 主流程 ──────────────────────────────────────────────────────────────────
-load_release_notes
+count_notes
 preflight
 
 if [ "$LIST" = 1 ]; then do_list; exit 0; fi
@@ -491,6 +570,12 @@ while IFS="$TAB" read -r kind rel version platform channels sha; do
     *)             fail_item "$kind" "清单里有未知类型" ;;
   esac
 done < "$MANIFEST"
+
+# 批量补录排在物料之后：它补的是历史版本，与本次装的是不是同一个版本无关，桌面那条线
+# 成败都不影响它；只有接口本身出错才算失败项（404 降级成告警，见 upload_release_notes）。
+if wants desktop; then
+  upload_release_notes
+fi
 
 if [ "$VERIFY" = 1 ] && [ "$DRY_RUN" = 0 ]; then
   verify_all
