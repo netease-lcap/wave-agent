@@ -26,7 +26,7 @@ bundle 结构与上传契约由 **CodeChat 服务端**定义（它那边 `docs/s
 ```
 git switch --detach "$TAG"（锁源码，§0a）→ gh release download（桌面端三件套，来自该 tag 的 Release）
 docs:pack（文档站）→ pack:remote（远控页）→ 上游仓整树打 zip（插件市场）
-→ 组装成 bundle（MANIFEST.tsv + sha256sums.txt + README.md + upload-all.sh + release-notes.md）
+→ 组装成 bundle（MANIFEST.tsv + sha256sums.txt + README.md + upload-all.sh + release-notes/）
 → build-image.sh → 多架构镜像推 harbor（第 7 节）
 ```
 
@@ -225,17 +225,23 @@ printf 'plugin-market\tplugin-market/%s\t\t\t\t%s\n' "$PMZIP" "$(sha_of "$B/arti
 # 上传器随镜像分发，必须有可执行位。用 §0a 备份的那份（出包工具不跟 tag 走）
 cp "$SKILL/upload-all.sh" "$B/" && chmod 755 "$B/upload-all.sh"
 
-# 变更记录：本版本相对**上一个 wave-desktop@* tag** 的增量，客户端「重启以完成更新」里展示。
-# 没有它，私有化客户点了重启也看不到「本次更新内容」（不影响更新本身）。
-# 「上一个版本」= 版本号排序里紧挨 TAG 的**下一条**，所以用 grep -A1 -x 取邻居：出旧版本时
-# `grep -v | head -1` 会拿到列表最高那条（出 1.6.8 时给的是 1.7.2，错的）。
-# 取不到上一版（最老的 tag）时 PREV 会等于 TAG 自己，清空后脚本不产出文件 —— 下面补空文件占位，
-# Dockerfile 的 COPY 需要它，upload-all.sh 见到空文件就不提交 releaseNotes。
-# 出很早的 tag 时，那个 tag 上未必有 release-notes.mjs（`|| true` 兜住，同样退化成空文件）。
-# （`publish.yml` 里的 `grep -v | head -1` 只处理最新 tag，那种场景结果相同，别为此改 CI。）
-PREV=$(git tag --sort=-v:refname --list 'wave-desktop@*' | grep -A1 -x "$TAG" | tail -1); [ "$PREV" = "$TAG" ] && PREV=
-node packages/desktop/scripts/release-notes.mjs --since "${PREV:-}" --to "$TAG" --out "$B/release-notes.md" || true
-[ -f "$B/release-notes.md" ] || : > "$B/release-notes.md"
+# 变更记录：**每个版本一份**（release-notes/<版本号>.md），不是只带本次这一版。
+# 理由：私有化一次交付只上新一个版本，客户却常常跳过几十版直跳（实测发版节奏 0.6 版/天，
+# 最近 10 个 tag 只盖 9 天），只带本版的话中间那些改动在「重启以完成更新」里永远看不到；
+# 而全量体积可以忽略（60 个版本合计约 79KB，单版 60B~20KB，比一个安装包小四个数量级）。
+# 每份的区间是「上一个 wave-desktop@* tag → 该 tag」，空区间（全是 chore/docs）不产文件。
+# 循环到 $TAG 就停：出旧版本时（仓里已有更新 tag）不能把未来版本的记录塞进客户实例。
+# 出很早的 tag 时那个 tag 上未必有 release-notes.mjs（`|| true` 兜住，退化成没有记录）。
+mkdir -p "$B/release-notes"
+prev=""
+for cur in $(git tag --sort=v:refname --list 'wave-desktop@*'); do
+  if [ -n "$prev" ]; then
+    node packages/desktop/scripts/release-notes.mjs \
+      --since "$prev" --to "$cur" --out "$B/release-notes/${cur#*@}.md" || true
+  fi
+  [ "$cur" = "$TAG" ] && break
+  prev="$cur"
+done
 
 # 整包校验（相对包根路径，在 bundle 目录里 sha256sum -c 能过）
 (cd "$B" && find artifacts -type f | sort | while read -r f; do printf '%s  %s\n' "$(sha_of "$f")" "$f"; done > sha256sums.txt)
@@ -267,7 +273,8 @@ docker run --rm -e CODECHAT_BASE=https://<企业端域名> -e PUBLISH_TOKEN=<令
 
 - 部署时由 chart 的 Job 注入这两个变量并跑 \`--verify\`；手动预检用 \`--dry-run\`（零写入）。
 - 四条产线一次传完，重复执行安全（docs / remote / 插件市场整包覆盖，桌面端按台账 sha 判重）；单条重跑：\`--only desktop,docs\`。
-- 包内 \`release-notes.md\` 非空时，桌面端上传会一并提交本版本变更记录（客户端「重启以完成更新」里展示）。
+- 包内 \`release-notes/\` 是**每版一份**的变更记录（文件名即版本号），部署时一次批量补录；
+  本版那一份另外随桌面端 init 提交（客户实例的 codechat 还没有批量接口时靠它）。
 - 退出码：0 全部成功、1 有失败项、2 环境/配置错。
 EOF
 ```
@@ -285,7 +292,8 @@ cd "$B"
 sha256sum -c sha256sums.txt 2>/dev/null || shasum -a 256 -c sha256sums.txt   # macOS 用后者
 awk -F'\t' 'NF!=6{print "✗ 列数不是 6: "$0}' MANIFEST.tsv                     # 必须无输出
 find artifacts -type f | wc -l                                                # 六条物料
-wc -c < release-notes.md                                                      # 变更记录字节数（0 = 本版本无记录）
+ls release-notes | wc -l                                                     # 变更记录版本数（≈ tag 数 - 1；空增量版本会少几个）
+du -sh release-notes                                                         # 全量约 79KB / 60 版，随版本数缓慢增长
 du -sh "$B"                                                                   # ~350MB（有桌面端时）
 ```
 
@@ -301,7 +309,7 @@ bundle  $WORK/bundle/$BUNDLE（镜像的构建输入，不再打 tar）
 
 ## 7. Docker 镜像（多架构，**仅私有化**）
 
-bundle 打成多架构镜像推到内网 harbor：物料 + `upload-all.sh` + `release-notes.md` + `entrypoint.sh`
+bundle 打成多架构镜像推到内网 harbor：物料 + `upload-all.sh` + `release-notes/` + `entrypoint.sh`
 进镜像，部署后容器自己把四类物料推进 CodeChat，SRE 不用碰文件、不用输令牌。
 
 **本技能到「镜像推到 harbor」为止**：镜像怎么在客户集群里跑（chart 里的一次性 Job、用什么域名、
@@ -348,7 +356,7 @@ harbor 上被覆盖（丢掉可追溯），客户节点上 `imagePullPolicy: IfN
 - `entrypoint.sh` 先轮询 `<base>/health` 再上传（容器可能比企业端起得早），然后
   `exec upload-all.sh --base "$CODECHAT_BASE" "$@"` —— **退出码就是结果**：`0` 全部成功、`1` 有失败项、
   `2` 环境/配置错（缺 `CODECHAT_BASE` / `PUBLISH_TOKEN`）。
-- 镜像里就是 §5 组装出来的那份 bundle **原样**（`MANIFEST.tsv` / `sha256sums.txt` / `release-notes.md` /
+- 镜像里就是 §5 组装出来的那份 bundle **原样**（`MANIFEST.tsv` / `sha256sums.txt` / `release-notes/` /
   `artifacts/` 四类 / `upload-all.sh`），落在 `/artifacts/`，不额外加工。
 
 构建完先在本地验一遍（只读、零写入）：
@@ -379,7 +387,7 @@ codechat-artifacts-<YYYYMMDD>-desktop<ver>/
   upload-all.sh        POSIX sh 批量上传器（只依赖 curl + coreutils）
   MANIFEST.tsv         tab 分隔六列：kind / 相对路径 / 版本 / 平台 / 通道 / sha256
   sha256sums.txt       整包校验（sha256sum -c 可过）
-  release-notes.md     本版本变更记录（桌面端 init 一并提交；空文件 = 本版本无记录）
+  release-notes/       每版一份的变更记录（<版本号>.md；部署时一次批量补录）
   artifacts/
     desktop/<安装包>            ← Release 的 .exe / .dmg / 含 mac 的 .zip
     docs/<docs-<ver>.tar.gz>    ← docs:pack，包根层即 index.html
@@ -390,9 +398,9 @@ codechat-artifacts-<YYYYMMDD>-desktop<ver>/
 - `kind` 枚举：`desktop` / `docs` / `remote-page` / `plugin-market`（`upload-all.sh` 按它分派）。
 - `MANIFEST.tsv` 的列顺序与行内字段都不许改：`upload-all.sh` 的 `read` 与它逐列对应。
 - 桌面端版本号来自 tag，文档包版本号来自**该 tag 上**的 `package.json`；两者不要求对齐，只要求内容来自该 tag。
-- `release-notes.md` 不在 `MANIFEST.tsv` 里（它不是物料，是随 init 提交的元数据），也不进
-  `sha256sums.txt`；它由 `upload-all.sh` 在 desktop init 时读。三个平台行共用同一份文本 ——
-  服务端按**版本**存一份，与通道、平台无关。
+- `release-notes/` 不在 `MANIFEST.tsv` 里（它不是物料，是元数据），也不进 `sha256sums.txt`；
+  文件名就是版本号，`upload-all.sh` 部署时把整个目录一次批量提交（本版那一份另外还随
+  desktop init 提交，兜住还没升级 codechat 的老实例）。服务端按**版本**存一份，与通道、平台无关。
 - 服务端对 docs / remote / plugin-market 的单次 multipart 上限是 **100MiB**（桌面端走分片不受限），
   这三个包别往里塞大文件。
 
@@ -419,11 +427,14 @@ codechat-artifacts-<YYYYMMDD>-desktop<ver>/
 - 静态物料传成功了看什么：上传接口的 `201` + 响应体里的 `fileCount`（日志会打
   「已上传（xxx.zip，N 个文件）」）。线上效果只能在客户实际访问域名上用浏览器看
   `/docs/`、`/remote/`、`/wave-plugins-official/latest`。
-- 变更记录：包根 `release-notes.md` 非空时，在桌面端 init 请求里带 `releaseNotes`
-  （预检会打印「变更记录 N 条」）。空文件/缺失就不带这个字段 —— 老服务端逐字段读请求体、
-  未知字段一律忽略，所以带上也不会 400，只是存不下来。
-  想给**已经传过的版本**补记录，得带 `--overwrite` 重传（否则台账判定「已存在」直接跳过，
-  走不到 init）；服务端按版本 upsert，三个平台行重复提交同一份文本无害。
+- 变更记录：包内 `release-notes/` 每版一份，部署时分两条路走（预检会打印「变更记录 N 个版本」）：
+  · **本版那一份随 desktop init 提交**（`releaseNotes` 字段）—— 这条路只影响本版本，也是客户
+  实例的 codechat 还没升级时的唯一来源；
+  · **其余全部一次批量补录**到 `POST /api/publish/desktop/release-notes`（`{"notes":[…]}`，
+  服务端按 version 覆盖写）。物料传完之后才发，与本次装的是哪一版无关；重复部署即全量重发，
+  幂等，顺带纠正人工改动与漏传。
+  · 客户实例的 codechat 没有这个接口时是 **404 → 只告警不失败**（历史版本补不上，本版照旧）；
+  其它错误（4xx/5xx）才计失败项。
 - 退出码 `0` = 全部成功（含跳过），`1` = 有失败项（末尾列失败项与单线重跑命令）。
 - 错误态别猜：`401` 令牌错；`503` 该部署没配 `PUBLISH_TOKEN`（找运维补 env）；
   `404` 打错地址（`--base` 必须是企业端域名）。Git Bash 撞 schannel 吊销检查用
@@ -457,17 +468,23 @@ codechat-artifacts-<YYYYMMDD>-desktop<ver>/
 11. **物料跟 tag、工具跟出包机**：docs / 远控页是本地构建，源码不切到 tag 就会新旧混装（实测出 1.6.8
     时出了个 1.7.0 的文档站）；但切了 tag 后 `.wave/skills/ops-artifacts/` 也一起退回，老 tag 上未必有能用
     的出包脚本，所以脚本一律从 §0a 备份的 `$SKILL` 取。
+12. **变更记录别只带最近 N 个 tag**：私有化的交付间隔远大于发版节奏（实测最近 10 个 tag 只盖 9 天），
+    客户直跳往往跨几十版；而全量 60 版才 79KB —— 省这个体积没有任何收益，缺的却是客户那几十版的改动。
+    循环要在 `$TAG` 处停，别把仓里更新的版本带进客户实例。
+13. **批量补录的 404 是环境差异，不是交付失败**：客户实例的 codechat 没这个接口时脚本只告警（本版记录
+    仍随 init 提交）。验收时看到 feed 里只有一版 `releaseNotes`，先看部署日志里有没有那条告警，别当 bug 查。
 
 ## 验收（出包机上跑一遍）
 
 1. `$B` 下 `artifacts/` 四类齐全，`MANIFEST.tsv` 六列、`sha256sums.txt` 能 `sha256sum -c` 全过，
-   `upload-all.sh` 有可执行位，`release-notes.md` 存在（内容非空，或为空表示本版本无记录）；
+   `upload-all.sh` 有可执行位，`release-notes/` 目录存在且版本数 ≈ tag 数 - 1；
 2. docs / remote 两个包根层是 `index.html`，plugin-market 根层有 `.wave-plugin/marketplace.json`；
 3. 可达的私有化环境：`./upload-all.sh --base https://<企业端地址> --dry-run` 能识别到六条物料
-   （三个桌面平台各一条 + 其余三条）且预检里打印「变更记录 N 条」，正式跑后 `--verify` 的下载页
+   （三个桌面平台各一条 + 其余三条）且预检里打印「变更记录 N 个版本」，正式跑后 `--verify` 的下载页
    manifest 是本版本，三条静态物料在客户访问域名上能打开（`/docs/`、`/remote/`、
    `/wave-plugins-official/latest` —— publish-service 探不到它们，别拿它的状态码当验收）；
-   传完 `--base …/latest.yml` 里该版本能看到 `releaseNotes`（客户环境 codechat 含变更记录支持时）；
+   传完 `--base …/latest.yml` 里该版本能看到 `releaseNotes`，且数组里**不止一版**（客户环境 codechat
+   含批量补录接口时；只看得到一版说明接口 404 降级了，看部署日志里的告警）；
 4. 同一份包第二遍：桌面端按台账跳过、docs / remote / 插件市场整包重传，退出码 0；
 5. 出包过程**不出现**需要手工预构建的报错；
 6. **内容来源 = 指定 tag**：出包时源码的 `HEAD` 就是 `$TAG` 那个 commit（各产物自己的版本号不校验对齐），
