@@ -43,6 +43,8 @@ interface PaneOptions {
   onSelectionChange?: (selection: DiffSelection) => void;
   focus?: { path: string };
   onFocusConsumed?: () => void;
+  /** 给面板一个固定高度：文件树要真的溢出才谈得上「跟着滚」。 */
+  viewportHeight?: number;
 }
 
 function renderPane(options?: PaneOptions) {
@@ -59,14 +61,26 @@ function renderPane(options?: PaneOptions) {
     focus: options?.focus,
     onFocusConsumed: options?.onFocusConsumed,
   };
-  const result = render(
+  const pane = (
     <DiffPane
       {...shared}
       visible={options?.visible ?? true}
       isStreaming={options?.isStreaming ?? false}
       sessionId={options?.sessionId}
       workdir={options?.workdir}
-    />,
+    />
+  );
+  const result = render(
+    options?.viewportHeight === undefined ? (
+      pane
+    ) : (
+      <div
+        style={{ height: options.viewportHeight, display: "flex" }}
+        data-testid="diff-viewport"
+      >
+        {pane}
+      </div>
+    ),
   );
   const rerenderWith = (props: {
     visible?: boolean;
@@ -1255,6 +1269,32 @@ describe("DiffPane · 一次性定位请求", () => {
     expect(expandedOf(1)).toBe("true");
     expect(expandedOf(0)).toBe("false");
     expect(onFocusConsumed).toHaveBeenCalledTimes(1);
+  });
+
+  it("选中的那行在文件树视野外时，树跟着滚过去", () => {
+    // 文件多到树本身溢出：这一条钉的是「选中」之外的另一半 —— 光加 is-selected、
+    // 树还停在顶上，用户就找不到它是哪一行（2026-12-01 真机：正文滚到了、树没滚）。
+    const files = Array.from({ length: 60 }, (_, i) =>
+      makeFile({ path: `src/f${String(i).padStart(2, "0")}.ts` }),
+    );
+    renderPane({ focus: { path: "src/f59.ts" }, viewportHeight: 480 });
+    sendDiffResult(files);
+
+    const tree = document.querySelector(
+      '[data-testid="diff-tree"]',
+    ) as HTMLElement;
+    const row = document.querySelector(
+      '[data-path="src/f59.ts"]',
+    ) as HTMLElement;
+    expect(row.className).toContain("is-selected");
+    // 树真的溢出了，这条才有意义（否则「在视野里」是同义反复）
+    expect(tree.scrollHeight).toBeGreaterThan(tree.clientHeight);
+
+    const treeRect = tree.getBoundingClientRect();
+    const rowRect = row.getBoundingClientRect();
+    expect(tree.scrollTop).toBeGreaterThan(0);
+    expect(rowRect.top).toBeGreaterThanOrEqual(treeRect.top - 1);
+    expect(rowRect.bottom).toBeLessThanOrEqual(treeRect.bottom + 1);
   });
 
   it("结果里没有这个文件：只消费请求，一个都不展开", () => {

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { WorkspaceDiffFile } from "./DiffPane";
 import { ChevronIcon } from "./ChevronIcon";
 import { FileTypeIcon } from "./FileTypeIcon";
@@ -65,6 +65,19 @@ export const DiffFileTree: React.FC<DiffFileTreeProps> = ({
   // Collapsed directories only, so a fresh range starts fully expanded and
   // directories that no longer exist cannot linger as stale collapse state.
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  // 选中行要能滚进来：从对话流的改动条聚焦一个文件时，它可能落在几十上百个文件
+  // 之外，正文滚过去了、树还停在顶上就找不到自己在哪（spec
+  // desktop-session-rail.md 场景 30「文件树里选中它、滚到它」）。`block: "nearest"`
+  // 只在这个行不在视野里时才动：用户自己点树里的行（本来就在眼前）不会引起跳动。
+  const rowRefs = useRef(new Map<string, HTMLButtonElement>());
+  useEffect(() => {
+    if (!selectedPath) return;
+    const el = rowRefs.current.get(selectedPath);
+    // 受限 WebView 未必实现 scrollIntoView，有才调（同 DiffPane 的正文滚动）。
+    if (el && typeof el.scrollIntoView === "function") {
+      el.scrollIntoView({ block: "nearest" });
+    }
+  }, [selectedPath]);
 
   const toggleDir = (path: string) =>
     setCollapsed((prev) => {
@@ -127,6 +140,10 @@ export const DiffFileTree: React.FC<DiffFileTreeProps> = ({
           style={indent}
           data-testid="diff-tree-file"
           data-path={node.path}
+          ref={(el) => {
+            if (el) rowRefs.current.set(node.path, el);
+            else rowRefs.current.delete(node.path);
+          }}
           title={file.oldPath ? `${file.oldPath} → ${file.path}` : file.path}
           onClick={() => onSelect(node.path)}
         >

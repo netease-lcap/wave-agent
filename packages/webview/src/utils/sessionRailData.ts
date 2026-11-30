@@ -17,6 +17,34 @@ import { useHostMessage } from "./useHostMessage";
  * 必须一致，否则会出现「列说这一块有内容、卡里却画不出东西」这类空壳。
  */
 
+/**
+ * 环境卡的两个路径（spec desktop/desktop-session-rail.md 场景 35/36）：
+ * `folder` = 会话的**起点目录**（CC 的 `Folder` 行同样是 `originCwd`），
+ * `worktree` = 此刻的工作树（起点不是它时才给）。
+ *
+ * 起点不能只看会话目录：勾 worktree 新建/恢复的会话，CLI 起手就在工作树里
+ * （会话目录 == 工作根），主仓只有 `repoRoot` 认得出——认不出就会把工作树自己
+ * 当成起点、工作树行整行不出现。绝不回落到「最近打开的目录」：那会把主仓当成
+ * 这个会话的目录（#3225 现象 1）。
+ */
+export function environmentCardPaths(input: {
+  repoRoot?: string;
+  sessionCwd?: string;
+  workspaceRoot?: string;
+  fallbackWorkdir?: string;
+}): { folder: string | undefined; worktree: string | undefined } {
+  const folder =
+    input.repoRoot ??
+    input.sessionCwd ??
+    input.workspaceRoot ??
+    input.fallbackWorkdir;
+  const worktree =
+    input.workspaceRoot !== undefined && input.workspaceRoot !== folder
+      ? input.workspaceRoot
+      : undefined;
+  return { folder, worktree };
+}
+
 /** 进度卡的一行：`content` 取任务的标题（没标题才回落到描述）。 */
 export interface SessionRailTaskItem {
   content: string;
