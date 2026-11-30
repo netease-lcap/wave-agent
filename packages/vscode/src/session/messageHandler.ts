@@ -2849,6 +2849,10 @@ export class MessageHandler {
     // turn. The session refreshed the value on the pull above (its own, or the
     // one `/rewind` already made); post it after setInitialState so it is
     // attributed to the incoming session (same ordering as the desktop replay).
+    //
+    // 这条重放**只有百分比**：它搭的是 `getMessages` 回包，那份回包本来就只报
+    // percent。消费端把缺字段读成「这一份没说」（环照常、上下文卡的 tokens 行
+    // 不画），而不是零 —— tokens / window 由下一次 `contextUsage` 推送一起带来。
     const contextUsagePercent = session.contextUsagePercent;
     if (contextUsagePercent !== undefined) {
       this.context.postMessage(

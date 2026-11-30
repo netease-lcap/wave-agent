@@ -41,6 +41,8 @@ interface PaneOptions {
   width?: number;
   onTreeVisibleChange?: (visible: boolean) => void;
   onSelectionChange?: (selection: DiffSelection) => void;
+  focus?: { path: string };
+  onFocusConsumed?: () => void;
 }
 
 function renderPane(options?: PaneOptions) {
@@ -54,6 +56,8 @@ function renderPane(options?: PaneOptions) {
     onTreeVisibleChange: options?.onTreeVisibleChange ?? (() => {}),
     selection: options?.selection ?? ({ kind: "all" } as DiffSelection),
     onSelectionChange: options?.onSelectionChange ?? (() => {}),
+    focus: options?.focus,
+    onFocusConsumed: options?.onFocusConsumed,
   };
   const result = render(
     <DiffPane
@@ -1216,5 +1220,54 @@ describe("DiffPane", () => {
       openCommentAt("diff-line-3");
       expect(screen.queryAllByTestId("line-comment-box")).toHaveLength(1);
     });
+  });
+});
+
+/**
+ * 一次性定位请求（spec desktop/desktop-session-rail.md 场景 30）：对话流的改动条
+ * 点一行时，这里是落点 —— 与在文件树里点同一个文件完全同一条路：展开它、滚过去。
+ * 请求是一次性的：消费后由调用方清掉，切走会话再切回来仍落在面板自己的默认态。
+ */
+describe("DiffPane · 一次性定位请求", () => {
+  // 文件块的展开态：容器 testid + 头按钮的 aria-expanded（与树里点同一个文件
+  // 时落在同一处状态上）。
+  const expandedOf = (index: number) => {
+    const blocks = document.querySelectorAll(
+      '[data-testid="diff-file-modified"]',
+    );
+    return blocks[index]
+      ?.querySelector(".diff-file-header")
+      ?.getAttribute("aria-expanded");
+  };
+
+  it("结果里有这个文件：展开它并消费请求", () => {
+    const onFocusConsumed = vi.fn();
+    renderPane({ focus: { path: "src/b.ts" }, onFocusConsumed });
+
+    // 结果还没到：先等着，别把请求提前消费掉（否则永远扩不开）。
+    expect(onFocusConsumed).not.toHaveBeenCalled();
+
+    sendDiffResult([
+      makeFile({ path: "src/a.ts" }),
+      makeFile({ path: "src/b.ts" }),
+    ]);
+
+    expect(expandedOf(1)).toBe("true");
+    expect(expandedOf(0)).toBe("false");
+    expect(onFocusConsumed).toHaveBeenCalledTimes(1);
+  });
+
+  it("结果里没有这个文件：只消费请求，一个都不展开", () => {
+    const onFocusConsumed = vi.fn();
+    renderPane({ focus: { path: "src/gone.ts" }, onFocusConsumed });
+    sendDiffResult([makeFile({ path: "src/a.ts" })]);
+
+    // 面板按自己的默认态展示（单文件时它本来就自动展开），既不为找不到的
+    // 文件空着，也不报错；定位请求照旧消费掉，不会挂在 tab 上反复重试。
+    expect(
+      document.querySelector('[data-testid="diff-file-modified"]')?.textContent,
+    ).toContain("a.ts");
+    expect(document.body.textContent).not.toContain("gone.ts");
+    expect(onFocusConsumed).toHaveBeenCalledTimes(1);
   });
 });

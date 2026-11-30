@@ -50,7 +50,7 @@ import type { AgentsReadState } from "../utils/agentsReadState";
 import { agentsReadStateFromMessage } from "../utils/agentsReadState";
 import { SessionBoard } from "./SessionBoard";
 import { SessionListPopup } from "./SessionListPopup";
-import type { SessionMetadata } from "wave-agent-sdk/types";
+import type { ContextUsage, SessionMetadata } from "wave-agent-sdk/types";
 import { PluginMarketPage } from "./PluginMarketPage";
 import { ArtifactsPage } from "./ArtifactsPage";
 import { DesktopWorkdirSelector } from "./DesktopWorkdirSelector";
@@ -67,10 +67,8 @@ import { EnvironmentCard } from "./sessionRailCards/EnvironmentCard";
 import { SettingsCard } from "./sessionRailCards/SettingsCard";
 import { ProgressCard } from "./sessionRailCards/ProgressCard";
 import { BackgroundTasksCard } from "./sessionRailCards/BackgroundTasksCard";
-import { ChangesCard } from "./sessionRailCards/ChangesCard";
 import { OutputsCard } from "./sessionRailCards/OutputsCard";
 import { ContextCard } from "./sessionRailCards/ContextCard";
-import { UsageCard } from "./sessionRailCards/UsageCard";
 import { ConnectorsCard } from "./sessionRailCards/ConnectorsCard";
 import { ModPanelRenderer } from "./ModPanelRenderer";
 import { ModIdePanes, type ModIdePaneFrame } from "./ModIdePanes";
@@ -159,11 +157,10 @@ import {
   subscribeSessionRailPreference,
   writeSessionRailPreference,
 } from "../utils/displayPreferences";
+import { undoTurnChangesPrompt, type TurnChange } from "../utils/turnChanges";
 import {
   sessionRailProgress,
-  useSessionRailChanges,
   useSessionRailConnectors,
-  useSessionRailUsage,
 } from "../utils/sessionRailData";
 import {
   measureElementCells,
@@ -890,9 +887,10 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   const [notificationDrawAttention, setNotificationDrawAttention] = useState<
     boolean | undefined
   >(undefined);
-  // Context-usage percentage pushed by the host (batch 2 compress button).
-  // Undefined = no usage info received yet (spec 场景 4: label without %).
-  const [contextUsage, setContextUsage] = useState<number | undefined>();
+  // 宿主推来的上下文用量**一份快照**（percent + tokens + window）。环与对话信息
+  // 栏的上下文卡都读它 —— 一个对象喂两处，百分比与 tokens 行不可能来自两次取数、
+  // 两个分母。Undefined = 还没收到（spec 场景 4: 环不带百分比、卡整张不渲染）。
+  const [contextUsage, setContextUsage] = useState<ContextUsage | undefined>();
   // 对话信息栏的显示偏好（spec desktop-session-rail.md 故事 3）：与聚焦视图同档 ——
   // 存 localStorage、默认收起（偏好先关着跑，成熟后再评估默认值）。入口只有顶栏那颗
   // ⓘ：它属于「当前视图的开关」，与面板收起按钮同族，设置页不挂复本（同一开关两个
@@ -997,6 +995,13 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   const effectiveHostLabel =
     paneHostLabel ??
     host?.hostOptions?.find((o) => o.id === effectiveHost)?.label;
+  // The host **kind** (local / wsl / ssh) for the environment card's place row.
+  // It lives in `hostOptions` only — WSL ids are `wsl:<distro>` and SSH ids come
+  // from the connection table, so the renderer must not parse `host`. An older
+  // host sends no options: undefined falls back to 本地, never an error.
+  const effectiveHostKind = host?.hostOptions?.find(
+    (o) => o.id === effectiveHost,
+  )?.kind;
   const effectiveHostRef = useRef(effectiveHost);
   // 文件面板目录树的根、差异面板的数据源 = 会话的**工作根**（`.wave/rules/
   // workdir.md`）：起点是会话打开时的目录，agent 用 EnterWorktree 切进工作树时
@@ -1008,6 +1013,21 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     : undefined;
   const workspaceRootForPane =
     paneForRoot?.workspaceRoot ?? paneForRoot?.sessionCwd ?? effectiveWorkdir;
+  // 会话跑在 worktree 里 = 它的**工作根**已经不是起点目录（agent 用 EnterWorktree
+  // 换过、还没 ExitWorktree 回来）。判据取本分屏此刻的根目录，而不是会话索引里的
+  // `hasWorktree` —— 那是会话列表的字段，两者在 ExitWorktree 之后会不一致。
+  // 工作树的**完整路径**（环境卡的「工作树」行）：工作根与起点不同 = 这个会话被
+  // EnterWorktree 换过地方、还没换回来。卡片自己取末段展示、复制键复制整条。
+  const paneWorktreePath =
+    paneForRoot?.workspaceRoot &&
+    paneForRoot.sessionCwd &&
+    paneForRoot.workspaceRoot !== paneForRoot.sessionCwd
+      ? paneForRoot.workspaceRoot
+      : undefined;
+  // 环境卡「文件夹」行 = 会话的**起点目录**（CC 的 `Folder` 行同样是 `originCwd`）：
+  // 工作树会话里它是主仓，工作树另占一行，两行不同名。宿主没下发起点时退回工作根，
+  // 但绝不兜到 `recentWorkdirs[0]` —— 那会把主仓当成这个会话的目录（#3225 现象 1）。
+  const paneSessionRoot = paneForRoot?.sessionCwd ?? workspaceRootForPane;
   // Branch info only "exists" when it was fetched FOR the currently displayed
   // workdir. During a workdir switch — and before the first reply for the new
   // directory lands — this is null, so the branch/worktree controls stay
@@ -1451,8 +1471,8 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     panelWidth: effectivePanelWidth,
   });
   /**
-   * 宿主侧已有数据里，这一列有没有东西可摆（不含三条 RPC 的产物）：它决定这一列
-   * 画不画（`showSessionRail`）。不作为取数闸门 —— 三条 RPC 自己的产物也算内容，
+   * 宿主侧已有数据里，这一列有没有东西可摆（不含两条 RPC 的产物）：它决定这一列
+   * 画不画（`showSessionRail`）。不作为取数闸门 —— 两条 RPC 自己的产物也算内容，
    * 拿它闸会让连接器卡永远问不到（工作目录为空时那列只剩空壳）。
    */
   const sessionRailLocalContent =
@@ -1464,32 +1484,18 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     conversationFiles.length > 0 ||
     // 压缩刚结束那一段宿主推的是 0（＝还没有实测用量），不算「这一列有东西」：
     // 否则列会为一张不渲染的上下文卡留着位置（spec 场景 8「不占位」）。
-    (contextUsage ?? 0) > 0;
+    (contextUsage?.percent ?? 0) > 0;
   // 列里各卡的取数（spec desktop-session-rail.md 故事 2）：都只在列真在屏上时问宿主
-  // —— 列收起 / 让位时不该有 git 读取或 RPC 往返；生成结束时再取一次，这一轮的用量
-  // 与改动是那时才定下来的。
+  // —— 列收起 / 让位时不该有 git 读取或 RPC 往返；生成结束时再取一次，这一轮的改动
+  // 是那时才定下来的。
   //
   // 「真在屏上」= 偏好开着 + 行宽放得下 + **这个实例真的量到过行宽**。最后一条不能
   // 省：行宽是 `.chat-container` 的实测值，量不到就说明这个实例压根没挂对话列（桌面端
   // root 实例只画 DesktopShell、握手期只画占位），而几何判据把「还没量到」当成放得下
-  // （首帧先画出来的取舍）。少了它，每切一次会话宿主就多收一轮 git 读取、一条用量
-  // RPC 和一次 getMcpServers，屏幕上的列却只有一份（#3206）。
+  // （首帧先画出来的取舍）。少了它，每切一次会话宿主就多收一轮 git 读取和一次
+  // getMcpServers，屏幕上的列却只有一份（#3206）。
   const sessionRailDataEnabled =
     isDesktop && sessionRailFits && chatRowWidth !== null;
-  const sessionRailUsage = useSessionRailUsage(
-    sessionRailDataEnabled,
-    vscode,
-    `${state.currentSession?.id ?? ""}|${state.isStreaming ? 1 : 0}`,
-    paneId,
-  );
-  const sessionRailChanges = useSessionRailChanges({
-    enabled: sessionRailDataEnabled,
-    vscode,
-    sessionId: state.currentSession?.id,
-    workdir: effectiveWorkdir,
-    isStreaming: state.isStreaming,
-    paneId,
-  });
   const sessionRailConnectors = useSessionRailConnectors(
     sessionRailDataEnabled,
     vscode,
@@ -3567,9 +3573,16 @@ export const ChatApp: React.FC<ChatAppProps> = ({
         // on desktop (each pane's session reports its own usage), so the reply
         // is pane-routed like the other per-session pushes.
         if (!forThisPane(message)) break;
+        // 整份落地，只对 percent 夹一次上下界（宿主已按窗口算好，这里不重算）。
+        // tokens / window 原样带着：卡要拿它们画「已用 / 窗口」，缺了就是老宿主
+        // 只发了百分比（那时卡照常画百分比、不画这一行）。
         setContextUsage(
           typeof message.percent === "number"
-            ? Math.min(100, Math.max(0, message.percent))
+            ? {
+                percent: Math.min(100, Math.max(0, message.percent)),
+                tokens: message.tokens,
+                window: message.window,
+              }
             : undefined,
         );
         break;
@@ -4558,6 +4571,21 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     ],
   );
 
+  /**
+   * 对话流末尾那条改动条的「撤销」（spec desktop/desktop-session-rail.md
+   * 「对话流本轮的改动条」）：发一条普通消息请模型把这一轮这些文件恢复原状。
+   *
+   * 不走宿主的 rewind：那是「回到某个 checkpoint」，会连这一轮里别的东西一起
+   * 冲掉；这里要撤销的只是「这几个文件、就这一轮」。也正因为它只是一条消息，
+   * 走的是已有的发送链路 —— 排队、权限、远控页全都不必重来一遍。
+   */
+  const handleUndoTurnChanges = useCallback(
+    (changes: TurnChange[]) => {
+      handleSendMessage(undoTurnChangesPrompt(changes));
+    },
+    [handleSendMessage],
+  );
+
   const handleAbortMessage = useCallback(() => {
     if (!state.isStreaming) return;
 
@@ -5349,6 +5377,16 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     );
   }, []);
 
+  // 差异面板的一次性定位请求同理（对话流改动条点了某一行）：夹在 tab 上，
+  // DiffPane 消费后立刻清掉 —— 否则切走会话再切回来会又跳一次那个文件。
+  const clearTabDiffFocus = useCallback((tabId: string) => {
+    setTabs((prev) =>
+      prev.map((t) =>
+        t.id === tabId && t.diffFocus ? { ...t, diffFocus: undefined } : t,
+      ),
+    );
+  }, []);
+
   // 后台任务面只有一个承载：桌面端是右侧面板的 tab，其余宿主是对话框
   // （插件端与远控页没有面板机制）。带 id 打开时直接进那个任务的详情——对话里
   // 已后台化的工具行、Workflow 工具行都从这里进来（spec
@@ -6114,6 +6152,45 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     ],
   );
 
+  // 对话流本轮的改动条里点一行（spec desktop/desktop-session-rail.md 场景 30）：
+  // 桌面端打开右侧**差异面板**并聚焦这个文件 —— 与在面板的文件树里点同一个文件
+  // 同一条落点（展开它、选中它、滚过去），不是打开文件全文。差异面板的路径是
+  // **相对仓库根**的 git 路径，改动条给的是工具报的路径（相对会话工作目录或
+  // 绝对），所以先补绝对、再相对化到工作根，两边的口径才对得上。
+  // 其余宿主没有差异面板（对话信息栏本身也只做桌面端），仍旧打开文件。
+  const handleOpenTurnChangesFile = useCallback(
+    (path: string) => {
+      if (!isDesktop) {
+        handleOpenFile(path);
+        return;
+      }
+      const tabId = ensureUniqueTab("diff");
+      if (tabId === null) return;
+      const absolute = toAbsoluteFilePath(path, effectiveWorkdir) ?? path;
+      const root = workspaceRootForPane;
+      const stripped = root
+        ? [`${root}/`, `${root}\\`].find((prefix) =>
+            absolute.startsWith(prefix),
+          )
+        : undefined;
+      const relative = stripped ? absolute.slice(stripped.length) : absolute;
+      setTabs((prev) =>
+        prev.map((t) =>
+          t.id === tabId
+            ? { ...t, diffFocus: { path: relative.replace(/\\/g, "/") } }
+            : t,
+        ),
+      );
+    },
+    [
+      isDesktop,
+      handleOpenFile,
+      ensureUniqueTab,
+      effectiveWorkdir,
+      workspaceRootForPane,
+    ],
+  );
+
   // prefill 应用 effect（位于本 useCallback 定义之前）经 ref 调用最新
   // handleOpenFile —— 打开编辑请求附带的配置文件到右侧文件面板。
   useEffect(() => {
@@ -6462,6 +6539,12 @@ export const ChatApp: React.FC<ChatAppProps> = ({
           onTreeVisibleChange={setDiffTreeVisible}
           selection={diffSelection}
           onSelectionChange={setDiffSelection}
+          // 对话流的改动条点了一行：展开/选中/滚到那个文件（spec
+          // desktop-session-rail.md 场景 30）。消费后清掉，不留常驻定位。
+          focus={tab.diffFocus}
+          onFocusConsumed={
+            tab.diffFocus ? () => clearTabDiffFocus(tab.id) : undefined
+          }
           {...common}
         />
       );
@@ -6979,6 +7062,10 @@ export const ChatApp: React.FC<ChatAppProps> = ({
           onOpenFileExternal={
             canOpenWithSystemApp ? handleOpenFileExternal : undefined
           }
+          onUndoTurnChanges={handleUndoTurnChanges}
+          // 改动条点一行是**打开差异面板并聚焦**，不是打开文件全文
+          //（spec desktop/desktop-session-rail.md 场景 30）。
+          onOpenTurnChangesFile={handleOpenTurnChangesFile}
           // 侧栏「内容命中」点进来：只有种子属于这个实例正在看的会话才交下去，
           // 否则会拿别人的关键词在本会话里搜一遍（宿主的种子是窗口级的）。
           initialFind={
@@ -7105,7 +7192,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
                   onSelectModel={handleModelSelect}
                   initialAttachedImages={state.attachedImages}
                   paneId={paneId}
-                  contextUsage={contextUsage}
+                  contextUsage={contextUsage?.percent}
                   showContextUsage={hasVisibleMessages}
                   onOpenContextPanel={toggleContextPanel}
                   contextPanelOpen={state.activeDialog === "context"}
@@ -7583,31 +7670,42 @@ export const ChatApp: React.FC<ChatAppProps> = ({
 
   // ---- 对话信息栏的各张卡（spec desktop-session-rail.md 故事 2）-----------------
   // 顺序就是列里的顺序：先说「我在哪」（环境 / 设置），再说「这一轮在干什么」
-  // （进度 / 后台任务 / 改动 / 产出），最后是用量与连接。每张卡自己判空 ——
+  // （进度 / 后台任务 / 产出），最后是上下文与连接。每张卡自己判空 ——
   // 没数据的那张返回 null，Children.toArray 会把它丢掉，整列跟着「一张都不剩」
   // 一起消失，不会留下空列或分隔线。
-  // 「这一列现在有没有内容」按**数据**判，不按节点判：九张卡都是无条件挂上去的
+  // 「这一列现在有没有内容」按**数据**判，不按节点判：八张卡都是无条件挂上去的
   // 元素（各自内部返回 null），Children.toArray 永远非空，用它判会让一张卡都没
   // 内容时也画出一条空列。判据与各卡自己那条判空逐条对应。
   const sessionRailHasContent =
-    sessionRailLocalContent ||
-    sessionRailChanges.length > 0 ||
-    sessionRailUsage !== null ||
-    sessionRailConnectors.length > 0;
+    sessionRailLocalContent || sessionRailConnectors.length > 0;
   const sessionRailChildren = [
     <EnvironmentCard
       key="environment"
       id="environment"
-      workdir={effectiveWorkdir ?? ""}
+      // 「文件夹」行给会话**起点目录**、「工作树」行给工作根（spec 环境卡各行）：
+      // 工作树会话里两行各答一件事，不再出现地点行与目录行同名。起点没下发时退回
+      // 工作根，绝不兜到 `recentWorkdirs[0]`（#3225 现象 1）。
+      workdir={paneSessionRoot ?? ""}
+      hostKind={effectiveHostKind}
+      hostLabel={effectiveHostLabel}
+      worktree={paneWorktreePath}
       branch={
-        paneGitBranches !== null && paneGitBranches.workdir === effectiveWorkdir
+        paneGitBranches !== null &&
+        paneGitBranches.workdir === workspaceRootForPane
           ? paneGitBranches.current
           : undefined
       }
       onCopyPath={
-        effectiveWorkdir
+        paneSessionRoot
           ? () => {
-              void copyTextToClipboard(effectiveWorkdir);
+              void copyTextToClipboard(paneSessionRoot);
+            }
+          : undefined
+      }
+      onCopyWorktreePath={
+        paneWorktreePath
+          ? () => {
+              void copyTextToClipboard(paneWorktreePath);
             }
           : undefined
       }
@@ -7634,17 +7732,6 @@ export const ChatApp: React.FC<ChatAppProps> = ({
       tasks={state.backgroundTasks}
       onOpen={() => openTasksSurface()}
     />,
-    <ChangesCard
-      id="changes"
-      key="changes"
-      files={sessionRailChanges}
-      // 改动卡的行是 git diff 给的**相对仓库根**路径，仓库根就是这张卡的
-      // 数据源（差异面板的 cwd = 会话工作根）：在这里补成绝对路径再交给
-      // handleOpenFile，`cd` 过的工作目录也不会把它拼歪。
-      onOpenFile={(path) =>
-        handleOpenFile(toAbsoluteFilePath(path, workspaceRootForPane) ?? path)
-      }
-    />,
     <OutputsCard
       id="outputs"
       key="outputs"
@@ -7657,20 +7744,14 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     <ContextCard
       id="context"
       key="context"
-      usedPercent={contextUsage ?? sessionRailUsage?.context.percent}
-      usedTokens={sessionRailUsage?.context.tokens}
-      windowTokens={sessionRailUsage?.context.window}
+      // 三样全读宿主推来的**同一个对象**：百分比与 tokens 行出自同一次推送，
+      // 分母都是上下文窗口（宿主用 `ringPercentOf` 算 percent，卡里是
+      // `tokens / window`）—— 不拿第二条 RPC 的数字来凑，也就没有「两半各
+      // 自刷新、一个 57% 一个 47%」这种漂移。
+      usedPercent={contextUsage?.percent}
+      usedTokens={contextUsage?.tokens}
+      windowTokens={contextUsage?.window}
       onOpenPanel={openContextPanel}
-    />,
-    <UsageCard
-      id="usage"
-      key="usage"
-      inputTokens={sessionRailUsage?.tokens.prompt}
-      outputTokens={sessionRailUsage?.tokens.completion}
-      cacheReadTokens={sessionRailUsage?.tokens.cacheRead}
-      durationMs={
-        sessionRailUsage ? Date.now() - sessionRailUsage.startedAt : undefined
-      }
     />,
     <ConnectorsCard
       id="connectors"
@@ -7944,7 +8025,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
             </div>
           ) : null}
           {/* 对话信息栏（spec desktop-session-rail.md）：常驻在面板槽位右侧 —— 面板
-              开着时它在最右，面板关掉时顶到行右缘。九张卡在 `sessionRailChildren`
+              开着时它在最右，面板关掉时顶到行右缘。八张卡在 `sessionRailChildren`
               里装配（各自判空），列本身只管宽度、滚动与收起。 */}
           {showSessionRail && <SessionRail>{sessionRailChildren}</SessionRail>}
         </div>

@@ -4,36 +4,50 @@ import { CopyPathIcon } from "../FilePaneToolbarIcons";
 import "../../styles/sessionRailCards/environment.css";
 
 /**
- * 对话信息栏里的「环境」卡（spec desktop-session-rail.md「列里的一块内容」）。
+ * 对话信息栏里的「环境」卡（spec desktop-session-rail.md「用户故事：环境卡的各行」）。
  *
- * 只回答三个问题、各占一行：在哪个目录、哪个仓库的哪个分支、能不能换个目录。
+ * 一行回答一个问题：这是什么地方（地点行）、起点在哪个目录（文件夹行）、这次会话
+ * 改在哪个工作树里跑（工作树行，只有工作树会话才有）、哪个分支（分支行）。与
+ * Claude Code 的 Session info 卡同构——它也是 `Folder` 行给会话起点（`originCwd`）、
+ * `Worktree` 行另起一行给工作树（`workingDir`），主机是 `Host` 行、从不带目录名；
+ * 一张行同时说两个事实，就会出现「地点行和目录行同名」这种重复。CC 那张卡还有附加
+ * 目录与 Remote Control 两行，我方没有数据源，这里**留空**——不铺假数据也不放占位。
+ *
+ * 每一行也是照 CC 摆的：左端一枚弱化小字 label（主机 / 文件夹 / 工作树 / 分支），
+ * 右边是值。CC 的行没有类别图标——它的行渲染里只有 label 与 value（附加一个只有
+ * `sessionId` 行才有的复制键）——所以这里也不放图标：14px 下「文件夹」和「工作树」
+ * 两个近似的目录图形分不出谁是谁，而汉字 label 一眼就能读。
+ *
  * 「这一行没数据」由这里判断 —— 缺字段的那一行不渲染，一行正文都拼不出来时整卡
  * 返回 `null`：卡片壳的注释说得很明白，不要发出一个空壳。
  *
- * 目录行展示末段、完整路径放 `title`：列只有 280 宽，长路径整条挤进来会把用户
- * 真正在看的目录名挤掉。复制按钮与「切换目录」由调用方决定给不给。
+ * 摘要（折叠态那一行）就是地点行的文字：折叠起来先回答「在哪台机器上」。目录行与
+ * 工作树行都只展示末段、完整路径进 `title`：列只有 280 宽，长路径整条挤进来会把
+ * 用户真正在看的目录名挤掉（CC 靠 `~` 缩写 + `truncate`，它的卡是 360 宽，我们这
+ * 280 宽照搬会把末段也切掉）。父目录不另占一段。复制按钮与「切换目录」由调用方
+ * 决定给不给。
  */
 export interface EnvironmentCardProps extends SessionRailCardSlots {
-  /** 绝对路径，展示时取末段做 label，完整路径进 title 属性。 */
+  /** 会话**起点目录**的绝对路径，展示时取末段做 label，完整路径进 title 属性。 */
   workdir: string;
   /** 省略 = local。 */
   hostKind?: "local" | "ssh" | "wsl";
-  /** SSH 主机名，`hostKind` 为 ssh 时展示。 */
+  /** 主机的显示名（`Ubuntu (WSL)`、SSH 主机名），ssh / wsl 时展示。 */
   hostLabel?: string;
-  repoName?: string;
+  /**
+   * 工作树的绝对路径（本地会话被 EnterWorktree 换过工作根、还没换回来时才有）。
+   * 给了就多出「工作树」一行 —— 与文件夹行分开，不再往地点行里塞目录名。
+   * 远端会话的工作树在远端，不在这张卡的口径里。
+   */
+  worktree?: string;
   branch?: string;
   /** 有则在下方给一行「切换目录」。 */
   onChooseFolder?: () => void;
-  /** 有则在目录行右侧给复制按钮。 */
+  /** 有则在文件夹行右侧给复制按钮。 */
   onCopyPath?: () => void;
+  /** 有则在工作树行右侧也给复制按钮（复制工作树完整路径）。 */
+  onCopyWorktreePath?: () => void;
 }
-
-/** 摘要里各宿主的一句话叫法。 */
-const HOST_TEXT: Record<"local" | "ssh" | "wsl", string> = {
-  local: "本地",
-  ssh: "SSH",
-  wsl: "WSL",
-};
 
 /**
  * 路径末段。webview 里拿不到 `node:path`（浏览器 bundle 引不了），所以两种分隔符
@@ -45,49 +59,73 @@ function lastPathSegment(workdir: string): string {
   return segments.length > 0 ? segments[segments.length - 1] : workdir;
 }
 
+/**
+ * 地点行的那句话：远端用宿主给的显示名（`Ubuntu (WSL)`、SSH 主机名），本地就是
+ * `本地`。宿主没给显示名时也退回 `本地`——拼不出名字也总得回答「在哪」。
+ */
+function placeText(
+  kind: "local" | "ssh" | "wsl",
+  hostLabel: string | undefined,
+): string {
+  if (kind !== "local") return hostLabel?.trim() || "本地";
+  return "本地";
+}
+
 export const EnvironmentCard: React.FC<EnvironmentCardProps> = ({
   id = "environment",
   workdir,
   hostKind = "local",
   hostLabel,
-  repoName,
+  worktree,
   branch,
   onChooseFolder,
   onCopyPath,
+  onCopyWorktreePath,
   onHide,
   onMoveUp,
   onMoveDown,
 }) => {
   // 空字符串按「没给」处理：宿主拿不到值时常常给 ""，照原样渲染会留下一条空行。
   const path = workdir.trim();
-  const repo = repoName?.trim() || undefined;
   const branchName = branch?.trim() || undefined;
+  // 工作树行只在本地会话里露（远端会话的工作树不在本机）。
+  const worktreePath =
+    hostKind === "local" ? worktree?.trim() || undefined : undefined;
 
   const hasDirectory = path.length > 0;
-  const hasRepo = repo !== undefined || branchName !== undefined;
+  const hasWorktree = worktreePath !== undefined;
+  const hasBranch = branchName !== undefined;
 
   // 一行正文都没有就不发卡片（复制按钮挂在目录行上，单独给不构成一行）。
-  if (!hasDirectory && !hasRepo && !onChooseFolder) return null;
+  if (!hasDirectory && !hasWorktree && !hasBranch && !onChooseFolder)
+    return null;
 
-  const sshLabel = hostLabel?.trim();
-  const hostText =
-    hostKind === "ssh" && sshLabel ? `SSH ${sshLabel}` : HOST_TEXT[hostKind];
-  const summary = branchName ? `${hostText} · ${branchName}` : hostText;
+  // 地点行同时是摘要：折叠起来先回答「在哪台机器上」。
+  const place = placeText(hostKind, hostLabel);
 
   return (
     <SessionRailCard
       id={id}
       title="环境"
-      summary={summary}
+      summary={place}
       onHide={onHide}
       onMoveUp={onMoveUp}
       onMoveDown={onMoveDown}
     >
+      {/* 地点行：本地 / 远端主机名。目录名不在这里出现（那是下面两行的事）。 */}
+      <div
+        className="session-rail-row session-rail-row--static"
+        data-testid="environment-row-place"
+      >
+        <span className="session-rail-env-row-label">主机</span>
+        <span className="session-rail-row-primary">{place}</span>
+      </div>
       {hasDirectory && (
         <div
           className="session-rail-row session-rail-row--static"
           data-testid="environment-row-directory"
         >
+          <span className="session-rail-env-row-label">文件夹</span>
           <span className="session-rail-row-primary" title={workdir}>
             {lastPathSegment(path)}
           </span>
@@ -105,17 +143,36 @@ export const EnvironmentCard: React.FC<EnvironmentCardProps> = ({
           )}
         </div>
       )}
-      {hasRepo && (
+      {worktreePath !== undefined && (
         <div
           className="session-rail-row session-rail-row--static"
-          data-testid="environment-row-repo"
+          data-testid="environment-row-worktree"
         >
-          <span className="session-rail-row-primary" title={repo}>
-            {repo ?? branchName}
+          <span className="session-rail-env-row-label">工作树</span>
+          <span className="session-rail-row-primary" title={worktreePath}>
+            {lastPathSegment(worktreePath)}
           </span>
-          {repo !== undefined && branchName !== undefined && (
-            <span className="session-rail-row-secondary">{branchName}</span>
+          {onCopyWorktreePath && (
+            <button
+              type="button"
+              className="session-rail-env-copy"
+              aria-label="复制工作树路径"
+              title="复制工作树路径"
+              data-testid="environment-copy-worktree"
+              onClick={onCopyWorktreePath}
+            >
+              <CopyPathIcon className="session-rail-env-copy-icon" />
+            </button>
           )}
+        </div>
+      )}
+      {hasBranch && (
+        <div
+          className="session-rail-row session-rail-row--static"
+          data-testid="environment-row-branch"
+        >
+          <span className="session-rail-env-row-label">分支</span>
+          <span className="session-rail-row-primary">{branchName}</span>
         </div>
       )}
       {onChooseFolder && (

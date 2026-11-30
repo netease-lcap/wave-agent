@@ -137,6 +137,11 @@ export interface DiffPaneProps {
   /** Viewing range (all changes / uncommitted / one commit) — per-session. */
   selection: DiffSelection;
   onSelectionChange: (selection: DiffSelection) => void;
+  /** 一次性定位请求：展开这个文件的 diff 块、树里选中它并滚过去（对话流的
+   *  本轮改动条点了某一行，spec desktop/desktop-session-rail.md 场景 30）。
+   *  消费后由 `onFocusConsumed` 清掉，切走会话再回来仍落在面板自己的默认态。 */
+  focus?: { path: string };
+  onFocusConsumed?: () => void;
 }
 
 /**
@@ -157,6 +162,8 @@ export const DiffPane: React.FC<DiffPaneProps> = ({
   onTreeVisibleChange,
   selection,
   onSelectionChange,
+  focus,
+  onFocusConsumed,
 }) => {
   // Mutual-exclusion accordion: at most one file is expanded at a time, so the
   // DOM holds every file header but only one file's hunks (bounded rendering
@@ -425,6 +432,35 @@ export const DiffPane: React.FC<DiffPaneProps> = ({
     stateContextKey === contextKey ? loadedState : { kind: "loading" };
 
   const files = state.kind === "ok" ? state.files : [];
+  // 一次性定位请求（对话流本轮的改动条点了某一行，spec desktop-session-rail.md
+  // 场景 30）：与在文件树里点同一个文件同一条落点 —— 展开它、选中它、滚到它。
+  // 同一个请求只采纳一次（`appliedFocusRef`），且采纳放在 render 期 —— React 的
+  // 「props 变了就调整自己的 state」，比 effect 早一帧（写法同
+  // useBackgroundTaskDetail 的 focus 处理）；effect 里只留「告诉 owner 请求已
+  // 消费」这一个副作用。结果还没到就先等着（别提前消费掉请求）；结果里没有这个
+  // 文件（本轮改动已被提交或回退）时只消费请求，面板停在当前范围，不假装有它。
+  const appliedFocusRef = useRef<{ path: string } | null>(null);
+  const onFocusConsumedRef = useRef(onFocusConsumed);
+  onFocusConsumedRef.current = onFocusConsumed;
+  if (
+    focus !== undefined &&
+    state.kind !== "loading" &&
+    appliedFocusRef.current !== focus
+  ) {
+    appliedFocusRef.current = focus;
+    if (files.some((file) => file.path === focus.path)) {
+      if (focus.path !== expandedPath) {
+        pendingScrollRef.current = focus.path;
+        setExpandedPath(focus.path);
+      }
+    }
+  }
+  useEffect(() => {
+    if (focus === undefined) return;
+    if (state.kind === "loading") return;
+    onFocusConsumedRef.current?.();
+  }, [focus, state.kind]);
+
   const scope = state.kind === "ok" ? state.scope : undefined;
   const base = state.kind === "ok" ? state.base : undefined;
   // Split so a narrow slot only ellipsizes the base name and never the

@@ -62,6 +62,7 @@ import type {
   ModToastPayload,
   ModSessionUsage,
   ContextBreakdown,
+  ContextUsage,
   TranscriptOutlineEntry,
 } from "wave-agent-sdk/types";
 
@@ -1398,14 +1399,22 @@ export interface AgentsContentSavedMessage extends HostToWebviewMessageBase {
 }
 
 /**
- * Context-window usage push for the 压缩上下文 button (percentage of the
- * current context window consumed, 0–100). Sent by the host when usage
- * changes (message stream, compaction, session switch).
+ * Context-window usage push (percentage of the current context window consumed,
+ * 0–100). Sent by the host when usage changes (message stream, compaction,
+ * session switch).
+ *
+ * 一份快照同时喂两处：输入框那颗环只读 `percent`，对话信息栏的上下文卡读三样
+ * （百分比摘要、用量条、`tokens / window` 那一行）—— **同一个对象**，所以两处
+ * 不可能一个显示 42%、另一个显示别的分母算出来的数。
+ *
+ * `tokens` / `window` 可缺：老宿主只发 `percent`（VS Code 那条 webviewReady
+ * 重放也仍然只有百分比，它搭的是 `getMessages` 回包）。缺字段 = 「这一份没说」，
+ * 卡照常画百分比、只是不画 tokens 行。
  */
-export interface ContextUsageMessage extends HostToWebviewMessageBase {
+export interface ContextUsageMessage
+  extends HostToWebviewMessageBase,
+    ContextUsage {
   command: "contextUsage";
-  /** Percentage of the context window used, rounded up (0–100). */
-  percent: number;
 }
 
 export interface LoginResponseMessage extends HostToWebviewMessageBase {

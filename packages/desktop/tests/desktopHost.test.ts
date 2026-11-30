@@ -11091,7 +11091,12 @@ describe("context usage across conversation switches", () => {
       expect(h.agentInstances.length).toBeGreaterThan(0);
     });
     const restoring = lastAgent();
-    restoring.callbacks.onContextUsage(37); // replay while the pane is still empty
+    // replay while the pane is still empty
+    restoring.callbacks.onContextUsage({
+      percent: 37,
+      tokens: 74_000,
+      window: 200_000,
+    });
 
     expect(ctx.sent("contextUsage")).toHaveLength(0); // nothing to show yet
 
@@ -11119,7 +11124,11 @@ describe("context usage across conversation switches", () => {
       expect(last?.session).toMatchObject({ id: "s3" });
     });
     const agent3 = lastAgent();
-    agent3.callbacks.onContextUsage(45);
+    agent3.callbacks.onContextUsage({
+      percent: 45,
+      tokens: 90_000,
+      window: 200_000,
+    });
     expect(ctx.sent("contextUsage").at(-1)).toEqual(
       expect.objectContaining({ percent: 45 }),
     );
@@ -11139,8 +11148,14 @@ describe("context usage across conversation switches", () => {
     await vi.waitFor(() => {
       expect(ctx.sent("contextUsage").length).toBeGreaterThan(before);
     });
+    // 缓存的必须是**整份**快照：上下文卡的 tokens 行靠它重放，只留百分比
+    // 切回来就只剩一个「45% 已用」而没有「已用 / 窗口」。
     expect(ctx.sent("contextUsage").at(-1)).toEqual(
-      expect.objectContaining({ percent: 45 }),
+      expect.objectContaining({
+        percent: 45,
+        tokens: 90_000,
+        window: 200_000,
+      }),
     );
   });
 });
@@ -16203,12 +16218,12 @@ describe("desktopGetWorkspaceDiff (diff panel)", () => {
   });
 
   /** 同一条 diff 在仓库里是十来个 git 进程（本仓实测 1.3–1.4s，单条 git
-   *  ~170ms）。切一次会话，改动卡与差异面板会各问一次；同一范围连着问，不该让
-   *  git 跑第二遍。 */
+   *  ~170ms）。切一次会话、面板重开都会再问一次；同一范围连着问，不该让 git
+   *  跑第二遍。 */
   const diffRequests = () =>
     h.clientRequests.filter((r) => r.method === "getWorkspaceDiff");
 
-  it("reuses one reply for the same range across the rail card and the panel", async () => {
+  it("reuses one reply for the same range across repeat asks", async () => {
     const { host } = await readyHost();
     h.workspaceDiffResult = { kind: "ok", base: null, commits: [], files: [] };
 
@@ -16260,7 +16275,7 @@ describe("desktopGetWorkspaceDiff (diff panel)", () => {
     h.workspaceDiffResult = { kind: "ok", base: null, commits: [], files: [] };
     await host.handleWebviewMessage({ command: "desktopGetWorkspaceDiff" });
 
-    // 一个回合跑了，工作区此刻才真的变脏：改动卡在 loading:false 之后重取，
+    // 一个回合跑了，工作区此刻才真的变脏：回合边界之后面板再问一次，
     // 若还吃旧回包就会画出本回合之前的那份清单。
     const callbacks = lastAgent().callbacks;
     callbacks.onLoadingChange(true);

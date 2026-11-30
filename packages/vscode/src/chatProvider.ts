@@ -388,9 +388,10 @@ export class ChatProvider implements vscode.WebviewViewProvider {
           windowId,
         );
       },
-      onContextUsage: (percent) => {
+      onContextUsage: (usage) => {
+        // 整份转发：环读 percent、上下文卡读 tokens / window，同一个对象出去。
         this.webviewManager.postMessage(
-          { command: "contextUsage", percent },
+          { command: "contextUsage", ...usage },
           viewType,
           windowId,
         );

@@ -32,6 +32,11 @@ import {
 } from "../utils/transcriptFind";
 import { buildFocusItems, type FocusItem } from "../utils/focusItems";
 import { FocusFoldRow } from "./FocusFoldRow";
+import { TurnChanges, estimateTurnChangesHeight } from "./TurnChanges";
+import {
+  collectTurnChangesByTail,
+  type TurnChange,
+} from "../utils/turnChanges";
 import { ScrollHoldProvider } from "./ScrollHoldContext";
 import { estimateRowHeight } from "../virtual/estimateRowHeight";
 import { useVirtualRows } from "../virtual/useVirtualRows";
@@ -171,6 +176,8 @@ export const MessageList = forwardRef<
     onReturnToLatest,
     initialFind,
     modNotices,
+    onUndoTurnChanges,
+    onOpenTurnChangesFile,
   },
   ref,
 ) {
@@ -326,6 +333,26 @@ export const MessageList = forwardRef<
   processRowByMessageIndexRef.current = focusLayout.processRowByMessageIndex;
 
   const keys = useMemo(() => items.map((item) => item.key), [items]);
+
+  /**
+   * 每一轮末尾的改动条，按行号索引（spec desktop/desktop-session-rail.md
+   * 「对话流本轮的改动条」）。改动条挂在那一轮最后一条助手消息所在的虚拟行里，
+   * 不新开一种布局项：行内挂件跟着那一行走、行高由 measureRow 一起量，而新
+   * 加一种 item 会同时改到时间线 run、reveal 坐标与估高三条线，换来的视觉结果
+   * 一模一样。
+   *
+   * 收起态的折叠卡把整轮收成一行：那时这一轮所有消息的行坐标都指向卡头/卡外
+   * 答复那一行，改动条自然落在整张卡的末尾。
+   */
+  const turnChangesByRow = useMemo(() => {
+    const byRow = new Map<number, TurnChange[]>();
+    for (const entry of collectTurnChangesByTail(visibleMessages)) {
+      const rowIndex = focusLayout.rowIndexByMessageIndex[entry.messageIndex];
+      if (rowIndex === undefined) continue;
+      byRow.set(rowIndex, entry.changes);
+    }
+    return byRow;
+  }, [visibleMessages, focusLayout]);
 
   /**
    * 正文列的实际宽度。估算必须按它折行——同一个「62 字/行」的常量在手机列上会
@@ -504,17 +531,22 @@ export const MessageList = forwardRef<
       // 只估**内容**高度：行间距由 `pads` 单独记账（见 `useVirtualRows` 的同名
       // 选项），账本会把两者相加。别在这里再加 `padding-bottom`，否则会和账本
       // 里加回来的那一份重复。
+      // 这一行里还挂着本轮改动条时，它的高度也算进来（实测仍由 measureRow
+      // 校正，这里只是让未挂载的行估得准一点）。
+      const changes = turnChangesByRow.get(index);
+      const changesHeight =
+        changes === undefined ? 0 : estimateTurnChangesHeight(changes.length);
       if (item.kind === "message") {
-        return estimateRowHeight(item.message, { textWidth });
+        return estimateRowHeight(item.message, { textWidth }) + changesHeight;
       }
       if (item.kind === "notice") return TRUNCATED_NOTICE_HEIGHT_PX;
       if (item.kind === "compaction") return COMPACTION_HINT_HEIGHT_PX;
       // 卡头恒为一行：展开态的活动各自是独立的行，高度由各自的消息估算与实测
       // 负责。把整轮的消息高度加起来当一行的估高，既估不准（工具输出差着数量
       // 级），也让整轮只有一行 —— 虚拟列表没得窗口化。
-      return FOCUS_FOLD_HEAD_HEIGHT_PX;
+      return FOCUS_FOLD_HEAD_HEIGHT_PX + changesHeight;
     },
-    [items, textWidth],
+    [items, textWidth, turnChangesByRow],
   );
 
   /** 行的定位容器，手势期的视觉补偿写在这上面（见 useVirtualRows）。 */
@@ -1660,6 +1692,7 @@ export const MessageList = forwardRef<
               {rows.map((row) => {
                 const item: FocusItem | undefined = items[row.index];
                 const runClass = timelineRuns.classes[row.index];
+                const rowChanges = turnChangesByRow.get(row.index);
                 return (
                   <div
                     key={row.key}
@@ -1735,6 +1768,18 @@ export const MessageList = forwardRef<
                         item.messageIndex === visibleMessages.length - 1,
                       )
                     ) : null}
+                    {/* 本轮的改动条：挂在最后一条助手消息下面（收起态的折叠卡
+                        则挂在整张卡末尾），随这一行走、跟着滚，不是吸在输入框
+                        上方的常驻条。 */}
+                    {rowChanges && (
+                      <TurnChanges
+                        changes={rowChanges}
+                        // 桌面端打开差异面板并聚焦这个文件，其余宿主打开文件
+                        //（spec desktop/desktop-session-rail.md 场景 30）。
+                        onOpenFile={onOpenTurnChangesFile ?? onOpenFile}
+                        onUndo={onUndoTurnChanges}
+                      />
+                    )}
                   </div>
                 );
               })}
