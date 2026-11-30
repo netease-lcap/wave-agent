@@ -61,6 +61,11 @@ export interface SkillMetadata {
   userInvocable?: boolean;
   /** frontmatter `argument-hint`：`/技能名` 插进输入框后显示灰字参数提示。 */
   argumentHint?: string;
+  /**
+   * frontmatter `arguments`：位置参数的名字，按声明顺序对应第 1、2… 个参数，
+   * 技能正文用 `$名字` 引用。与自定义命令同一个键、同一个替换实现。
+   */
+  arguments?: string[];
   pluginName?: string;
   pluginRoot?: string;
 }
@@ -99,6 +104,7 @@ export interface SkillFrontmatter {
   "disable-model-invocation"?: boolean | string;
   "user-invocable"?: boolean | string;
   "argument-hint"?: string;
+  arguments?: string | string[];
   /**
    * The skill's own hooks, same shape as `settings.json`'s `hooks`.
    *

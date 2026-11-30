@@ -67,6 +67,36 @@ describe("SkillManager with Arguments and Bash", () => {
     expect(result.content).toContain("Hello World! All: World 'and friends'");
   });
 
+  it("should substitute declared positional names in skill content", async () => {
+    // spec commands/slash-commands.md「命令可以给位置参数起名字」：技能与自定义
+    // 命令共用同一个替换实现，`arguments` 决定 `$名字` 取第几个参数。
+    const mockSkill: Skill = {
+      name: "named-skill",
+      description: "A skill with named arguments",
+      type: "personal",
+      skillPath: "/path/to/skill",
+      content: [
+        "---",
+        "name: named-skill",
+        "---",
+        "system=$system stack=$target_stack",
+      ].join("\n"),
+      frontmatter: { name: "named-skill", description: "A skill" },
+      arguments: ["system", "target_stack"],
+      isValid: true,
+      errors: [],
+    };
+
+    skillManager.registerPluginSkills("test-plugin", [mockSkill]);
+
+    const result = await skillManager.executeSkill({
+      skill_name: "test-plugin:named-skill",
+      args: "billing legacy-net",
+    });
+
+    expect(result.content).toContain("system=billing stack=legacy-net");
+  });
+
   it("should execute bash commands in skill content", async () => {
     const mockSkill: Skill = {
       name: "bash-skill",

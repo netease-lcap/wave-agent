@@ -833,6 +833,26 @@ describe("SlashCommandManager", () => {
       expect(prepared.content).toContain("no skill directory");
     });
 
+    it("fills frontmatter-declared names in the body", () => {
+      // spec commands/slash-commands.md「命令可以给位置参数起名字」：`arguments`
+      // 决定 `$名字` 取第几个参数，与 `$ARGUMENTS`／`$1` 在同一次替换里。
+      const prepared = prepareCommandForTest(
+        slashCommandManager,
+        {
+          id: "modernize",
+          name: "modernize",
+          filePath: "/home/user/.wave/commands/modernize.md",
+          content: "system=$system stack=$target_stack all=$ARGUMENTS first=$1",
+          config: { arguments: ["system", "target_stack"] },
+        },
+        "billing legacy-net",
+      );
+
+      expect(prepared.content).toBe(
+        "system=billing stack=legacy-net all=billing legacy-net first=billing",
+      );
+    });
+
     it("should update user message after bash execution in skill command", async () => {
       const skillMetadata = {
         name: "test-skill",
@@ -1362,13 +1382,17 @@ describe("SlashCommandManager", () => {
 function prepareCommandForTest(
   manager: SlashCommandManager,
   command: CustomSlashCommand,
+  args?: string,
 ): { content: string; config?: { allowedTools?: string[] } } {
   return (
     manager as unknown as {
-      prepareCommand: (command: CustomSlashCommand) => {
+      prepareCommand: (
+        command: CustomSlashCommand,
+        args?: string,
+      ) => {
         content: string;
         config?: { allowedTools?: string[] };
       };
     }
-  ).prepareCommand(command);
+  ).prepareCommand(command, args);
 }

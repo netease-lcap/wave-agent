@@ -134,6 +134,46 @@ describe("markdownParser", () => {
       }
     });
 
+    it("should read `arguments` into the command config", () => {
+      // spec commands/slash-commands.md「命令可以给位置参数起名字」：`arguments`
+      // 声明位置参数的名字，写成 YAML 列表或空格/逗号分隔的字符串都认。
+      const asList = join(tmpdir(), `test-args-list-${Date.now()}.md`);
+      const asString = join(tmpdir(), `test-args-string-${Date.now()}.md`);
+      writeFileSync(
+        asList,
+        "---\ndescription: d\narguments:\n  - system\n  - target_stack\n---\nContent",
+      );
+      writeFileSync(
+        asString,
+        "---\ndescription: d\narguments: system, target_stack\n---\nContent",
+      );
+
+      try {
+        expect(parseMarkdownFile(asList).config?.arguments).toEqual([
+          "system",
+          "target_stack",
+        ]);
+        expect(parseMarkdownFile(asString).config?.arguments).toEqual([
+          "system",
+          "target_stack",
+        ]);
+      } finally {
+        unlinkSync(asList);
+        unlinkSync(asString);
+      }
+    });
+
+    it("should leave arguments unset when the frontmatter omits it", () => {
+      const filePath = join(tmpdir(), `test-args-empty-${Date.now()}.md`);
+      writeFileSync(filePath, "---\ndescription: d\n---\nContent");
+
+      try {
+        expect(parseMarkdownFile(filePath).config?.arguments).toBeUndefined();
+      } finally {
+        unlinkSync(filePath);
+      }
+    });
+
     it("should read and parse a markdown file", () => {
       const filePath = join(tmpdir(), `test-${Date.now()}.md`);
       const content =

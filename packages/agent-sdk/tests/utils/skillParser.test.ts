@@ -111,6 +111,32 @@ argument-hint: "[<target>]"
       expect(result.skillMetadata.argumentHint).toBe("[<target>]");
     });
 
+    it("should carry arguments into the skill metadata", () => {
+      // spec commands/slash-commands.md「命令可以给位置参数起名字」：技能与
+      // 自定义命令同一个键，写成 YAML 列表或空格/逗号分隔的字符串都认。
+      mockReadFileSync.mockReturnValue(`---
+name: test-skill
+description: A test skill for validation
+arguments:
+  - system
+  - target_stack
+---`);
+
+      expect(
+        parseSkillFile("/path/to/test-skill/SKILL.md").skillMetadata.arguments,
+      ).toEqual(["system", "target_stack"]);
+
+      mockReadFileSync.mockReturnValue(`---
+name: test-skill
+description: A test skill for validation
+arguments: system, target_stack
+---`);
+
+      expect(
+        parseSkillFile("/path/to/test-skill/SKILL.md").skillMetadata.arguments,
+      ).toEqual(["system", "target_stack"]);
+    });
+
     it("should parse allowed-tools in frontmatter (list)", () => {
       const mockContent = `---
 name: test-skill

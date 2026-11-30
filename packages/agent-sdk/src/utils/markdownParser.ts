@@ -10,6 +10,7 @@ import { exceedsUtf8Bytes } from "./utf8Bytes.js";
 import { logger } from "./globalLogger.js";
 import { execFileAsyncHidden } from "./execFileHidden.js";
 import { parseFrontmatterYaml, splitFrontmatter } from "./frontmatterYaml.js";
+import { normalizeCommandArgumentNames } from "./commandArgumentParser.js";
 import { resolveSessionShell } from "./shell/shellToolGate.js";
 import { POWERSHELL_SPAWN_FLAGS } from "./shell/powershellProvider.js";
 
@@ -89,6 +90,16 @@ export function parseMarkdownFile(filePath: string): ParsedMarkdownFile {
       const argumentHint = frontmatter["argument-hint"];
       if (typeof argumentHint === "string" && argumentHint.trim()) {
         config.argumentHint = argumentHint.trim();
+      }
+
+      // `arguments` 给位置参数起名字（`arguments: system target_stack` → 正文
+      // `$system` / `$target_stack`）。CC 的命令与技能共用这一个键，解析口径与
+      // 替换实现同源（normalizeCommandArgumentNames）。
+      const argumentNames = normalizeCommandArgumentNames(
+        frontmatter.arguments,
+      );
+      if (argumentNames.length > 0) {
+        config.arguments = argumentNames;
       }
     }
 
