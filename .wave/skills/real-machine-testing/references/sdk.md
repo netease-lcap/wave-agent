@@ -1,5 +1,7 @@
 # SDK：在 `examples/` 下写一个真跑的探针
 
+一次性跑一轮、看工具真的有没有执行、模型到底收到什么 → `/run-agent-sdk`（脚本化模型，不需要凭证）。本文件只讲**会入库**的 `examples/` 探针怎么写。
+
 SDK 层没有现成测试服：单测把模型 mock 掉了，CLI 又隔着一层 Ink 和 dist。要验「SDK 自己」——工具真执行、权限门控真生效、hook / 子代理 / 记忆 / workflow 真跑、某个回归是否只在真模型下复现——载体是 `packages/agent-sdk/examples/` 下的一个 `.ts`：`Agent.create()` 在进程内嵌 SDK，`sendMessage` 直接打真服务端。
 
 ```sh
