@@ -5,9 +5,9 @@
 
 .session-rail-output-prefix {
   flex-shrink: 0;
-  min-width: 12px;
-  font-size: 10px;
-  line-height: 18px;
+  min-width: 14px;
+  font-size: 12px;
+  line-height: 20px;
   color: var(--vscode-descriptionForeground, #999);
   font-variant-numeric: tabular-nums;
   text-align: center;

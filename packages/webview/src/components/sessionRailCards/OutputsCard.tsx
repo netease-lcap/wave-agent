@@ -57,6 +57,37 @@ const fileName = (path: string): string => {
   return parts.length > 0 ? parts[parts.length - 1] : path;
 };
 
+/**
+ * 行右端的次要信息：只在「能区分两行」时出现。
+ *
+ * 调用方给的 `label` 有两种：普通行是文件名本身（与左侧主文案一模一样，再画一遍
+ * 只是噪音），重名行是相对路径（`packages/webview/src/x/SessionRail.css`，比 280px
+ * 的列宽得多）。所以这里只留「父目录」的末一段（`sessionRailCards`）；末一段撞了
+ * 才再往上带一级。左侧是文件名、右侧是它在哪个目录，一眼能分开同名文件。
+ */
+const folderLabels = (
+  rows: Array<{ path: string; label?: string }>,
+): Array<string | undefined> => {
+  const parents = rows.map((row) => {
+    if (!row.label || row.label === fileName(row.path)) return null;
+    const parts = Array.from(row.label, (ch) => (isSeparator(ch) ? "/" : ch))
+      .join("")
+      .split("/")
+      .filter(Boolean);
+    return parts.length > 1 ? parts.slice(0, -1) : null;
+  });
+  const last = parents.map((p) => (p ? p[p.length - 1] : undefined));
+  const collided = new Set(
+    last.filter(
+      (value, index) => value !== undefined && last.indexOf(value) !== index,
+    ),
+  );
+  return parents.map((p, index) => {
+    if (!p) return undefined;
+    return collided.has(last[index]) ? p.slice(-2).join("/") : last[index];
+  });
+};
+
 export const OutputsCard: React.FC<OutputsCardProps> = ({
   id = "outputs",
   items,
@@ -72,6 +103,7 @@ export const OutputsCard: React.FC<OutputsCardProps> = ({
   const limit = Math.max(1, Math.floor(maxRows));
   const shown = items.slice(0, limit);
   const rest = items.length - shown.length;
+  const secondaryLabels = folderLabels(shown);
 
   return (
     <SessionRailCard
@@ -84,6 +116,8 @@ export const OutputsCard: React.FC<OutputsCardProps> = ({
     >
       {shown.map((item, index) => {
         const prefix = kindPrefix(item.kind);
+        const name = fileName(item.path);
+        const secondary = secondaryLabels[index];
         const content = (
           <>
             {prefix && (
@@ -92,10 +126,10 @@ export const OutputsCard: React.FC<OutputsCardProps> = ({
               </span>
             )}
             <span className="session-rail-row-primary session-rail-output-name">
-              {fileName(item.path)}
+              {name}
             </span>
-            {item.label && (
-              <span className="session-rail-row-secondary">{item.label}</span>
+            {secondary && (
+              <span className="session-rail-row-secondary">{secondary}</span>
             )}
           </>
         );
