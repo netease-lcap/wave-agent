@@ -1,6 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { page } from "vitest/browser";
-import { act, fireEvent, screen, sendCommand, waitFor } from "./test-utils";
+import {
+  act,
+  fireEvent,
+  screen,
+  sendCommand,
+  sendHostMessage,
+  waitFor,
+} from "./test-utils";
+import { fixtures } from "wave-webview-fixtures";
 import {
   bootDesktop,
   isVisible,
@@ -320,6 +328,74 @@ describe("对话信息栏 · 八张卡在真桌面布局里", () => {
     expect(
       document.querySelector('[data-testid="session-rail-card-environment"]'),
     ).toBeTruthy();
+  });
+});
+
+/**
+ * 环境卡在一个**起手就在工作树里**的会话上的三行（spec 场景 35/38）。
+ *
+ * 桌面端勾 worktree 新建 / 恢复的会话，CLI 的会话目录本身就是那个工作树 ——
+ * 「起点目录」只能靠宿主随 pane 下发的 `repoRoot` 认，否则文件夹行会写成工作树
+ * 目录、工作树行整行消失；分支行也一样，它得按工作树查，选择器认的那个「最近打开
+ * 的目录」里根本没有工作树路径（2026-12-01 真机：整行不出现）。
+ */
+describe("对话信息栏 · 工作树会话的环境卡", () => {
+  const REPO = "/Users/dev/projects/wave-agent";
+  const WORKTREE = "/Users/dev/projects/wave-agent/.wave/worktrees/feat-rail";
+
+  const primaryOf = (testid: string) =>
+    document
+      .querySelector(`[data-testid="${testid}"] .session-rail-row-primary`)
+      ?.textContent?.trim();
+
+  it("文件夹给主仓、工作树另占一行、分支按工作树查", async () => {
+    const { vscode } = renderDesktopApp();
+    bootDesktop({ workdir: REPO });
+    act(() =>
+      sendHostMessage(
+        fixtures.desktopPanes({
+          panes: [
+            {
+              paneId: "pane-1",
+              sessionId: "s1",
+              row: 0,
+              host: "local",
+              width: 1,
+              sessionCwd: WORKTREE,
+              workspaceRoot: WORKTREE,
+              repoRoot: REPO,
+            },
+          ],
+          focusedPaneId: "pane-1",
+        }),
+      ),
+    );
+    act(() =>
+      sendCommand("setInitialState", { messages: [], paneId: "pane-1" }),
+    );
+    act(() => sendCommand("contextUsage", { percent: 42 }));
+    await twoFrames();
+
+    // 分支查询问的是工作树目录（选择器那条问的是最近打开的仓库，问不到它）
+    const queriedWorkdirs = sentCommands(vscode)
+      .filter((message) => message.command === "desktopListGitBranches")
+      .map((message) => message.workdir);
+    expect(queriedWorkdirs).toContain(WORKTREE);
+    expect(queriedWorkdirs).toContain(REPO);
+
+    act(() =>
+      sendCommand("desktopGitBranches", {
+        workdir: WORKTREE,
+        paneId: "pane-1",
+        result: { branches: ["feat-rail", "main"], current: "feat-rail" },
+      }),
+    );
+    await twoFrames();
+
+    // 文件夹 = 起点（主仓），工作树 = 工作树末段，两行不同名
+    expect(primaryOf("environment-row-directory")).toBe("wave-agent");
+    expect(primaryOf("environment-row-worktree")).toBe("feat-rail");
+    expect(primaryOf("environment-row-branch")).toBe("feat-rail");
   });
 });
 

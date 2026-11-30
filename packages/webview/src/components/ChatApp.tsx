@@ -159,6 +159,7 @@ import {
 } from "../utils/displayPreferences";
 import { undoTurnChangesPrompt, type TurnChange } from "../utils/turnChanges";
 import {
+  environmentCardPaths,
   sessionRailProgress,
   useSessionRailConnectors,
 } from "../utils/sessionRailData";
@@ -723,11 +724,13 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   // switched to another directory never matches the current pickerWorkdir, so
   // a previous repo's branch state can't flash over the new directory while
   // the fresh branch list is still in flight.
-  const [paneGitBranches, setPaneGitBranches] = useState<{
-    workdir: string;
-    branches: string[];
-    current: string;
-  } | null>(null);
+  // 按**查询目录**存：一个分屏可能要问两个目录 —— 新会话的选择器问用户选的那个
+  // 目录，环境卡的「分支」行问会话此刻的工作根（工作树路径从不出现在 recentWorkdirs
+  // 里，选择器那条问不到它，spec desktop-session-rail.md 场景 38）。值 null =
+  // 那个目录不是 git 仓库；缺键 = 还没回。
+  const [paneGitBranches, setPaneGitBranches] = useState<
+    Record<string, { branches: string[]; current: string } | null>
+  >({});
   // Per-pane branch-query status: which workdir is being queried and whether
   // the loading placeholder is due to show. `loading` only flips true after
   // BRANCH_LIST_LOADING_DELAY_MS (the query still has no reply), so a fast
@@ -1013,21 +1016,18 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     : undefined;
   const workspaceRootForPane =
     paneForRoot?.workspaceRoot ?? paneForRoot?.sessionCwd ?? effectiveWorkdir;
-  // 会话跑在 worktree 里 = 它的**工作根**已经不是起点目录（agent 用 EnterWorktree
-  // 换过、还没 ExitWorktree 回来）。判据取本分屏此刻的根目录，而不是会话索引里的
+  // 环境卡的两个路径：「文件夹」行给会话**起点目录**、「工作树」行给此刻的工作根
+  // （起点不是它时才出现）。判据取本分屏此刻的根目录，而不是会话索引里的
   // `hasWorktree` —— 那是会话列表的字段，两者在 ExitWorktree 之后会不一致。
-  // 工作树的**完整路径**（环境卡的「工作树」行）：工作根与起点不同 = 这个会话被
-  // EnterWorktree 换过地方、还没换回来。卡片自己取末段展示、复制键复制整条。
-  const paneWorktreePath =
-    paneForRoot?.workspaceRoot &&
-    paneForRoot.sessionCwd &&
-    paneForRoot.workspaceRoot !== paneForRoot.sessionCwd
-      ? paneForRoot.workspaceRoot
-      : undefined;
-  // 环境卡「文件夹」行 = 会话的**起点目录**（CC 的 `Folder` 行同样是 `originCwd`）：
-  // 工作树会话里它是主仓，工作树另占一行，两行不同名。宿主没下发起点时退回工作根，
-  // 但绝不兜到 `recentWorkdirs[0]` —— 那会把主仓当成这个会话的目录（#3225 现象 1）。
-  const paneSessionRoot = paneForRoot?.sessionCwd ?? workspaceRootForPane;
+  // 起点首取宿主随 pane 下发的 `repoRoot`：勾 worktree 新建/恢复的会话，CLI 起手
+  // 就在工作树里（会话目录 == 工作根），主仓只有这一条能认出来（spec 场景 35）。
+  const { folder: paneSessionRoot, worktree: paneWorktreePath } =
+    environmentCardPaths({
+      repoRoot: paneForRoot?.repoRoot,
+      sessionCwd: paneForRoot?.sessionCwd,
+      workspaceRoot: paneForRoot?.workspaceRoot,
+      fallbackWorkdir: effectiveWorkdir,
+    });
   // Branch info only "exists" when it was fetched FOR the currently displayed
   // workdir. During a workdir switch — and before the first reply for the new
   // directory lands — this is null, so the branch/worktree controls stay
@@ -1036,9 +1036,17 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   // even a single intermediate frame can show the previous repo's branch state
   // (e.g. "main") next to a directory that isn't a git repo.
   const gitBranches =
-    isDesktop && paneGitBranches?.workdir === pickerWorkdir
-      ? paneGitBranches
+    isDesktop && pickerWorkdir !== undefined
+      ? (paneGitBranches[pickerWorkdir] ?? null)
       : null;
+  // 环境卡「分支」行的数据目录 = 会话此刻的工作根（spec 场景 38）。工作树路径
+  // 不在 recentWorkdirs 里，选择器那条（`pickerWorkdir`）问不到它；没有会话的
+  // 分屏（新会话）本来也没有这一行要画。
+  const sessionBranchWorkdir = paneForRoot ? workspaceRootForPane : undefined;
+  const sessionBranch =
+    sessionBranchWorkdir !== undefined
+      ? (paneGitBranches[sessionBranchWorkdir]?.current ?? undefined)
+      : undefined;
   // Loading placeholder for the branch/worktree controls: only once the delay
   // has elapsed for the CURRENT picker workdir (never a stale one — the query
   // status is scoped by workdir exactly like gitBranches above).
@@ -2310,15 +2318,15 @@ export const ChatApp: React.FC<ChatAppProps> = ({
         // a stale reply for a directory the user has since switched away from
         // is quarantined instead of shown over the current directory.
         if (!forThisPane(message)) break;
-        setPaneGitBranches(
-          message.result
+        setPaneGitBranches((cur) => ({
+          ...cur,
+          [message.workdir]: message.result
             ? {
-                workdir: message.workdir,
                 branches: message.result.branches ?? [],
                 current: message.result.current ?? "",
               }
             : null,
-        );
+        }));
         // Clear the loading state only for the workdir this reply is for — a
         // late reply for a directory the user already switched away from must
         // not hide the placeholder of the in-flight query for the new one.
@@ -3814,6 +3822,27 @@ export const ChatApp: React.FC<ChatAppProps> = ({
       }
     };
   }, [pickerWorkdir, isDesktop, postToHost, paneId]);
+
+  // 环境卡「分支」行单独一问（spec desktop-session-rail.md 场景 38）：不与选择器
+  // 那条合并 —— 那条的占位、计时器、依赖全按 `pickerWorkdir` 定，多挂一个目录会
+  // 把它反复触发。两个目录相同时上面那条已经问过了，这里不重复发；只在列真在屏上
+  // 时问（列收起 / 让位时不该有 git 读取）。
+  useEffect(() => {
+    if (!isDesktop || !sessionRailDataEnabled) return;
+    if (!sessionBranchWorkdir || sessionBranchWorkdir === pickerWorkdir) return;
+    postToHost({
+      command: "desktopListGitBranches",
+      workdir: sessionBranchWorkdir,
+      paneId,
+    });
+  }, [
+    sessionBranchWorkdir,
+    pickerWorkdir,
+    sessionRailDataEnabled,
+    isDesktop,
+    postToHost,
+    paneId,
+  ]);
 
   // 「原地守卫」：清空（`/clear`）或原地恢复替换当前会话会把正在跑的这一轮生成、
   // 正在进行的压缩、正在跑的后台任务打断，或让它们与 UI 脱离 —— streaming / 压缩
@@ -7684,12 +7713,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
       hostKind={effectiveHostKind}
       hostLabel={effectiveHostLabel}
       worktree={paneWorktreePath}
-      branch={
-        paneGitBranches !== null &&
-        paneGitBranches.workdir === workspaceRootForPane
-          ? paneGitBranches.current
-          : undefined
-      }
+      branch={sessionBranch}
       onCopyPath={
         paneSessionRoot
           ? () => {
