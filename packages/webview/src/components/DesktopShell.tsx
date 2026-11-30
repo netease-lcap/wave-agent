@@ -152,7 +152,13 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
   onPrefillApplied,
   findSeed,
 }) => {
-  const panes: DesktopPane[] = useMemo(() => host.panes ?? [], [host.panes]);
+  // 被让位收起的分屏（宿主口径，spec desktop-split-pane.md「窗口变窄时分屏
+  // 让位」）不占布局、也不渲染——它的会话、比例与所在行都在宿主手里，窗口变宽后
+  // 宿主会把 parked 去掉并补推一次会话快照，分屏原样回来。
+  const panes: DesktopPane[] = useMemo(
+    () => (host.panes ?? []).filter((pane) => pane.parked !== true),
+    [host.panes],
+  );
   const focusedPaneId = host.focusedPaneId ?? panes[0]?.paneId ?? null;
   // Panes grouped by row (0 = top, 1 = bottom); the host guarantees row 0 is
   // non-empty and at most two rows exist.

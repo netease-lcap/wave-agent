@@ -19,7 +19,10 @@ import {
   resetPanelState,
   twoFrames,
 } from "./desktopHarness";
-import { SESSION_RAIL_WIDTH } from "../../src/components/SessionRail";
+import {
+  SESSION_RAIL_COMPACT_WIDTH,
+  SESSION_RAIL_WIDTH,
+} from "../../src/components/SessionRail";
 
 /**
  * 对话信息栏在真桌面端布局里的落位（spec desktop-session-rail.md 场景 1/5/11）。
@@ -734,5 +737,53 @@ describe("对话流本轮的改动条 · 点一行打开差异面板", () => {
     // 卡头行不是某一条消息的行（卡里那一轮的消息都没有独立行）——条的落点由
     // 这一轮最后一条助手消息的行坐标翻译过来，正好是卡头那一行。
     expect(row?.getAttribute("data-measured-message-id")).toBeNull();
+  });
+});
+
+/**
+ * 图标条档在真桌面布局里的接线（spec desktop-session-rail.md 场景 45/46）。
+ *
+ * 阈值本身由 sessionRail.test.tsx 的函数级用例穷举、标识条的下钻行为由
+ * sessionRailCompact.test.tsx 钉；这里只钉一件事：**ChatApp 把算好的档位真的传给了
+ * 列**（行宽落到 640–900 时列自己变成 61，而不是还画一张 280 的完整卡）。
+ */
+describe("对话信息栏 · 行宽落到 640–900 时降成图标条", () => {
+  it("列宽 61、栏标题让位，点标识摊开这张卡自己的浮层", async () => {
+    // 1000 的窗口：默认展开的侧栏（240）之后行宽约 760 —— 放得下图标条，
+    // 但离完整卡要的 900 还差一截。
+    await page.viewport(1000, 900);
+    renderDesktopApp();
+    bootDesktop({});
+    act(() => sendCommand("contextUsage", { percent: 42 }));
+    await twoFrames();
+
+    const row = document.querySelector(".chat-container") as Element;
+    const rail = document.querySelector(RAIL) as Element;
+    const room = Math.round(row.getBoundingClientRect().width);
+    // 先钉住这个窗口真的落在图标条那一档：否则下面「宽 61」是拿「没降级」换来的。
+    expect(room).toBeGreaterThanOrEqual(640);
+    expect(room).toBeLessThan(900);
+
+    expect(rail).toBeTruthy();
+    expect(rail.getAttribute("data-compact")).toBe("true");
+    expect(Math.round(rail.getBoundingClientRect().width)).toBe(
+      SESSION_RAIL_COMPACT_WIDTH,
+    );
+    // 61px 里放不下「对话信息」，这一行整个不渲染（不是画出来再裁）。
+    expect(screen.queryByText("对话信息")).toBeNull();
+
+    // 每张卡收成一枚首字标识；点它摊开这张卡自己的浮层（正文在里面）。
+    const strip = screen.getByTestId("session-rail-strip-context");
+    expect(strip.getAttribute("aria-label")).toBeTruthy();
+    fireEvent.click(strip);
+    expect(
+      screen.getByTestId("session-rail-strip-flyout-context"),
+    ).toBeTruthy();
+
+    // 列仍贴行右缘：降级只改宽度，不改落位。
+    const railRect = rail.getBoundingClientRect();
+    expect(
+      Math.abs(railRect.right - row.getBoundingClientRect().right),
+    ).toBeLessThanOrEqual(1);
   });
 });

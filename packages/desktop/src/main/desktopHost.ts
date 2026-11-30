@@ -363,6 +363,15 @@ interface Pane {
   width?: number;
   /** Pane row: 0 = top, 1 = bottom. Undefined = row 0. At most two rows. */
   row?: 0 | 1;
+  /**
+   * Parked by the layout reflow, not by the user: the window (or the chat area,
+   * with the preview pane open) no longer fits this pane, so it gives up its
+   * slot until there is room again (spec desktop-split-pane.md「窗口变窄时分屏
+   * 让位」). Everything the pane owns is kept — session binding, width ratio,
+   * row — and the webview does not render it. A pane the user closed is removed
+   * from `panes` instead, which is how the two stay distinguishable.
+   */
+  parked?: boolean;
 }
 
 interface PaneThrottle {
@@ -1147,6 +1156,10 @@ export class DesktopHost {
   setMainWindow(win: BrowserWindow): void {
     this.mainWindow = win;
     win.on("focus", () => this.notifications.stopAttention());
+    // 窗口尺寸变化后重新分配可见分屏（spec desktop-split-pane.md「窗口变窄时
+    // 分屏让位」）：放不下的分屏整体收起，变宽后原样放回。只改可见集合，不动
+    // 会话、agent 与用户设的比例。
+    win.on("resize", () => this.reflowPanes());
   }
 
   /**
@@ -1175,7 +1188,9 @@ export class DesktopHost {
    * keeps running in the background and stays in the sidebar.
    */
   async closeFocusedPane(): Promise<void> {
-    if (this.panes.length > 1) {
+    // 「还能不能关」看的是**看得见**的分屏：被收起的分屏不能再被关掉，否则
+    // 分屏区会空出来（spec desktop-split-pane.md「窗口变窄时分屏让位」场景 5）。
+    if (this.visiblePanes().length > 1) {
       this.handleClosePane(this.focusedPaneId);
       return;
     }
@@ -2954,14 +2969,157 @@ export class DesktopHost {
     this.postMessage({ command: "focusInput", paneId });
   }
 
+  // -- 窗口变窄时分屏让位（spec desktop-split-pane.md「窗口变窄时分屏让位」） ----
+
+  /** 此刻真正占着布局的分屏（被收起的不算）。 */
+  private visiblePanes(): Pane[] {
+    return this.panes.filter((p) => p.parked !== true);
+  }
+
+  /**
+   * 一行能并排放几个分屏：聊天区宽度（窗口内容宽 − 侧边栏 − 预览面板）按最小宽度
+   * 360px 取整，至少 1 个（最后一个分屏不能被收成 0 个）。
+   *
+   * 与 canAddPane 同一个口径；侧边栏收起时这里仍按 240px 扣，偏保守（既有行为）。
+   */
+  private paneColumnCapacity(): number {
+    if (!this.mainWindow) return Number.POSITIVE_INFINITY;
+    const [windowWidth] = this.mainWindow.getContentSize();
+    if (!windowWidth) return Number.POSITIVE_INFINITY;
+    const chatArea = windowWidth - SIDEBAR_WIDTH_PX - this.previewWidthPx;
+    return Math.max(
+      1,
+      Math.floor((chatArea + WIDTH_EPSILON) / MIN_PANE_WIDTH_PX),
+    );
+  }
+
+  /**
+   * 按当前窗口尺寸重排可见分屏：放不下的从所在行右端收起，放得下的放回来。
+   * 返回这次被放回来的分屏 —— 它们的 ChatApp 在收起期间已卸载，要重新推一次
+   * 会话快照（转录 / 草稿 / 排队消息）才能显示。
+   *
+   * `park: false` 只放回、不收起：插入与移动是用户的显式动作，不做宽度拒绝
+   * （行内容量不足时横向滚动，见 insertNewPane / handleMovePane），只有窗口或
+   * 内容区尺寸变化才允许把放不下的分屏收起来。
+   */
+  private applyPaneFits(park: boolean): {
+    changed: boolean;
+    restored: string[];
+  } {
+    const columns = this.paneColumnCapacity();
+    const rows = this.canSplitRows() ? 2 : 1;
+    const used = [0, 0];
+    const restored: string[] = [];
+    let changed = false;
+    for (const pane of this.panes) {
+      const row = pane.row ?? 0;
+      const fits = row < rows && used[row] < columns;
+      if (fits) used[row] += 1;
+      const shouldPark = !fits;
+      const wasParked = pane.parked === true;
+      if (wasParked === shouldPark) continue;
+      // 只放回，不收起的调用方：跳过「该收起」的分屏。
+      if (shouldPark && !park) continue;
+      pane.parked = shouldPark ? true : undefined;
+      changed = true;
+      if (wasParked) restored.push(pane.paneId);
+    }
+    return { changed, restored };
+  }
+
+  /** 尺寸变化后把布局对齐到新尺寸，并把被收起的会话重新推给渲染端。 */
+  private reflowPanes(): void {
+    const { changed, restored } = this.applyPaneFits(true);
+    if (!changed) return;
+    // 焦点不能停在被收起的分屏上（场景 3）。
+    this.keepFocusOnVisiblePane();
+    this.pushPanes();
+    this.emitPanelState();
+    this.reseedPanes(restored);
+  }
+
+  /**
+   * 关闭 / 挪动分屏后把腾出来的位置还给被收起的分屏（只放回、不收起）。
+   */
+  private restoreParkedPanes(): void {
+    const { changed, restored } = this.applyPaneFits(false);
+    if (!changed) return;
+    this.reseedPanes(restored);
+  }
+
+  /**
+   * 焦点所在分屏被收起时，把焦点交给仍可见的分屏：优先它左边那个，没有就取
+   * 第一个可见分屏。
+   */
+  private keepFocusOnVisiblePane(): void {
+    if (this.visiblePanes().some((p) => p.paneId === this.focusedPaneId))
+      return;
+    const index = this.panes.findIndex((p) => p.paneId === this.focusedPaneId);
+    const left = this.panes
+      .slice(0, Math.max(0, index))
+      .filter((p) => p.parked !== true);
+    const next = left[left.length - 1] ?? this.visiblePanes()[0];
+    if (!next) return;
+    this.focusedPaneId = next.paneId;
+    const dir = next.agent?.currentWorkdir;
+    if (dir) this.workdir = dir;
+    this.sendWorkdirState();
+  }
+
+  /**
+   * 被收起过又重新显示的分屏：ChatApp 是重挂载的，宿主不下发就一直是空会话
+   * （spec desktop-split-pane.md 场景 2）。用法量指示同样按缓存补一次。
+   */
+  private reseedPanes(paneIds: string[]): void {
+    for (const paneId of paneIds) {
+      const agent = this.agentForPane(paneId);
+      const usage = agent ? this.contextUsageByAgent.get(agent) : undefined;
+      void this.pushPaneSessionState(paneId).then(() => {
+        if (usage === undefined) return;
+        this.postMessage({ command: "contextUsage", paneId, ...usage });
+      });
+    }
+  }
+
+  /**
+   * 一条会话只在一个分屏显示：被收起的分屏不算「看得见」，它上面的绑定在这里
+   * 解掉，好让会话落到用户真正看得见的分屏里（场景 7）。不动焦点、不销毁
+   * agent —— 会话继续在后台跑。
+   */
+  private releaseParkedBinding(sessionId: string): void {
+    for (const pane of this.panes) {
+      if (pane.parked !== true || pane.agent?.sessionId !== sessionId) continue;
+      this.terminalManager.killForPane(pane.paneId);
+      this.clearThrottleState(pane.paneId);
+      this.workflowRuns.delete(pane.paneId);
+      this.reportedMessageStats.delete(pane.paneId);
+      pane.agent = null;
+    }
+  }
+
   /** Push the pane layout (rows, order, session bindings, widths, focus) to the webview. */
   private pushPanes(): void {
+    // 被收起的分屏不占可见布局，所以宽度要按**各自可见行**重新归一化——行里剩下
+    // 的分屏才会铺满整行；被收起那些的原比例留在宿主的 `width` 里，放回时原样
+    // 还原（spec desktop-split-pane.md「窗口变窄时分屏让位」场景 1/2）。
+    const visibleWidthSums = [0, 0];
+    for (const pane of this.panes) {
+      if (pane.parked === true) continue;
+      visibleWidthSums[pane.row ?? 0] += pane.width ?? 0;
+    }
     this.postMessage({
       command: "desktopPanes",
       panes: this.panes.map((p) => {
         const host = p.agent
           ? this.hostForAgent(p.agent)
           : (this.hostState.get(p.paneId) ?? LOCAL_HOST);
+        const rowWidthSum = visibleWidthSums[p.row ?? 0];
+        // 收起的分屏原样带上它收起前的比例（渲染端不渲染它，但契约说的是
+        // 「收起前的比例」，除以可见行和会把它算成 1）。
+        const width =
+          p.parked !== true && p.width != null && rowWidthSum > WIDTH_EPSILON
+            ? p.width / rowWidthSum
+            : p.width;
         return {
           paneId: p.paneId,
           sessionId: p.agent?.sessionId,
@@ -2970,8 +3128,10 @@ export class DesktopHost {
           // a deleted connection is marked as such). Shipped alongside the raw
           // id so the renderer never has to parse one.
           hostLabel: this.displayLabelForHost(host),
-          width: p.width,
+          width,
           row: p.row ?? 0,
+          // 让位收起（不是用户关闭）：渲染端不渲染它，宿主变宽时自动放回。
+          parked: p.parked === true ? true : undefined,
           // 「这条会话有没有产生过消息」的唯一权威口径：渲染端据此区分「新会话」与
           // 「被 /rewind 打回第一条（或 /clear）后列表为空的老会话」——后者不能再走
           // 新会话规则（建 worktree、另开会话），见 `hasMessageContent`。
@@ -2987,8 +3147,11 @@ export class DesktopHost {
           repoRoot: p.agent?.sessionRepoRoot,
         };
       }),
+      // 行高只在可见布局真的有第二行时下发：整行被收起时界面只剩一行，
+      // 行高比例留在宿主里等它放回来。
       rowHeights:
-        this.topRowHeight != null
+        this.topRowHeight != null &&
+        this.visiblePanes().some((p) => p.row === 1)
           ? [this.topRowHeight, 1 - this.topRowHeight]
           : undefined,
       focusedPaneId: this.focusedPaneId,
@@ -3004,13 +3167,16 @@ export class DesktopHost {
       canNewSession: true,
       // Multiple panes: close removes one. Sole pane: close resets it, which
       // is only meaningful while it still shows a session.
-      canClosePane: this.panes.length > 1 || this.panes[0]?.agent != null,
+      canClosePane:
+        this.visiblePanes().length > 1 || this.visiblePanes()[0]?.agent != null,
     });
   }
 
   /** Focus a pane: it becomes the target for sidebar clicks and 新对话. */
   private handleFocusPane(paneId: string): void {
-    if (!this.panes.some((p) => p.paneId === paneId)) return;
+    // 被让位收起的分屏看不见，也不能成为焦点（专题：桌面端分屏「窗口变窄时
+    // 分屏让位」场景 3）。
+    if (!this.visiblePanes().some((p) => p.paneId === paneId)) return;
     if (this.focusedPaneId === paneId) return;
     this.focusedPaneId = paneId;
     const dir = this.activeAgent?.currentWorkdir;
@@ -3049,12 +3215,17 @@ export class DesktopHost {
     opts?: unknown,
   ): Promise<void> {
     if (!sessionId) return;
-    const existing = this.panes.find((p) => p.agent?.sessionId === sessionId);
+    // 「已经在某个分屏里」只算看得见的：被收起的那个不算（用户看不见它，
+    // 聚焦过去等于点了没反应，spec「窗口变窄时分屏让位」场景 7）。
+    const existing = this.visiblePanes().find(
+      (p) => p.agent?.sessionId === sessionId,
+    );
     if (existing) {
       this.handleFocusPane(existing.paneId);
       this.postMessage({ command: "focusInput", paneId: existing.paneId });
       return;
     }
+    this.releaseParkedBinding(sessionId);
     const o = (opts ?? {}) as {
       insertionIndex?: unknown;
       row?: unknown;
@@ -3093,7 +3264,9 @@ export class DesktopHost {
     } = {},
   ): string | null {
     const { insertionIndex, row: optRow, newRow } = opts;
-    const hasSecondRow = this.panes.some((p) => p.row === 1);
+    // 只有可见布局里的第二行才算「已有两行」：整行被收起（高度不够）时再往里
+    // 加分屏等于加到一个看不见的行里。
+    const hasSecondRow = this.visiblePanes().some((p) => p.row === 1);
     const paneId = `pane-${++this.paneCounter}`;
 
     if (newRow && !hasSecondRow) {
@@ -3138,15 +3311,17 @@ export class DesktopHost {
         }
       }
       const rowPanes = this.panes.filter((p) => (p.row ?? 0) === targetRow);
-      const count = rowPanes.length;
-      const widths = rowPanes.map((p) => p.width ?? 1 / count);
-      rowPanes.forEach((p, i) => {
+      // 只有看得见的分屏让出宽度：被收起的保留原比例，放回来时还是它自己那份。
+      const shown = rowPanes.filter((p) => p.parked !== true);
+      const count = shown.length;
+      const widths = shown.map((p) => p.width ?? 1 / count);
+      shown.forEach((p, i) => {
         p.width = widths[i] * (count / (count + 1));
       });
       const at =
         insertionIndex === undefined
-          ? count
-          : Math.max(0, Math.min(count, insertionIndex));
+          ? rowPanes.length
+          : this.rowInsertIndex(rowPanes, shown, insertionIndex);
       rowPanes.splice(at, 0, {
         paneId,
         agent: null,
@@ -3175,7 +3350,11 @@ export class DesktopHost {
     const [windowWidth] = this.mainWindow.getContentSize();
     if (!windowWidth) return true;
     const chatArea = windowWidth - SIDEBAR_WIDTH_PX - this.previewWidthPx;
-    const rowCount = this.panes.filter((p) => (p.row ?? 0) === row).length;
+    // 只数看得见的分屏：被收起的那些不占位置（有分屏被收起时这一行必然已经
+    // 满了，所以准入判断的语义一个字没变，spec 场景 6）。
+    const rowCount = this.panes.filter(
+      (p) => (p.row ?? 0) === row && p.parked !== true,
+    ).length;
     return chatArea / (rowCount + 1) >= MIN_PANE_WIDTH_PX - WIDTH_EPSILON;
   }
 
@@ -3185,6 +3364,20 @@ export class DesktopHost {
     const [, windowHeight] = this.mainWindow.getContentSize();
     if (!windowHeight) return true;
     return windowHeight / 2 >= MIN_PANE_ROW_HEIGHT_PX;
+  }
+
+  /**
+   * 把「该行第 n 个**可见**分屏的位置」翻成整份行列表里的下标 —— 渲染端的插入
+   * 指示与拖拽下标数的都是看得见的分屏，被收起的不该参与（它们原地不动）。
+   */
+  private rowInsertIndex(
+    rowPanes: Pane[],
+    shown: Pane[],
+    visibleIndex: number,
+  ): number {
+    const anchor = shown[Math.max(0, Math.min(shown.length, visibleIndex))];
+    if (!anchor) return rowPanes.length;
+    return rowPanes.indexOf(anchor);
   }
 
   /** The row a pane sits in; unknown panes report the top row. */
@@ -3216,7 +3409,10 @@ export class DesktopHost {
 
   /** Redistribute a row's widths so they sum to 1 (after a pane leaves it). */
   private renormalizeRowWidths(row: 0 | 1): void {
-    const rowPanes = this.panes.filter((p) => (p.row ?? 0) === row);
+    // 只重排看得见的分屏：被收起的保留原比例，放回来时才知道自己原本多宽。
+    const rowPanes = this.panes.filter(
+      (p) => (p.row ?? 0) === row && p.parked !== true,
+    );
     if (rowPanes.length === 0 || rowPanes.every((p) => p.width === undefined))
       return;
     const sum = rowPanes.reduce<number>(
@@ -3251,14 +3447,17 @@ export class DesktopHost {
       typeof opts.toIndex === "number" && Number.isFinite(opts.toIndex)
         ? Math.trunc(opts.toIndex)
         : undefined;
-    const hasSecondRow = this.panes.some((p) => p.row === 1);
+    // 行是否存在看**看得见**的分屏：整行被收起（高度不够）时，往里移等于把分屏
+    // 移到一个看不见的行里。
+    const visible = this.visiblePanes();
+    const hasSecondRow = visible.some((p) => p.row === 1);
 
     // Split into two rows: the moved pane becomes the sole member of its row.
     const wantsSplit =
       (newRow != null && !hasSecondRow) ||
       (toRow != null &&
         toRow !== fromRow &&
-        !this.panes.some((p) => (p.row ?? 0) === toRow));
+        !visible.some((p) => (p.row ?? 0) === toRow));
     if (wantsSplit) {
       if (this.panes.length <= 1) return;
       if (!this.canSplitRows()) {
@@ -3287,7 +3486,8 @@ export class DesktopHost {
     const [moved] = this.panes.splice(from, 1);
     if (targetRow === fromRow) {
       const rowPanes = this.panes.filter((p) => (p.row ?? 0) === fromRow);
-      const at = Math.max(0, Math.min(rowPanes.length, toIndex));
+      const shown = rowPanes.filter((p) => p.parked !== true);
+      const at = this.rowInsertIndex(rowPanes, shown, toIndex);
       rowPanes.splice(at, 0, moved);
       const others = this.panes.filter((p) => (p.row ?? 0) !== fromRow);
       this.panes =
@@ -3295,25 +3495,31 @@ export class DesktopHost {
     } else {
       this.renormalizeRowWidths(fromRow);
       const rowPanes = this.panes.filter((p) => (p.row ?? 0) === targetRow);
-      const count = rowPanes.length;
-      rowPanes.forEach((p) => {
+      // 只有看得见的分屏让出宽度（被收起的保留原比例）。
+      const shown = rowPanes.filter((p) => p.parked !== true);
+      const count = shown.length;
+      shown.forEach((p) => {
         p.width = (p.width ?? 1 / count) * (count / (count + 1));
       });
       moved.row = targetRow;
       moved.width = 1 / (count + 1);
-      const at = Math.max(0, Math.min(count, toIndex));
+      const at = this.rowInsertIndex(rowPanes, shown, toIndex);
       rowPanes.splice(at, 0, moved);
       const others = this.panes.filter((p) => (p.row ?? 0) !== targetRow);
       this.panes =
         targetRow === 0 ? [...rowPanes, ...others] : [...others, ...rowPanes];
     }
+    this.restoreParkedPanes();
     this.pushPanes();
   }
 
   /** Apply separator-drag widths for one row (ratios in that row's order, normalized here). */
   private handleResizePanes(widths: unknown, row: unknown): void {
     const r = row === 1 ? 1 : 0;
-    const rowPanes = this.panes.filter((p) => (p.row ?? 0) === r);
+    // 渲染端拖的是看得见的分屏之间的分隔条，宽度列表也只含它们。
+    const rowPanes = this.panes.filter(
+      (p) => (p.row ?? 0) === r && p.parked !== true,
+    );
     if (!Array.isArray(widths) || widths.length !== rowPanes.length) return;
     if (
       widths.some((w) => typeof w !== "number" || !Number.isFinite(w) || w <= 0)
@@ -3336,7 +3542,7 @@ export class DesktopHost {
       )
     )
       return;
-    if (!this.panes.some((p) => p.row === 1)) return;
+    if (!this.visiblePanes().some((p) => p.row === 1)) return;
     const sum = heights[0] + heights[1];
     this.topRowHeight = heights[0] / sum;
     this.pushPanes();
@@ -3377,16 +3583,28 @@ export class DesktopHost {
     this.normalizePaneRows();
     this.panePanelState.delete(paneId);
     if (this.focusedPaneId === paneId) {
-      const neighbor = this.panes[Math.min(idx, this.panes.length - 1)];
-      this.focusedPaneId = neighbor.paneId;
-      const dir = neighbor.agent?.currentWorkdir;
-      if (dir) this.workdir = dir;
-      this.sendWorkdirState();
-      this.postMessage({ command: "focusInput", paneId: neighbor.paneId });
-      this.emitPanelState();
-      // The account card follows the newly focused neighbor's host.
-      this.syncAccountCard();
+      // 邻居必须是**看得见**的分屏：右边那个（原位置之后）优先，没有就取左边
+      // 最近的一个。被收起的分屏不能接手焦点（spec 场景 3）。
+      const after = this.panes.slice(idx).find((p) => p.parked !== true);
+      const before = this.panes
+        .slice(0, idx)
+        .reverse()
+        .find((p) => p.parked !== true);
+      const neighbor = after ?? before ?? this.panes[0];
+      if (neighbor) {
+        this.focusedPaneId = neighbor.paneId;
+        const dir = neighbor.agent?.currentWorkdir;
+        if (dir) this.workdir = dir;
+        this.sendWorkdirState();
+        this.postMessage({ command: "focusInput", paneId: neighbor.paneId });
+        this.emitPanelState();
+        // The account card follows the newly focused neighbor's host.
+        this.syncAccountCard();
+      }
     }
+    // 腾出来的位置先还给被收起的分屏，再整份推布局。
+    this.restoreParkedPanes();
+    this.keepFocusOnVisiblePane();
     this.pushPanes();
   }
 
@@ -6760,6 +6978,8 @@ export class DesktopHost {
         // gate can deduct it from the chat area.
         this.previewWidthPx =
           typeof msg.width === "number" && msg.width > 0 ? msg.width : 0;
+        // 预览面板开合/调宽改变的是聊天区宽度，让位规则同样适用。
+        this.reflowPanes();
         break;
 
       case "restoreSession":
@@ -8574,13 +8794,19 @@ export class DesktopHost {
     // clicking again must not restart the SSH connect + transcript replay.
     if (this.pendingRestores.get(pid)?.sessionId === sessionId) return;
 
-    // One session, one pane — refocus where it's already visible.
-    const otherPane = this.panes.find((p) => p.agent?.sessionId === sessionId);
+    // One session, one pane — refocus where it's already visible. A pane the
+    // layout parked is not visible: clicking the session in the sidebar brings
+    // it into the focused pane (the plain-click rule) instead of handing focus
+    // to a pane the user cannot see (spec「窗口变窄时分屏让位」场景 7).
+    const otherPane = this.visiblePanes().find(
+      (p) => p.agent?.sessionId === sessionId,
+    );
     if (otherPane) {
       this.handleFocusPane(otherPane.paneId);
       this.postMessage({ command: "focusInput", paneId: otherPane.paneId });
       return;
     }
+    this.releaseParkedBinding(sessionId);
 
     const entry = this.configStore
       .getSessionIndex()
@@ -8884,7 +9110,8 @@ export class DesktopHost {
     // checked before the dir lookup so an empty recents list can't dead-end
     // the entry (scenario 10): the new pane is still created, just without a
     // bound agent until the user picks a directory.
-    const empty = this.panes.find((p) => {
+    // 空分屏也要看得见才复用：收起的那个聚焦不了（场景 3）。
+    const empty = this.visiblePanes().find((p) => {
       const a = p.agent;
       return !a || !this.hasMessageContent(a);
     });

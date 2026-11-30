@@ -21,6 +21,87 @@
   padding-top: 10px;
 }
 
+/* ── 图标条档（spec desktop-session-rail.md 场景 45/46）──────────────────
+   61px 里画不出标题行与正文：卡片收成一枚 36px 的方形标识（标题首字），点开才把
+   这张卡摊成浮层。几何上还有一处必须一起改——卡与卡之间的分隔线与 10px 前导空白
+   在图标条里会变成一排栅栏，一并去掉。 */
+.session-rail-card[data-compact="true"] {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  gap: 0;
+}
+
+.session-rail-card[data-compact="true"]
+  + .session-rail-card[data-compact="true"] {
+  border-top: none;
+  padding-top: 0;
+}
+
+.session-rail-strip-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--vscode-foreground);
+  cursor: pointer;
+}
+
+/* 悬停/展开态与卡头那两颗图标按钮同一套令牌（静止透明、悬停铺
+   `--cc-fill-hover` 并提亮墨色，深色取 8% 白那一档），不另立一套观感。 */
+.session-rail-strip-button:hover,
+.session-rail-strip-button[aria-expanded="true"] {
+  background: var(--cc-fill-hover, #eef0f3);
+  color: #1f2329;
+}
+
+[data-theme="dark"] .session-rail-strip-button:hover,
+[data-theme="dark"] .session-rail-strip-button[aria-expanded="true"] {
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+}
+
+.session-rail-strip-button:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder, #007fd4);
+  outline-offset: 2px;
+}
+
+.session-rail-strip-glyph {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+/* 摊开的那张卡：浮在对话列之上（往左探出 252px），列宽一点不动 —— 降级的意义
+   就是「窄的时候不挤别人」，所以摊开也不许把对话列压窄。壳子四件套与「⋯」浮层
+   同档（bg-overlay + 1px border + 12px radius + shadow-popover）。 */
+.session-rail-strip-flyout {
+  position: absolute;
+  top: 0;
+  right: calc(100% + 8px);
+  z-index: 30;
+  width: 244px;
+  max-height: min(60vh, 420px);
+  overflow-y: auto;
+  padding: 10px 12px 12px;
+  border: 1px solid
+    var(
+      --cc-border-lighter,
+      var(--vscode-menu-border, rgba(128, 128, 128, 0.28))
+    );
+  border-radius: var(--cc-radius-lg, 12px);
+  background: var(
+    --cc-bg-overlay,
+    var(--vscode-menu-background, var(--vscode-panel-background))
+  );
+  box-shadow: var(--cc-shadow-popover, 0 0 12px rgba(0, 0, 0, 0.12));
+}
+
 .session-rail-card-header {
   display: flex;
   align-items: center;
@@ -278,9 +359,16 @@
      bg-overlay + 1px lighter border + 12px radius + 8px inset，阴影用
      shadow-popover。原来取 vscode 原生 menu-background / menu-border / widget-shadow，
      浅色落在 #F7F8FB、描边偏重，与同屏其它菜单不是一套。 */
-  border: 1px solid var(--cc-border-lighter, var(--vscode-menu-border, rgba(128, 128, 128, 0.28)));
+  border: 1px solid
+    var(
+      --cc-border-lighter,
+      var(--vscode-menu-border, rgba(128, 128, 128, 0.28))
+    );
   border-radius: var(--cc-radius-lg, 12px);
-  background: var(--cc-bg-overlay, var(--vscode-menu-background, var(--vscode-panel-background)));
+  background: var(
+    --cc-bg-overlay,
+    var(--vscode-menu-background, var(--vscode-panel-background))
+  );
   box-shadow: var(--cc-shadow-popover, 0 0 12px rgba(0, 0, 0, 0.12));
 }
 
@@ -302,7 +390,10 @@
 }
 
 .session-rail-card-menu-item:hover {
-  background: var(--cc-fill-hover, var(--vscode-list-hoverBackground, rgba(128, 128, 128, 0.14)));
+  background: var(
+    --cc-fill-hover,
+    var(--vscode-list-hoverBackground, rgba(128, 128, 128, 0.14))
+  );
 }
 
 .session-rail-card-menu-item:focus-visible {
