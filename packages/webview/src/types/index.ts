@@ -359,11 +359,21 @@ export interface DesktopPane {
   hostLabel?: string;
   /**
    * Width ratio across the pane row (0–1), maintained by the host. Absent
-   * means the pane takes an equal share of the row.
+   * means the pane takes an equal share of the row. Ratios of the panes that
+   * are currently **visible** always sum to 1; a parked pane carries the ratio
+   * it had before it was parked, so the host can put it back verbatim.
    */
   width?: number;
   /** Pane row: 0 = top (default when absent), 1 = bottom. */
   row?: 0 | 1;
+  /**
+   * 让位收起（spec desktop/desktop-split-pane.md「窗口变窄时分屏让位」）：窗口或
+   * 聊天区（含预览面板）放不下这个分屏时，宿主把它暂时收起来，而不是把整行撑出
+   * 横向滚动条。被收起的分屏**不渲染**，但会话、比例与所在行都由宿主保留，窗口
+   * 变宽后自动放回。与用户关闭分屏的区别：关闭是从布局里移除，永远不会回来。
+   * 缺省（老宿主 / 正常显示）= 可见。
+   */
+  parked?: boolean;
   /**
    * 这条会话有没有产生过任何消息（宿主口径）。渲染端据此区分「新会话」与「被
    * `/rewind` 打回第一条 / `/clear` 后列表为空的老会话」——后者不能再走新会话

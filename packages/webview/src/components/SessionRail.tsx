@@ -1,5 +1,8 @@
 import React, { Children, type ReactNode } from "react";
-import type { SessionRailCardSlots } from "./SessionRailCard";
+import {
+  SessionRailCardModeContext,
+  type SessionRailCardSlots,
+} from "./SessionRailCard";
 import {
   collectSessionRailIds,
   countHiddenSessionRailChildren,
@@ -11,11 +14,29 @@ import {
 import "../styles/SessionRail.css";
 
 /**
- * 列的固定宽度。对标 Claude 桌面端 session rail 的 17.5rem（280）。`17.5rem`
+ * 完整档的列宽。对标 Claude 桌面端 session rail 的 17.5rem（280）。`17.5rem`
  * 那条是它自己的 CSS 变量默认值，这里按 px 写死：本列不参与用户拖宽
  * （spec desktop-session-rail.md「非目标」）。
  */
 export const SESSION_RAIL_WIDTH = 280;
+
+/**
+ * 图标条档的列宽（spec desktop-session-rail.md 场景 45）。对标 CC 桌面端同一根
+ * 列的 compact 宽度 `SG = 61`（`shared-m-2-DuJpUFkW.js:4900`）：一枚首字标识一行，
+ * 装不下任何正文，但足够让「这一列还在、里面有哪几张卡」被看见。
+ */
+export const SESSION_RAIL_COMPACT_WIDTH = 61;
+
+/**
+ * 完整档（280 的完整卡片）要的剩余行宽（spec 场景 44）。
+ *
+ * 完整卡不只是「放得下 280」——它旁边那段正文还得有阅读宽度，否则两列挤在一起
+ * 读起来都像被压过。所以门槛是「对话列的舒适宽 620 + 列 280 = 900」，比对话列的
+ * 硬下界（360 + 280 = 640）多出一档：640–900 之间降成 61 的图标条，再到 640 以下
+ * 整列让位（场景 45/47）。这与 #3229 的验收口径一致（<640 不渲染、640–900 图标条、
+ * >900 完整卡）。
+ */
+export const SESSION_RAIL_FULL_MIN_WIDTH = 900;
 
 /**
  * 判定用的下限（spec desktop-session-rail.md 场景 1–3）：正文列放下之后还剩多少。
@@ -36,6 +57,44 @@ export const SESSION_RAIL_ALONE_MIN_WIDTH = 640;
 export type SessionRailPlacement = "beside-panel" | "alone" | "none";
 
 /**
+ * 这一列此刻能拿到多少行宽（已经扣掉面板）：面板按用户拖出的宽度占位，列在剩下的
+ * 宽度里再要自己的位置。行宽还没量到（首帧 / 非桌面端实例）时返回 `null`。
+ */
+function sessionRailRoom(options: {
+  rowWidth: number | null;
+  panelOpen: boolean;
+  panelWidth: number;
+}): number | null {
+  const { rowWidth, panelOpen, panelWidth } = options;
+  if (rowWidth === null) return null;
+  return rowWidth - (panelOpen ? panelWidth : 0);
+}
+
+/**
+ * 这一列此刻的宽度档（spec desktop-session-rail.md 场景 44–47）：
+ *
+ * - `full`：完整卡，280（剩余行宽 ≥ 900）；
+ * - `compact`：图标条，61（640–900）；
+ * - `hidden`：整列不渲染（< 640，连图标条也放不下）。
+ *
+ * 判据与 `sessionRailPlacement` 同源（同一个 remaining 行宽），两者分开只因它们回答
+ * 两个问题：placement 决定「站在面板旁边还是独占右缘」，这里决定「画成什么样」。
+ * 行宽还没量到时按完整档算 —— 与 placement 那句「首帧先画出来再收敛」同一取舍。
+ */
+export type SessionRailWidthMode = "full" | "compact" | "hidden";
+
+export function sessionRailWidthMode(options: {
+  rowWidth: number | null;
+  panelOpen: boolean;
+  panelWidth: number;
+}): SessionRailWidthMode {
+  const room = sessionRailRoom(options);
+  if (room === null) return "full";
+  if (room < SESSION_RAIL_ALONE_MIN_WIDTH) return "hidden";
+  return room >= SESSION_RAIL_FULL_MIN_WIDTH ? "full" : "compact";
+}
+
+/**
  * 这一列此刻该处于哪种形态：面板开着且行宽够两个槽位 → `beside-panel`；面板关着
  * 且放得下列 → `alone`；放不下 → `none`（自动收起）。
  *
@@ -48,12 +107,11 @@ export function sessionRailPlacement(options: {
   /** 面板此刻的实际宽度（ChatApp 的 `effectivePanelWidth`，面板关着时传 0）。 */
   panelWidth: number;
 }): SessionRailPlacement {
-  const { rowWidth, panelOpen, panelWidth } = options;
-  if (rowWidth === null) return "alone";
   // 面板优先：它按用户拖出的宽度占位，列在剩下的宽度里再要自己的 640。
-  const room = rowWidth - (panelOpen ? panelWidth : 0);
+  const room = sessionRailRoom(options);
+  if (room === null) return "alone";
   if (room < SESSION_RAIL_ALONE_MIN_WIDTH) return "none";
-  return panelOpen ? "beside-panel" : "alone";
+  return options.panelOpen ? "beside-panel" : "alone";
 }
 
 /**
@@ -71,11 +129,11 @@ export function isSessionRailVisible(options: {
 }): boolean {
   if (!options.enabled) return false;
   return (
-    sessionRailPlacement({
+    sessionRailWidthMode({
       rowWidth: options.rowWidth,
       panelOpen: options.panelOpen,
       panelWidth: options.panelWidth,
-    }) !== "none"
+    }) !== "hidden"
   );
 }
 
@@ -115,6 +173,14 @@ export function hasSessionRailBlocks(children: ReactNode): boolean {
 
 export interface SessionRailProps {
   children?: ReactNode;
+  /**
+   * 图标条档（spec desktop-session-rail.md 场景 45/46）：由 `ChatApp` 按行宽算好
+   * （`sessionRailWidthMode`）再下传。为什么不在列内部算：判据要的是「行宽 − 面板
+   * 宽度」，而面板宽度是另一个元素拖出来的，CSS 容器查询看不到它；行宽本身
+   * `ChatApp` 已经量过（`chatRowWidth`），这一层只负责把档位画出来，不再新增
+   * 观测器。默认 `false`：单独渲染一根列（单测）时就是完整档，与改造前一致。
+   */
+  compact?: boolean;
 }
 
 /**
@@ -141,7 +207,7 @@ type SessionRailCardActions = Pick<
  * 张卡传回调（`SessionRailCard` 那三个 prop 就是留给这一层的）。`id` 是唯一的接入
  * 要求 —— 排序、隐藏、「⋯」都从元素上的 `id` 认卡。
  */
-export function SessionRail({ children }: SessionRailProps) {
+export function SessionRail({ children, compact = false }: SessionRailProps) {
   // 换位要认相邻卡，所以把此刻的 id 一并交给 hook（含被隐藏的卡：它们在顺序里的
   // 槽位要留着，否则恢复后掉到尾部）。
   const layout = useSessionRailLayout(collectSessionRailIds(children));
@@ -154,6 +220,10 @@ export function SessionRail({ children }: SessionRailProps) {
   // 只有标题的空列（spec 场景 7/9）。全部被用户隐藏时不算「没有内容」—— 底部那行
   // 「已隐藏 N 张 · 恢复」是唯一的恢复入口，列消失等于这条路死掉。
   if (blocks.length === 0 && hiddenCount === 0) return null;
+  // 图标条档没有「栏标题」与「已隐藏 N 张 · 恢复」的位置（61px 只装得下一列标识）。
+  // 一张可画的卡都没有时整列不渲染：否则会留下一条 61px 的空条，比完整档那条
+  // 「只有恢复入口的空列」更没意义（恢复入口在图标条里也画不出来）。
+  if (compact && blocks.length === 0) return null;
 
   // 有 id 的每一位都能排、能藏，也就都能拿到这三个动作；卡里接不接由它自己决定。
   // 传进来的是「包的卡」（`<XxxCard id="environment">`）时，动作跟着元素走，由 wrapper
@@ -181,33 +251,44 @@ export function SessionRail({ children }: SessionRailProps) {
   });
 
   return (
-    <aside
-      className="session-rail"
-      data-testid="session-rail"
-      style={{ width: SESSION_RAIL_WIDTH }}
-    >
-      <div className="session-rail-header">
-        <span className="session-rail-title">对话信息</span>
-      </div>
-      <div className="session-rail-body" data-testid="session-rail-body">
-        {rendered}
-      </div>
-      {hiddenCount > 0 && (
-        <div
-          className="session-rail-hidden-note"
-          data-testid="session-rail-hidden-note"
-        >
-          <span>已隐藏 {hiddenCount} 张</span>
-          <span aria-hidden="true">·</span>
-          <button
-            type="button"
-            className="session-rail-hidden-restore"
-            onClick={layout.showAll}
-          >
-            恢复
-          </button>
+    // 卡片（`SessionRailCard`）从这一层读自己该画哪种形态：列知道档位，卡知道
+    // 自己的标题与正文 —— 往列里加一张新卡时不用再到列这边登记第二份元数据。
+    <SessionRailCardModeContext.Provider value={compact ? "compact" : "full"}>
+      <aside
+        className={`session-rail${compact ? " session-rail--compact" : ""}`}
+        data-testid="session-rail"
+        data-compact={compact ? "true" : undefined}
+        style={{
+          width: compact ? SESSION_RAIL_COMPACT_WIDTH : SESSION_RAIL_WIDTH,
+        }}
+      >
+        {/* 栏标题只在完整档有位置：61px 里连「对话信息」四个字都放不下，留着也是
+            一条被裁掉的空行。 */}
+        {!compact && (
+          <div className="session-rail-header">
+            <span className="session-rail-title">对话信息</span>
+          </div>
+        )}
+        <div className="session-rail-body" data-testid="session-rail-body">
+          {rendered}
         </div>
-      )}
-    </aside>
+        {!compact && hiddenCount > 0 && (
+          <div
+            className="session-rail-hidden-note"
+            data-testid="session-rail-hidden-note"
+          >
+            <span>已隐藏 {hiddenCount} 张</span>
+            <span aria-hidden="true">·</span>
+            <button
+              type="button"
+              className="session-rail-hidden-restore"
+              onClick={layout.showAll}
+            >
+              恢复
+            </button>
+          </div>
+        )}
+      </aside>
+    </SessionRailCardModeContext.Provider>
   );
 }

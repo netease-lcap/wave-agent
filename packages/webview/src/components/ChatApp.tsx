@@ -62,7 +62,11 @@ import { FilePane } from "./FilePane";
 import { PlanPane } from "./PlanPane";
 import { DesktopPanelTabs } from "./DesktopPanelTabs";
 import { PanelEmptyState } from "./PanelEmptyState";
-import { SessionRail, isSessionRailVisible } from "./SessionRail";
+import {
+  SessionRail,
+  isSessionRailVisible,
+  sessionRailWidthMode,
+} from "./SessionRail";
 import { EnvironmentCard } from "./sessionRailCards/EnvironmentCard";
 import { SettingsCard } from "./sessionRailCards/SettingsCard";
 import { ProgressCard } from "./sessionRailCards/ProgressCard";
@@ -1454,6 +1458,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
    * 380，它的文件树按自己的宽度规则收起，用户拖好的宽度白丢。所以这里排在
    * `effectivePanelWidth` 之后算。
    */
+  const sessionRailPanelOpen = panelExpanded || tabs.length > 0;
   const effectivePanelWidth =
     chatRowWidth === null
       ? panelWidth
@@ -1475,9 +1480,20 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   const sessionRailFits = isSessionRailVisible({
     enabled: sessionRailEnabled,
     rowWidth: chatRowWidth,
-    panelOpen: panelExpanded || tabs.length > 0,
+    panelOpen: sessionRailPanelOpen,
     panelWidth: effectivePanelWidth,
   });
+  /**
+   * 这一列此刻画成什么样（spec desktop-session-rail.md 场景 44–47）：剩余行宽够
+   * 900 → 280 的完整卡；640–900 → 61 的图标条；不到 640 → 不渲染（`showSessionRail`
+   * 那边已经由 `sessionRailFits` 拦掉）。三档都只由几何决定，不改用户偏好。
+   */
+  const sessionRailCompact =
+    sessionRailWidthMode({
+      rowWidth: chatRowWidth,
+      panelOpen: sessionRailPanelOpen,
+      panelWidth: effectivePanelWidth,
+    }) === "compact";
   /**
    * 宿主侧已有数据里，这一列有没有东西可摆（不含两条 RPC 的产物）：它决定这一列
    * 画不画（`showSessionRail`）。不作为取数闸门 —— 两条 RPC 自己的产物也算内容，
@@ -8046,7 +8062,11 @@ export const ChatApp: React.FC<ChatAppProps> = ({
           {/* 对话信息栏（spec desktop-session-rail.md）：常驻在面板槽位右侧 —— 面板
               开着时它在最右，面板关掉时顶到行右缘。八张卡在 `sessionRailChildren`
               里装配（各自判空），列本身只管宽度、滚动与收起。 */}
-          {showSessionRail && <SessionRail>{sessionRailChildren}</SessionRail>}
+          {showSessionRail && (
+            <SessionRail compact={sessionRailCompact}>
+              {sessionRailChildren}
+            </SessionRail>
+          )}
         </div>
       ) : (
         // plugin hosts: the chat body always renders inside two flex wrappers.

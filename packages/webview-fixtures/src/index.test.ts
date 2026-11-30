@@ -49,6 +49,19 @@ describe("fixtures factory", () => {
     expect(fixtures.updateMessages([]).paneId).toBeUndefined();
   });
 
+  it("desktopPanes carries the parked flag through untouched", () => {
+    // 让位收起（desktop/desktop-split-pane.md「窗口变窄时分屏让位」）：渲染端靠
+    // 这个字段决定不渲染该分屏，缺了就等于把收起的会话又撑出横向滚动条。
+    const msg = fixtures.desktopPanes({
+      panes: [
+        { paneId: "pane-1", host: "local", width: 1, row: 0 },
+        { paneId: "pane-2", host: "local", width: 1, row: 0, parked: true },
+      ],
+    });
+    expect(msg.panes?.[1]?.parked).toBe(true);
+    expect(msg.panes?.[0]?.parked).toBeUndefined();
+  });
+
   it("desktop commands default to empty state", () => {
     expect(fixtures.desktopPanes()).toMatchObject({
       command: "desktopPanes",

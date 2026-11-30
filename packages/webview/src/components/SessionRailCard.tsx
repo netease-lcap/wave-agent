@@ -1,5 +1,7 @@
 import React, {
+  createContext,
   useCallback,
+  useContext,
   useEffect,
   useId,
   useRef,
@@ -64,6 +66,17 @@ export interface SessionRailCardSlots
   id?: string;
 }
 
+/**
+ * 列此刻的形态（spec desktop-session-rail.md「窄态三档降级」场景 45/46）。
+ *
+ * 由列（`SessionRail`）给值，卡片自己只读：**什么时候**降级是列按行宽算的，卡片
+ * 不需要知道；它只需要知道「现在是不是图标条档」，好把标题行换成图标条上的一枚
+ * 标识。默认 `full` —— 单独渲染一张卡（单测、别处复用）时形态与改造前完全一致。
+ */
+export const SessionRailCardModeContext = createContext<"full" | "compact">(
+  "full",
+);
+
 export const SessionRailCard: React.FC<SessionRailCardProps> = ({
   id,
   title,
@@ -79,6 +92,7 @@ export const SessionRailCard: React.FC<SessionRailCardProps> = ({
   onMoveDown,
 }) => {
   const bodyId = useId();
+  const stripFlyoutId = useId();
   const [selfCollapsed, setSelfCollapsed] = useState(defaultCollapsed);
   const isCollapsed = collapsed ?? selfCollapsed;
 
@@ -121,12 +135,42 @@ export const SessionRailCard: React.FC<SessionRailCardProps> = ({
     onCollapsedChange?.(next);
   };
 
-  return (
-    <section
-      className="session-rail-card"
-      data-rail-section={id}
-      data-testid={`session-rail-card-${id}`}
-    >
+  // ── 图标条档（spec desktop-session-rail.md 场景 45/46）─────────────
+  // 61px 里画不出标题行与正文，卡片收成一枚首字标识（标题的第一个字，
+  // 「环境 → 环」）：它是这张卡在窄列里唯一的落点，悬停给完整标题，点它摊开
+  // 这张卡自己的浮层。标题不是字符串（理论上别的调用方可以传节点）时退到「•」，
+  // 宁可少一个可读的字，也不画一个空按钮。
+  const compact = useContext(SessionRailCardModeContext) === "compact";
+  const [stripOpen, setStripOpen] = useState(false);
+  const stripButtonRef = useRef<HTMLButtonElement>(null);
+  const flyoutRef = useRef<HTMLDivElement>(null);
+  const closeStrip = useCallback(() => setStripOpen(false), []);
+
+  // 与「⋯」同一套关闭口径：点浮层外面、按 ESC 都收起，ESC 关掉后焦点回到那枚
+  // 标识上（键盘用户不至于丢掉落点）。
+  useClickOutside({
+    refs: [flyoutRef, stripButtonRef],
+    onClickOutside: closeStrip,
+    enabled: compact && stripOpen,
+  });
+  useEffect(() => {
+    if (!compact || !stripOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setStripOpen(false);
+      stripButtonRef.current?.focus();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [compact, stripOpen]);
+
+  const stripLabel = typeof title === "string" ? title : "卡片";
+  const stripGlyph = typeof title === "string" ? [...title][0] : "•";
+
+  // 卡片本体：完整档直接画，图标条档摊在浮层里 —— 两种形态是同一份东西（标题行 +
+  // 正文 + 「⋯」），只有外层壳不同。
+  const card = (
+    <>
       <div className="session-rail-card-header">
         {/* 折叠开关只包「标题 + 折叠指示」：摘要（计数/状态）是只读信息，不该
             跟着变成按钮的一部分 —— 否则整行都成了热区，鼠标划过时还整行浮一层
@@ -222,6 +266,53 @@ export const SessionRailCard: React.FC<SessionRailCardProps> = ({
           {children}
         </div>
       )}
+    </>
+  );
+
+  if (compact) {
+    return (
+      <section
+        className="session-rail-card"
+        data-rail-section={id}
+        data-compact="true"
+        data-testid={`session-rail-card-${id}`}
+      >
+        <button
+          type="button"
+          ref={stripButtonRef}
+          className="session-rail-strip-button"
+          data-testid={`session-rail-strip-${id}`}
+          aria-label={stripLabel}
+          aria-expanded={stripOpen}
+          aria-controls={stripFlyoutId}
+          title={stripLabel}
+          onClick={() => setStripOpen((open) => !open)}
+        >
+          <span className="session-rail-strip-glyph" aria-hidden="true">
+            {stripGlyph}
+          </span>
+        </button>
+        {stripOpen && (
+          <div
+            ref={flyoutRef}
+            id={stripFlyoutId}
+            className="session-rail-strip-flyout"
+            data-testid={`session-rail-strip-flyout-${id}`}
+          >
+            {card}
+          </div>
+        )}
+      </section>
+    );
+  }
+
+  return (
+    <section
+      className="session-rail-card"
+      data-rail-section={id}
+      data-testid={`session-rail-card-${id}`}
+    >
+      {card}
     </section>
   );
 };

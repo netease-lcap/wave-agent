@@ -269,6 +269,12 @@ export interface DesktopPaneInfo {
   width: number;
   row: number;
   /**
+   * 让位收起（spec desktop/desktop-split-pane.md「窗口变窄时分屏让位」）：窗口
+   * 或聊天区放不下时宿主把它收起来，渲染端不渲染它；会话、比例与所在行都保留，
+   * 变宽后自动放回。缺省 = 可见。与用户关闭分屏（从布局里移除、不会回来）区分。
+   */
+  parked?: boolean;
+  /**
    * 这条会话有没有产生过任何消息（宿主口径：正在流式、收到过消息事件、或已在会话
    * 索引里）。渲染端只靠「列表是否为空」分不开「新会话」和「已被 `/rewind` 打回
    * 第一条 / `/clear` 的老会话」，所以由宿主下发：false/缺省 = 还没开始。

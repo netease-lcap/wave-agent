@@ -966,6 +966,9 @@ function createHost(winWidth = 1280, winHeight = 800) {
   // Window events the host subscribes to (story 4: `focus` in setMainWindow →
   // stop the taskbar flash). `fire` replays them for a case.
   const windowListeners = new Map<string, Set<() => void>>();
+  // 内容区尺寸（窗口 resize 后由 setContentSize 改，getContentSize 现读）。
+  let contentWidth = winWidth;
+  let contentHeight = winHeight;
   const win = {
     webContents: { send },
     isDestroyed: () => false,
@@ -975,7 +978,7 @@ function createHost(winWidth = 1280, winHeight = 800) {
     show: vi.fn(),
     restore: vi.fn(),
     focus: vi.fn(),
-    getContentSize: () => [winWidth, winHeight],
+    getContentSize: () => [contentWidth, contentHeight],
     on: vi.fn((event: string, cb: () => void) => {
       const set = windowListeners.get(event) ?? new Set();
       set.add(cb);
@@ -1022,6 +1025,15 @@ function createHost(winWidth = 1280, winHeight = 800) {
     /** Fire a window event the host subscribed to (`focus`, …). */
     fire: (event: string) => {
       for (const cb of [...(windowListeners.get(event) ?? [])]) cb();
+    },
+    /**
+     * 改内容区尺寸并触发 `resize`（宿主据此重新分配可见分屏，spec
+     * desktop-split-pane.md「窗口变窄时分屏让位」）。
+     */
+    setContentSize: (width: number, height: number) => {
+      contentWidth = width;
+      contentHeight = height;
+      for (const cb of [...(windowListeners.get("resize") ?? [])]) cb();
     },
     setFocused: (value: boolean) => {
       focused = value;
@@ -12725,6 +12737,322 @@ describe("pane rows (two-row layout)", () => {
     expect(layout.panes[0].sessionId).toBe("sess-2");
     expect(layout.panes[0].row).toBe(0);
     expect(layout.rowHeights).toBeUndefined();
+  });
+});
+
+describe("pane reflow (窗口变窄时分屏让位)", () => {
+  const seedActiveSession = (sessionId: string) =>
+    seedConversation(lastAgent(), sessionId);
+
+  const panePushes = (sent: ReturnType<typeof createHost>["sent"]) =>
+    sent("desktopPanes").map(
+      (m) =>
+        m as {
+          panes: Array<{
+            paneId: string;
+            sessionId?: string;
+            width?: number;
+            row: number;
+            parked?: boolean;
+          }>;
+          rowHeights?: number[];
+          focusedPaneId: string;
+        },
+    );
+
+  const lastLayout = (sent: ReturnType<typeof createHost>["sent"]) =>
+    panePushes(sent).at(-1)!;
+
+  /** 分屏在一行里的占比：不下发 width 就是等分。 */
+  const ratio = (pane: { width?: number }) => pane.width ?? 1;
+
+  /** 顶行两个、底行一个（1280 宽：一行放得下两个分屏）。 */
+  async function threePaneHost() {
+    const ctx = await readyHost();
+    seedActiveSession("sess-1");
+    await ctx.host.handleWebviewMessage({
+      command: "desktopOpenPane",
+      workdir: "/work/a",
+      sessionId: "sess-2",
+    });
+    await ctx.host.handleWebviewMessage({
+      command: "desktopOpenPane",
+      workdir: "/work/a",
+      sessionId: "sess-3",
+      newRow: "below",
+    });
+    await vi.waitFor(() => {
+      expect(
+        lastLayout(ctx.sent)
+          .panes.map((p) => [p.sessionId, p.row])
+          .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
+      ).toEqual([
+        ["sess-1", 0],
+        ["sess-2", 0],
+        ["sess-3", 1],
+      ]);
+      expect(lastLayout(ctx.sent).rowHeights).toEqual([0.5, 0.5]);
+    });
+    return ctx;
+  }
+
+  it("窗口变窄：放不下的分屏从行尾收起，会话、比例与所在行都留着", async () => {
+    const { sent, setContentSize } = await threePaneHost();
+    const before = lastLayout(sent).panes;
+    const spawned = h.agentInstances.length;
+
+    // 900 − 240 = 660 的聊天区只放得下一列（360）。
+    setContentSize(900, 800);
+
+    const layout = lastLayout(sent);
+    expect(
+      layout.panes.map((p) => [p.sessionId, p.row, p.parked === true]),
+    ).toEqual([
+      ["sess-1", 0, false],
+      ["sess-2", 0, true],
+      ["sess-3", 1, false],
+    ]);
+    // 看得见的分屏按各行可见和归一化铺满整行；收起的保留它收起前的比例。
+    expect(ratio(layout.panes[0])).toBeCloseTo(1);
+    expect(ratio(layout.panes[1])).toBeCloseTo(ratio(before[1]));
+    expect(ratio(layout.panes[2])).toBeCloseTo(1);
+    expect(layout.rowHeights).toEqual([0.5, 0.5]);
+    // 会话不丢、进程不杀：agent 一个都没少，也没一个被 destroy。
+    expect(h.agentInstances).toHaveLength(spawned);
+    for (const agent of h.agentInstances) {
+      expect(
+        (agent as ReturnType<typeof lastAgent>).destroy,
+      ).not.toHaveBeenCalled();
+    }
+  });
+
+  it("窗口再变宽：被收起的分屏原样放回（顺序与比例），并补推一次会话快照", async () => {
+    const { sent, setContentSize } = await threePaneHost();
+    const before = lastLayout(sent).panes;
+    const parkedPaneId = before[1].paneId;
+    setContentSize(900, 800);
+    expect(lastLayout(sent).panes[1].parked).toBe(true);
+    const snapshots = sent("setInitialState").length;
+
+    setContentSize(1280, 800);
+
+    const layout = lastLayout(sent);
+    expect(layout.panes.map((p) => [p.sessionId, p.row])).toEqual([
+      ["sess-1", 0],
+      ["sess-2", 0],
+      ["sess-3", 1],
+    ]);
+    expect(layout.panes.some((p) => p.parked === true)).toBe(false);
+    layout.panes.forEach((pane, i) => {
+      expect(ratio(pane)).toBeCloseTo(ratio(before[i]));
+    });
+    expect(layout.rowHeights).toEqual([0.5, 0.5]);
+    // 收起期间这份 ChatApp 已经卸载：放回来必须重推一次快照，否则是空会话。
+    await vi.waitFor(() => {
+      expect(
+        sent("setInitialState")
+          .slice(snapshots)
+          .some((m) => (m as { paneId?: string }).paneId === parkedPaneId),
+      ).toBe(true);
+    });
+  });
+
+  it("焦点所在分屏被收起时，焦点落到仍可见的分屏（左邻优先）", async () => {
+    const { host, sent, setContentSize } = await threePaneHost();
+    const panes = lastLayout(sent).panes;
+    await host.handleWebviewMessage({
+      command: "desktopFocusPane",
+      paneId: panes[1].paneId,
+    });
+    expect(lastLayout(sent).focusedPaneId).toBe(panes[1].paneId);
+
+    setContentSize(900, 800);
+
+    expect(lastLayout(sent).panes[1].parked).toBe(true);
+    expect(lastLayout(sent).focusedPaneId).toBe(panes[0].paneId);
+  });
+
+  it("高度不足两行时底行一并收起，变高后原样恢复", async () => {
+    const { host, sent, setContentSize } = await readyHost();
+    seedActiveSession("sess-1");
+    await host.handleWebviewMessage({
+      command: "desktopOpenPane",
+      workdir: "/work/a",
+      sessionId: "sess-2",
+      newRow: "below",
+    });
+    await vi.waitFor(() => {
+      expect(lastLayout(sent).rowHeights).toEqual([0.5, 0.5]);
+    });
+
+    // 500 / 2 = 250 < 280：两行放不下。
+    setContentSize(1280, 500);
+
+    const narrow = lastLayout(sent);
+    expect(
+      narrow.panes.map((p) => [p.sessionId, p.row, p.parked === true]),
+    ).toEqual([
+      ["sess-1", 0, false],
+      ["sess-2", 1, true],
+    ]);
+    expect(narrow.rowHeights).toBeUndefined();
+
+    setContentSize(1280, 800);
+
+    const wide = lastLayout(sent);
+    expect(
+      wide.panes.map((p) => [p.sessionId, p.row, p.parked === true]),
+    ).toEqual([
+      ["sess-1", 0, false],
+      ["sess-2", 1, false],
+    ]);
+    expect(wide.rowHeights).toEqual([0.5, 0.5]);
+  });
+
+  it("关闭可见分屏腾出来的位置先还给被收起的；关掉的那个不会因为变宽回来", async () => {
+    const { host, sent, setContentSize } = await readyHost();
+    seedActiveSession("sess-1");
+    await host.handleWebviewMessage({
+      command: "desktopOpenPane",
+      workdir: "/work/a",
+      sessionId: "sess-2",
+    });
+    await vi.waitFor(() => {
+      expect(lastLayout(sent).panes).toHaveLength(2);
+    });
+    const [first, second] = lastLayout(sent).panes;
+
+    setContentSize(900, 800);
+    expect(
+      lastLayout(sent).panes.find((p) => p.paneId === second.paneId)?.parked,
+    ).toBe(true);
+
+    await host.handleWebviewMessage({
+      command: "desktopClosePane",
+      paneId: first.paneId,
+    });
+
+    await vi.waitFor(() => {
+      expect(
+        lastLayout(sent).panes.map((p) => [p.sessionId, p.parked === true]),
+      ).toEqual([["sess-2", false]]);
+    });
+    expect(ratio(lastLayout(sent).panes[0])).toBeCloseTo(1);
+
+    // 用户关掉的是「从布局里移除」，变宽不会再把它放回来。
+    setContentSize(1280, 800);
+    expect(lastLayout(sent).panes.map((p) => p.sessionId)).toEqual(["sess-2"]);
+  });
+
+  it("有分屏被收起时新增分屏的判断照旧（两行都满就拒绝）", async () => {
+    // 1280 − 240 = 1040：每行放得下两个。
+    const { host, sent, setContentSize } = await readyHost();
+    seedActiveSession("sess-1");
+    for (const [sessionId, newRow] of [
+      ["sess-2", undefined],
+      ["sess-3", "below"],
+      ["sess-4", undefined],
+    ] as const) {
+      await host.handleWebviewMessage({
+        command: "desktopOpenPane",
+        workdir: "/work/a",
+        sessionId,
+        newRow,
+      });
+    }
+    await vi.waitFor(() => {
+      expect(lastLayout(sent).panes).toHaveLength(4);
+    });
+    const spawned = h.agentInstances.length;
+
+    // 700 − 240 = 460：一行只放得下一个 ⇒ 每行各收起一个。
+    setContentSize(700, 800);
+    expect(
+      lastLayout(sent).panes.filter((p) => p.parked === true),
+    ).toHaveLength(2);
+
+    await host.handleWebviewMessage({
+      command: "desktopOpenPane",
+      workdir: "/work/a",
+      sessionId: "sess-5",
+    });
+
+    // 被收起的那些不占位置，但一行的可见容量也确实已经满了 —— 判断语义没变。
+    expect(h.agentInstances).toHaveLength(spawned);
+    expect(lastLayout(sent).panes).toHaveLength(4);
+    expect(
+      shownToasts().some((t) => t.message === "窗口宽度不足，无法添加更多分屏"),
+    ).toBe(true);
+  });
+
+  it("侧栏点一条被收起分屏里的会话：落到看得见的分屏里，不重复显示", async () => {
+    const { host, sent, setContentSize } = await readyHost();
+    seedActiveSession("sess-1");
+    await host.handleWebviewMessage({
+      command: "desktopOpenPane",
+      workdir: "/work/a",
+      sessionId: "sess-2",
+    });
+    await vi.waitFor(() => {
+      expect(lastLayout(sent).panes).toHaveLength(2);
+    });
+    const [first, second] = lastLayout(sent).panes;
+    setContentSize(900, 800);
+    expect(
+      lastLayout(sent).panes.find((p) => p.paneId === second.paneId)?.parked,
+    ).toBe(true);
+    await host.handleWebviewMessage({
+      command: "desktopFocusPane",
+      paneId: first.paneId,
+    });
+
+    await host.handleWebviewMessage({
+      command: "desktopSelectSession",
+      workdir: "/work/a",
+      sessionId: "sess-2",
+    });
+
+    await vi.waitFor(() => {
+      const layout = lastLayout(sent);
+      // 会话搬到焦点所在的可见分屏；被收起的那个不再绑着它（一条会话一个分屏）。
+      const focused = layout.panes.find(
+        (p) => p.paneId === layout.focusedPaneId,
+      );
+      expect(focused?.sessionId).toBe("sess-2");
+      expect(
+        layout.panes.find((p) => p.paneId === second.paneId)?.sessionId,
+      ).toBeUndefined();
+      expect(layout.panes).toHaveLength(2);
+    });
+  });
+
+  it("预览面板把聊天区挤窄时同样让位，关掉预览后放回", async () => {
+    const { host, sent } = await threePaneHost();
+
+    // 1280 − 240 − 400 = 640：一列。
+    await host.handleWebviewMessage({
+      command: "desktopPreviewState",
+      width: 400,
+    });
+    expect(
+      lastLayout(sent).panes.map((p) => [p.sessionId, p.parked === true]),
+    ).toEqual([
+      ["sess-1", false],
+      ["sess-2", true],
+      ["sess-3", false],
+    ]);
+
+    await host.handleWebviewMessage({
+      command: "desktopPreviewState",
+      width: 0,
+    });
+    expect(
+      lastLayout(sent).panes.map((p) => [p.sessionId, p.parked === true]),
+    ).toEqual([
+      ["sess-1", false],
+      ["sess-2", false],
+      ["sess-3", false],
+    ]);
   });
 });
 
