@@ -701,6 +701,11 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   // render after the "正在压缩对话" hint (streaming tail, same style as the
   // CLI loading indicator). Cleared when compaction ends.
   const [compactionStream, setCompactionStream] = useState("");
+  // 真实摘要块已经追加进列表：临时压缩块必须立刻让位。SDK 的顺序是**先**
+  // `compactBlockAdded`（宿主转成 appendMessage）、隔一段（PostCompact hooks）
+  // 才 `compactionStateChange(false)`，只按 isCompacting 判会让「正在压缩对话」
+  // 与「对话已压缩」短暂并存成两行（spec message-compact 场景 5）。
+  const [compactionLanded, setCompactionLanded] = useState(false);
   // Desktop new-session worktree controls (FR-022/FR-023).
   const [worktreeBranch, setWorktreeBranch] = useState<string>("");
   const [worktreeChecked, setWorktreeChecked] = useState(true);
@@ -3217,6 +3222,9 @@ export const ChatApp: React.FC<ChatAppProps> = ({
         setHasLater(false);
         setOutlineEntries([]);
         sendTranscriptOutline();
+        // 快照带上来的 isCompacting 只说明「这个会话还在压缩」，说不出摘要块是否
+        // 已经落地：按未落地处理，提示块照常显示（与切换前一致的观感）。
+        setCompactionLanded(false);
         dispatch({
           type: "SET_INITIAL_STATE",
           payload: {
@@ -3446,6 +3454,12 @@ export const ChatApp: React.FC<ChatAppProps> = ({
       case "appendMessage":
         if (!forThisPane(message)) break;
         dispatch({ type: "APPEND_MESSAGE", payload: message.message });
+        // 压缩摘要块就是随 appendMessage 进来的那条助手消息：临时压缩块让位。
+        const appended = message.message as unknown as Message | undefined;
+        if (appended?.blocks?.some((b) => b.type === "compact")) {
+          setCompactionLanded(true);
+          setCompactionStream("");
+        }
         break;
       case "discardMessage":
         // The streamed attempt that produced this message failed mid-body and
@@ -3462,6 +3476,8 @@ export const ChatApp: React.FC<ChatAppProps> = ({
           type: "SET_COMPACTING",
           payload: message.isCompacting === true,
         });
+        // 新一轮压缩开始：上一轮「已落地」的标志作废，临时块重新可显示。
+        setCompactionLanded(false);
         if (!message.isCompacting) setCompactionStream("");
         break;
       case "compactionContentUpdate":
@@ -6878,7 +6894,8 @@ export const ChatApp: React.FC<ChatAppProps> = ({
           focusView={focusView}
           queuedMessages={state.queuedMessages}
           isStreaming={state.isStreaming}
-          isCompacting={state.isCompacting}
+          // 摘要块一落地就不再显示临时块（见 compactionLanded）。
+          isCompacting={state.isCompacting && !compactionLanded}
           compactionStream={compactionStream}
           vscode={vscode}
           // 远端也能回滚了（第二批解禁）：宿主侧就是桌面端那条链路

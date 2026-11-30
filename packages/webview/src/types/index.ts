@@ -1225,8 +1225,9 @@ export interface ChatState {
   isQueueCollapsed: boolean;
   editingQueuedId: string | null;
   isStreaming: boolean;
-  // Compaction in progress — shows the "正在压缩对话" hint after the blinking
-  // cursor at the end of the message list.
+  // Compaction in progress — shows the temporary 「正在压缩对话」 block (the
+  // thinking-block shape) at the end of the message list until the real compact
+  // block lands.
   isCompacting: boolean;
   // Session restore in progress (desktop): the pane switched optimistically to
   // the target session and shows the sweep loading animation over the message

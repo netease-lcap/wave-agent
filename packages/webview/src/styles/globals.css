@@ -48,18 +48,6 @@ body {
   padding-right: env(safe-area-inset-right, 0px);
 }
 
-/* Animations */
-@keyframes blink {
-  0%,
-  50% {
-    opacity: 1;
-  }
-  51%,
-  100% {
-    opacity: 0;
-  }
-}
-
 /* Simple codicon setup - file and folder icons */
 .codicon {
   font-family: codicon;

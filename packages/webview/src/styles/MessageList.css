@@ -263,6 +263,11 @@
 .messages-container--virtual
   .timeline-run--single
   > [data-message-id]
+  > .timeline-row::after,
+/* 压缩进行中的临时块也是一行：这一轮只剩它一颗点时同样不画竖线。 */
+.messages-container--virtual
+  .timeline-run--single
+  > [data-compaction-hint]
   > .timeline-row::after {
   display: none;
 }
