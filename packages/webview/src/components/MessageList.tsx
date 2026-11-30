@@ -431,7 +431,14 @@ export const MessageList = forwardRef<
         const cardRows: number[] = [];
         for (let i = runStart; i <= end; i++) {
           const item = items[i];
-          if (item.kind === "message" && item.foldKey) cardRows.push(i);
+          // 压缩进行中的临时块折进卡里时也算一条卡内活动：它的起笔/收口要跟
+          // 卡内消息行同一套规则（见下面 `--lead` / `--tail`）。
+          if (
+            (item.kind === "message" || item.kind === "compaction") &&
+            item.foldKey
+          ) {
+            cardRows.push(i);
+          }
         }
         const addClass = (row: number, name: string) => {
           classes[row] = classes[row] ? classes[row] + " " + name : name;
@@ -459,8 +466,9 @@ export const MessageList = forwardRef<
         return;
       }
       if (item.kind === "compaction") {
-        // 临时压缩块是列表里最后一颗点：竖线因此一路接到它身上，摘要块落地时
-        // 线不会突然长出来。它自己就是 run 的末行，轮间留白照常落在这一行。
+        // 临时压缩块也是一颗真实的点：竖线因此一路接到它身上，摘要块落地时线
+        // 不会突然长出来。它折进卡里时按卡内活动行那套算起收（下面 cardRows），
+        // 留在列表末尾时它就是 run 的末行，轮间留白照常落在这一行。
         if (runStart === -1) runStart = i;
         dots += 1;
         return;
@@ -1660,7 +1668,9 @@ export const MessageList = forwardRef<
                     // 展开的折叠卡里的活动行：CSS 靠它区分「卡内行」与「卡外行」
                     // （卡外行在聚焦视图下不画时间线节点，卡内行与普通视图同款）。
                     data-in-fold={
-                      item?.kind === "message" ? item.foldKey : undefined
+                      item?.kind === "message" || item?.kind === "compaction"
+                        ? item.foldKey
+                        : undefined
                     }
                     data-measured-message-id={
                       item?.kind === "message" ? item.message.id : undefined

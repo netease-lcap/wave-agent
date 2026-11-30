@@ -183,6 +183,59 @@ describe("聚焦视图", () => {
     expect(document.querySelector(".timeline-run--lead")).toBeNull();
   });
 
+  it("压缩进行中的临时块折进正在跑的那一轮，卡外不多一行", async () => {
+    // spec ui/focus-view.md「压缩块与通知行」：压缩块按过程折叠。还没落地的临时块
+    // 同理 —— 它属于这一轮，收起态只看得到卡头，展开才在卡内末尾看到这一行。
+    window.localStorage.setItem(FOCUS_KEY, "1");
+    await renderWith(
+      [
+        MockDataGenerator.createUserMessage("第一问", "u1"),
+        MockDataGenerator.createAssistantMessageWithTool(
+          "",
+          "Read",
+          "{}",
+          "ok",
+        ),
+      ],
+      { streaming: true },
+    );
+    await waitFor(() =>
+      expect(screen.getAllByTestId("focus-fold")).toHaveLength(1),
+    );
+
+    act(() => {
+      sendCommand("compactionStateChange", { isCompacting: true });
+    });
+
+    // 收起态：卡内内容不渲染，「正在压缩对话」不再单独占卡外一行。
+    expect(screen.queryByTestId("compaction-hint")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("focus-fold-head"));
+    await waitFor(() =>
+      expect(screen.getByTestId("compaction-hint")).toBeInTheDocument(),
+    );
+    // 它是卡内的一行：虚拟行带 data-in-fold，与展开卡里的活动行同款（有时间线
+    // 节点与左内衬，样式口径见 Message.css）。
+    expect(
+      screen.getByTestId("compaction-hint").closest("[data-in-fold]"),
+    ).not.toBeNull();
+  });
+
+  it("空闲时手动压缩没有「正在跑的一轮」，临时块仍留在列表末尾", async () => {
+    window.localStorage.setItem(FOCUS_KEY, "1");
+    await renderWith(conversation());
+    await waitFor(() =>
+      expect(screen.getAllByTestId("focus-fold")).toHaveLength(1),
+    );
+
+    act(() => {
+      sendCommand("compactionStateChange", { isCompacting: true });
+    });
+
+    const hint = screen.getByTestId("compaction-hint");
+    expect(hint.closest("[data-in-fold]")).toBeNull();
+  });
+
   it("轮尾那条消息里思考与答复并存时，思考收进卡、卡外只留答复", async () => {
     // 真实会话里常见：一条 assistant 消息 blocks = [reasoning, text]。折叠粒度
     // 若按整条消息算，思考就跟着答复一起露在卡外（spec 场景 2 按块切）。

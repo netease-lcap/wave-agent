@@ -1334,6 +1334,11 @@
   .messages-container--virtual
   .timeline-run--tail
   > [data-message-id]
+  > .timeline-row--last::after,
+[data-host="desktop"]
+  .messages-container--virtual
+  .timeline-run--tail
+  > [data-compaction-hint]
   > .timeline-row--last::after {
   top: 0;
   bottom: auto;

@@ -74,6 +74,13 @@ export interface FocusCompactionItem {
   kind: "compaction";
   /** 虚拟列表的行 key：全局只有一个这条临时块。 */
   key: string;
+  /**
+   * 折进这一轮卡里时带上卡的 key（只有展开的卡才会为它生成这一行）。
+   *
+   * 与压缩块本身同一套摆放规则：压缩进行中的临时块是这一轮的过程，落在卡内、
+   * 卡外不多一行；只有这一轮没有可折叠的活动（没有卡）时才退回列表末尾。
+   */
+  foldKey?: string;
 }
 
 export type FocusItem =
@@ -393,8 +400,9 @@ export function buildFocusItems(
    */
   notice?: string,
   /**
-   * 压缩进行中：在最末尾追加一行临时块（真实摘要块还没落地）。位置与上面那条
-   * 说明行同一套做法 —— 固定 key、不参与消息坐标映射。
+   * 压缩进行中（真实摘要块还没落地）。落在最后那一轮里时折进这张卡、卡外不多
+   * 一行；没有可折的轮（空闲时手动 `/compact`、或那一轮没有可折叠的活动）时
+   * 退回列表末尾一行。两种形态都用固定 key、都不参与消息坐标映射。
    */
   isCompacting?: boolean,
 ): FocusItems {
@@ -453,11 +461,17 @@ export function buildFocusItems(
     });
   };
 
-  /** 压缩进行中：末尾一行临时块（两条返回路径都要追加）。 */
+  /**
+   * 压缩进行中、且它落在窗口里最后那一轮里时，临时块折进那一轮的卡：收起态卡内
+   * 内容不渲染（只看见进行态的卡头），展开态才为它生成一行。跟压缩块本身摆法
+   * 一致 —— 真实 compact 消息落地时它作为一条消息进同一张卡，卡外不多出任何行。
+   */
+  let compactionFoldKey: string | undefined;
+
+  /** 压缩进行中：没有可折的轮时，退回列表末尾一行临时块。 */
   const pushCompaction = () => {
-    if (isCompacting) {
-      items.push({ kind: "compaction", key: "compaction-hint" });
-    }
+    if (!isCompacting || compactionFoldKey) return;
+    items.push({ kind: "compaction", key: "compaction-hint" });
   };
 
   if (!focus) {
@@ -522,6 +536,12 @@ export function buildFocusItems(
       // 一条历史中断轮会在后面那轮跑着的时候冒充进行态。
       const isTailRun = runEnd >= messages.length;
       const foldKey = "focus-fold:" + turnKey;
+      // 压缩进行中、这一轮还在跑（空闲时手动 /compact 没有「正在跑的一轮」，
+      // 那份临时块仍留在列表末尾）：临时块归这一轮，跟 compact 说明块同一套
+      // 摆放规则 —— 卡外不多一行。
+      if (isCompacting && isTailRun && isStreaming) {
+        compactionFoldKey = foldKey;
+      }
       // 展开的这一轮不再是一行：卡里的活动各自成行，交给虚拟列表按行窗口化
       // （对齐 CC 桌面端 —— 它的行粒度是 step，展开就是把收起的 step 放回列表，
       // 行高估算与挂载都按行算）。收起态仍是「卡头一行 + 卡外答复」。
@@ -554,6 +574,12 @@ export function buildFocusItems(
             messageIndex: part.sourceIndex,
             foldKey,
           });
+        }
+        // 压缩进行中：临时块是这一轮的最后一个过程（真实 compact 消息落地前的
+        // 占位），排在卡内活动之后、卡外答复之前 —— 落地时它作为一条 compact
+        // 消息进 folded，正是这个位置。
+        if (compactionFoldKey === foldKey) {
+          items.push({ kind: "compaction", key: "compaction-hint", foldKey });
         }
         // 卡外的行排在卡内行之后，与收起态同序。
         for (const part of kept) {
