@@ -597,7 +597,7 @@ Claude Code 把**每个** settings hook 事件都镜像成 `classic.<Event>`，�
 
 三样的尺寸口径对齐 Claude Code 桌面端（它的 `above-prompt` 站点 / 状态行 / cds Toast）：带的上限 `calc(11lh + 40px)`（那 40px 是滚动内衬，首末条的描边与焦点环不被容器边缘切掉），滚动条隐掉；状态行是一条水平行、`plugin: text`、单行省略，放不下的收成 `+N`（收起来时才给每段 32ch 的天花板）；提示是固定右下角浮层、360px、正文按 240 字符截断 —— 它不参与输入区布局，因此也不受输入卡宽度约束。带与状态行仍然与输入卡同列同宽（插件端 800 / 桌面 768）。
 
-**状态行与提示都贴在输入卡上沿**：Claude Code 桌面端把状态行（`data-engine-cowork-status`）与提示行（`data-engine-cowork-hint`）叠进输入卡上沿那个栈（`data-composer-block-stack`，行间距 8px、左右内衬 12px、`text-footnote` 字号、muted、单行省略），状态在上、提示在下；我们照这个分工把两行都收进输入卡上沿，字号、muted、单行省略同一条口径，差别只有左右内衬（6px，与输入卡内衬对齐）与状态行仍右对齐 —— CC 那两行的 className 里没有 `justify-*`，两行都左对齐；我们保留右对齐是给 `+N` 收起留测量轨道，改了就得连带重算收起阈值。
+**状态行与提示都贴在输入卡上沿**：Claude Code 桌面端把状态行（`data-engine-cowork-status`）与提示行（`data-engine-cowork-hint`）叠进输入卡上沿那个栈（`data-composer-block-stack`，行间距 8px、左右内衬 12px、`text-footnote` 字号、muted、单行省略），状态在上、提示在下；我们照这个分工把两行都收进输入卡上沿，字号、muted、单行省略同一条口径，**从行到卡留 6px**（行间距也是 6px；CC 那个栈是 `gap-2` + `pb-2`，8px —— 贴在卡片描边上太难看了），差别只有左右内衬（6px，与输入卡内衬对齐）与状态行仍右对齐 —— CC 那两行的 className 里没有 `justify-*`，两行都左对齐；我们保留右对齐是给 `+N` 收起留测量轨道，改了就得连带重算收起阈值。
 
 **提示浮层不是输入区的一部分**：它会盖住输入卡右下角，所以既能点 × 关掉、也在 `toastQueueMax` 条之后丢最旧的一条；`position: fixed` 让 50 条长提示不会把消息区压成 0（历史缺陷：这三样都没有上限时，60 行的带把输入卡顶出视口）。
 

@@ -119,9 +119,15 @@ describe("Desktop mod composer slot alignment", () => {
     const lastItemBottom = last ? last.getBoundingClientRect().bottom : null;
     expect(lastItemBottom).not.toBeNull();
     expect(lastItemBottom as number).toBeLessThanOrEqual(statusBox.y);
-    // 6px 的段间距给 1px 亚像素容差。
     expect(statusBox.y + statusBox.height).toBeLessThanOrEqual(hintBox.y);
     expect(hintBox.y + hintBox.height).toBeLessThanOrEqual(card.y);
+    // 间距本身也要钉住：贴着卡片描边（0px）曾经是「看着难看」的那个 bug，
+    // 而「小于等于」那种断言对 0 也照样绿。三处都是 6px 的行间距，给 1px 容差。
+    const gap = (a: DOMRect, b: DOMRect) => Math.round(b.y - (a.y + a.height));
+    expect(gap(statusBox, hintBox)).toBeGreaterThanOrEqual(5);
+    expect(gap(statusBox, hintBox)).toBeLessThanOrEqual(7);
+    expect(gap(hintBox, card)).toBeGreaterThanOrEqual(5);
+    expect(gap(hintBox, card)).toBeLessThanOrEqual(7);
 
     // 提示不在这条对齐轴上：它是固定右下角浮层（CC 的 cds Toast 口径），
     // 刻意不受输入卡宽度约束 —— 宽度对齐的断言不该把它算进来。

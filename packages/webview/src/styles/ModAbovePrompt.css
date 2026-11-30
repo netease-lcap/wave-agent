@@ -80,7 +80,9 @@
 /* ── 状态行 ─────────────────────────────────────────────────────────── */
 
 /* 一行、右对齐（CC 的 `flex items-center justify-end gap-sm text-footnote
-   text-muted`）。竖排多行那一版比 CC 更抢注意力，也把输入卡往下推。 */
+   text-muted`）。竖排多行那一版比 CC 更抢注意力，也把输入卡往下推。
+   行间距 6px：没有提示行时它就是栈里末行，与输入卡之间也靠这条下外边距留 6px；
+   有提示行时两行的间距由提示行的上外边距表示（CC 的上沿栈是 `gap-2` + `pb-2`）。 */
 .mod-status {
   position: relative;
   display: flex;
@@ -89,6 +91,7 @@
   justify-content: flex-end;
   gap: 8px;
   margin-top: 6px;
+  margin-bottom: 6px;
   padding: 0 6px;
   font-size: 12px;
   color: var(--vscode-descriptionForeground, #888);
@@ -147,6 +150,8 @@
    要右对齐来收 `+N`，提示就是一句从左往右读的话。 */
 .mod-prompt-hint {
   margin-top: 6px;
+  /* 它是栈里的末行：与输入卡之间留 6px，别让文字贴着卡片的描边。 */
+  margin-bottom: 6px;
   padding: 0 6px;
   font-size: 12px;
   line-height: 16px;
