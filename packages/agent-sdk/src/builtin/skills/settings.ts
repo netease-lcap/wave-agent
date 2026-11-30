@@ -899,7 +899,7 @@ Rules use the format \`ToolName(pattern)\`. The wildcard \`*\` has different sem
 
 - \`Bash(git status*)\` matches \`git status\`, \`git status -s\`, \`git status --short\`
 - \`Bash(npm run *)\` matches \`npm run build\`, \`npm run test:unit\`
-- \`*\` → \`.*\` regex conversion, so \`Bash(node */scripts/*.mjs*)\` matches \`node plugins/code2cwspec/scripts/check-manifest.mjs\`
+- \`*\` → \`.*\` regex conversion, so \`Bash(node */scripts/*.mjs*)\` matches \`node plugins/code2spec/scripts/init-specs.mjs\`
 
 **File tool rules** (\`Read\`, \`Write\`, \`Edit\`) — \`*\` does NOT cross \`/\` (glob-style, use \`**\` for directories):
 
