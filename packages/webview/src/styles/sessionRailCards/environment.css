@@ -1,18 +1,18 @@
 /* 对话信息栏「环境」卡。行本身复用 SessionRailCard.css 的 .session-rail-row 系列
    （主文案省略、次要信息 11px），这里只补这一卡独有的东西：目录行右侧的复制
-   按钮。热区与卡片壳右端「打开面板」的箭头同档（18px 按钮、12px 图标），字号
-   不另立一档，颜色只取 vscode 主题变量。 */
+   按钮。热区与卡片壳右端「打开面板」的箭头同档（22px 热区、8px 圆角、14px
+   图标），字号不另立一档，颜色只取 vscode 主题变量。 */
 
 .session-rail-env-copy {
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  width: 18px;
-  height: 18px;
+  width: 22px;
+  height: 22px;
   padding: 0;
   border: none;
-  border-radius: 4px;
+  border-radius: 8px;
   background: transparent;
   color: var(--vscode-icon-foreground, var(--vscode-foreground));
   cursor: pointer;
@@ -27,8 +27,8 @@
   outline-offset: -1px;
 }
 
-/* CopyPathIcon 自带 16px 的 width/height 属性，这里压到 11px 文案那一档的高度。 */
+/* CopyPathIcon 自带 16px 的 width/height 属性，这里压到桌面端密集图标档 14px。 */
 .session-rail-env-copy-icon {
-  width: 12px;
-  height: 12px;
+  width: 14px;
+  height: 14px;
 }

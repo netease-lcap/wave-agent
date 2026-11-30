@@ -39,8 +39,11 @@
   padding: 0 8px 0 12px;
 }
 
+/* 栏标题是「面板标题」档：与 `.desktop-panel-toolbar-title` 同为 14px/600，
+   行高取正文 22 使 44px 面板头里居中稳定（原来 12/normal，文字盒仅 17 高）。 */
 .session-rail-title {
-  font-size: 12px;
+  font-size: 14px;
+  line-height: 22px;
   font-weight: 600;
   color: var(--vscode-foreground);
   white-space: nowrap;
@@ -79,8 +82,8 @@
 }
 
 .session-rail-section-title {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
-  line-height: 16px;
+  line-height: 20px;
   color: var(--vscode-descriptionForeground, #999);
 }

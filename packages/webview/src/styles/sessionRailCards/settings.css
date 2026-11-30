@@ -9,8 +9,8 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 11px;
-  line-height: 16px;
+  font-size: 12px;
+  line-height: 20px;
   color: var(--vscode-descriptionForeground, #999);
   font-variant-numeric: tabular-nums;
 }
