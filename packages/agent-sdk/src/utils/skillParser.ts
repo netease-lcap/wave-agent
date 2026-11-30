@@ -5,6 +5,7 @@ import {
   findUnresolvedDirectoryPlaceholders,
   substituteDirectoryPlaceholders,
 } from "./directoryPlaceholders.js";
+import { normalizeCommandArgumentNames } from "./commandArgumentParser.js";
 import type {
   ParsedSkillFile,
   SkillParseOptions,
@@ -156,6 +157,11 @@ export function parseSkillFile(
     // and one mistyped shorthand must not take the skill out of the menu and
     // the model's list with it.
     const aliases = parseAliases(result.frontmatter.aliases, result.warnings);
+    // `arguments` 与自定义命令同一个键、同一套解析与替换（见
+    // `utils/commandArgumentParser.ts`）：声明过名字，正文的 `$名字` 才替换。
+    const argumentNames = normalizeCommandArgumentNames(
+      result.frontmatter.arguments,
+    );
 
     result.skillMetadata = {
       name: result.frontmatter.name,
@@ -175,6 +181,7 @@ export function parseSkillFile(
       result.frontmatter["argument-hint"].trim()
         ? { argumentHint: result.frontmatter["argument-hint"].trim() }
         : {}),
+      ...(argumentNames.length > 0 ? { arguments: argumentNames } : {}),
     };
 
     // Validate metadata if requested

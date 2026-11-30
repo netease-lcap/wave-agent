@@ -74,6 +74,12 @@ export interface CustomSlashCommandConfig {
   allowedTools?: string[];
   /** frontmatter `argument-hint`。 */
   argumentHint?: string;
+  /**
+   * frontmatter `arguments`：位置参数的名字，按声明顺序对应第 1、2… 个参数，
+   * 正文用 `$名字` 引用（`arguments: system target_stack` → `$system`）。与 CC
+   * 同一个键、同一套替换实现，见 `utils/commandArgumentParser.ts`。
+   */
+  arguments?: string[];
 }
 
 export interface CustomSlashCommand {

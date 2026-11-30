@@ -231,7 +231,7 @@ export class SlashCommandManager {
         // Generate description: prioritize custom description, otherwise use default description
         const description =
           command.description ||
-          `Custom command: ${command.name}${hasParameterPlaceholders(command.content) ? " (supports parameters)" : ""}`;
+          `Custom command: ${command.name}${hasParameterPlaceholders(command.content, command.config?.arguments) ? " (supports parameters)" : ""}`;
 
         // Register as a regular command with a handler that executes the custom command
         this.registerCommand({
@@ -551,7 +551,7 @@ export class SlashCommandManager {
       // Generate description: prioritize custom description, otherwise use default description
       const description =
         command.description ||
-        `Plugin command: ${namespacedName}${hasParameterPlaceholders(command.content) ? " (supports parameters)" : ""}`;
+        `Plugin command: ${namespacedName}${hasParameterPlaceholders(command.content, command.config?.arguments) ? " (supports parameters)" : ""}`;
 
       this.registerCommand({
         id: namespacedId,
@@ -918,7 +918,11 @@ export class SlashCommandManager {
     args?: string,
   ): { content: string; config?: CustomSlashCommandConfig } {
     const withArgs = args
-      ? substituteCommandParameters(command.content, args)
+      ? substituteCommandParameters(
+          command.content,
+          args,
+          command.config?.arguments,
+        )
       : command.content;
     const context = { pluginRoot: command.pluginRoot };
     const content = substituteDirectoryPlaceholders(withArgs, context);

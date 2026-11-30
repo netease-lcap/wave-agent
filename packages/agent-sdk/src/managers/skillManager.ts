@@ -1023,7 +1023,11 @@ export class SkillManager extends EventEmitter {
     let mainContent = yaml === null ? skill.content : body.trim();
 
     // 1. Substitute parameters ($1, $ARGUMENTS, etc.)
-    mainContent = substituteCommandParameters(mainContent, argsString);
+    mainContent = substituteCommandParameters(
+      mainContent,
+      argsString,
+      skill.arguments,
+    );
 
     // 2. Substitute the directory placeholders. The same resolver the skill's
     // `allowed-tools` rules went through at parse time, so the body and the
