@@ -1104,6 +1104,23 @@ class MessageHandler(
                 }
                 postMessage("desktopModBand", buildJsonObject { put("bands", bands) })
             }
+            "modPromptHintRender" -> {
+                // 输入框那行提示（spec「`PromptHint`：输入框那行提示」）：与带同一条
+                // 拉取链路。载荷原样转交（`isDraft` / `isWorking` + 可选的量宽字段），
+                // 回包只有一句文本（空串 = 没有 mod 说话）。
+                val payload = msg["payload"]?.jsonObject ?: JsonObject(emptyMap())
+                val text = try {
+                    session.agent?.renderModPromptHint(payload) ?: JsonPrimitive("")
+                } catch (e: StdioClientException) {
+                    LOG.warn("modPromptHintRender failed: ${e.message}")
+                    JsonPrimitive("")
+                }
+                // 归属键原样带回：草稿态连着来回时两笔请求会在途，webview 只认最新。
+                postMessage("desktopModPromptHint", buildJsonObject {
+                    msg["requestId"]?.let { put("requestId", it) }
+                    put("text", text)
+                })
+            }
             // 面板/带里的一次交互：载荷原样退回 CLI 进程里那个 mod（宿主不解释
             // 字段 —— `paneId` 可能是带自己的固定值 `above-prompt`）。
             "modPanelEvent" -> {

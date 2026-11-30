@@ -178,7 +178,10 @@
   align-items: flex-start;
   justify-content: flex-start;
   gap: 2px;
+  /* 栈是 flex + gap，行与行、行与下一块之间都用 gap 排 —— 行自己的上下外边距
+     在这里会叠加成双倍间距。 */
   margin-top: 0;
+  margin-bottom: 0;
   padding: 0;
   white-space: normal;
 }
@@ -196,4 +199,13 @@
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
+}
+
+/* 提示行贴在这个栈的最下面、右对齐（spec「在 IDE 插件里画」）：栈本身已经给了
+   行间距与内衬，这里只把桌面端那套「卡上沿、左对齐」的口径改掉。 */
+.mod-prompt-hint[data-variant="stack"] {
+  margin-top: 0;
+  margin-bottom: 0;
+  padding: 0;
+  text-align: right;
 }

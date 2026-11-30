@@ -3,13 +3,15 @@ import { Box, Text } from "ink";
 import { useTerminalSize } from "../../contexts/useTerminalSize.js";
 import type { ModTreeNode } from "wave-agent-sdk/types";
 import { Markdown } from "../Markdown.js";
+import { ModRaster, type ModRasterFrame } from "./ModRaster.js";
 
 /**
  * 把 mod 返回的元素树画成 Ink（spec `ecosystem/plugin-mods.md`「终端渲染」）。
  *
  * 与 webview 那份 `ModPanelRenderer` 同一个输入、不同的输出：树是宿主侧校验过的
- * 纯数据，这里每个元素对应一段固定实现。终端那张表少 `Svg`（校验器已经按端拒掉
- * 了，这里兜底画一行占位），其余九个元素直译成 Ink 自己的 flexbox。
+ * 纯数据，这里每个元素对应一段固定实现。终端那张表少 `Svg`、多一块逐 cell 的
+ * `Raster`（校验器已经按端拒掉了画不出的名字，这里兜底画一行占位），其余九个
+ * 元素直译成 Ink 自己的 flexbox。
  *
  * 这里**不发事件**：终端没有指针，交互只有「焦点 + 键盘」一条路，由
  * `ModPane` 收键盘、按 `key` 回传给 mod。本组件只知道「谁现在被聚焦」。
@@ -105,6 +107,21 @@ export interface ModTreeViewProps {
   draft?: string;
   /** 展开中的 `Select`：`key` 与候选下标。 */
   openSelect?: { key: string; index: number };
+  /**
+   * 站点实例：面板是 pane id，输入框上方的带是 `above-prompt`。
+   *
+   * `Raster` 的画布按「站点实例 + 元素 `key`」定位，`$.ui.blit` 也是这么找的。
+   */
+  requestId?: string;
+  /**
+   * 画这棵树的 mod（`modId`）。
+   *
+   * 画布归画它的那个 mod：带上它之后，两个 mod 用同一个元素 `key` 也碰不到
+   * 彼此的布（带站点里所有 mod 共用一个实例 id，光靠 `key` 分不开）。
+   */
+  modId?: string;
+  /** 这一端已经收到的 blit 帧（spec「画一张 cell 画布」）。 */
+  rasterFrames?: Record<string, ModRasterFrame>;
 }
 
 export const ModTreeView: React.FC<ModTreeViewProps> = ({
@@ -112,6 +129,9 @@ export const ModTreeView: React.FC<ModTreeViewProps> = ({
   focusKey,
   draft,
   openSelect,
+  requestId,
+  modId,
+  rasterFrames,
 }) => {
   const { columns } = useTerminalSize();
 
@@ -126,6 +146,9 @@ export const ModTreeView: React.FC<ModTreeViewProps> = ({
       focusKey={focusKey}
       draft={draft}
       openSelect={openSelect}
+      requestId={requestId}
+      modId={modId}
+      rasterFrames={rasterFrames}
     />
   ));
 
@@ -305,6 +328,31 @@ export const ModTreeView: React.FC<ModTreeViewProps> = ({
           {progressBar(ratio, cells)}
           {figure ? ` ${figure}` : ""}
         </Text>
+      );
+    }
+    case "Raster": {
+      const columns = props.columns;
+      const rows = props.rows;
+      const cells = props.cells;
+      // 校验器已经按尺寸与 cells 卡过一遍；这里的兜底是给旧树 / 旧宿主的。
+      if (
+        typeof columns !== "number" ||
+        typeof rows !== "number" ||
+        typeof cells !== "string" ||
+        typeof props.key !== "string"
+      ) {
+        return <Text dimColor>[Raster]</Text>;
+      }
+      return (
+        <ModRaster
+          requestId={requestId ?? ""}
+          modId={modId ?? ""}
+          frameKey={props.key}
+          columns={columns}
+          rows={rows}
+          cells={cells}
+          frames={rasterFrames}
+        />
       );
     }
     case "Link": {

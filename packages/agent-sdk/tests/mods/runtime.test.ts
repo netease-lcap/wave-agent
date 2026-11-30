@@ -94,6 +94,8 @@ function host(overrides: Partial<ModRuntimeHost> = {}): ModRuntimeHost {
     // 默认「桌面端在画」：`$.ui.open` 的 isPlaced 默认该是 true。
     surfaces: vi.fn(() => ["desktop"] as const),
     invalidate: vi.fn(),
+    // 默认「这一帧画上了」：只有终端会收到 blit，拒与不拒由各用例自己覆盖。
+    blit: vi.fn(async () => ({})),
     setStatus: vi.fn(),
     showToast: vi.fn(),
     stateGet: vi.fn(() => undefined),
@@ -329,7 +331,7 @@ describe("ModRuntime 的 require", () => {
     const result = await mod.callHook("ui.render", {});
     expect(result.ok && result.value).toMatchObject({
       children: [
-        "Box,Button,Code,Fragment,Input,Link,Markdown,Progress,Select,Svg,Text",
+        "Box,Button,Code,Fragment,Input,Link,Markdown,Progress,Raster,Select,Svg,Text",
       ],
     });
   });

@@ -14,10 +14,10 @@ import type { ErrorCategory } from "../telemetry/errorCategory.js";
 /**
  * 支持的元素。新增一个要同时改 runtime 的工厂与各端的渲染器。
  *
- * 这张是**并集**：桌面端全有；终端少 `Svg`（没有矢量画布），见
- * {@link MOD_SURFACE_ELEMENTS} 与 spec「元素表按端分」。与 Claude Code 的四张表
- * 相比只少 `Client` / `Shader` / `Raster` / `Image` 四件（都要在渲染端执行 mod
- * 附带的第二份模块或画位图，spec「交付分层」没做）。
+ * 这张是**并集**：桌面端与 IDE 全有；终端少 `Svg`（没有矢量画布）但独有
+ * `Raster`（逐 cell 的画布），见 {@link MOD_SURFACE_ELEMENTS} 与 spec「元素表按
+ * 端分」。与 Claude Code 的四张表相比只少 `Client` / `Shader` / `Image` 三件
+ * （都要在渲染端执行 mod 附带的第二份模块或画位图，spec「交付分层」没做）。
  */
 export const MOD_ELEMENT_TYPES = [
   "Box",
@@ -30,6 +30,7 @@ export const MOD_ELEMENT_TYPES = [
   "Code",
   "Markdown",
   "Progress",
+  "Raster",
 ] as const;
 
 export type ModElementType = (typeof MOD_ELEMENT_TYPES)[number];
@@ -197,6 +198,31 @@ export interface ModBandRenderResult {
 
 /** `AbovePrompt` 站点的 `requestId`（spec「状态带、状态行与提示」）。 */
 export const MOD_BAND_INSTANCE_ID = "above-prompt";
+
+/**
+ * `PromptHint` 站点的实例 id（spec「`PromptHint`：输入框那行提示」）。
+ *
+ * 单实例：一条会话只有一个输入框，不像面板那样按 pane 分。与 Claude Code 的
+ * `requestId: "prompt-hint"` 同名。
+ */
+export const MOD_PROMPT_HINT_INSTANCE_ID = "prompt-hint";
+
+/**
+ * `PromptHint` 站点那一行文本的上限（spec「限额」）。
+ *
+ * 与 Claude Code 桌面端把这一行 `slice(0, 512)` 同一个数：它是一行省略的提
+ * 示，不是一块可以滚的正文。
+ */
+export const MOD_PROMPT_HINT_MAX_TEXT = 512;
+
+/**
+ * `PromptHint` 的节流间隔（毫秒）。
+ *
+ * `PromptHint` 的入参里有「有没有草稿」「在不在跑」两个布尔，它们随用户每敲一个
+ * 字、每起一次回合变；按变化即问会把一个 hook 跑成打字机。Claude Code 桌面端用
+ * 的是 300ms，这里对齐同一个数：停手 300ms 之后问一次，仍能当心跳用。
+ */
+export const MOD_PROMPT_HINT_DEBOUNCE_MS = 300;
 
 /**
  * `ui.render` 事件里 `props.bodyColumns` 的**缺省值**。
@@ -393,28 +419,89 @@ export type ModPromptFillMode = "replace" | "append" | "insert";
  * 能画 mod 树的一端（spec「会话事实」的 `$.session.surfaces()`）。
  *
  * 四个名字照 Claude Code 的 `RenderSurface` 取，`$.ui.resolve(e)` 也按它选
- * 元素表。一期两端真的会画：桌面端与前端的终端 CLI；VS Code / JetBrains 都不画，
- * 所以它们此刻**不在**数组里（`[]` 就是「没有界面」）。
+ * 元素表。一期三端真的会画：终端 CLI（`terminal`）、桌面端（`desktop`）、
+ * VS Code 与 JetBrains 共用的插件面板（`vscode`，见 `ModIdePanes`）。数组为空
+ * 表示「这个进程里没有界面」，例如 `wave -p` 这种一次性调用 —— 不是「这一端不
+ * 存在」。
  */
 export type ModRenderSurface = "terminal" | "desktop" | "vscode" | "mobile";
 
 /**
  * 各端能画的元素名（spec「元素表按端分」）。
  *
- * 桌面端 10 个；终端 9 个 —— 只少 `Svg`（终端没有矢量画布）。`Progress` 两端都
- * 有，与 Claude Code 四端一致。`$.ui.resolve(e)` 按 `e.surface` 取这里的名单造表，
- * `validateModTree` 按同一份名单拒绝画不出的名字 —— 两处必须是同一个数据源，
- * 否则 mod 拿得到构造器、树却在渲染时被拒。
+ * 两端各 10 个，差别只有一对：桌面端 / IDE 有 `Svg` 没有 `Raster`（矢量
+ * 画布 vs 逐 cell 的字符画布），终端反过来。`$.ui.resolve(e)` 按 `e.surface` 取
+ * 这里的名单造表，`validateModTree` 按同一份名单拒绝画不出的名字 —— 两处必须
+ * 是同一个数据源，否则 mod 拿得到构造器、树却在渲染时被拒。
  */
 export const MOD_SURFACE_ELEMENTS: Record<
   Extract<ModRenderSurface, "terminal" | "desktop" | "vscode">,
   readonly ModElementType[]
 > = {
-  desktop: MOD_ELEMENT_TYPES,
+  // 桌面端没有字符画布：`Raster` 放进来也画不出（Claude Code 的桌面端同样把
+  // 它排除在元素表外，插件靠 `kit.Raster === undefined` 自己降级）。
+  desktop: MOD_ELEMENT_TYPES.filter((name) => name !== "Raster"),
   // IDE 画的是同一份 webview，元素集与桌面端一致（有 `Svg`）。
-  vscode: MOD_ELEMENT_TYPES,
+  vscode: MOD_ELEMENT_TYPES.filter((name) => name !== "Raster"),
   terminal: MOD_ELEMENT_TYPES.filter((name) => name !== "Svg"),
 };
+
+/**
+ * `Raster` 的「用这一端自己的默认色」（spec「画一张 cell 画布」）。
+ *
+ * 一个不像颜色的数：`0x01000000` 超出了 `0x00RRGGBB` 的范围，所以不会与真正的
+ * 黑色（`0x000000`）撞上。与 Claude Code 的 `RasterProps` 同一个值。
+ */
+export const MOD_RASTER_DEFAULT_COLOR = 0x01000000;
+
+/**
+ * `$.ui.blit` 的参数（spec「画一张 cell 画布」）。
+ *
+ * 用途是**只换像素、不重跑 `ui.render`**：一帧一帧改的动画（插件的 estate 地图每
+ * 140ms 拍一张）走 `invalidate` 会把整棵树的构建与校验都算进每一帧，`blit` 只把
+ * 已经画出来的那块画布的 cells 换掉。
+ *
+ * `requestId` 是**站点实例**（`ui.render` 事件里的 `e.requestId`，面板就是 pane
+ * id），`key` 是那块 `Raster` 元素的 key —— 两者一起才定位得到目标画布。与 Claude
+ * Code 的 `UiBlitArgs` 逐字段同形，插件不用改一行。
+ */
+export interface ModBlitArgs {
+  requestId: string;
+  key: string;
+  /**
+   * 这两格尺寸可以省略：省略就沿用已经画出来的那块画布的尺寸，给了就必须与它
+   * 一致（改尺寸是重画一棵树，不是换像素）。与 Claude Code 同一条 —— 它那边是
+   * `columns ?? 已挂载的 columns`，官方那个 Clawd 动画就是只给 `cells` 的。
+   */
+  columns?: number;
+  rows?: number;
+  /** 与 `Raster.cells` 同一种编码（见 {@link MOD_RASTER_DEFAULT_COLOR} 上方那段）。 */
+  cells: string;
+}
+
+/**
+ * `$.ui.blit` 的回执。
+ *
+ * `deny` 带原因时这一帧没画上去：这一端没有字符画布、那块画布还没画出来、或者
+ * 尺寸与已画的那块不一致（换了 `columns` / `rows` 得走 `ui.render` 重新画一棵
+ * 树，`blit` 只换像素）。插件据此知道「我的地图是旧的」。
+ */
+export interface ModBlitResult {
+  deny?: string;
+}
+
+/**
+ * 宿主侧收到的一次 blit 请求（`AgentCallbacks.onModBlit`）。
+ *
+ * 比 mod 那边多两个字段：`sessionId`（哪条会话）与 `blitId`（回执键 —— 一组
+ * `requestId` / `key` 会在一帧里被反复改写，回执只能按这一次请求对号）。
+ */
+export interface ModRasterBlitRequest extends ModBlitArgs {
+  /** 是谁在画：画布归画它的那个 mod，别的 mod 拿同一个 `key` 碰不到它。 */
+  modId: string;
+  sessionId: string;
+  blitId: string;
+}
 
 /**
  * `$.ui.open()` 的结果（spec「面板放得下吗」）。
@@ -1796,6 +1883,20 @@ export const MOD_LIMITS = {
   svgDimension: 4096,
   /** `Select.options` 的条数上限（同上）。 */
   selectOptions: 64,
+  /** `Raster` / `$.ui.blit` 的列数上限（与 Claude Code 同一个数）。 */
+  rasterColumns: 512,
+  /** 行数上限：比列少一半，与 Claude Code 同一条（它的行上限是 256）。 */
+  rasterRows: 256,
+  /**
+   * 一棵树里**所有** `Raster` 的 `columns * rows` 之和的上限（格子数）。
+   *
+   * 与 Claude Code 同一条口径：它按「每棵树里的 Raster 格子总数」算，而不是按
+   * 单个画布的字符串长度 —— 逐块都合法也能拼出一棵解码要几百 MB 的树。一格
+   * 12 字节，所以 262,144 格解出来是 3 MB。
+   */
+  rasterCellsPerTree: 262_144,
+  /** 一块画布每秒最多接多少帧（同上：超过就 `deny`，不排队）。 */
+  rasterBlitsPerSecond: 120,
   /** 单个 hook 执行时间。 */
   hookTimeoutMs: 5_000,
   /** 同一面板两次刷新的最小间隔。 */

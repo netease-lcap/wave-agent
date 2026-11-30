@@ -882,6 +882,14 @@ export interface MessageInputProps {
   /** Desktop split-view pane this input belongs to; tagged on upload requests
    *  so the host can route uploadSuccess back to the originating pane. */
   paneId?: string;
+  /**
+   * 草稿态或忙碌态变了（已节流）就回一手：ChatApp 拿它向宿主拉一次提示。
+   *
+   * 为什么由输入框发起：草稿在它自己的 state 里，ChatApp 拿不到；而拉取时机
+   * 只该由看得见草稿的那一层决定。回包仍走 ChatApp（宿主推
+   * `desktopModPromptHint`），所以这里只管发、不管存。
+   */
+  onRequestModHint?: (props: { isDraft: boolean; isWorking: boolean }) => void;
 }
 
 /**

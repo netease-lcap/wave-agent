@@ -1,4 +1,10 @@
-import React, { useEffect, useMemo, useRef, useCallback } from "react";
+import React, {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useCallback,
+} from "react";
 import { Box, Text } from "ink";
 import { useInput, usePaste } from "ink";
 import { AVAILABLE_COMMANDS } from "../constants/commands.js";
@@ -25,6 +31,7 @@ import { PlanView } from "./PlanView.js";
 import { ExportCommand } from "./ExportCommand.js";
 import { useInputManager } from "../hooks/useInputManager.js";
 import { useChat } from "../contexts/useChat.js";
+import { MOD_PROMPT_HINT_DEBOUNCE_MS } from "wave-agent-sdk";
 
 import type {
   McpServerStatus,
@@ -124,6 +131,7 @@ export const InputBox: React.FC<InputBoxProps> = ({
     modFocusPaneId,
     modStatuses,
     modToasts,
+    renderModPromptHint,
   } = useChat();
 
   // Ref to hold setInputText so queue callbacks can access it before useInputManager returns
@@ -311,6 +319,25 @@ export const InputBox: React.FC<InputBoxProps> = ({
 
   const modToast =
     modToasts.length > 0 ? modToasts[modToasts.length - 1]! : null;
+
+  // 插件贴在输入框那行的提示（spec「`PromptHint`：输入框那行提示」）：草稿态或
+  // 忙碌态一变就按 300ms 节流问一次 mod（与 Claude Code 同一个数）——按每个按键
+  // 跑一遍 hook 太贵，等用户停手再问足够。晚到的回包按序号丢弃：两次输入之间 mod
+  // 可能给出不同的句子，顺序错了会停在上一拍的提示上。
+  const [modPromptHint, setModPromptHint] = useState("");
+  const modHintSeq = useRef(0);
+  const isDraft = Boolean(inputText?.trim());
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      const seq = ++modHintSeq.current;
+      void renderModPromptHint({ isDraft, isWorking: !isIdle })
+        .then((text) => {
+          if (modHintSeq.current === seq) setModPromptHint(text);
+        })
+        .catch(() => undefined);
+    }, MOD_PROMPT_HINT_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [isDraft, isIdle, renderModPromptHint]);
 
   const isPlaceholder = !inputText;
   const placeholderText = INPUT_PLACEHOLDER_TEXT;
@@ -566,10 +593,19 @@ export const InputBox: React.FC<InputBoxProps> = ({
                     </Text>
                   </Box>
                   <Box justifyContent="space-between">
-                    <StatusLine
-                      permissionMode={permissionMode}
-                      isShellCommand={isShellCommand}
-                    />
+                    {/* 权限模式提示与 mod 那句提示同走左侧：Claude Code 的
+                        `PromptHint` 就贴在模式指示之后，右端留给通知类
+                        （docs/specs/ecosystem/plugin-mods.md「终端里这三样的
+                        落点」）。 */}
+                    <Box>
+                      <StatusLine
+                        permissionMode={permissionMode}
+                        isShellCommand={isShellCommand}
+                      />
+                      {modPromptHint ? (
+                        <Text color="gray"> · {modPromptHint}</Text>
+                      ) : null}
+                    </Box>
                     <Notifications
                       latestTotalTokens={latestTotalTokens}
                       contextWindow={contextWindow}

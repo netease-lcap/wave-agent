@@ -656,6 +656,23 @@ export interface DesktopModBandMessage extends HostToWebviewMessageBase {
 }
 
 /**
+ * Reply to `modPromptHintRender` — the one line a mod wants on the composer row
+ * (spec `ecosystem/plugin-mods.md`「`PromptHint`：输入框那行提示」).
+ *
+ * Plain text, not a tree: the site is a single truncated line, so the host reads
+ * the text out of whatever the mod rendered and ships that. `text: ""` means no
+ * mod had anything to say — the surface then renders nothing at all.
+ *
+ * `requestId` is the attribution key: flipping the draft between empty and
+ * non-empty can put two requests in flight, and the surface keeps the newest.
+ */
+export interface DesktopModPromptHintMessage extends HostToWebviewMessageBase {
+  command: "desktopModPromptHint";
+  requestId: string;
+  text: string;
+}
+
+/**
  * A mod set or cleared its line under the composer (`$.ui.status`). A push, not
  * a reply: nothing asked for it, so there is nothing to attribute it to.
  */
@@ -2116,6 +2133,7 @@ export type HostToWebviewMessage =
   | DesktopModPanelUpdateMessage
   | DesktopModPanelRenderMessage
   | DesktopModBandMessage
+  | DesktopModPromptHintMessage
   | DesktopModStatusMessage
   | DesktopModToastMessage
   | DesktopModPromptFillMessage
@@ -2343,6 +2361,8 @@ type ReplyAttribution = {
   // 它自己那个 pane，晚到的最多被 revision 判旧丢掉，落不到别的 tab 上；用
   // requestId 反而要求 webview 记住每一次请求的 id。
   desktopModPanelRender: "tabId";
+  // 输入框那行提示：草稿态连着来回时两笔请求会在途，只认最新那一笔的回包。
+  desktopModPromptHint: "requestId";
   // `prompt.edit` 的改写回执：输入框每变一次上报一笔，晚到的旧回执必须按
   // requestId 丢掉，否则会把上一次的改写套回用户刚打的字上。
   modPromptEditResult: "requestId";
@@ -2415,6 +2435,7 @@ export const replyAttributionLocked = {
   messagePage: true,
   desktopSessionContentMatches: true,
   desktopModPanelRender: true,
+  desktopModPromptHint: true,
   modPromptEditResult: true,
 } satisfies {
   [C in keyof ReplyAttribution & string]: ReplyAttributionSatisfied[C];

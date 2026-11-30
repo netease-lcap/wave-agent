@@ -577,6 +577,13 @@ class StdioAgent(
     suspend fun renderModBand(metrics: JsonObject = JsonObject(emptyMap())): JsonElement =
         client.request("modBandRender", metrics, sessionId) ?: JsonArray(emptyList())
 
+    /**
+     * 输入框那行提示（spec「`PromptHint`：输入框那行提示」）：载荷是扁平的一坨
+     * ——`isDraft` / `isWorking` 加可选的量宽字段，原样转交；回包是一句文本。
+     */
+    suspend fun renderModPromptHint(payload: JsonObject = JsonObject(emptyMap())): JsonElement =
+        client.request("modPromptHintRender", payload, sessionId) ?: JsonPrimitive("")
+
     /** 当前所有 mod 面板的快照（webview 重建后补画面板用，spec「生命周期」）。 */
     suspend fun getModPanels(): JsonElement =
         client.request("getModPanels", JsonObject(emptyMap()), sessionId) ?: JsonArray(emptyList())

@@ -1,6 +1,7 @@
 import {
   MOD_ELEMENT_TYPES,
   MOD_LIMITS,
+  MOD_RASTER_DEFAULT_COLOR,
   MOD_SURFACE_ELEMENTS,
   type ModElementType,
   type ModTreeNode,
@@ -123,6 +124,7 @@ const ELEMENT_PROPS: Record<ModElementType, ReadonlySet<string>> = {
   Code: new Set(["source", "language", "path", "startLine", "format", "wrap"]),
   Markdown: new Set(["text"]),
   Progress: new Set(["label", "value", "max", "valueText", "color"]),
+  Raster: new Set(["key", "columns", "rows", "cells"]),
 };
 
 /**
@@ -200,7 +202,7 @@ function isAllowedHref(href: string): boolean {
 }
 
 /** 这三个都是叶子：带 children 说明作者把有内容的元素搞混了。 */
-const LEAF_ELEMENTS = new Set(["Select", "Svg", "Progress"]);
+const LEAF_ELEMENTS = new Set(["Select", "Svg", "Progress", "Raster"]);
 
 /** `Svg` 的 `width` / `height`：可选，但给出来就是 0–4096 的有限正数。 */
 function isSvgDimension(value: unknown): boolean {
@@ -296,6 +298,182 @@ function checkSvgProps(props: Record<string, unknown>): void {
   }
 }
 
+/**
+ * `columns` / `rows`：`Raster` 与 `$.ui.blit` 共用的那两个尺寸字段。
+ *
+ * 上下限与 Claude Code 同一档：列 1–512、行 1–**256**（它的行上限只有列的一半）。
+ * 只收整数：0 列画不出东西，分数列没有意义，超出上限的值在解码之前就该拒掉
+ * （512×256 一帧解出来是 1.5 MB 字节）。
+ */
+export function assertRasterAxis(
+  name: "columns" | "rows",
+  value: unknown,
+): void {
+  const limit =
+    name === "columns" ? MOD_LIMITS.rasterColumns : MOD_LIMITS.rasterRows;
+  if (
+    typeof value !== "number" ||
+    !Number.isSafeInteger(value) ||
+    value < 1 ||
+    value > limit
+  ) {
+    throw new Error(`Raster 的 ${name} 是 1 到 ${limit} 的整数`);
+  }
+}
+
+/** 两个尺寸都给时用这个（`Raster` 的 props 必填）。 */
+export function assertRasterSize(columns: unknown, rows: unknown): void {
+  assertRasterAxis("columns", columns);
+  assertRasterAxis("rows", rows);
+}
+
+/**
+ * `$.ui.blit` 的尺寸是**可选**的：省略就沿用已经画出来的那块画布的尺寸（与
+ * Claude Code 同一条，它那边是 `columns ?? 已挂载的 columns`）。给了哪个就校验
+ * 哪个。
+ */
+export function assertOptionalRasterSize(
+  columns: unknown,
+  rows: unknown,
+): void {
+  if (columns !== undefined) assertRasterAxis("columns", columns);
+  if (rows !== undefined) assertRasterAxis("rows", rows);
+}
+
+/** `cells` 的 base64 形状（字符集 + 填充 + 4 的倍数）：与尺寸无关，先判掉。 */
+export function assertCellsIsBase64(cells: unknown): asserts cells is string {
+  if (typeof cells !== "string") {
+    throw new Error("Raster 的 cells 是 base64 字符串");
+  }
+  if (cells.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(cells)) {
+    throw new Error("Raster 的 cells 不是完整的 base64");
+  }
+}
+
+/**
+ * BMP 内落在东亚宽 / 全角区间的码点：一格放不下，画出来会把整块地图挤歪。
+ *
+ * 区间与 `string-width` 那套表里落在 BMP 的部分一致（超过 BMP 的码点在第一步就
+ * 已经被拒了，所以这里不用列）。
+ */
+const WIDE_CODE_POINT_RANGES: ReadonlyArray<readonly [number, number]> = [
+  [0x1100, 0x115f],
+  [0x2e80, 0x303e],
+  [0x3041, 0x33ff],
+  [0x3400, 0x4dbf],
+  [0x4e00, 0x9fff],
+  [0xa000, 0xa4cf],
+  [0xa960, 0xa97f],
+  [0xac00, 0xd7a3],
+  [0xf900, 0xfaff],
+  [0xfe10, 0xfe19],
+  [0xfe30, 0xfe6f],
+  [0xff00, 0xff60],
+  [0xffe0, 0xffe6],
+];
+
+/**
+ * 一个码点画得进一格吗 —— 与 Claude Code 的 `tm()` 同一档判据。
+ *
+ * 三个条件：在 BMP 内（代理对/补充平面不在这一档里管）、不是控制符与格式符、
+ * 宽度是 1。少了这一道，宽字符（汉字、emoji）会占两列、组合符会贴到前一格上，
+ * 整块画布从那一格开始全错位。
+ */
+function isSingleCellCodePoint(codePoint: number): boolean {
+  if (codePoint > 0xffff) return false;
+  if (codePoint <= 0x1f) return false;
+  if (codePoint >= 0x7f && codePoint <= 0x9f) return false;
+  if (codePoint >= 0xd800 && codePoint <= 0xdfff) return false;
+  const char = String.fromCharCode(codePoint);
+  // 组合符（`\p{M}`）与格式符（`\p{Cf}`，零宽连接之类）都不占一格的宽度。
+  if (/[\p{M}\p{Cf}]/u.test(char)) return false;
+  return !WIDE_CODE_POINT_RANGES.some(
+    ([from, to]) => codePoint >= from && codePoint <= to,
+  );
+}
+
+/**
+ * `cells` 与 `columns` / `rows` 对不对得上（spec「画一张 cell 画布」）。
+ *
+ * 返回 null 表示这一帧可以画；否则是一句能给 mod 作者看的原因。**不抛错**：帧是
+ * 数据，画不上就是 `{ deny }`（Blit 的调用点与 `ui.render` 的校验都借这个函数，
+ * 一个要 deny、一个要把树整棵拒掉，抛不抛由调用方决定）。
+ *
+ * 编码是 base64 的 `columns * rows` 个小端 u32 三元组 `[codePoint, fg, bg]`，
+ * 一个格子 12 字节 —— 所以长度能反推出格子数，与 `columns * rows * 12` 精确
+ * 相等。「差不多」在这里不成立：少一格的图会整体错位，多一格则写到画布外面。
+ * 解出来之后逐格再看两件事：字符画得进一格（{@link isSingleCellCodePoint}），
+ * 颜色要么是 `0x00RRGGBB`、要么是「用这一端自己的默认色」。
+ */
+export function checkRasterCells(
+  cells: unknown,
+  columns: number,
+  rows: number,
+): string | null {
+  if (typeof cells !== "string") {
+    return "Raster 的 cells 是 base64 字符串";
+  }
+  const cellCount = columns * rows;
+  // 一格 12 字节 → 3 字节 4 个 base64 字符，正好整出，没有填充。
+  const expectedChars = cellCount * 16;
+  if (cells.length !== expectedChars) {
+    return `Raster 的 cells 是 ${cells.length} 个字符，而 ${columns}×${rows} 需要 ${expectedChars} 个（${cellCount} 个格子，一格 12 字节）`;
+  }
+  if (cells.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(cells)) {
+    return "Raster 的 cells 不是完整的 base64";
+  }
+  const bytes = Buffer.from(cells, "base64");
+  if (bytes.length !== cellCount * 12) {
+    return "Raster 的 cells 不是标准的 base64（解出来的字节数与尺寸对不上）";
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  for (let index = 0; index < cellCount; index += 1) {
+    const at = index * 12;
+    const codePoint = view.getUint32(at, true);
+    if (!isSingleCellCodePoint(codePoint)) {
+      const hex = codePoint.toString(16).toUpperCase().padStart(4, "0");
+      return `Raster 第 ${index} 格是 U+00${hex}，不是可打印、宽度 1 的字符（控制符、组合符与宽字符都画不进一格）`;
+    }
+    for (const [name, color] of [
+      ["前景色", view.getUint32(at + 4, true)],
+      ["背景色", view.getUint32(at + 8, true)],
+    ] as const) {
+      if (color !== MOD_RASTER_DEFAULT_COLOR && color > 0xffffff) {
+        const hex = color.toString(16).toUpperCase().padStart(6, "0");
+        return `Raster 第 ${index} 格的${name}是 0x${hex}，既不是 0xRRGGBB 也不是默认色`;
+      }
+    }
+  }
+  return null;
+}
+
+/** `checkRasterCells` 的抛错版本（树校验：一条不过就整棵不画）。 */
+export function assertRasterCells(
+  cells: unknown,
+  columns: number,
+  rows: number,
+): void {
+  const problem = checkRasterCells(cells, columns, rows);
+  if (problem !== null) throw new Error(problem);
+}
+
+/**
+ * `Raster` 的 props 校验：`key`（blit 的目标）、尺寸、cells。
+ *
+ * `key` 必填的理由与 `Button` 不同：按钮靠它回传事件，画布靠它接 `$.ui.blit`
+ * ——没有 key 的画布画得出、却永远改不了像素。
+ */
+function checkRasterProps(props: Record<string, unknown>): void {
+  const key = props.key;
+  if (typeof key !== "string" || key === "") {
+    throw new Error(
+      `Raster 必须带一个非空的字符串 key（$.ui.blit 靠它找这块画布）`,
+    );
+  }
+  assertRasterSize(props.columns, props.rows);
+  assertRasterCells(props.cells, props.columns as number, props.rows as number);
+}
+
 function checkProgressProps(props: Record<string, unknown>): void {
   const label = props.label;
   if (typeof label !== "string" || label.trim() === "") {
@@ -317,6 +495,7 @@ const ELEMENT_CHECKS: Readonly<
   Select: checkSelectProps,
   Svg: checkSvgProps,
   Progress: checkProgressProps,
+  Raster: checkRasterProps,
 };
 
 /** 取值是枚举的 prop（spec「元素」）：写别的当场点名，不静默画成默认样子。 */
@@ -468,6 +647,8 @@ function checkHover(
 interface WalkState {
   nodes: number;
   textChars: number;
+  /** 这棵树里所有 `Raster` 的格子加总（spec「画一张 cell 画布」的每棵树上限）。 */
+  rasterCells: number;
   /** 画这棵树的那一端：元素名按它的名单再查一遍（spec「元素表按端分」）。 */
   surface: Extract<ModRenderSurface, "terminal" | "desktop" | "vscode">;
 }
@@ -572,6 +753,16 @@ function walkNode(
   // 三个新元素的语义全在 prop 上（选哪几项、画哪段图、填充到几分之几），所以
   // 名字对了还要查取值：空 options、重复 value、超限的 svg source 都当场点名。
   ELEMENT_CHECKS[type]?.(props);
+  if (type === "Raster") {
+    // 一块一块单独看都不大，几十块拼起来就是几十 MB 的解码 —— 上限按**整棵树**
+    // 加总（与 Claude Code 同一个数：262,144 格）。
+    state.rasterCells += (props.columns as number) * (props.rows as number);
+    if (state.rasterCells > MOD_LIMITS.rasterCellsPerTree) {
+      throw new Error(
+        `元素树里的 Raster 格子总数超过 ${MOD_LIMITS.rasterCellsPerTree} 上限`,
+      );
+    }
+  }
   if (type === "Link") {
     const href = props.href;
     if (typeof href !== "string" || !isAllowedHref(href)) {
@@ -617,7 +808,12 @@ export function validateModTree(
   > = "desktop",
 ): ModTreeValidation {
   try {
-    const state: WalkState = { nodes: 0, textChars: 0, surface };
+    const state: WalkState = {
+      nodes: 0,
+      textChars: 0,
+      rasterCells: 0,
+      surface,
+    };
     const tree = walkNode(input, 1, state, undefined);
     if (typeof tree === "string") {
       // 根节点是裸文本：包一个 Text，免得 webview 侧要处理两种根类型。

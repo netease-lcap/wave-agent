@@ -26,6 +26,7 @@ import type {
   IdeContextResult,
   ModPromptFillMode,
 } from "wave-webview-fixtures";
+import { MOD_PROMPT_HINT_DEBOUNCE_MS } from "wave-agent-sdk/types";
 import { validateImageFile } from "../utils/imageValidation";
 import { useRovingMenu } from "../utils/useRovingMenu";
 import { isDesktopHost, isRemotePageHost } from "../utils/platform";
@@ -323,6 +324,7 @@ export const MessageInput = forwardRef<
     modSuggestion,
     onModSuggestionDismiss,
     rewindDraft,
+    onRequestModHint,
   } = props;
   const [message, setMessage] = useState("");
 
@@ -339,6 +341,20 @@ export const MessageInput = forwardRef<
     () => draftImageScopeKey(sessionId, paneId),
     [sessionId, paneId],
   );
+
+  // 插件关于输入状态的提示（`PromptHint` 站点，spec「`PromptHint`：输入框那行
+  // 提示」）：只有「有没有草稿」「在不在跑」两个布尔，变了才按
+  // `MOD_PROMPT_HINT_DEBOUNCE_MS` 节流问一次 mod —— 这两个布尔随每次输入变化，
+  // 不节流就是每敲一个字跑一遍 hook。回包经 ChatApp 推回来、画在输入卡上沿
+  // （`ModPromptHint`），这里只管发：它不在这张卡里画。
+  const isDraft = message.trim() !== "";
+  useEffect(() => {
+    if (!onRequestModHint) return;
+    const timer = setTimeout(() => {
+      onRequestModHint({ isDraft, isWorking: isStreaming });
+    }, MOD_PROMPT_HINT_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [isDraft, isStreaming, onRequestModHint]);
 
   // Context-usage indicator: the ring fill and the trailing number both
   // reflect the current usage (rounded up per spec); hovering pops a

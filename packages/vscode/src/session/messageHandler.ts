@@ -677,6 +677,41 @@ export class MessageHandler {
         );
         break;
       }
+      // 输入框那行提示（spec「`PromptHint`：输入框那行提示」）：与带同一条拉取
+      // 链路，回包只有一句文本（空串 = 没有 mod 说话）。
+      case "modPromptHintRender": {
+        const session = this.context.getChatSession(
+          viewType || "tab",
+          windowId,
+        );
+        const payload = (msg.payload ?? {}) as {
+          isDraft?: boolean;
+          isWorking?: boolean;
+          columns?: number;
+          rows?: number;
+          bodyColumns?: number;
+          isFullscreen?: boolean;
+        };
+        const text = await session.renderModPromptHint(
+          {
+            isDraft: payload.isDraft === true,
+            isWorking: payload.isWorking === true,
+          },
+          {
+            columns: payload.columns,
+            rows: payload.rows,
+            bodyColumns: payload.bodyColumns,
+            isFullscreen: payload.isFullscreen,
+          },
+        );
+        this.context.postMessage(
+          // 归属键原样带回：草稿态连着来回时两笔请求会在途，webview 只认最新。
+          { command: "desktopModPromptHint", requestId: msg.requestId, text },
+          viewType,
+          windowId,
+        );
+        break;
+      }
       // 输入框里的建议与焦点（spec ecosystem/plugin-mods.md）：mod 能看见「用户
       // 正在输入框里做什么」的三条通道，这是 VS Code 端的第一批。
       //

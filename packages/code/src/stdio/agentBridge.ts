@@ -621,6 +621,27 @@ export class AgentBridge {
           isFullscreen: metrics.isFullscreen,
         });
       }
+      // 输入框那行提示（spec「`PromptHint`：输入框那行提示」）：第四个渲染站点，
+      // 与带同一条拉取链路 —— 每次请求真跑一遍点名了这个站点的 mod。单实例，
+      // 回一行文本；空串是「这行不显示」。
+      case "modPromptHintRender": {
+        const hint = p as {
+          isDraft?: boolean;
+          isWorking?: boolean;
+        } & ModSurfaceMetrics;
+        return this.requireSession(sessionId).agent.renderModPromptHint(
+          {
+            isDraft: hint.isDraft === true,
+            isWorking: hint.isWorking === true,
+          },
+          {
+            columns: hint.columns,
+            rows: hint.rows,
+            bodyColumns: hint.bodyColumns,
+            isFullscreen: hint.isFullscreen,
+          },
+        );
+      }
       // surface 对一次 `$.prompt.fill` 的回答（spec「把草稿填进输入框」）：
       // 只用来把在等回执的那个 mod 放行，不产生别的状态。
       case "modPromptFillResult": {

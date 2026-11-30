@@ -102,6 +102,10 @@ export type { TransportShrinkOutcome } from "./utils/imageRewrite.js";
 // jpeg/png/gif/webp), so the Linux reader rewrites it — same as Claude Code,
 // except that a missing codec keeps the BMP instead of failing the read.
 export { transcodeBmpToPng } from "./utils/bmpTranscode.js";
+// A `$.ui.blit` frame whose dims were left out is checked by the surface that
+// owns the canvas, against the dims it actually mounted — so that surface needs
+// this same cell-level check (code point, colours, byte count).
+export { checkRasterCells } from "./mods/validate.js";
 export * from "./utils/worktreeSession.js";
 export * from "./utils/worktreeRemoval.js";
 export * from "./utils/worktreeUtils.js";

@@ -17,6 +17,8 @@ import { wrapInSystemReminder } from "./prompts/planModeReminders.js";
 import type {
   ModBandRenderResult,
   ModPanelEventPayload,
+  ModBlitArgs,
+  ModBlitResult,
   ModPanelEventResult,
   ModPromptEditEvent,
   ModPromptOrigin,
@@ -237,6 +239,17 @@ export class Agent {
     (result: { isCopied: boolean; reason?: string }) => void
   >();
   private modCopySeq = 0;
+  /**
+   * `$.ui.blit` 请求等着画布那端的回执（spec「画一张 cell 画布」）。
+   *
+   * 与 `modCopies` 同一个形状：键是这一帧的 `blitId`，晚到的那条按「已经答过」
+   * 丢掉 —— 一帧没画上不影响下一帧。
+   */
+  private readonly modRasterBlits = new Map<
+    string,
+    (result: ModBlitResult) => void
+  >();
+  private modBlitSeq = 0;
   /** `$.ui.ask` 每次提问的 id 序号（与 `toolCallId` 同一处用处）。 */
   private modAskSeq = 0;
 
@@ -397,6 +410,22 @@ export class Agent {
   }
 
   /**
+   * Produce the line of text for the `PromptHint` site (spec
+   * `ecosystem/plugin-mods.md`「`PromptHint`：输入框那行提示」: single instance, one
+   * line, pulled with the composer state the surface alone knows).
+   *
+   * `props` is `{ isDraft, isWorking }` — whether the composer holds a draft and
+   * whether a turn is running — and `metrics` is what that surface measured. An
+   * empty string means "draw nothing"; there is no previous frame to keep.
+   */
+  public async renderModPromptHint(
+    props: { isDraft?: boolean; isWorking?: boolean } = {},
+    metrics: ModSurfaceMetrics = {},
+  ): Promise<string> {
+    return this.modManager.renderPromptHint(props, metrics);
+  }
+
+  /**
    * Settle a `$.prompt.fill` (spec `ecosystem/plugin-mods.md`「把草稿填进输入框」).
    *
    * The surface is the only thing that can say whether the text landed, so the
@@ -520,6 +549,21 @@ export class Agent {
     const settle = this.modCopies.get(requestId);
     this.modCopies.delete(requestId);
     settle?.({ isCopied: isCopied === true, reason });
+  }
+
+  /**
+   * Settle a `$.ui.blit` (spec「画一张 cell 画布」).
+   *
+   * `result` is `{}` when the frame landed, `{ deny: reason }` when it did not —
+   * a wrong `key`, `columns` / `rows` that no longer match what was drawn, or a
+   * surface without a cell canvas. An unknown `blitId` (timed out, session gone)
+   * is ignored: the mod has already been answered for that frame.
+   */
+  public resolveModBlit(blitId: string, result: ModBlitResult = {}): void {
+    const settle = this.modRasterBlits.get(blitId);
+    this.modRasterBlits.delete(blitId);
+    const deny = result?.deny;
+    settle?.(typeof deny === "string" && deny.length > 0 ? { deny } : {});
   }
 
   /**
@@ -748,6 +792,38 @@ export class Agent {
         });
       } catch {
         this.resolveModCopy(requestId, false, "no-surface");
+      }
+    });
+  }
+
+  /**
+   * Repaint one already-drawn `Raster` (spec「画一张 cell 画布」).
+   *
+   * Same channel as `copyModText`: the surface owns the canvas, so the request
+   * goes out with a `blitId` and the answer comes back through
+   * `resolveModBlit`. No host wired, or nobody answering in time, both read as
+   * `{ deny }` rather than an error — the next frame is on its way anyway.
+   */
+  private blitModRaster(
+    request: ModBlitArgs & { modId: string },
+  ): Promise<ModBlitResult> {
+    const notify = this.options.callbacks?.onModBlit;
+    if (!notify) return Promise.resolve({ deny: "这一端没有接上画布通道" });
+    const blitId = `blit-${++this.modBlitSeq}`;
+    return new Promise<ModBlitResult>((resolve) => {
+      const timer = setTimeout(() => {
+        this.resolveModBlit(blitId, { deny: "画布没有回执" });
+      }, MOD_LIMITS.promptReadTimeoutMs);
+      // A pending frame must not keep the process alive on its own.
+      timer.unref?.();
+      this.modRasterBlits.set(blitId, (result) => {
+        clearTimeout(timer);
+        resolve(result);
+      });
+      try {
+        notify({ ...request, sessionId: this.sessionId, blitId });
+      } catch {
+        this.resolveModBlit(blitId, { deny: "这一端没有接住这一帧" });
       }
     });
   }
@@ -1019,6 +1095,12 @@ export class Agent {
     // `$.ui.copy` — put text on the surface's clipboard (spec「剪贴板」).
     // A refusal travels back as `isCopied: false`, never as a rejection.
     this.modManager.setCopySink((request) => this.copyModText(request));
+
+    // `$.ui.blit` — repaint one `Raster` without re-running `ui.render`
+    // (spec「画一张 cell 画布」). Only the terminal draws a cell canvas and it
+    // lives in this process, so this channel is answered through
+    // `resolveModBlit`; other surfaces are refused upstream by ModManager.
+    this.modManager.setRasterBlitSink((request) => this.blitModRaster(request));
 
     // Plugin mods can ask the user a question (`$.ui.ask`, spec
     // ecosystem/plugin-mods.md「问用户一个问题」). It rides the very same
