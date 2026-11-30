@@ -198,8 +198,9 @@ function countToolBlocks(messages: Message[]): {
  * 轮尾答复在这条消息里的起点块下标（spec ui/focus-view.md 场景 2）。
  *
  * 答复的判据是**块**而不是整条消息：这条消息里最后一个非空文本块就是答复本身；
- * `notice` / `compact` 属于「不折叠」的说明行，也一起留卡外，所以取两者中更早
- * 的位置。排在它前面的块（思考等）仍归本轮折叠 —— 参考实现同样按「轮内块下标」
+ * `notice` 说明行也一起留卡外（失败 / 中断的收尾提示属于结果），所以取两者中
+ * 更早的位置。压缩块不在此列：它跟工具块一样是过程，折进这一轮（见 `splitTurn`）。
+ * 排在它前面的块（思考等）仍归本轮折叠 —— 参考实现同样按「轮内块下标」
  * 切分（Claude 桌面端 6.28899.6 `cac57de41` 的 `shownAt = rqe(items, …,
  * focusClosing)`）。没有这样的块时返回 -1：整条消息都是过程，整轮进卡。
  */
@@ -210,10 +211,7 @@ function replyStartIndex(message: Message): number {
   for (let index = 0; index < blocks.length; index++) {
     const block = blocks[index];
     if (block.type === "text" && block.content?.trim()) textStart = index;
-    if (
-      (block.type === "notice" || block.type === "compact") &&
-      keptStart < 0
-    ) {
+    if (block.type === "notice" && keptStart < 0) {
       keptStart = index;
     }
   }
@@ -252,10 +250,17 @@ interface TurnSplit {
  * 把一轮拆成「卡内」与「卡外」两半（spec ui/focus-view.md 场景 2 +「交付内容」）。
  *
  * 三类块留卡外：**轮尾答复段**（末条消息里从 `tailStart` 起的块）、**已经交付成功
- * 的文件卡片**（`isDeliveredFileBlock`）与**压缩块 / 通知行**。其余进卡。后两类
+ * 的文件卡片**（`isDeliveredFileBlock`）与**通知行**（`notice`）。其余进卡。后两类
  * 都不受 `tailStart` 约束 —— 它们可能出现在轮中间：交付卡片交付完就该让用户看到，
- * 而不是等这一轮结束（模型交付完常常还会接着干活）；压缩块则是「这一轮为什么
- * 变成现在这样」的说明，折起来用户就不知道上下文被动过（spec「压缩块与通知行」）。
+ * 而不是等这一轮结束（模型交付完常常还会接着干活）；通知行是「这一轮为什么变成
+ * 现在这样」里属于结果的那一条（失败 / 中断的收尾提示）。
+ *
+ * **压缩块（`compact`）与工具块一致，进卡。** 压缩落在这一轮内部时，它只是过程里的
+ * 一步，不需要为它让出一行。参考实现同样把它当可卷起的项（Claude 桌面端 6.28899.6
+ * `chatview-c5da7eb42`：`compacted: { rollUp: "rolls-up", when:
+ * "compaction-while-claude-works", otherwise: "stands-alone" }`），而且卷起是**一次性**
+ * 决定 —— 归进这一轮之后不会在轮结束时再被弹出来。我们的布局每次渲染重算，判据里
+ * 带「这一轮还在跑吗」就会变成「出现→消失→又出现」的抖，所以这里一律折。
  *
  * 渲染层仍按整条消息渲染（`<Message message={…} />` 只认 `blocks`），所以折叠
  * 不需要给 `Message` 加参数。
@@ -279,12 +284,10 @@ function splitTurn(
     const keptBlocks: MessageBlock[] = [];
     (message.blocks ?? []).forEach((block, blockIndex) => {
       const inTailReply = isTail && tailStart >= 0 && blockIndex >= tailStart;
-      // 压缩块与通知行是「这一轮为什么变成现在这样」的说明，一律留卡外
-      // （spec「压缩块与通知行」）：自动压缩常夹在这一轮的两次请求之间，不是轮尾，
-      // 按轮尾答复的规则会把它折进卡里、用户看不到「对话已压缩」这一行。
-      const isExplanationBlock =
-        block.type === "compact" || block.type === "notice";
-      if (inTailReply || isExplanationBlock || isDeliveredFileBlock(block)) {
+      // 通知行是「这一轮为什么变成现在这样」的说明，一律留卡外（spec「压缩块与
+      // 通知行」）；压缩块不进这个分支 —— 它跟工具块一样是过程，折进这一轮。
+      const isKeptNotice = block.type === "notice";
+      if (inTailReply || isKeptNotice || isDeliveredFileBlock(block)) {
         keptBlocks.push(block);
       } else {
         foldedBlocks.push(block);
@@ -341,8 +344,8 @@ function hasReasoningBlock(messages: Message[]): boolean {
  *
  * 折叠的单位是**一轮**：一条用户消息之后、下一条用户消息之前的连续助手消息。
  * 一轮里最后一条助手消息若已结束且**不含可折叠的工具块**（已经交付成功的
- * `SendUserFile` 不算），它里面的答复（最后一个非空文本块，以及 notice /
- * compact 说明行）留在卡外，排在它前面的块（思考等）仍进摘要；这条消息没有
+ * `SendUserFile` 不算），它里面的答复（最后一个非空文本块，以及 notice 说明行）
+ * 留在卡外，排在它前面的块（思考等）仍进摘要；这条消息没有
  * 任何可留卡外的块（纯思考收尾），或这一轮还在跑 / 最后一次响应又调了工具时，
  * 整轮进摘要，卡外没有答复文本。
  *
@@ -449,7 +452,7 @@ export function buildFocusItems(
     const run = messages.slice(index, runEnd);
     const lastMessage = run[run.length - 1];
     // 轮尾答复按**块**切（spec ui/focus-view.md 场景 2）：这条消息结束了且不含
-    // 工具块时，从它的答复起点（最后一个非空文本块 / notice / compact）起留卡外，
+    // 工具块时，从它的答复起点（最后一个非空文本块 / notice）起留卡外，
     // 排在它前面的块（思考等）仍归本轮折叠。没有这样的块（纯思考收尾）就整轮进卡。
     // 形状判据锚在「本轮最后一条有活动的助手消息」上，而不是末条消息：自动压缩
     // 的 `compact` 说明行通常追加在轮尾，它只是两次请求之间插进来的一次中间

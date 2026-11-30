@@ -229,6 +229,7 @@ describe("buildFocusItems", () => {
     // 助手消息，模型随后才继续输出。它不承载活动，也不是轮尾答复 —— 拿它判
     // 「这一轮结束」，卡头就会在压缩那段时间掉回「1 次工具调用」的结算文案、
     // 扫光消失，而宿主那边的 isStreaming 一直是 true（spec 场景 3）。
+    // 压缩块本身跟工具块一样折进这一轮，不单独占一行。
     const messages = [
       user("u1"),
       assistant("a1", [tool("t1", "end")]),
@@ -236,21 +237,18 @@ describe("buildFocusItems", () => {
     ];
     const { items } = buildFocusItems(messages, true, true);
 
-    expect(items.map((item) => item.kind)).toEqual([
-      "message",
-      "fold",
-      "message",
-    ]);
+    expect(items.map((item) => item.kind)).toEqual(["message", "fold"]);
     const fold = items[1];
     if (fold.kind !== "fold") throw new Error("expected fold");
     expect(fold.live).toBe(true);
     expect(fold.callCount).toBe(1);
+    expect(fold.messages.map((message) => message.id)).toEqual(["a1", "c1"]);
   });
 
-  it("压缩块夹在轮中间时也留在卡外，不折进摘要", () => {
-    // 压缩也可能落在这一轮的第 2、3 次请求之间：那时的 compact 块不是轮尾，
-    // 按「轮尾答复」的规则会被折进卡里 ——「对话已压缩」这行说明就看不见了。
-    // spec「压缩块与通知行」要求它不折叠。
+  it("压缩块夹在轮中间时也折进摘要（跟工具块一致）", () => {
+    // 压缩落在这一轮的第 2、3 次请求之间：它只是过程里的一步，跟工具块一样
+    // 折进这一轮，不单独占一行（参考实现把 compacted 当可卷起的项，见
+    // focusItems.ts 的 splitTurn）。轮尾答复照旧留在卡外。
     const messages = [
       user("u1"),
       assistant("a1", [tool("t1", "end")]),
@@ -263,16 +261,14 @@ describe("buildFocusItems", () => {
       "message",
       "fold",
       "message",
-      "message",
     ]);
     const fold = items[1];
     if (fold.kind !== "fold") throw new Error("expected fold");
-    expect(fold.messages.map((message) => message.id)).toEqual(["a1"]);
+    expect(fold.messages.map((message) => message.id)).toEqual(["a1", "c1"]);
     expect(fold.callCount).toBe(1);
-    const rows = items.slice(2);
-    expect(
-      rows.map((row) => (row.kind === "message" ? row.message.id : "")),
-    ).toEqual(["c1", "a2"]);
+    const tail = items[2];
+    if (tail.kind !== "message") throw new Error("expected message");
+    expect(tail.message.id).toBe("a2");
   });
 
   it("中断的那一轮按已结束处理（形状等不到答复，真信号说它已经停了）", () => {
