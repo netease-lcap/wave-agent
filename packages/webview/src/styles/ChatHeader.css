@@ -28,9 +28,12 @@
   white-space: nowrap;
 }
 
+/* 顶栏图标按钮组的间距对齐品牌行图标组（`.desktop-sidebar-actions`，Figma 17097
+   itemSpacing 8）：同是 24×24 盒 + 16px 图标的独立操作按钮，两处按同一档取
+   `--cc-space-2`，视觉墨迹间距 16px，与图标等宽。 */
 .header-buttons {
   display: flex;
-  gap: 4px;
+  gap: 8px;
   align-items: center;
 }
 

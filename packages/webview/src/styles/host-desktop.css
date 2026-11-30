@@ -3125,6 +3125,17 @@
   border-radius: var(--cc-radius-md, 8px);
 }
 
+/* 顶栏图标按钮组的盒尺寸统一 24×24（`common-components.md`「Desktop icon-only and
+   toolbar action buttons use 8px radius, including compact 22–24px boxes. Keep glyph
+   size separate from the hit target.」）。改前同一组里面板开关 24×24、其余 22×22，
+   两颗图标的墨迹间距随盒宽浮动（24 与 22 的内衬差 1px），点「展开面板」/「隐藏
+   对话信息栏」两处时读起来不齐。统一盒宽后 hover 面与图标间距都恒定，图标尺寸
+   （16 / 面板开关 24 画板）与组内 4px 间距（--cc-space-1）均不动。 */
+[data-host="desktop"] .header-buttons .header-button {
+  width: 24px;
+  height: 24px;
+}
+
 /* 关闭按钮族（用户 0916 两条指示）：
    ①「pane 头部关闭也一起」→ `.desktop-pane-close`（24×24，改前 4px）纳上一族。
    ②「toast 关闭 / 确认弹层关闭应该是和 pane 头部关闭用同一个图标，同样的圆角」
