@@ -610,3 +610,81 @@ security-audit 就是这个骨架的完整版：前门是一份技能（认口�
 3. **让它拦住合并**：Settings → Branches → Require status checks to pass，勾上这个 job。
 
 三个环境变量、权限预设、两个平台的完整模板、产物字段与 fork PR 等局限，见 [CLI - CI 集成](/cli#ci)；GitLab 侧只是换个 job 段。
+
+## 十二、老代码现代化 {#code-modernization}
+
+存量系统（COBOL、Java 8、.NET Framework 这一类）最好的用法不是「让 AI 顺手改改」，而是一条带闸门的流水线：先摸清它是什么、在不在这里构建得起来，再出评估与依赖地图，从代码里挖出可测试的业务规则，由人拍板计划，然后才动代码，最后用脚本能复算的证据证明新代码的行为与旧代码一致。能力来自插件市场的 `code-modernization` 插件（移植自 Anthropic 官方插件 1.1.0，Apache 2.0）。
+
+### 1. 什么时候用它 {#code-modernization-when}
+
+三类场景，判断标准不是「代码旧不旧」，而是「敢不敢动」：
+
+- **要动，但不敢动**：没有人完整知道它怎么跑，改一行不知道会牵出什么。
+- **要换栈**：同语言升级（Java 8 → 当前 LTS、.NET Framework → 现代 .NET、Python 2 → 3）、换语言重写，或者推倒重建。
+- **要立项 / 交接**：先要一份能拿去汇报的评估与路线图，而不是一段聊天记录。
+
+三种走法（同栈升级 `uplift`、重写 `transform`、重建 `reimagine`）共用前四步，到第五步才分叉；不确定要哪种就选「先摸清楚」，评估会给出建议。
+
+### 2. 开始 {#code-modernization-start}
+
+先装一次插件——终端里执行，装到用户级，这台机器上所有会话都能用：
+
+```
+wave plugin install code-modernization@wave-plugins-official
+```
+
+也可以在对话里输入 `/plugin` 直接进插件面板（Discover / Installed / Marketplaces 三个页签，Tab 切换），在 Discover 里选中 `code-modernization` 回车安装。注意 `/plugin` 不接参数——写成 `/plugin install …` 只会打开同一个面板，不会装任何东西。
+
+然后走前门：
+
+```
+/code-modernization:modernize
+```
+
+它最多问两轮（想怎么动、什么必须保持不变），把答案写进 `analysis/<system>/INTENT.md`，后面的每条命令都读这份文件，不会重复问；`--source <路径>` 只建一个软链，不复制你的代码。喜欢一步步来，就自己打：
+
+```
+/code-modernization:modernize-preflight <name> --source <路径>
+/code-modernization:modernize-status <name>    # 随时问「我到哪一步了、下一条命令是什么」
+```
+
+### 3. 每一步产出什么 {#code-modernization-outputs}
+
+| 步骤 | 命令（省略 `/code-modernization:` 前缀）         | 产物                                                                                         |
+| ---- | ------------------------------------------------ | -------------------------------------------------------------------------------------------- |
+| 前门 | `modernize`                                      | `INTENT.md`：目标、从什么到什么、什么必须不变                                                |
+| 0    | `modernize-preflight`                            | `PREFLIGHT.md`：五个只有人能答的问题、范围边界、**在这个环境里真跑通一次构建**               |
+| 1    | `modernize-assess`                               | `ASSESSMENT.md`：清单、复杂度、技术债、安全，以及推荐哪种走法                                |
+| 2    | `modernize-map`                                  | `topology.json`、`TOPOLOGY.html`：依赖、数据流、入口与业务流，可交互                         |
+| 3    | `modernize-extract-rules`                        | `BUSINESS_RULES.md`：Given/When/Then 的业务规则卡，每条带 `file:line`，再由另一个 agent 复核 |
+| 4    | `modernize-review`                               | `RULE_REVIEWS.json`：人逐条确认「对 / 错 / 要讨论」                                          |
+| 5    | `modernize-brief`                                | `MODERNIZATION_BRIEF.md`：分阶段计划——**批准之前不写一行代码**                               |
+| 6    | `modernize-uplift` / `-transform` / `-reimagine` | `modernized/` 下的新代码（逐个模块，每个模块自带验收测试）                                   |
+| 7    | `modernize-verify`                               | `VERIFICATION.md`：每个模块一个判决                                                          |
+| 8    | `modernize-harden`                               | `SECURITY_FINDINGS.md` + 补丁（由人自己应用）                                                |
+
+每一步都会刷新 `analysis/<system>/REPORT.html`：单页、能离线打开、能直接发给别人，含已发现的一切与「下一步该敲哪条命令」。
+
+### 4. 六个由人拍板的点 {#code-modernization-decisions}
+
+插件不会替你决定这六件事：preflight 的五个答案（是不是完整系统、在这里能不能构建测试、有没有自研构建工具、以前有没有人试过、哪些东西不能碰）、review 里标出来的可疑规则、批准 brief、接受 verify 发现的差异、给验证签字、应用安全补丁。这些点会停在对话里等你，而不是自己往下跑。
+
+### 5. 「证明」是怎么来的 {#code-modernization-proof}
+
+「测试通过了」不算证明——新代码过的往往是当初写测试的人想到的输入。所以 `modernize-verify` 不看构建过程留下的笔记，重新做一遍：
+
+- **干净重跑**：删掉构建产物，整套测试重跑，计数取自 runner 自己的结果文件；跑了 0 个测试或整组被跳过，算失败。
+- **新旧跑同一批输入**：老的能跑就让两套都跑，脚本逐字节比对；只掩掉必须变化的字段（时间戳、生成 id），并把掩了什么都列出来。
+- **没人用过的输入**：自己再造至少十个（边界、空、超大、乱序、畸形记录），再比一次——只在模型挑的例子通过，会被这一步抓住。
+- **能变红的测试**：故意改坏一行，测试必须变红（canary）；再改输出里的一个字节，比对本身也必须报错。
+- **每条 P0 规则都要有一条真跑过的测试点名**：只被跳过或 pending 的测试点名的规则，记为「点名但没跑」。
+
+每个模块最后拿一个判决：**PROVEN** / **PARTLY PROVEN**（并说明差在哪）/ **NOT PROVEN**。老系统在你手边跑不起来（大型机、只有生产环境有）时，行为只能对照录下来的输出，最好也就是 PARTLY PROVEN——报告会直说，不会含糊。
+
+### 6. 前提与边界 {#code-modernization-limits}
+
+- **`python3` 是前提**：地图、分片、比对、报告这几个脚本要用它。缺了插件会明说一行然后继续，报告刷新这类便利步骤会被跳过，流程本身不断。
+- **只读要落到配置上**：命令从不改 `legacy/<system>`，但那只是约定。preflight 的 Check 7 会去 `.wave/settings.json`、`.wave/settings.local.json`、`~/.wave/settings.json` 里找 `permissions.deny` 有没有覆盖 `legacy/` 的 `Edit(legacy/**)`，没有就打印一段可以直接粘的 JSON——它自己不改你的设置。
+- **面板暂缺**：上游还有一块实时进度面板（early access，靠宿主的 function hooks 画），本移植版暂未包含；命令、子代理、workflow、报告与验证都不受影响，面板只是把 `analysis/` 里已有的东西画出来。
+- **遥测默认关**：本移植版没有注册相关 hooks，不会外发任何计数。
+- **和相邻能力分工**：`/code-review` 审**这次改动**，`security-audit` 审**当前代码库的安全**，这条路径审的是**整个系统怎么迁、迁完对不对**——三者不互相替代。
