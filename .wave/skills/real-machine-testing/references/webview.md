@@ -1,5 +1,7 @@
 # webview 与远控页：Playwright + 真 Chromium
 
+要「把远控页跑起来看一眼、点进去截图」（而不是跑套件）→ `/run-remote-page`。本文件讲的是套件怎么跑、红了怎么判。
+
 ```sh
 pnpm -F wave-webview build                              # e2e 加载的是 dist 产物，不 build 会测到旧逻辑
 pnpm -F wave-webview exec playwright install --with-deps chromium   # 首次或换机器
