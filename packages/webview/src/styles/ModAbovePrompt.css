@@ -6,9 +6,12 @@
 
    - 带：输入卡**上方**，与卡同列同宽，高度上限 `calc(11lh + 40px)`，超出在带里
      滚、滚动条隐掉；那 40px 是滚动内衬。
-   - 状态行：输入卡**下方**一行，右对齐，每个插件一段 `plugin: text`，单行省略，
-     放不下的收成 `+N`。
-   - 提示：**右下角固定浮层**（不是输入区的一部分），360px 宽、由下往上堆。 */
+   - 状态行：输入卡**上沿**那一栈（提示行之上）一行，右对齐，每个插件一段
+     `plugin: text`，单行省略，放不下的收成 `+N`。
+   - 提示行：状态行下面一行，左对齐、单行省略（CC 的
+     `data-engine-cowork-hint`）。
+   - 提示浮层（toast）：**右下角固定浮层**（不是输入区的一部分），360px 宽、由下
+     往上堆。 */
 
 /* 带与状态行与输入卡同宽同位置：两者都是 `.input-area-container` 的直接子元素，
    而输入卡自己收在 `.input-wrapper` 里（插件端 800 / 桌面 768，`margin: auto`
@@ -16,7 +19,8 @@
    约束，带的两端会比输入卡各宽出几十像素、状态行文字也落到卡的左缘之外（1180
    宽的桌面窗口里是各 61px）。 */
 .mod-band,
-.mod-status {
+.mod-status,
+.mod-prompt-hint {
   width: 100%;
   max-width: 800px;
   margin-left: auto;
@@ -28,7 +32,8 @@
    的 `.input-wrapper`）。放在这里而不是 host-desktop.css，是为了让这两档数值挨着
    一眼能对上。 */
 [data-host="desktop"] .mod-band,
-[data-host="desktop"] .mod-status {
+[data-host="desktop"] .mod-status,
+[data-host="desktop"] .mod-prompt-hint {
   max-width: 768px;
 }
 
@@ -134,7 +139,28 @@
   pointer-events: none;
 }
 
-/* ── 提示 ───────────────────────────────────────────────────────────── */
+/* ── 提示行 ─────────────────────────────────────────────────────────── */
+
+/* 输入卡上沿、状态行下面那一行（CC 的 `data-engine-cowork-hint`：
+   `flex min-w-0 items-center gap-sm px-md text-footnote text-muted` + 文本
+   `truncate`）。字号、颜色、内衬与状态行同一套口径，差别只在左对齐 —— 状态行
+   要右对齐来收 `+N`，提示就是一句从左往右读的话。 */
+.mod-prompt-hint {
+  margin-top: 6px;
+  padding: 0 6px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--vscode-descriptionForeground, #888);
+  opacity: 0.7;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  /* 只是提示：点它不是操作，选中它会挡住拖拽输入框里的文字。 */
+  pointer-events: none;
+  user-select: none;
+}
+
+/* ── 提示浮层（toast） ──────────────────────────────────────────────── */
 
 /* 右下角固定浮层（CC 的 cds Toast：`fixed right-4 bottom-4 w-[360px]
    max-w-[calc(100vw-2rem)] flex-col-reverse gap-md`）。提示是全局通知，不参与

@@ -135,22 +135,6 @@
    用量环左侧。单行省略、不吃指针 —— 它是提示不是控件，点它没有动作；压不住的
    部分交给 `title`（鼠标停一下能看全文）。`max-width` 只占半行：状态文字再长也
    不该把模型选择器挤成图标档。 */
-.mod-prompt-hint {
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 50%;
-  margin-right: 8px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--vscode-descriptionForeground, inherit);
-  opacity: 0.7;
-  pointer-events: none;
-  user-select: none;
-}
-
 .mod-suggestion-hint {
   flex-shrink: 0;
   padding: 0 4px;

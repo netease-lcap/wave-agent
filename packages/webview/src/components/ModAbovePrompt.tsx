@@ -16,8 +16,9 @@ import "../styles/ModAbovePrompt.css";
  * - 数据全部由宿主给（mod 跑在 CLI 进程里），这里不持有任何 mod 状态 —— 交互
  *   只回 `{ kind, key, value }`，由 ChatApp 转成 `modPanelEvent`。
  *
- * 形态口径对齐 CC 桌面端：带在卡上方、上限 `11lh + 40px`；状态行在卡下方一行、
- * 右对齐、单行省略、放不下的收成 `+N`；提示是右下角固定浮层。
+ * 形态口径对齐 CC 桌面端：带在卡上方、上限 `11lh + 40px`；状态行与提示行叠在
+ * 卡的**上沿**（状态在上、提示在下，提示左对齐、单行省略）；toast 是右下角固定
+ * 浮层。
  */
 
 /** 一条带（一个 mod 一条）。 */
@@ -215,6 +216,35 @@ export function ModStatusLines({
           </span>
         ))}
       </span>
+    </div>
+  );
+}
+
+/**
+ * 输入卡上沿那一栈里的提示行（`PromptHint` 站点，spec「`PromptHint`：输入框那
+ * 行提示」）：一行纯文本，左对齐、单行省略，`title` 带全文 —— 省略号之后用户仍
+ * 能看到 mod 到底说了什么。空串不占位置。
+ *
+ * `variant="stack"` 给 IDE 聊天面板：那一端三样收进同一个栈，提示贴栈底、右对齐
+ * （spec「在 IDE 插件里画」）。桌面端跟 Claude Code 一样把它叠在状态行下面，跟着
+ * 输入卡一起走（不在卡里的底栏 —— 那里留给用量环与用量数字）。
+ */
+export function ModPromptHint({
+  hint,
+  variant = "inline",
+}: {
+  hint: string;
+  variant?: "inline" | "stack";
+}): React.ReactElement | null {
+  if (!hint) return null;
+  return (
+    <div
+      className="mod-prompt-hint"
+      data-testid="mod-prompt-hint"
+      {...(variant === "stack" ? { "data-variant": "stack" } : {})}
+      title={hint}
+    >
+      {hint}
     </div>
   );
 }

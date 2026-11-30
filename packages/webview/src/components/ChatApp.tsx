@@ -76,6 +76,7 @@ import { ModPanelRenderer } from "./ModPanelRenderer";
 import { ModIdePanes, type ModIdePaneFrame } from "./ModIdePanes";
 import {
   ModBandList,
+  ModPromptHint,
   ModStatusLines,
   ModToastStack,
   IDE_TOAST_TEXT_MAX,
@@ -6856,8 +6857,8 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   );
 
   // IDE 聊天面板的「输入框上方那个栈」（spec「在 IDE 插件里画」）：窄面板、带、
-  // 状态行、toast 收成一处 —— 桌面端是带在上、状态行在下、toast 右下角三处落点，
-  // 这一端只有一道缝可用。有审批或对话弹窗时整栈收起（它们会盖住输入区）。
+  // 状态行、提示行、toast 收成一处 —— 桌面端把前三样放在输入卡上沿、toast 挂
+  // 右下角，这一端只有一道缝可用。有审批或对话弹窗时整栈收起（它们会盖住输入区）。
   // 面板只在**窄**的时候落在这里：宽的时候它自己占对话右侧那一列，同一个组件
   // 挂两处会让树画两遍、非激活草稿丢一份。
   const modIdeStack =
@@ -6873,6 +6874,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
         )}
         {modBandList}
         <ModStatusLines lines={modStatuses} variant="stack" />
+        <ModPromptHint hint={modPromptHint} variant="stack" />
         <ModToastStack
           toasts={modToasts}
           onDismiss={dismissModToast}
@@ -7038,9 +7040,19 @@ export const ChatApp: React.FC<ChatAppProps> = ({
                     state.pendingConfirmations.length === 0 ? "block" : "none",
                 }}
               >
-                {/* 输入框上方那一块：桌面端是带；IDE 聊天面板把窄面板、带、状态行
-                与 toast 收进同一个栈（spec「在 IDE 插件里画」）。 */}
-                {isDesktop ? modBandList : modIdeStack}
+                {/* 输入框上沿那一块（spec「状态带、状态行与提示」）：桌面端是带 →
+                状态行 → 提示行，后两样跟 Claude Code 一样叠在输入卡上沿（提示在
+                状态下面、左对齐）；IDE 聊天面板把窄面板、带、状态行、提示行与
+                toast 收进同一个栈（spec「在 IDE 插件里画」）。 */}
+                {isDesktop ? (
+                  <>
+                    {modBandList}
+                    <ModStatusLines lines={modStatuses} />
+                    <ModPromptHint hint={modPromptHint} />
+                  </>
+                ) : (
+                  modIdeStack
+                )}
                 <MessageInput
                   ref={messageInputRef}
                   onSendMessage={handleSendMessage}
@@ -7071,7 +7083,6 @@ export const ChatApp: React.FC<ChatAppProps> = ({
                   placeholder={inputDisabledReason}
                   modSuggestion={modSuggestion}
                   onModSuggestionDismiss={() => setModSuggestion(null)}
-                  modHint={modPromptHint}
                   onRequestModHint={requestModPromptHint}
                   workdirSelector={
                     host?.type === "desktop" &&
@@ -7160,18 +7171,15 @@ export const ChatApp: React.FC<ChatAppProps> = ({
                     ) : undefined
                   }
                 />
-                {/* 输入框下方的常驻状态行与短暂提示（spec「状态带、状态行与提示」）：
-                只推不拉、纯文本、不进对话上下文；每个插件一段/一签。提示是右下角
-                固定浮层，不占输入区布局。IDE 聊天面板把这两样收进输入框上方的
-                同一个栈（见 `modIdeStack`）。 */}
+                {/* 输入框下方的短暂提示（spec「状态带、状态行与提示」）：只推不拉、
+                纯文本、不进对话上下文，每个插件一签。它是右下角固定浮层，不占
+                输入区布局。IDE 聊天面板把这一样也收进输入框上方的栈（见
+                `modIdeStack`）。 */}
                 {isDesktop && (
-                  <>
-                    <ModStatusLines lines={modStatuses} />
-                    <ModToastStack
-                      toasts={modToasts}
-                      onDismiss={dismissModToast}
-                    />
-                  </>
+                  <ModToastStack
+                    toasts={modToasts}
+                    onDismiss={dismissModToast}
+                  />
                 )}
               </div>
 

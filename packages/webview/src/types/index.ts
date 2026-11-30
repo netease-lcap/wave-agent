@@ -883,12 +883,6 @@ export interface MessageInputProps {
    *  so the host can route uploadSuccess back to the originating pane. */
   paneId?: string;
   /**
-   * 插件在输入框那行给出的提示（`ui.render` 的 `PromptHint` 站点，spec
-   * `ecosystem/plugin-mods.md`「`PromptHint`：输入框那行提示」）：一行纯文本，
-   * 摆在底栏右端、用量环左侧；空串 / null 表示没有 mod 要说话。
-   */
-  modHint?: string | null;
-  /**
    * 草稿态或忙碌态变了（已节流）就回一手：ChatApp 拿它向宿主拉一次提示。
    *
    * 为什么由输入框发起：草稿在它自己的 state 里，ChatApp 拿不到；而拉取时机

@@ -1,6 +1,6 @@
 /**
- * 桌面端带 / 状态行与输入卡**左右对齐**，提示则是右下角浮层（spec
- * `ecosystem/plugin-mods.md`「状态带、状态行与提示」）。
+ * 桌面端带 / 状态行 / 提示行与输入卡**左右对齐**、都排在卡的**上沿**，toast 则是
+ * 右下角浮层（spec `ecosystem/plugin-mods.md`「状态带、状态行与提示」）。
  *
  * 迁移自 `e2e/desktop-mod-band-align.e2e.ts`。带与状态行是 `.input-area-container`
  * 的直接子元素，而输入卡自己收在 `.input-wrapper` 里（插件端 800 / 桌面 768，
@@ -16,6 +16,7 @@ import { sendCommand } from "./test-utils";
 import {
   bootDesktop,
   isVisible,
+  lastSent,
   renderDesktopApp,
   resetHostTier,
   resetPanelState,
@@ -42,10 +43,10 @@ const box = (selector: string): DOMRect | null => {
 };
 
 describe("Desktop mod composer slot alignment", () => {
-  it("带与状态行的左右缘与输入卡重合；提示固定在右下角", async () => {
+  it("带、状态行、提示行的左右缘与输入卡重合；toast 固定在右下角", async () => {
     await page.viewport(1180, 760);
 
-    renderDesktopApp();
+    const { vscode } = renderDesktopApp();
     bootDesktop({ workdir: DIR });
     sendCommand("updateMessages", {
       messages: [
@@ -67,20 +68,37 @@ describe("Desktop mod composer slot alignment", () => {
         timeoutMs: 60_000,
       },
     });
+    // 提示行是拉来的（宿主回包按 `requestId` 配对），所以先等它的请求出去、
+    // 再用那笔 `requestId` 回一条 —— 对不上号的回包按设计就该丢。
+    await expect
+      .poll(() => lastSent(vscode, "modPromptHintRender"))
+      .toBeTruthy();
+    sendCommand("desktopModPromptHint", {
+      requestId: String(
+        lastSent(vscode, "modPromptHintRender")?.requestId ?? "",
+      ),
+      text: "先说清楚要改哪个文件",
+    });
+
     await expect.poll(() => isVisible('[data-testid="mod-band"]')).toBe(true);
     await expect.poll(() => isVisible('[data-testid="mod-toast"]')).toBe(true);
+    await expect
+      .poll(() => isVisible('[data-testid="mod-prompt-hint"]'))
+      .toBe(true);
 
     const card = box(".input-content");
     const bandBox = box('[data-testid="mod-band"]');
     const statusBox = box('[data-testid="mod-status"]');
+    const hintBox = box('[data-testid="mod-prompt-hint"]');
     const toastBox = box('[data-testid="mod-toast"]');
-    expect(card && bandBox && statusBox && toastBox).toBeTruthy();
-    if (!card || !bandBox || !statusBox || !toastBox) return;
+    expect(card && bandBox && statusBox && hintBox && toastBox).toBeTruthy();
+    if (!card || !bandBox || !statusBox || !hintBox || !toastBox) return;
 
     // 亚像素级容差：CSS 的居中可能落在半个像素上。
     for (const [name, slot] of [
       ["band", bandBox],
       ["status", statusBox],
+      ["hint", hintBox],
     ] as const) {
       expect(
         Math.abs(slot.x - card.x),
@@ -92,15 +110,18 @@ describe("Desktop mod composer slot alignment", () => {
       ).toBeLessThanOrEqual(1);
     }
 
-    // 带在卡上方、状态行在卡下方（两处站点没有互换）。带的**外框**会比内容多
+    // 带、状态行、提示行都在卡**上方**、自上而下按这个顺序排（与 CC 桌面端
+    // 同一个层序：带在最上，状态行其次，提示行贴着卡）。带的**外框**会比内容多
     // 出 10px 的滚动内衬（见 `.mod-band` 的 padding-block），所以拿最后一条的
     // 下缘比，而不是容器边框。
     const items = document.querySelectorAll(".mod-band-item");
     const last = items[items.length - 1];
     const lastItemBottom = last ? last.getBoundingClientRect().bottom : null;
     expect(lastItemBottom).not.toBeNull();
-    expect(lastItemBottom as number).toBeLessThanOrEqual(card.y);
-    expect(statusBox.y).toBeGreaterThanOrEqual(card.y + card.height);
+    expect(lastItemBottom as number).toBeLessThanOrEqual(statusBox.y);
+    // 6px 的段间距给 1px 亚像素容差。
+    expect(statusBox.y + statusBox.height).toBeLessThanOrEqual(hintBox.y);
+    expect(hintBox.y + hintBox.height).toBeLessThanOrEqual(card.y);
 
     // 提示不在这条对齐轴上：它是固定右下角浮层（CC 的 cds Toast 口径），
     // 刻意不受输入卡宽度约束 —— 宽度对齐的断言不该把它算进来。

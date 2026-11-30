@@ -324,7 +324,6 @@ export const MessageInput = forwardRef<
     modSuggestion,
     onModSuggestionDismiss,
     rewindDraft,
-    modHint,
     onRequestModHint,
   } = props;
   const [message, setMessage] = useState("");
@@ -343,10 +342,11 @@ export const MessageInput = forwardRef<
     [sessionId, paneId],
   );
 
-  // 插件在输入框那行给出的提示（`PromptHint` 站点，spec「`PromptHint`：输入框
-  // 那行提示」）：只有「有没有草稿」「在不在跑」两个布尔，变了才按
+  // 插件关于输入状态的提示（`PromptHint` 站点，spec「`PromptHint`：输入框那行
+  // 提示」）：只有「有没有草稿」「在不在跑」两个布尔，变了才按
   // `MOD_PROMPT_HINT_DEBOUNCE_MS` 节流问一次 mod —— 这两个布尔随每次输入变化，
-  // 不节流就是每敲一个字跑一遍 hook。回包经 ChatApp 推回来，这里只管发。
+  // 不节流就是每敲一个字跑一遍 hook。回包经 ChatApp 推回来、画在输入卡上沿
+  // （`ModPromptHint`），这里只管发：它不在这张卡里画。
   const isDraft = message.trim() !== "";
   useEffect(() => {
     if (!onRequestModHint) return;
@@ -2867,20 +2867,6 @@ export const MessageInput = forwardRef<
 
             {/* Left side - Permission Mode Select (custom dropdown, expands upward) */}
             <div className="button-spacer" />
-
-            {/* 插件贴在输入框那行的提示（`PromptHint` 站点，spec「`PromptHint`：
-                输入框那行提示」）：底栏右端、用量环左侧，单行省略。没有 mod 说话
-                时什么都不渲染 —— 这一行不留空位。`title` 带全文：省略号之后用户
-                仍能看到 mod 到底说了什么。 */}
-            {modHint ? (
-              <span
-                className="mod-prompt-hint"
-                data-testid="mod-prompt-hint"
-                title={modHint}
-              >
-                {modHint}
-              </span>
-            ) : null}
 
             {/* Context-usage indicator. Hidden on the welcome composer in
                   either flavor: desktop signals that via workdirSelector being

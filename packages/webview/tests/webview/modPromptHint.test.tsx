@@ -56,7 +56,7 @@ afterEach(() => {
 });
 
 describe("desktop mod PromptHint（输入框那行提示）", () => {
-  it("回包把提示画在底栏，整行替换、带全文 title（场景 1）", async () => {
+  it("回包把提示画出来，整行替换、带全文 title（场景 1）", async () => {
     const { vscode } = renderDesktop();
     expect(screen.queryByTestId("mod-prompt-hint")).toBeNull();
 
@@ -131,5 +131,35 @@ describe("desktop mod PromptHint（输入框那行提示）", () => {
     expect(screen.getByTestId("mod-prompt-hint")).toHaveTextContent(
       "草稿可以发了",
     );
+  });
+
+  it("提示落在输入卡上沿、状态行下面，不在输入框底栏（场景 4）", async () => {
+    const { vscode } = renderDesktop();
+    const request = await waitForRequest(vscode, 1);
+
+    sendHostMessage(
+      fixtures.desktopModStatus({
+        sessionId: "s1",
+        modId: "todo:a",
+        plugin: "示例插件",
+        text: "地图已就绪",
+      }),
+    );
+    sendHostMessage(
+      fixtures.desktopModPromptHint("先说清楚要改哪个文件", {
+        requestId: String(request.requestId),
+      }),
+    );
+
+    const hint = screen.getByTestId("mod-prompt-hint");
+    const status = screen.getByTestId("mod-status");
+
+    // 不在输入卡里（改之前它挤在卡底栏、用量环左侧）。
+    expect(hint.closest(".input-wrapper")).toBeNull();
+    // 跟状态行同一个栈、紧挨着排在它后面：状态在上、提示在下。
+    expect(hint.previousElementSibling).toBe(status);
+    expect(
+      status.compareDocumentPosition(hint) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).not.toBe(0);
   });
 });
