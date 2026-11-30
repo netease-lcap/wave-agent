@@ -36,6 +36,15 @@ describe("上下文卡", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
+  it("usedPercent 为 0 时整卡不渲染（压缩后还没有新一轮响应，0 = 没有数据）", () => {
+    // 宿主在压缩刚结束时推的是 0（SDK 用它表达「没有实测用量」），照数字画就是
+    // 一张「0% 已用」的假卡 —— 与输入框那颗环同一个口径（0 与未知同语义）。
+    const { container } = render(
+      <ContextCard usedPercent={0} usedTokens={0} />,
+    );
+    expect(container).toBeEmptyDOMElement();
+  });
+
   it("百分比取整并夹在 0–100 之间", () => {
     const { unmount } = render(<ContextCard usedPercent={12.6} />);
     expect(screen.getByTestId("session-rail-card-context")).toHaveTextContent(

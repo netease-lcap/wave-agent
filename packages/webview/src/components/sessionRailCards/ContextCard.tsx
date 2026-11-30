@@ -9,8 +9,10 @@ import "../../styles/sessionRailCards/context.css";
  * 「已用 / 窗口」tokens。构成明细（分类、MCP / 技能占比…）在右侧面板，由
  * onOpenPanel 交出去 —— 卡片自己不取数，只画调用方给的数。
  *
- * usedPercent 缺省就整卡不渲染（返回 null）：列里「没数据不占位」由调用方的条件
- * 包裹负责，这里再兜一层，避免接线时先渲染出一个空盒子。
+ * usedPercent 缺省或为 0 都整卡不渲染（返回 null）：列里「没数据不占位」由调用方
+ * 的条件包裹负责（spec desktop-session-rail.md 场景 8），这里再兜一层，避免接线时
+ * 先渲染出一个空盒子。0 是「没有数据」而不是「用了 0%」——压缩刚结束、还没有新一轮
+ * 响应时宿主推的就是 0，照它画就是一张「0% 已用」的假卡。
  */
 export interface ContextCardProps extends SessionRailCardSlots {
   usedPercent?: number; // 0–100
@@ -68,7 +70,9 @@ export const ContextCard: React.FC<ContextCardProps> = ({
   onMoveUp,
   onMoveDown,
 }) => {
-  if (usedPercent === undefined) return null;
+  // 0 / NaN 与缺省同义（都是「没有数据」），不能照数字画。写成 `!(x > 0)` 而不是
+  // `x <= 0`：NaN 也要落进「不渲染」这一档。
+  if (usedPercent === undefined || !(usedPercent > 0)) return null;
   const percent = clampPercent(usedPercent);
   const tokens = tokensLabel(usedTokens, windowTokens);
   return (
