@@ -71,6 +71,7 @@
       .message.user.queued .message-content.user-content,
       .write-tool-stats,
       .tool-result-block,
+      .focus-fold-meta,
       .result-answer,
       .result-raw,
       .tool-result-inline,
@@ -208,7 +209,8 @@
     line-height: 22px;
   }
 
-  /* 阅读主体：顶栏标题、工具块标题、思考标题、审批卡与问答、Toast */
+  /* 阅读主体：顶栏标题、工具块标题、思考标题、审批卡与问答、Toast、聚焦视图
+     折叠卡头（卡头是一轮活动的摘要，与正文同档；它的辅助档见下面 13px 那组） */
   [data-remote-page]
     :is(
       .account-card-login,
@@ -218,7 +220,8 @@
       .question-header-chip,
       .question-text,
       .confirmation-btn,
-      .tool-block
+      .tool-block,
+      .focus-fold-head
     ) {
     font-size: 15px;
     line-height: 22px;

@@ -21,12 +21,19 @@
   background: transparent;
   border: 0;
   border-radius: 4px;
-  /* 文案与正文同一角色（字号见宿主的覆盖，桌面端 14）。常态比正文浅一档 ——
+  /* 文案与正文同一角色，三档都跟各自那一档的正文一样大：插件端取
+     `--r1-ui-size`（plugin-typography.css 定义的那颗旋钮 = 宿主 `--vscode-font-size`，
+     默认 13，用户改过字号会跟着走；这里写不了常量，硬编码会掉队）、桌面端 14
+     （host-desktop.css）、远控页手机档 15（remote-page.css）。原先这里是与正文无关
+     的组件基线 12px，比同一行里的压缩块 / 思考块标题（13 / 15）还小一号
+     （2026-12-04 用户点名「跟压缩时的 loading 文字比明显小一号」）。
+     常态比正文浅一档 ——
      取输入框的占位符色，它是「待读的一行摘要」而不是此刻要读的正文；hover 才
      升到正文色，且不加底板（2026-11-27 定档，设计师选占位符档）。 */
   color: var(--vscode-input-placeholderForeground, #858b8f);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--r1-ui-size, 13px);
+  line-height: var(--r1-ui-line, normal);
   text-align: left;
   cursor: pointer;
   transition: color 0.12s ease;
