@@ -155,15 +155,17 @@ export default {
           collapsed: false,
           items: [
             {
-              text: "安装 Playwright CLI",
-              link: "/tutorials#_1-安装-playwright-cli",
+              text: "两个技能怎么分工",
+              link: "/tutorials#_1-两个技能怎么分工",
             },
             {
-              text: "对话驱动自动化测试",
-              link: "/tutorials#_2-对话驱动自动化测试",
+              text: "对话里直接说就行",
+              link: "/tutorials#_2-对话里直接说就行",
             },
-            { text: "常用测试指令", link: "/tutorials#_3-常用测试指令" },
-            { text: "测试报告与回归", link: "/tutorials#_4-测试报告与回归" },
+            {
+              text: "跑通的路径存成技能",
+              link: "/tutorials#_3-跑通的路径存成技能",
+            },
           ],
         },
         {
