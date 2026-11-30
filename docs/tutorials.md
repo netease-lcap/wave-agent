@@ -648,6 +648,11 @@ wave plugin install code-modernization@wave-plugins-official
 /code-modernization:modernize-status <name>    # 随时问「我到哪一步了、下一条命令是什么」
 ```
 
+跑起来是这样的——插件自己在右侧栏画一块进度面板（插件 MODS 能力），九步走到第 4 步，每步的产出和「下一步」都在这里自己刷新：
+
+![桌面端插件进度面板](/screenshots/desktop-code-modernization.webp)
+_桌面端的插件进度面板（示意数据）。当前移植版本的面板还没带过来，没有面板时用 `modernize-status <name>` 问进度_
+
 ### 3. 每一步产出什么 {#code-modernization-outputs}
 
 | 步骤 | 命令（省略 `/code-modernization:` 前缀）         | 产物                                                                                         |
