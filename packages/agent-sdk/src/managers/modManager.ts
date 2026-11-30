@@ -923,7 +923,20 @@ export class ModManager {
    * 和「换上了没有」。「这一端有没有画布」由这里先判（见 {@link blitRaster}），
    * 配对、超时、宿主通道留在 `Agent` 那边。
    */
-  private blitSink?: (request: ModBlitArgs) => Promise<ModBlitResult>;
+  private blitSink?: (
+    request: ModBlitArgs & { modId: string },
+  ) => Promise<ModBlitResult>;
+  /**
+   * 每块画布的限流窗口（spec「画一张 cell 画布」的 120 帧/秒）。
+   *
+   * 键是「谁画的 + 哪个站点 + 哪块画布」—— 一个 mod 的动画再快也只吃它自己那
+   * 一格的额度，不会把一个会话里别的画布饿死（Claude Code 同样按站点实例计数，
+   * 不是按进程算总账）。窗口是滑动的 1 秒：过期的窗口直接重置，不留历史。
+   */
+  private readonly blitWindows = new Map<
+    string,
+    { startedAt: number; count: number }
+  >();
   /**
    * `$.session.usage()` 的数据源。
    *
@@ -1155,7 +1168,7 @@ export class ModManager {
 
   /** 接上画布通道（见 `blitSink`）。 */
   setRasterBlitSink(
-    fn: (request: ModBlitArgs) => Promise<ModBlitResult>,
+    fn: (request: ModBlitArgs & { modId: string }) => Promise<ModBlitResult>,
   ): void {
     this.blitSink = fn;
   }
@@ -1305,7 +1318,7 @@ export class ModManager {
               showNotice: (toolUseId, text) =>
                 this.publishNotice(plugin.name, toolUseId, text),
               copyText: (request) => this.copyText(request),
-              blit: (request) => this.blitRaster(request),
+              blit: (request) => this.blitRaster(mod.id, request),
               envGet: (name) => this.facts.env(name),
               settingsRead: (query) => this.facts.settings(query),
               sleep: (ms, signal) => this.startSleep(mod.id, ms, signal),
@@ -3098,6 +3111,7 @@ export class ModManager {
     this.statusLines.clear();
     // 会话都没了，工具行也没了：`noticeSink` 那头不必再收一轮 null。
     this.noticeOwners.clear();
+    this.blitWindows.clear();
     this.disposed = true;
   }
 
@@ -3474,19 +3488,44 @@ export class ModManager {
    * undefined`，同一件事的两种说法）。第二道闸是宿主有没有把通道接上：`wave
    * -p` 也声明 `terminal` 却不画，所以两道都要判。
    */
-  private async blitRaster(request: ModBlitArgs): Promise<ModBlitResult> {
+  private async blitRaster(
+    modId: string,
+    request: ModBlitArgs,
+  ): Promise<ModBlitResult> {
     if (this.disposed) return { deny: "会话已结束" };
     if (!this.canDrawRaster()) {
       return { deny: "这一端没有字符画布（Raster 只在终端里画）" };
     }
     const blit = this.blitSink;
     if (!blit) return { deny: "这一端没有接上画布通道" };
+    // 限流按「谁画的 + 哪个站点 + 哪块画布」：一块画布自己刷太快只会撞到自己
+    // 这一格，别的画布照常。超了**不抛错**（下一帧还会来，插件据此降速）。
+    if (!this.admitBlit(modId, request)) {
+      return {
+        deny: `每秒最多换 ${MOD_LIMITS.rasterBlitsPerSecond} 帧（换个更长的间隔，或者用 $.clock.every 慢一点）`,
+      };
+    }
     try {
-      return await blit(request);
+      // `modId` 一起往下带：画布归画它的那个 mod（spec「画一张 cell 画布」的
+      // 归属）。宿主那一端拿它对一遍，别的 mod 拿同一个 `key` 碰不到这块布。
+      return await blit({ ...request, modId });
     } catch (error) {
       logger.debug("[Wave] $.ui.blit 失败", error);
       return { deny: "画布没有接住这一帧" };
     }
+  }
+
+  /** 这块画布这一秒还有额度吗（有就记一笔）。 */
+  private admitBlit(modId: string, request: ModBlitArgs): boolean {
+    const key = `${modId}\u0000${request.requestId}\u0000${request.key}`;
+    const now = Date.now();
+    const window = this.blitWindows.get(key);
+    if (!window || now - window.startedAt >= 1000) {
+      this.blitWindows.set(key, { startedAt: now, count: 1 });
+      return true;
+    }
+    window.count += 1;
+    return window.count <= MOD_LIMITS.rasterBlitsPerSecond;
   }
 
   /** 这一刻在画的表面里，有没有一端能画 `Raster`。 */

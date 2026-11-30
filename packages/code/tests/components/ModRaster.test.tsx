@@ -7,6 +7,7 @@ import {
   modRasterDimsOf,
   rasterCanvasKey,
   registerModRasterCanvas,
+  resolveModRasterBlit,
   type ModRasterFrame,
 } from "../../src/components/mods/ModRaster.js";
 
@@ -51,7 +52,12 @@ function renderRaster(
   rasterFrames?: Record<string, ModRasterFrame>,
 ) {
   return render(
-    <ModTreeView node={node} requestId="p1" rasterFrames={rasterFrames} />,
+    <ModTreeView
+      node={node}
+      requestId="p1"
+      modId="todo:map"
+      rasterFrames={rasterFrames}
+    />,
   );
 }
 
@@ -110,15 +116,106 @@ describe("ModRaster（终端里逐 cell 上色的画布）", () => {
   it("画布台账：挂载即登记，卸载即撤销", () => {
     // 只为了挂载：登记发生在 effect 里，断言看的是台账。
     renderRaster(rasterNode("ledger", ["ab", "cd"]));
-    expect(modRasterDimsOf("p1", "ledger")).toEqual({ columns: 2, rows: 2 });
+    expect(modRasterDimsOf("p1", "ledger")).toEqual({
+      columns: 2,
+      rows: 2,
+      modId: "todo:map",
+    });
     cleanup();
     expect(modRasterDimsOf("p1", "ledger")).toBeUndefined();
   });
 
   it("旧画布的撤销不会误删抢到同一格的新画布", () => {
-    const dropOld = registerModRasterCanvas("p2", "same", 1, 1);
-    registerModRasterCanvas("p2", "same", 4, 4);
+    const dropOld = registerModRasterCanvas("p2", "same", 1, 1, "todo:a");
+    registerModRasterCanvas("p2", "same", 4, 4, "todo:b");
     dropOld();
-    expect(modRasterDimsOf("p2", "same")).toEqual({ columns: 4, rows: 4 });
+    expect(modRasterDimsOf("p2", "same")).toEqual({
+      columns: 4,
+      rows: 4,
+      modId: "todo:b",
+    });
+  });
+});
+
+describe("resolveModRasterBlit（一帧 blit 的裁决）", () => {
+  /** 屏幕上先摆一块画布，用例结束就撤掉。 */
+  function mounted(
+    columns: number,
+    rows: number,
+    modId = "todo:map",
+    key = "estate",
+  ) {
+    const drop = registerModRasterCanvas("p1", key, columns, rows, modId);
+    cleanups.push(drop);
+  }
+  const cleanups: Array<() => void> = [];
+
+  afterEach(() => {
+    while (cleanups.length > 0) cleanups.pop()!();
+  });
+
+  it("省掉尺寸就沿用已挂载的那块（与 Claude Code 同一条）", () => {
+    mounted(2, 1);
+    const cells = cellsOf(["ab"]);
+
+    expect(
+      resolveModRasterBlit({
+        requestId: "p1",
+        key: "estate",
+        modId: "todo:map",
+        cells,
+      }),
+    ).toEqual({ frame: { columns: 2, rows: 1, cells } });
+  });
+
+  it("没画在屏幕上就 deny（不替它存起来假装画上了）", () => {
+    const outcome = resolveModRasterBlit({
+      requestId: "p1",
+      key: "missing",
+      modId: "todo:map",
+      cells: cellsOf(["ab"]),
+    });
+
+    expect(outcome).toEqual({ deny: "这块画布现在没画在屏幕上" });
+  });
+
+  it("别的 mod 拿同一个 key 也碰不到这块布", () => {
+    mounted(2, 1);
+    const outcome = resolveModRasterBlit({
+      requestId: "p1",
+      key: "estate",
+      modId: "todo:other",
+      cells: cellsOf(["ab"]),
+    });
+
+    expect(outcome).toEqual({ deny: "这块画布不是这个插件画的" });
+  });
+
+  it("尺寸与已挂载的不一致就 deny：改尺寸要重新 ui.render", () => {
+    mounted(2, 1);
+    const outcome = resolveModRasterBlit({
+      requestId: "p1",
+      key: "estate",
+      modId: "todo:map",
+      columns: 2,
+      rows: 2,
+      cells: cellsOf(["ab", "cd"]),
+    });
+
+    expect("deny" in outcome && outcome.deny).toContain(
+      "改尺寸要重新 ui.render",
+    );
+  });
+
+  it("内容按**解析之后**的尺寸判：码点画不进一格也 deny", () => {
+    mounted(2, 1, "todo:map", "wide");
+    const outcome = resolveModRasterBlit({
+      requestId: "p1",
+      key: "wide",
+      modId: "todo:map",
+      cells: cellsOf(["中a"]),
+    });
+
+    expect("deny" in outcome && outcome.deny).toContain("不是可打印");
   });
 });

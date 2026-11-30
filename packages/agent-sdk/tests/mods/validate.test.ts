@@ -636,15 +636,16 @@ describe("validateModTree", () => {
       [
         {
           key: "k",
-          columns: MOD_LIMITS.rasterDimension + 1,
+          columns: MOD_LIMITS.rasterColumns + 1,
           rows: 1,
           cells: cellsOf(1, 1),
         },
         "columns",
       ],
       [{ key: "k", columns: 2, rows: 1, cells: 42 }, "base64 字符串"],
+      // 长度对了、字符集不对：长度那一关过完之后才轮到它。
       [
-        { key: "k", columns: 2, rows: 1, cells: "not base64!" },
+        { key: "k", columns: 2, rows: 1, cells: "!".repeat(32) },
         "完整的 base64",
       ],
       [{ key: "k", columns: 2, rows: 1, cells: cellsOf(2, 2) }, "而 2×1 需要"],
@@ -660,13 +661,112 @@ describe("validateModTree", () => {
       expect(result.error).toContain(message);
     });
 
-    it("cells 超过字符上限就拒绝（解码之前就判）", () => {
-      const cells = "A".repeat(MOD_LIMITS.rasterCellsChars + 4);
-      const result = raster({ key: "k", columns: 2, rows: 1, cells });
+    it("行上限比列低一档（1–256）", () => {
+      const ok = raster({
+        key: "k",
+        columns: 1,
+        rows: MOD_LIMITS.rasterRows,
+        cells: cellsOf(1, MOD_LIMITS.rasterRows),
+      });
+      expect(ok.ok).toBe(true);
+
+      const result = raster({
+        key: "k",
+        columns: 1,
+        rows: MOD_LIMITS.rasterRows + 1,
+        cells: cellsOf(1, 1),
+      });
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.error).toContain("rows");
+    });
+
+    /** 每个格子写死一组 `[码点, fg, bg]` 的 cells（越界码点就得能原样塞进去）。 */
+    function cellsFrom(cells: Array<[number, number, number]>): string {
+      const bytes = Buffer.alloc(cells.length * 12);
+      const view = new DataView(
+        bytes.buffer,
+        bytes.byteOffset,
+        bytes.byteLength,
+      );
+      cells.forEach(([codePoint, fg, bg], index) => {
+        view.setUint32(index * 12, codePoint, true);
+        view.setUint32(index * 12 + 4, fg, true);
+        view.setUint32(index * 12 + 8, bg, true);
+      });
+      return bytes.toString("base64");
+    }
+
+    it.each([
+      // 控制符、零宽、组合符、代理对、宽字符、超出 BMP：一格都放不下。
+      [0x0009, "不是可打印"],
+      [0x007f, "不是可打印"],
+      [0x200b, "不是可打印"],
+      [0x0301, "不是可打印"],
+      [0xd800, "不是可打印"],
+      [0x4e2d, "不是可打印"],
+      [0xff01, "不是可打印"],
+      [0x1f600, "不是可打印"],
+      // 以前会 `String.fromCodePoint` 抛 RangeError 的那些值：现在只是拒绝。
+      [0x7fffffff, "不是可打印"],
+    ])("码点 %# 画不进一格就拒绝", (codePoint, message) => {
+      const result = raster({
+        key: "k",
+        columns: 1,
+        rows: 1,
+        cells: cellsFrom([[codePoint, 0x01000000, 0x01000000]]),
+      });
 
       expect(result.ok).toBe(false);
       if (result.ok) return;
-      expect(result.error).toContain("超过");
+      expect(result.error).toContain(message);
+    });
+
+    it("颜色只收 0xRRGGBB 或默认色", () => {
+      for (const color of [0xffffff, 0x01000000, 0x000000]) {
+        const ok = raster({
+          key: "k",
+          columns: 1,
+          rows: 1,
+          cells: cellsFrom([[0x41, color, color]]),
+        });
+        expect(ok.ok).toBe(true);
+      }
+
+      const result = raster({
+        key: "k",
+        columns: 1,
+        rows: 1,
+        cells: cellsFrom([[0x41, 0x01000001, 0x000000]]),
+      });
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.error).toContain("前景色");
+    });
+
+    it("格数是按整棵树加总的（单块都不大也会被拦）", () => {
+      const cells = cellsOf(20, 20);
+      const tile = (index: number) => ({
+        type: "Raster" as const,
+        props: { key: `c${index}`, columns: 20, rows: 20, cells },
+        children: [],
+      });
+      const fit = Math.floor(MOD_LIMITS.rasterCellsPerTree / 400);
+
+      expect(
+        validateModTree(
+          box(...Array.from({ length: fit }, (_, i) => tile(i))),
+          "terminal",
+        ).ok,
+      ).toBe(true);
+
+      const result = validateModTree(
+        box(...Array.from({ length: fit + 1 }, (_, i) => tile(i))),
+        "terminal",
+      );
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.error).toContain("格子总数超过");
     });
 
     it("是叶子元素，带 children 就拒绝", () => {

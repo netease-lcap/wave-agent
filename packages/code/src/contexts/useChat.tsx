@@ -62,8 +62,8 @@ import { renderTranscriptPlainText } from "../utils/exportRenderer.js";
 import { setClipboardText } from "../utils/clipboard.js";
 import { expandLongTextPlaceholders } from "../managers/inputHandlers.js";
 import {
-  modRasterDimsOf,
   rasterCanvasKey,
+  resolveModRasterBlit,
   type ModRasterFrame,
 } from "../components/mods/ModRaster.js";
 import { remoteNotifications } from "../remote/remoteNotifications.js";
@@ -937,30 +937,18 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({
           timer.unref?.();
         },
         // `$.ui.blit`：只换像素、不重画树（spec「画一张 cell 画布」）。画布是这
-        // 一端画的，所以「有没有这块画布」「尺寸对不对」也只有这里答得出 ——
-        // 换了尺寸的那一帧得走 `ui.render` 重画一棵树，硬盖上去只会错位。
+        // 一端画的，所以「有没有这块画布」「归谁」「尺寸对不对」也只有这里答得
+        // 出 —— 判据与解析都在 `resolveModRasterBlit` 里（那边才拿得到台账）。
         onModBlit: (payload: ModRasterBlitRequest) => {
           const agent = agentRef.current;
-          const dims = modRasterDimsOf(payload.requestId, payload.key);
-          if (!dims) {
-            agent?.resolveModBlit(payload.blitId, {
-              deny: "这块画布现在没画在屏幕上",
-            });
-            return;
-          }
-          if (dims.columns !== payload.columns || dims.rows !== payload.rows) {
-            agent?.resolveModBlit(payload.blitId, {
-              deny: `画布是 ${dims.columns}×${dims.rows}，这一帧是 ${payload.columns}×${payload.rows}（改尺寸要重新 ui.render）`,
-            });
+          const outcome = resolveModRasterBlit(payload);
+          if ("deny" in outcome) {
+            agent?.resolveModBlit(payload.blitId, { deny: outcome.deny });
             return;
           }
           setModRasterFrames((prev) => ({
             ...prev,
-            [rasterCanvasKey(payload.requestId, payload.key)]: {
-              columns: payload.columns,
-              rows: payload.rows,
-              cells: payload.cells,
-            },
+            [rasterCanvasKey(payload.requestId, payload.key)]: outcome.frame,
           }));
           agent?.resolveModBlit(payload.blitId, {});
         },

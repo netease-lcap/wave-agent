@@ -457,6 +457,7 @@ export const ModPane: React.FC<ModPaneProps> = ({
               draft={draft}
               openSelect={openSelect ?? undefined}
               requestId={panel.paneId}
+              modId={panel.modId}
               rasterFrames={rasterFrames}
             />
           )}

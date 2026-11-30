@@ -468,8 +468,13 @@ export const MOD_RASTER_DEFAULT_COLOR = 0x01000000;
 export interface ModBlitArgs {
   requestId: string;
   key: string;
-  columns: number;
-  rows: number;
+  /**
+   * 这两格尺寸可以省略：省略就沿用已经画出来的那块画布的尺寸，给了就必须与它
+   * 一致（改尺寸是重画一棵树，不是换像素）。与 Claude Code 同一条 —— 它那边是
+   * `columns ?? 已挂载的 columns`，官方那个 Clawd 动画就是只给 `cells` 的。
+   */
+  columns?: number;
+  rows?: number;
   /** 与 `Raster.cells` 同一种编码（见 {@link MOD_RASTER_DEFAULT_COLOR} 上方那段）。 */
   cells: string;
 }
@@ -492,6 +497,8 @@ export interface ModBlitResult {
  * `requestId` / `key` 会在一帧里被反复改写，回执只能按这一次请求对号）。
  */
 export interface ModRasterBlitRequest extends ModBlitArgs {
+  /** 是谁在画：画布归画它的那个 mod，别的 mod 拿同一个 `key` 碰不到它。 */
+  modId: string;
   sessionId: string;
   blitId: string;
 }
@@ -1876,17 +1883,20 @@ export const MOD_LIMITS = {
   svgDimension: 4096,
   /** `Select.options` 的条数上限（同上）。 */
   selectOptions: 64,
-  /** `Raster` / `$.ui.blit` 的列数与行数各自的上限（与 Claude Code 同一个数）。 */
-  rasterDimension: 512,
+  /** `Raster` / `$.ui.blit` 的列数上限（与 Claude Code 同一个数）。 */
+  rasterColumns: 512,
+  /** 行数上限：比列少一半，与 Claude Code 同一条（它的行上限是 256）。 */
+  rasterRows: 256,
   /**
-   * `Raster.cells` / `$.ui.blit` 的 `cells` 字符串上限（字符）。
+   * 一棵树里**所有** `Raster` 的 `columns * rows` 之和的上限（格子数）。
    *
-   * base64 的一个字符是 6 bit，一个 cell 要 12 字节（三个 u32），所以 262,144 个
-   * 字符 ≈ 16,384 个格子 —— 128×128 的地图刚好放得下，512×512 放不下（那需要
-   * 2,097,152 个字符）。上限按字符串算，是因为宿主先看到的是字符串，解码之前
-   * 就得判掉。
+   * 与 Claude Code 同一条口径：它按「每棵树里的 Raster 格子总数」算，而不是按
+   * 单个画布的字符串长度 —— 逐块都合法也能拼出一棵解码要几百 MB 的树。一格
+   * 12 字节，所以 262,144 格解出来是 3 MB。
    */
-  rasterCellsChars: 262_144,
+  rasterCellsPerTree: 262_144,
+  /** 一块画布每秒最多接多少帧（同上：超过就 `deny`，不排队）。 */
+  rasterBlitsPerSecond: 120,
   /** 单个 hook 执行时间。 */
   hookTimeoutMs: 5_000,
   /** 同一面板两次刷新的最小间隔。 */

@@ -49,7 +49,11 @@ import {
   MOD_SETTINGS_SOURCES,
   MOD_SURFACE_ELEMENTS,
 } from "../types/mods.js";
-import { assertRasterCells, assertRasterSize } from "./validate.js";
+import {
+  assertCellsIsBase64,
+  assertOptionalRasterSize,
+  assertRasterCells,
+} from "./validate.js";
 import { ModFs } from "./files.js";
 import { modFetch } from "./http.js";
 import { atom, read, update } from "./atoms.js";
@@ -1446,10 +1450,12 @@ export interface ModRuntimeHost {
   /**
    * `$.ui.blit`：换掉一块 `Raster` 的像素（spec「画一张 cell 画布」）。
    *
-   * 参数已由 runtime 校验过（尺寸在限额内、cells 的字节数与 `columns × rows`
-   * 精确对得上）。「这一端没有字符画布」「那块画布没画出来 / 尺寸不一致」都
-   * 由实现方答 `{ deny }`，不抛错 —— 动画的下一帧还会来，插件只需要知道这一
-   * 帧没画上去。
+   * 形状已由 runtime 校验过（尺寸在限额内、cells 是完整的 base64）；**内容**
+   * （逐格码点与颜色、字节数与 `columns × rows` 精确对得上）只有两个尺寸都给
+   * 时才在那边判，省了尺寸的那一半得由实现方按**已挂载**的那块画布判 —— 与
+   * Claude Code 同一条（它的尺寸比对也在宿主里）。「这一端没有字符画布」「那块
+   * 画布没画出来 / 尺寸不一致」「别的插件画的同名画布」都由实现方答
+   * `{ deny }`，不抛错 —— 动画的下一帧还会来，插件只需要知道这一帧没画上去。
    */
   blit(request: ModBlitArgs): Promise<ModBlitResult>;
   /** `$.env.get`：会话 env 快照与 OS env 合并后按名字取。 */
@@ -2320,11 +2326,23 @@ export class ModRuntime {
           if (typeof key !== "string" || key.length === 0) {
             throw new Error("$.ui.blit 需要一个非空的 key（画布元素的 key）");
           }
-          assertRasterSize(request?.columns, request?.rows);
-          const columns = request?.columns as number;
-          const rows = request?.rows as number;
-          assertRasterCells(request?.cells, columns, rows);
-          const cells = request?.cells as string;
+          // 尺寸可以只给一个、也可以都不给（沿用已挂载画布那块）：与 Claude
+          // Code 同一条 `columns ?? 已挂载的 columns`。给了哪个就按哪个的限额查。
+          assertOptionalRasterSize(request?.columns, request?.rows);
+          assertCellsIsBase64(request?.cells);
+          const columns =
+            request?.columns === undefined
+              ? undefined
+              : (request.columns as number);
+          const rows =
+            request?.rows === undefined ? undefined : (request.rows as number);
+          const cells = request.cells as string;
+          if (columns !== undefined && rows !== undefined) {
+            // 两个尺寸都在才在这里判内容（形状之外的：逐格码点与颜色、字节数
+            // 与尺寸精确对得上）。省了尺寸的那一半由画布那端按已挂载的那块判
+            // —— 它才知道真正要画的是多大。
+            assertRasterCells(cells, columns, rows);
+          }
           // 等的是一个回执（这一帧换上了没有），不是等人按键；与 `$.ui.copy`
           // 同一条口径：失败是返回值，不是异常。
           return this.withBudget(() =>

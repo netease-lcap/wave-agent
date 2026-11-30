@@ -804,7 +804,9 @@ export class Agent {
    * `resolveModBlit`. No host wired, or nobody answering in time, both read as
    * `{ deny }` rather than an error — the next frame is on its way anyway.
    */
-  private blitModRaster(request: ModBlitArgs): Promise<ModBlitResult> {
+  private blitModRaster(
+    request: ModBlitArgs & { modId: string },
+  ): Promise<ModBlitResult> {
     const notify = this.options.callbacks?.onModBlit;
     if (!notify) return Promise.resolve({ deny: "这一端没有接上画布通道" });
     const blitId = `blit-${++this.modBlitSeq}`;

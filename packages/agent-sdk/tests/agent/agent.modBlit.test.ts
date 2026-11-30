@@ -18,13 +18,18 @@ vi.mock("../../src/services/session.js");
 
 const workdir = "/test/workdir";
 
-/** 一帧 1×1 的画布（这一层只搬帧，不校验内容；校验在 mods/runtime.ts）。 */
-const args: ModBlitArgs = {
+/**
+ * 一帧 1×1 的画布（这一层只搬帧，不校验内容；校验在 mods/runtime.ts）。
+ *
+ * `modId` 是归属：ModManager 在派下来之前就填好了。
+ */
+const args: ModBlitArgs & { modId: string } = {
   requestId: "p1",
   key: "estate",
   columns: 1,
   rows: 1,
   cells: "AQAAAAAAAAAAAAAAAAAA",
+  modId: "todo:map",
 };
 
 /** `$.ui.blit` 的入口：mod 那边的调用经 ModManager 落到这里。 */
@@ -32,7 +37,9 @@ function sink(agent: Agent) {
   return (
     agent as unknown as {
       modManager: {
-        blitSink?: (request: ModBlitArgs) => Promise<ModBlitResult>;
+        blitSink?: (
+          request: ModBlitArgs & { modId: string },
+        ) => Promise<ModBlitResult>;
       };
     }
   ).modManager.blitSink;
@@ -69,6 +76,28 @@ describe("Agent 的 $.ui.blit 往返", () => {
     // 会话与 blitId 由引擎补上：宿主原样带回来才能配对。
     expect(requests[0]).toMatchObject({ ...args, sessionId: agent.sessionId });
     expect(requests[0].blitId).toBeTypeOf("string");
+
+    agent.resolveModBlit(requests[0].blitId, {});
+    await expect(pending).resolves.toEqual({});
+  });
+
+  it("尺寸省略时原样往下带（省了的那一半由画布那端按已挂载的判）", async () => {
+    const requests: ModRasterBlitRequest[] = [];
+    const agent = await Agent.create({
+      workdir,
+      callbacks: { onModBlit: (payload) => requests.push(payload) },
+    });
+    activeAgent = agent;
+
+    const pending = sink(agent)!({
+      requestId: "p1",
+      key: "estate",
+      cells: args.cells,
+      modId: args.modId,
+    });
+    expect(requests[0].columns).toBeUndefined();
+    expect(requests[0].rows).toBeUndefined();
+    expect(requests[0].modId).toBe("todo:map");
 
     agent.resolveModBlit(requests[0].blitId, {});
     await expect(pending).resolves.toEqual({});

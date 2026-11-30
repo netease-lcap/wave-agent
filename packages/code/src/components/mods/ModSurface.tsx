@@ -251,6 +251,7 @@ const ModBand: React.FC<{
               node={band.tree}
               // 带没有自己的 pane id：一个 mod 一条，站点实例就是那个固定值。
               requestId={MOD_BAND_INSTANCE_ID}
+              modId={band.modId}
               rasterFrames={rasterFrames}
             />
           ) : null}

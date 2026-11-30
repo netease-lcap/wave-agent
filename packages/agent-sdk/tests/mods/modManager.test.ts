@@ -11,6 +11,7 @@ import { Container } from "../../src/utils/container.js";
 import { logger } from "../../src/utils/globalLogger.js";
 import { MOD_BAND_INSTANCE_ID, MOD_LIMITS } from "../../src/types/mods.js";
 import type {
+  ModBlitArgs,
   ModCommandBridge,
   ModCommandInfo,
   ModCommandRunOutcome,
@@ -5535,6 +5536,8 @@ exports.register = function ($, on) {
       columns: 2,
       rows: 1,
       cells: cellsOf(2, 1),
+      // 画布归画它的那个 mod：宿主那一端拿它对一遍归属。
+      modId: "todo:blit",
     });
 
     await manager.dispose();
@@ -5576,6 +5579,84 @@ exports.register = function ($, on) {
     expect(text).toContain("画布通道");
 
     await manager.dispose();
+  });
+
+  it("尺寸可以省略：省了就交给画布那端按已挂载的那块判", async () => {
+    const mod = path.join(ROOT, "mods", "blit.tsx");
+    const { manager } = createManager(
+      {
+        [mod]: blitMod(
+          "JSON.parse(" +
+            JSON.stringify(
+              JSON.stringify({
+                requestId: "p1",
+                key: "estate",
+                cells: cellsOf(2, 1),
+              }),
+            ) +
+            ")",
+        ),
+      },
+      { sessionFacts: factsWith({ surfaces: () => ["terminal"] as const }) },
+    );
+    const blit = vi.fn(
+      async (_request: ModBlitArgs & { modId: string }) => ({}),
+    );
+    manager.setRasterBlitSink(blit);
+    await manager.loadFromPlugins([plugin([{ id: "todo:blit", path: mod }])]);
+    await manager.startSession();
+
+    const frame = await manager.renderPane("todo:blit", "p1");
+
+    expect(frame.tree).toMatchObject({ children: ["ok"] });
+    const sent = blit.mock.calls[0][0];
+    expect(sent.columns).toBeUndefined();
+    expect(sent.rows).toBeUndefined();
+    expect(sent.cells).toBe(cellsOf(2, 1));
+
+    await manager.dispose();
+  });
+
+  /** 面板渲染时连刷 `count` 帧（间隔 0：限流只看 1 秒内的帧数）。 */
+  const burstMod = (count: number) => `
+exports.register = function ($, on) {
+  on("session.start", function () { $.ui.open({ id: "p1", title: "地图" }); });
+  on("ui.render", { component: "Pane" }, async function () {
+    let last = {};
+    for (let i = 0; i < ${count}; i += 1) {
+      last = await $.ui.blit({ requestId: "p1", key: "estate", cells: "${cellsOf(2, 1)}" });
+    }
+    return __wave.h("Text", null, last.deny ? "deny:" + last.deny : "ok");
+  });
+};
+`;
+
+  async function burst(count: number) {
+    const mod = path.join(ROOT, "mods", "burst.tsx");
+    const { manager } = createManager(
+      { [mod]: burstMod(count) },
+      { sessionFacts: factsWith({ surfaces: () => ["terminal"] as const }) },
+    );
+    const blit = vi.fn(async () => ({}));
+    manager.setRasterBlitSink(blit);
+    await manager.loadFromPlugins([plugin([{ id: "todo:blit", path: mod }])]);
+    await manager.startSession();
+
+    const frame = await manager.renderPane("todo:blit", "p1");
+    await manager.dispose();
+    return { frame, blit };
+  }
+
+  it("每秒最多 120 帧：到量之后答 deny，不是抛错", async () => {
+    const atLimit = await burst(MOD_LIMITS.rasterBlitsPerSecond);
+    expect(atLimit.frame.tree).toMatchObject({ children: ["ok"] });
+    expect(atLimit.blit).toHaveBeenCalledTimes(MOD_LIMITS.rasterBlitsPerSecond);
+
+    const over = await burst(MOD_LIMITS.rasterBlitsPerSecond + 1);
+    const text = JSON.stringify(over.frame.tree);
+    expect(text).toContain("deny:");
+    expect(text).toContain("每秒最多换");
+    expect(over.blit).toHaveBeenCalledTimes(MOD_LIMITS.rasterBlitsPerSecond);
   });
 
   const invalid: Array<[string, Record<string, unknown>, string]> = [

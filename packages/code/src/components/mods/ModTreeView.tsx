@@ -113,6 +113,13 @@ export interface ModTreeViewProps {
    * `Raster` 的画布按「站点实例 + 元素 `key`」定位，`$.ui.blit` 也是这么找的。
    */
   requestId?: string;
+  /**
+   * 画这棵树的 mod（`modId`）。
+   *
+   * 画布归画它的那个 mod：带上它之后，两个 mod 用同一个元素 `key` 也碰不到
+   * 彼此的布（带站点里所有 mod 共用一个实例 id，光靠 `key` 分不开）。
+   */
+  modId?: string;
   /** 这一端已经收到的 blit 帧（spec「画一张 cell 画布」）。 */
   rasterFrames?: Record<string, ModRasterFrame>;
 }
@@ -123,6 +130,7 @@ export const ModTreeView: React.FC<ModTreeViewProps> = ({
   draft,
   openSelect,
   requestId,
+  modId,
   rasterFrames,
 }) => {
   const { columns } = useTerminalSize();
@@ -139,6 +147,7 @@ export const ModTreeView: React.FC<ModTreeViewProps> = ({
       draft={draft}
       openSelect={openSelect}
       requestId={requestId}
+      modId={modId}
       rasterFrames={rasterFrames}
     />
   ));
@@ -337,6 +346,7 @@ export const ModTreeView: React.FC<ModTreeViewProps> = ({
       return (
         <ModRaster
           requestId={requestId ?? ""}
+          modId={modId ?? ""}
           frameKey={props.key}
           columns={columns}
           rows={rows}
