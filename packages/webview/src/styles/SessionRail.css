@@ -15,7 +15,9 @@
   height: 100%;
   overflow: hidden;
   border-left: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.2));
-  background: var(--vscode-sideBar-background, var(--vscode-panel-background));
+  /* 不额外铺面：列直接坐在画布上，只靠左侧那条 1px 线与对话区分开（原来取
+     sideBar-background，比画布灰一档，等于给这一列又加了一层壳）。 */
+  background: transparent;
 }
 
 /* 欢迎页（空会话）：对话顶栏是浮层（absolute + z-index 5，见 ChatApp.css
@@ -39,8 +41,11 @@
   padding: 0 8px 0 12px;
 }
 
+/* 栏标题是「面板标题」档：与 `.desktop-panel-toolbar-title` 同为 14px/600，
+   行高取正文 22 使 44px 面板头里居中稳定（原来 12/normal，文字盒仅 17 高）。 */
 .session-rail-title {
-  font-size: 12px;
+  font-size: 14px;
+  line-height: 22px;
   font-weight: 600;
   color: var(--vscode-foreground);
   white-space: nowrap;
@@ -48,14 +53,18 @@
   text-overflow: ellipsis;
 }
 
-/* 内容超长时只有这一层滚：列自身高度钉死，不撑高聊天区、不产生整页滚动。 */
+/* 内容超长时只有这一层滚：列自身高度钉死，不撑高聊天区、不产生整页滚动。
+   顶部留 3px 内衬专为第一张卡的键盘焦点环：卡标题的 `:focus-visible` 是
+   outline 1px + outline-offset 2px，而滚动容器按 padding box 裁切 —— 顶部为 0
+   时第一张卡的环上边落在裁切区外，只剩一个 ⊔ 形。3 = 1 + 2，只容下环、不参与
+   行距（第一张卡到栏头的距离等于这 3px）。 */
 .session-rail-body {
   display: flex;
   flex-direction: column;
   flex: 1;
   min-height: 0;
   gap: 8px;
-  padding: 0 12px 12px;
+  padding: 3px 12px 12px;
   overflow-y: auto;
   overflow-x: hidden;
 }
@@ -79,8 +88,8 @@
 }
 
 .session-rail-section-title {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
-  line-height: 16px;
+  line-height: 20px;
   color: var(--vscode-descriptionForeground, #999);
 }

@@ -12,7 +12,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { screen } from "@testing-library/react";
 import { MockDataGenerator } from "../fixtures/mockData";
-import { sendCommand } from "./test-utils";
+import { renderChatApp, sendCommand } from "./test-utils";
 import {
   isVisible,
   lastSent,
@@ -354,5 +354,72 @@ describe("Desktop app shell", () => {
     expect(isVisible('[data-testid="more-menu-settings"]')).toBe(true);
     expect(isVisible('[data-testid="more-menu-enterprise"]')).toBe(true);
     expect(isVisible('[data-testid="more-menu-logout"]')).toBe(true);
+  });
+});
+
+/**
+ * 顶栏图标组与品牌行图标组的间距（Figma 17097 itemSpacing 8 那一档）。
+ *
+ * 两处都是 24×24 盒 + 16px 图标的独立操作按钮，并排读起来要是同一档；而
+ * `.header-buttons` 本身是四端共用的基类，插件端 22×22 / 4px 的原档位不能被
+ * 桌面端的设计稿一起改宽。
+ */
+describe("顶栏 / 品牌行图标组的间距", () => {
+  const gapOf = (node: Element) => parseFloat(getComputedStyle(node).columnGap);
+  /** 相邻两颗按钮之间的实际空隙：真盒相减，不信 CSS 声明。 */
+  const gapBetween = (a: Element, b: Element) =>
+    b.getBoundingClientRect().left - a.getBoundingClientRect().right;
+
+  it("桌面端：顶栏与品牌行都是 8px（24×24 盒）", async () => {
+    // 真机 Windows/Linux 形态：不渲染窗口行，「收起侧边栏」与「活动」同处品牌
+    // 行右侧那个图标组 —— 只有这个形态下那个 gap 才读得到两颗按钮。
+    window.waveHostType = "desktop";
+    window.wavePlatform = "linux";
+    try {
+      renderDesktopApp();
+      sendCommand("desktopWorkdirState", {
+        workdir: DIR_A,
+        recentWorkdirs: [DIR_A],
+      });
+      sendCommand("setInitialState", initialState);
+      await expect
+        .poll(() => isVisible('[data-testid="chat-header"]'))
+        .toBe(true);
+
+      const header = document.querySelector(".header-buttons")!;
+      const panel = screen.getByTestId("panel-toggle-btn");
+      const rail = screen.getByTestId("rail-toggle-btn");
+      expect(panel.getBoundingClientRect().width).toBe(24);
+      expect(gapOf(header)).toBe(8);
+      expect(gapBetween(panel, rail)).toBe(8);
+
+      const actions = document.querySelector(".desktop-sidebar-actions")!;
+      const actionButtons = Array.from(actions.querySelectorAll("button"));
+      expect(actionButtons).toHaveLength(2);
+      expect(gapOf(actions)).toBe(8);
+      expect(gapBetween(actionButtons[0], actionButtons[1])).toBe(8);
+    } finally {
+      delete window.waveHostType;
+      delete window.wavePlatform;
+    }
+  });
+
+  it("插件端：共用的基类仍是 22×22 / 4px", async () => {
+    resetHostTier();
+    delete window.waveHostType;
+    delete window.wavePlatform;
+    renderChatApp();
+    await expect
+      .poll(() => Boolean(document.querySelector(".header-buttons")))
+      .toBe(true);
+
+    const header = document.querySelector(".header-buttons")!;
+    const buttons = Array.from(
+      header.querySelectorAll<HTMLElement>("button.header-button"),
+    );
+    expect(buttons.length).toBeGreaterThanOrEqual(2);
+    expect(buttons[0].getBoundingClientRect().width).toBe(22);
+    expect(gapOf(header)).toBe(4);
+    expect(gapBetween(buttons[0], buttons[1])).toBe(4);
   });
 });

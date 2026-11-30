@@ -25,8 +25,8 @@
 }
 
 .session-rail-context-tokens {
-  font-size: 11px;
-  line-height: 16px;
+  font-size: 12px;
+  line-height: 20px;
   color: var(--vscode-descriptionForeground, #999);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;

@@ -1,7 +1,7 @@
 /* 对话信息栏「设置」卡。行复用 SessionRailCard.css 的 .session-rail-row 系列（左边
    名称省略、hover 高亮），这里只给右侧那一列值：值可能很长（模型名、权限模式全
    称），固定右对齐、最多占半行宽，超出省略并在 title 里给全文。字号跟卡片壳的
-   摘要同一档（11px），颜色只取 vscode 主题变量。 */
+   摘要同一档（12px），颜色只取 vscode 主题变量。 */
 
 .session-rail-setting-value {
   flex-shrink: 0;
@@ -9,8 +9,8 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 11px;
-  line-height: 16px;
+  font-size: 12px;
+  line-height: 20px;
   color: var(--vscode-descriptionForeground, #999);
   font-variant-numeric: tabular-nums;
 }

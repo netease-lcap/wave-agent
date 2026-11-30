@@ -28,6 +28,11 @@
   white-space: nowrap;
 }
 
+/* 顶栏图标按钮组：这是四端共用的基类，插件端维持 22×22 盒 + 4px 间距的原档位
+   （插件端的尺寸不跟桌面设计稿走）。桌面端的 8px 间距在 host-desktop.css，与
+   盒宽 24×24 那条覆盖放在一起 —— 取值对齐品牌行图标组
+   （`.desktop-sidebar-actions`，Figma 17097 itemSpacing 8：两处都是 24×24 盒 +
+   16px 图标的独立操作按钮，同一档 `--cc-space-2`）。 */
 .header-buttons {
   display: flex;
   gap: 4px;

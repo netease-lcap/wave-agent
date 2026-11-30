@@ -48,6 +48,34 @@ describe("对话信息栏 · 环境卡", () => {
     expect(onCopyPath).toHaveBeenCalledTimes(1);
   });
 
+  it("复制按钮不把目录行撑高：三行同高 24px、热区仍是 22×22", () => {
+    // 目录行带复制键、仓库行带分支次要信息、「切换目录」本身就是一颗按钮：
+    // 三种行混在一张卡里，盒高必须一致（22px 热区不许外扩行高）。
+    render(
+      <EnvironmentCard
+        workdir="/home/dev/wave-agent"
+        repoName="wave-agent"
+        branch="feat/rail"
+        onCopyPath={vi.fn()}
+        onChooseFolder={vi.fn()}
+      />,
+    );
+
+    const height = (testId: string) =>
+      screen.getByTestId(testId).getBoundingClientRect().height;
+    expect([
+      height("environment-row-directory"),
+      height("environment-row-repo"),
+      height("environment-row-choose-folder"),
+    ]).toEqual([24, 24, 24]);
+
+    // 行高不外扩不能靠缩热区换来：复制键仍是 22×22（真 Chromium 量出来的盒）。
+    const copy = screen
+      .getByTestId("environment-copy-path")
+      .getBoundingClientRect();
+    expect([copy.width, copy.height]).toEqual([22, 22]);
+  });
+
   it("Windows 路径同样按末段取 label", () => {
     const workdir = String.raw`C:\Users\dev\wave-agent`;
     render(<EnvironmentCard workdir={workdir} />);

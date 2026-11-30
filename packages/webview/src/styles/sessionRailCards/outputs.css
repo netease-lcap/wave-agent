@@ -1,13 +1,13 @@
 /* 对话信息栏「产出」卡（spec desktop-session-rail.md 列里承载的卡片）。
    行本身复用 SessionRailCard.css 的 .session-rail-row 系列（主文案省略、次要信息
-   11px），这里只补两处：kind 的小前缀，以及文件名的等宽字体（路径要能对齐看）。
+   12px），这里只补两处：kind 的小前缀，以及文件名的等宽字体（路径要能对齐看）。
    颜色只取 vscode 主题变量。 */
 
 .session-rail-output-prefix {
   flex-shrink: 0;
-  min-width: 12px;
-  font-size: 10px;
-  line-height: 18px;
+  min-width: 14px;
+  font-size: 12px;
+  line-height: 20px;
   color: var(--vscode-descriptionForeground, #999);
   font-variant-numeric: tabular-nums;
   text-align: center;

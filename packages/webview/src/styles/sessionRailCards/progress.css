@@ -4,10 +4,10 @@
 
 .session-rail-progress-mark {
   flex-shrink: 0;
-  /* 与每行 18px 行高同宽，字形居中后各行文字左缘对齐。 */
-  width: 14px;
-  font-size: 10px;
-  line-height: 18px;
+  /* 与每行 20px 行高同宽，字形居中后各行文字左缘对齐。 */
+  width: 16px;
+  font-size: 12px;
+  line-height: 20px;
   text-align: center;
 }
 

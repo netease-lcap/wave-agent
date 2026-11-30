@@ -3,6 +3,8 @@ import React from "react";
 import { fireEvent, render, screen } from "./test-utils";
 import { OutputsCard } from "../../src/components/sessionRailCards/OutputsCard";
 import { ConnectorsCard } from "../../src/components/sessionRailCards/ConnectorsCard";
+import { collectConversationFiles } from "../../src/utils/conversationFiles";
+import type { Message, ToolBlock } from "../../src/types";
 
 /**
  * 对话信息栏的「产出」卡与「连接器」卡（spec desktop-session-rail.md「列里首批承载
@@ -12,6 +14,23 @@ import { ConnectorsCard } from "../../src/components/sessionRailCards/Connectors
 
 /** Windows 路径的反斜杠按码点拼，免得测试源码里出现层层转义。 */
 const BS = String.fromCharCode(92);
+
+/** 一条「本会话动过这个文件」的助手消息：产出卡的数据源（产出卡只负责画）。 */
+function touched(name: string, filePath: string): Message {
+  const block: ToolBlock = {
+    type: "tool",
+    name,
+    stage: "end",
+    success: true,
+    parameters: JSON.stringify({ file_path: filePath }),
+  };
+  return {
+    id: `m-${name}-${filePath}`,
+    role: "assistant",
+    blocks: [block],
+    timestamp: "2026-11-30T00:00:00.000Z",
+  };
+}
 
 describe("对话信息栏「产出」卡", () => {
   const ITEMS = [
@@ -53,6 +72,59 @@ describe("对话信息栏「产出」卡", () => {
     ).toBe("作");
     // label 落在右侧次要信息位，行文案仍是文件名。
     expect(rows[2].textContent).toBe("作index.html运营活动原型");
+  });
+
+  it("拆不出目录段的 label（展示名）整条作为次要信息，不参与路径消歧", () => {
+    render(
+      <OutputsCard
+        items={[
+          { path: "/repo/a/index.html", label: "运营活动原型" },
+          { path: "/repo/b/index.html", label: "内部工具原型" },
+        ]}
+      />,
+    );
+
+    const secondary = screen
+      .getAllByTestId(/^outputs-row-/)
+      .map(
+        (row) =>
+          row.querySelector(".session-rail-row-secondary")?.textContent ?? null,
+      );
+    // label 的公开语义只是「行右端的次要信息」，调用方有权传一条展示名：拆不出
+    // 目录段不等于「没有次要信息」。
+    expect(secondary).toEqual(["运营活动原型", "内部工具原型"]);
+  });
+
+  it("父目录末段也撞车时继续往上带一级，两行的次要信息仍不同", () => {
+    // 真数据的形状：conversationFiles 在同名文件组里把 name 换成相对路径，于是
+    // 这两行的 label 分别是 packages/{webview,desktop}/src/utils/index.ts —— 只取
+    // 父目录末段（utils）或固定取末两段（src/utils）都一模一样，消歧必须继续往
+    // 上带。
+    const files = collectConversationFiles(
+      [
+        touched("Write", "packages/webview/src/utils/index.ts"),
+        touched("Read", "packages/desktop/src/utils/index.ts"),
+      ],
+      "/repo",
+    );
+    expect(files.map((file) => file.name)).toEqual([
+      "packages/desktop/src/utils/index.ts",
+      "packages/webview/src/utils/index.ts",
+    ]);
+
+    render(
+      <OutputsCard
+        items={files.map((file) => ({ path: file.path, label: file.name }))}
+      />,
+    );
+
+    const secondary = screen
+      .getAllByTestId(/^outputs-row-/)
+      .map(
+        (row) =>
+          row.querySelector(".session-rail-row-secondary")?.textContent ?? null,
+      );
+    expect(secondary).toEqual(["desktop/src/utils", "webview/src/utils"]);
   });
 
   it("Windows 反斜杠路径也取末段", () => {
