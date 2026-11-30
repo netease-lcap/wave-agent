@@ -72,6 +72,10 @@ describe("skillTool flags", () => {
 
       expect(result.success).toBe(false);
       expect(result.error).toContain("not available for model invocation");
+      // The rejection has to name the only path left: the user typing it.
+      expect(result.error).toContain(
+        "Ask the user to run /hidden-skill themselves — it cannot be invoked via the Skill tool.",
+      );
     });
 
     it("should allow execution of skills with disableModelInvocation: false", async () => {

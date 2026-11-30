@@ -311,7 +311,7 @@ monorepo 场景里，子系统/子包会自带技能（`packages/api/.wave/skill
 **验收场景**：
 
 1. **假设**技能在 frontmatter 中带有 `disable-model-invocation: true`，**当**Wave 为 AI 生成工具提示时，**则**此技能应从可用技能列表中排除
-2. **假设**技能带有 `disable-model-invocation: true`，**当**AI 尝试通过 `Skill` 工具调用时，**则**Wave 应该阻止执行并向 AI 返回错误
+2. **假设**技能带有 `disable-model-invocation: true`，**当**AI 尝试通过 `Skill` 工具调用时，**则**Wave 阻止执行并返回一条错误，其文案点名唯一的出路「让用户自己敲 `/<name>`，它无法经 `Skill` 工具调用」——这类技能不在模型的清单里，模型知道它存在往往是因为别的技能正文点了名（`verify` / `run` 都点名 `/run-skill-generator`），只回一句「不可用」等于把模型丢在原地
 3. **假设**技能在 frontmatter 中带有 `user-invocable: false`，**当**我在聊天中输入 `/` 时，**则**该技能不应出现在斜杠命令建议中
 4. **假设**技能带有 `user-invocable: false`，**当**我尝试通过 `/skill-name` 执行时，**则**Wave 不应将其识别为有效命令
 

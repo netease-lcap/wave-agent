@@ -82,10 +82,15 @@ export const skillTool: ToolPlugin = {
       const skillMetadata = skillManager.getSkillMetadata(skillName);
 
       if (skillMetadata?.disableModelInvocation) {
+        // The skill is absent from the model-visible listing, so a body that names
+        // it (verify / run point at /run-skill-generator) is the only way here.
+        // Naming the human's next move is what keeps this from dead-ending: the
+        // model cannot run it, only the user can type it. Wording mirrors Claude
+        // Code's rejection for the same gate.
         return {
           success: false,
           content: "",
-          error: `Skill "${skillName}" is not available for model invocation.`,
+          error: `Skill "${skillName}" is not available for model invocation. Ask the user to run /${skillName} themselves — it cannot be invoked via the Skill tool.`,
         };
       }
 
