@@ -1,7 +1,11 @@
 /* 对话信息栏「环境」卡。行本身复用 SessionRailCard.css 的 .session-rail-row 系列
    （主文案省略、次要信息 11px），这里只补这一卡独有的东西：目录行右侧的复制
    按钮。热区与卡片壳右端「打开面板」的箭头同档（22px 热区、8px 圆角、14px
-   图标），字号不另立一档，颜色只取 vscode 主题变量。 */
+   图标），字号不另立一档。
+   颜色跟卡头那组图标按钮（`.session-rail-card-open` / `.session-rail-card-more`，
+   见 SessionRailCard.css）走同一套四档：静止 #565a60 / #9a9ea5，hover 底
+   #eef0f3 / 8% 白并同时提墨。改前它自己停在 `--vscode-icon-foreground`
+   （#606060 / #CCCCCC）——整个信息栏 22 个 svg 里唯一一个异色点。 */
 
 .session-rail-env-copy {
   display: flex;
@@ -14,12 +18,22 @@
   border: none;
   border-radius: 8px;
   background: transparent;
-  color: var(--vscode-icon-foreground, var(--vscode-foreground));
+  color: #565a60;
   cursor: pointer;
 }
 
+[data-theme="dark"] .session-rail-env-copy {
+  color: #9a9ea5;
+}
+
 .session-rail-env-copy:hover {
-  background: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, 0.18));
+  background: var(--cc-fill-hover, #eef0f3);
+  color: #1f2329;
+}
+
+[data-theme="dark"] .session-rail-env-copy:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
 }
 
 .session-rail-env-copy:focus-visible {

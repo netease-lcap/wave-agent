@@ -101,12 +101,37 @@
   border: none;
   border-radius: 8px;
   background: transparent;
-  color: var(--vscode-icon-foreground, var(--vscode-foreground));
+  color: #565a60;
   cursor: pointer;
 }
 
-.session-rail-card-open:hover {
-  background: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, 0.18));
+/* 卡头的两颗图标按钮（外链 / ⋯）整套状态对齐 `.preview-pane-button`
+   （参照物四条规则在 `host-desktop.css:2993-3005`，桌面端两档）：
+   - 静止墨色 #565a60 / #9a9ea5；
+   - hover 底 #eef0f3 / 8% 白，同时把墨色提到 #1f2329 / #ffffff。
+   改前静止用 `--vscode-icon-foreground`（#606060 / #CCCCCC），hover 只用
+   `--vscode-toolbar-hoverBackground`（浅色合成 ≈ #E0E0E0、深色 31% 灰）铺底、
+   不动墨色 —— 比列表悬停面重一档，看上去像「压了一层灰」而不是悬停，深色下
+   更是「底提亮、字不提亮」，反馈几乎看不出来。
+   深色 hover 取 8% 白那一档：12% 白（`--cc-fill-hover` 深色值）在本仓是选中档，
+   hover 不应踩上去。 */
+.session-rail-card-open:hover,
+.session-rail-card-more:hover {
+  background: var(--cc-fill-hover, #eef0f3);
+  /* 墨色与参照物逐值相同（`--vscode-foreground` 浅色落到 #202020，与 #1f2329
+     差 1/255；这里直接取参照物的值，便于与面板工具条并排核对）。 */
+  color: #1f2329;
+}
+
+[data-theme="dark"] .session-rail-card-open,
+[data-theme="dark"] .session-rail-card-more {
+  color: #9a9ea5;
+}
+
+[data-theme="dark"] .session-rail-card-open:hover,
+[data-theme="dark"] .session-rail-card-more:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
 }
 
 .session-rail-card-body {
@@ -209,17 +234,13 @@
   border: none;
   border-radius: 8px;
   background: transparent;
-  color: var(--vscode-icon-foreground, var(--vscode-foreground));
+  color: #565a60;
   cursor: pointer;
 }
 
 .session-rail-card-more-icon {
   width: 14px;
   height: 14px;
-}
-
-.session-rail-card-more:hover {
-  background: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, 0.18));
 }
 
 .session-rail-card-more:focus-visible {
