@@ -122,6 +122,31 @@ function openToolName(message: Message): string | undefined {
   return name;
 }
 
+/**
+ * 这一轮最后一条**有活动**的助手消息（工具、正文或思考块）。
+ *
+ * `compact`（上下文压缩）与纯 `notice` 说明行不承载活动，却常常追加在一轮的
+ * 末尾 —— 自动压缩就发生在两次模型请求之间，那会儿这一轮并没有结束。只看末条
+ * 消息会把还在跑的一轮判成已完成：卡头掉回结算文案、扫光消失，直到下一次响应
+ * 才回来（spec ui/focus-view.md 场景 3 与「压缩块与通知行」）。
+ */
+function lastActivityMessage(messages: Message[]): Message | undefined {
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const blocks = messages[index].blocks ?? [];
+    if (
+      blocks.some(
+        (block) =>
+          isToolBlock(block) ||
+          block.type === "text" ||
+          block.type === "reasoning",
+      )
+    ) {
+      return messages[index];
+    }
+  }
+  return undefined;
+}
+
 function messageIsLive(message: Message): boolean {
   for (const block of message.blocks ?? []) {
     if (block.type === "tool" && block.stage !== "end") return true;
@@ -226,10 +251,11 @@ interface TurnSplit {
 /**
  * 把一轮拆成「卡内」与「卡外」两半（spec ui/focus-view.md 场景 2 +「交付内容」）。
  *
- * 两类块留卡外：**轮尾答复段**（末条消息里从 `tailStart` 起的块）与**已经交付成功
- * 的文件卡片**（`isDeliveredFileBlock`）。其余进卡。交付卡片不受 `tailStart`
- * 约束 —— 它可能出现在轮中间，只要交付已经完成就该让用户看到，而不是等这一轮
- * 结束（模型交付完常常还会接着干活）。
+ * 三类块留卡外：**轮尾答复段**（末条消息里从 `tailStart` 起的块）、**已经交付成功
+ * 的文件卡片**（`isDeliveredFileBlock`）与**压缩块 / 通知行**。其余进卡。后两类
+ * 都不受 `tailStart` 约束 —— 它们可能出现在轮中间：交付卡片交付完就该让用户看到，
+ * 而不是等这一轮结束（模型交付完常常还会接着干活）；压缩块则是「这一轮为什么
+ * 变成现在这样」的说明，折起来用户就不知道上下文被动过（spec「压缩块与通知行」）。
  *
  * 渲染层仍按整条消息渲染（`<Message message={…} />` 只认 `blocks`），所以折叠
  * 不需要给 `Message` 加参数。
@@ -253,7 +279,12 @@ function splitTurn(
     const keptBlocks: MessageBlock[] = [];
     (message.blocks ?? []).forEach((block, blockIndex) => {
       const inTailReply = isTail && tailStart >= 0 && blockIndex >= tailStart;
-      if (inTailReply || isDeliveredFileBlock(block)) {
+      // 压缩块与通知行是「这一轮为什么变成现在这样」的说明，一律留卡外
+      // （spec「压缩块与通知行」）：自动压缩常夹在这一轮的两次请求之间，不是轮尾，
+      // 按轮尾答复的规则会把它折进卡里、用户看不到「对话已压缩」这一行。
+      const isExplanationBlock =
+        block.type === "compact" || block.type === "notice";
+      if (inTailReply || isExplanationBlock || isDeliveredFileBlock(block)) {
         keptBlocks.push(block);
       } else {
         foldedBlocks.push(block);
@@ -420,9 +451,14 @@ export function buildFocusItems(
     // 轮尾答复按**块**切（spec ui/focus-view.md 场景 2）：这条消息结束了且不含
     // 工具块时，从它的答复起点（最后一个非空文本块 / notice / compact）起留卡外，
     // 排在它前面的块（思考等）仍归本轮折叠。没有这样的块（纯思考收尾）就整轮进卡。
+    // 形状判据锚在「本轮最后一条有活动的助手消息」上，而不是末条消息：自动压缩
+    // 的 `compact` 说明行通常追加在轮尾，它只是两次请求之间插进来的一次中间
+    // 请求，这一轮还在跑（spec 场景 3）。中断收尾的 error 提示仍看末条消息 ——
+    // 它才是「这一轮为什么停了」的判据。整轮只有说明行时退回末条消息（等于结束）。
+    const activity = lastActivityMessage(run) ?? lastMessage;
     const ended =
       endsWithErrorNotice(lastMessage) ||
-      (!hasFoldableToolBlock(lastMessage) && !messageIsLive(lastMessage));
+      (!hasFoldableToolBlock(activity) && !messageIsLive(activity));
     const replyStart = ended ? replyStartIndex(lastMessage) : -1;
     // 折叠行的 key 用**这一轮的用户消息**，不用首尾消息 id：进行中的一轮
     // 每来一条新消息尾部就会变，首尾 id 会让 key 跟着漂、把用户刚展开的卡

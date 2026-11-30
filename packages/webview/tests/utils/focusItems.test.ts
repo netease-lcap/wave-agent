@@ -224,6 +224,57 @@ describe("buildFocusItems", () => {
     expect(fold.runningToolName).toBeUndefined();
   });
 
+  it("自动压缩把压缩块追加在轮尾时，这一轮仍是进行态", () => {
+    // 自动压缩发生在两次模型请求之间：SDK 往列表尾部追加一条只含 compact 块的
+    // 助手消息，模型随后才继续输出。它不承载活动，也不是轮尾答复 —— 拿它判
+    // 「这一轮结束」，卡头就会在压缩那段时间掉回「1 次工具调用」的结算文案、
+    // 扫光消失，而宿主那边的 isStreaming 一直是 true（spec 场景 3）。
+    const messages = [
+      user("u1"),
+      assistant("a1", [tool("t1", "end")]),
+      assistant("c1", [{ type: "compact", content: "对话已压缩" }]),
+    ];
+    const { items } = buildFocusItems(messages, true, true);
+
+    expect(items.map((item) => item.kind)).toEqual([
+      "message",
+      "fold",
+      "message",
+    ]);
+    const fold = items[1];
+    if (fold.kind !== "fold") throw new Error("expected fold");
+    expect(fold.live).toBe(true);
+    expect(fold.callCount).toBe(1);
+  });
+
+  it("压缩块夹在轮中间时也留在卡外，不折进摘要", () => {
+    // 压缩也可能落在这一轮的第 2、3 次请求之间：那时的 compact 块不是轮尾，
+    // 按「轮尾答复」的规则会被折进卡里 ——「对话已压缩」这行说明就看不见了。
+    // spec「压缩块与通知行」要求它不折叠。
+    const messages = [
+      user("u1"),
+      assistant("a1", [tool("t1", "end")]),
+      assistant("c1", [{ type: "compact", content: "对话已压缩" }]),
+      assistant("a2", [text("答复", "end")]),
+    ];
+    const { items } = buildFocusItems(messages, true, true);
+
+    expect(items.map((item) => item.kind)).toEqual([
+      "message",
+      "fold",
+      "message",
+      "message",
+    ]);
+    const fold = items[1];
+    if (fold.kind !== "fold") throw new Error("expected fold");
+    expect(fold.messages.map((message) => message.id)).toEqual(["a1"]);
+    expect(fold.callCount).toBe(1);
+    const rows = items.slice(2);
+    expect(
+      rows.map((row) => (row.kind === "message" ? row.message.id : "")),
+    ).toEqual(["c1", "a2"]);
+  });
+
   it("中断的那一轮按已结束处理（形状等不到答复，真信号说它已经停了）", () => {
     // 用户按 Esc 时 SDK 把在飞的工具块 finalize 成 end，这一轮就此收口；末条
     // 仍以工具块收尾 —— 形状上这一轮「还没等到答复」。只有运行时信号能说它已经
