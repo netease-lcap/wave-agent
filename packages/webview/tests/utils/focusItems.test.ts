@@ -670,6 +670,70 @@ describe("buildFocusItems", () => {
     expect(processRowByMessageIndex).toEqual([-1, -1, 3]);
   });
 
+  it("压缩进行中的临时块折进正在跑的那一轮：收起态不占卡外一行，展开态是卡内最后一行", () => {
+    // 压缩块落到这一轮里时按过程折叠（spec ui/focus-view.md「压缩块与通知行」）；
+    // 还没落地的临时块同理 —— 卡外不再单独占一行。
+    const messages = [
+      user("u1"),
+      assistant("a1", [tool("t1", "end")]),
+      assistant("a2", [tool("t2", "running")]),
+    ];
+
+    // 收起态：卡内内容不渲染，卡外也不多出「正在压缩对话」那一行。
+    const collapsed = buildFocusItems(
+      messages,
+      true,
+      true,
+      undefined,
+      undefined,
+      true,
+    ).items;
+    expect(collapsed.map((item) => item.kind)).toEqual(["message", "fold"]);
+
+    // 展开这一轮：临时块排在卡内活动之后，带这一轮的卡 key。
+    const expanded = buildFocusItems(
+      messages,
+      true,
+      true,
+      new Set(["focus-fold:u1"]),
+      undefined,
+      true,
+    ).items;
+    expect(expanded.map((item) => item.kind)).toEqual([
+      "message",
+      "fold",
+      "message",
+      "message",
+      "compaction",
+    ]);
+    const compaction = expanded[4];
+    if (compaction.kind !== "compaction")
+      throw new Error("expected compaction");
+    expect(compaction.key).toBe("compaction-hint");
+    expect(compaction.foldKey).toBe("focus-fold:u1");
+  });
+
+  it("空闲时手动压缩没有「正在跑的一轮」，临时块仍留在列表末尾", () => {
+    const messages = [
+      user("u1"),
+      assistant("a1", [tool("t1", "end")]),
+      user("u2"),
+      assistant("a2", [tool("t2", "end")]),
+    ];
+    const { items } = buildFocusItems(
+      messages,
+      true,
+      false,
+      undefined,
+      undefined,
+      true,
+    );
+    const last = items[items.length - 1];
+    if (last.kind !== "compaction") throw new Error("expected compaction");
+    expect(last.foldKey).toBeUndefined();
+    expect(items.filter((item) => item.kind === "compaction")).toHaveLength(1);
+  });
+
   it("一轮只有一次交付时不出摘要行（没有可折叠的活动）", () => {
     const messages = [user("u1"), assistant("a1", [delivery("d1")])];
     const { items } = buildFocusItems(messages, true, false);

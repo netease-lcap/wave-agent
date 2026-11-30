@@ -241,16 +241,23 @@
 }
 
 /* 聚焦视图：卡外的行不画节点与竖线（口径同 MessageList.css 里那条），临时块
-   一样不给，节点让出的左内衬也一并收掉。 */
+   一样不给，节点让出的左内衬也一并收掉。判据是虚拟行上的 `data-in-fold`——
+   压缩进行中的临时块落在卡里的情形（见 utils/focusItems 的 `compactionFoldKey`）
+   跟卡内活动行同款，节点与内衬都要留着。 */
 .messages-container[data-focus-view="true"]
-  .compaction-hint
-  .timeline-row::before,
+  .virtual-row:not([data-in-fold])
+  > [data-compaction-hint]
+  > .timeline-row::before,
 .messages-container[data-focus-view="true"]
-  .compaction-hint
-  .timeline-row::after {
+  .virtual-row:not([data-in-fold])
+  > [data-compaction-hint]
+  > .timeline-row::after {
   display: none;
 }
-.messages-container[data-focus-view="true"] .compaction-hint .timeline-row {
+.messages-container[data-focus-view="true"]
+  .virtual-row:not([data-in-fold])
+  > [data-compaction-hint]
+  > .timeline-row {
   padding-left: 0;
 }
 /* Content Container for Mixed HTML/Mermaid Content */
