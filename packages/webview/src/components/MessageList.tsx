@@ -178,6 +178,7 @@ export const MessageList = forwardRef<
     modNotices,
     onUndoTurnChanges,
     onOpenTurnChangesFile,
+    showTurnChanges,
   },
   ref,
 ) {
@@ -346,13 +347,17 @@ export const MessageList = forwardRef<
    */
   const turnChangesByRow = useMemo(() => {
     const byRow = new Map<number, TurnChange[]>();
+    // 改动条只在桌面端存在（spec「仅桌面端」）：插件端 IDE 自带 diff 视图、远控页
+    // 看不到 diff，这两端整条不渲染。交一张空表就同时管住渲染、估高与实测行高
+    // —— 三处读的都是这张表，不必各自再套一次宿主判断。
+    if (!showTurnChanges) return byRow;
     for (const entry of collectTurnChangesByTail(visibleMessages)) {
       const rowIndex = focusLayout.rowIndexByMessageIndex[entry.messageIndex];
       if (rowIndex === undefined) continue;
       byRow.set(rowIndex, entry.changes);
     }
     return byRow;
-  }, [visibleMessages, focusLayout]);
+  }, [visibleMessages, focusLayout, showTurnChanges]);
 
   /**
    * 正文列的实际宽度。估算必须按它折行——同一个「62 字/行」的常量在手机列上会

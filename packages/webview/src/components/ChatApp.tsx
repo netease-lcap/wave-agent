@@ -6157,13 +6157,11 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   // 同一条落点（展开它、选中它、滚过去），不是打开文件全文。差异面板的路径是
   // **相对仓库根**的 git 路径，改动条给的是工具报的路径（相对会话工作目录或
   // 绝对），所以先补绝对、再相对化到工作根，两边的口径才对得上。
-  // 其余宿主没有差异面板（对话信息栏本身也只做桌面端），仍旧打开文件。
+  // 改动条只在桌面端渲染（spec 场景 23–32「仅桌面端」）：插件端 IDE 自带 diff、
+  // 远控页看不到 diff，那两端没有这个入口，所以这里也不留「打不开面板就退回打
+  // 开文件」的分支。
   const handleOpenTurnChangesFile = useCallback(
     (path: string) => {
-      if (!isDesktop) {
-        handleOpenFile(path);
-        return;
-      }
       const tabId = ensureUniqueTab("diff");
       if (tabId === null) return;
       const absolute = toAbsoluteFilePath(path, effectiveWorkdir) ?? path;
@@ -6182,13 +6180,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
         ),
       );
     },
-    [
-      isDesktop,
-      handleOpenFile,
-      ensureUniqueTab,
-      effectiveWorkdir,
-      workspaceRootForPane,
-    ],
+    [ensureUniqueTab, effectiveWorkdir, workspaceRootForPane],
   );
 
   // prefill 应用 effect（位于本 useCallback 定义之前）经 ref 调用最新
@@ -7065,6 +7057,9 @@ export const ChatApp: React.FC<ChatAppProps> = ({
           onUndoTurnChanges={handleUndoTurnChanges}
           // 改动条点一行是**打开差异面板并聚焦**，不是打开文件全文
           //（spec desktop/desktop-session-rail.md 场景 30）。
+          // 改动条只在桌面端渲染（spec「仅桌面端」）：插件端 IDE 自带 diff、远控页
+          // 看不到 diff，两端整条不出现。
+          showTurnChanges={isDesktop}
           onOpenTurnChangesFile={handleOpenTurnChangesFile}
           // 侧栏「内容命中」点进来：只有种子属于这个实例正在看的会话才交下去，
           // 否则会拿别人的关键词在本会话里搜一遍（宿主的种子是窗口级的）。

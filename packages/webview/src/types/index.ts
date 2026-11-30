@@ -736,11 +736,17 @@ export interface MessageListProps {
    */
   onUndoTurnChanges?: (changes: TurnChange[]) => void;
   /**
-   * 点对话流末尾那条改动条里的一行文件：桌面端打开右侧差异面板并聚焦这个文件
-   * （spec desktop/desktop-session-rail.md 场景 30）；其余宿主与 `onOpenFile`
-   * 同一条路（打开文件）。缺席时也退回 `onOpenFile`。
+   * 点对话流末尾那条改动条里的一行文件：打开右侧差异面板并聚焦这个文件
+   * （spec desktop/desktop-session-rail.md 场景 30）。只有桌面端有这条改动条
+   * （见 `showTurnChanges`），所以这也就是它唯一那条落点；缺席时退回
+   * `onOpenFile`。
    */
   onOpenTurnChangesFile?: (path: string) => void;
+  /**
+   * 渲染「对话流本轮的改动条」：**只在桌面端为真**（spec desktop/desktop-session-rail.md
+   * 场景 23–32 的「仅桌面端」）——插件端 IDE 自带 diff 视图、远控页看不到 diff，
+   * 这两端整条不出现，也不占高度。缺席 = 不渲染。 */
+  showTurnChanges?: boolean;
   /** 这一页之前还有更早的消息：滚到顶时自动要下一页（spec ui/message-rendering-system.md
    *  「首屏一页，上翻按需取更早」）。缺席 = 不提供上翻。 */
   hasEarlier?: boolean;
