@@ -467,3 +467,59 @@ describe("对话信息栏 · 改动统计只跟「停下」重取", () => {
     expect(diffs()).toHaveLength(2);
   });
 });
+
+/**
+ * 「改动」卡的行带的是 git diff 的**相对仓库根**路径，而宿主的 `openFile` 是按
+ * 自己的进程 cwd 去 stat 文件的 —— 原样交过去只会读到 app 自己的安装目录（或另一
+ * 个仓库）里的同名路径，回包 `missing`，刚点开的文件就被面板判成「文件已不存
+ * 在」。工作树会话里这条路径必然不在进程 cwd 下，所以点一个挂一个。
+ */
+describe("对话信息栏 · 改动卡点文件：相对路径先补成绝对路径", () => {
+  it("交给宿主的 openFile 落在会话工作根下", async () => {
+    await page.viewport(2100, 900);
+    const { vscode } = renderDesktopApp();
+    const workdir = "/Users/dev/projects/wave-agent";
+    bootDesktop({ workdir });
+    act(() => sendCommand("contextUsage", { percent: 42 }));
+    await twoFrames();
+
+    // 按真机路径答应「列要的那次 diff」：requestId 从已发出的请求里取，别自己
+    // 造一个（同一帧可能有 root 与 pane 两个实例，答错一个就当没答）。
+    const pendingDiffIds = () =>
+      [
+        ...new Set(
+          sentCommands(vscode)
+            .filter((message) => message.command === "desktopGetWorkspaceDiff")
+            .map((message) => message.requestId),
+        ),
+      ].filter((requestId) => requestId !== undefined);
+    await waitFor(() => {
+      for (const requestId of pendingDiffIds()) {
+        act(() =>
+          sendCommand("desktopWorkspaceDiff", {
+            requestId,
+            result: {
+              kind: "ok",
+              files: [
+                {
+                  path: "src/main.ts",
+                  status: "modified",
+                  additions: 3,
+                  deletions: 1,
+                },
+              ],
+            },
+          }),
+        );
+      }
+      expect(screen.getByText("main.ts")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByText("main.ts"));
+    await twoFrames();
+
+    // 相对路径原样发出去 = 宿主拿它的进程 cwd 去 stat（bug）；补成工作根下的
+    // 绝对路径才是会话真正指向的那个文件。
+    expect(lastSent(vscode, "openFile")?.path).toBe(`${workdir}/src/main.ts`);
+  });
+});

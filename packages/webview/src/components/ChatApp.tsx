@@ -6064,23 +6064,34 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   const handleOpenFile = useCallback(
     (path: string, startLine?: number, endLine?: number) => {
       if (!path) return;
+      // 相对路径在进面板之前就解析成绝对路径（基准=会话工作目录，与消息里点
+      // 路径、.html 预览同一口径）。宿主的 `openFile` 是按**它自己的进程 cwd**
+      // stat 文件的，不是按会话目录：对话信息栏「改动」卡给的是 git diff 的
+      // **相对仓库根**路径，原样交过去只会 stat 到 `app.asar/…` 或另一个仓库，
+      // 回包 `missing`，面板于是把刚点开的文件判成「已不存在」。
+      const target = toAbsoluteFilePath(path, effectiveWorkdir) ?? path;
       const run = () => {
         if (!isDesktop) {
-          vscode.postMessage({ command: "openFile", path, startLine, endLine });
+          vscode.postMessage({
+            command: "openFile",
+            path: target,
+            startLine,
+            endLine,
+          });
           return;
         }
-        if (isHtmlPath(path)) {
-          handlePreviewHtmlFile(path);
+        if (isHtmlPath(target)) {
+          handlePreviewHtmlFile(target);
           return;
         }
-        openFileInPanel(path, startLine, endLine);
+        openFileInPanel(target, startLine, endLine);
       };
       // 编辑中打开另一个文件不再丢弃任何草稿——面板内多标签后草稿跟着文件走
       // （spec「文件面板已打开文件的标签」），只有「要打开的正是正在编辑的那个
       // 文件」这一条还得让 openFileInPanel 走软刷新（它会重读，回包按草稿优先
       // 处理）。其余情况不需要问。
       const sameFileBeingEdited = allOpenFiles(tabsRef.current).some(
-        (f) => f.path === path && f.fileView?.draft !== undefined,
+        (f) => f.path === target && f.fileView?.draft !== undefined,
       );
       if (!isDesktop || sameFileBeingEdited || !hasDirtyDraft()) {
         run();
@@ -6095,6 +6106,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     [
       isDesktop,
       vscode,
+      effectiveWorkdir,
       handlePreviewHtmlFile,
       openFileInPanel,
       hasDirtyDraft,
@@ -7626,7 +7638,12 @@ export const ChatApp: React.FC<ChatAppProps> = ({
       id="changes"
       key="changes"
       files={sessionRailChanges}
-      onOpenFile={handleOpenFile}
+      // 改动卡的行是 git diff 给的**相对仓库根**路径，仓库根就是这张卡的
+      // 数据源（差异面板的 cwd = 会话工作根）：在这里补成绝对路径再交给
+      // handleOpenFile，`cd` 过的工作目录也不会把它拼歪。
+      onOpenFile={(path) =>
+        handleOpenFile(toAbsoluteFilePath(path, workspaceRootForPane) ?? path)
+      }
     />,
     <OutputsCard
       id="outputs"

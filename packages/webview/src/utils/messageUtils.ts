@@ -402,6 +402,9 @@ export const normalizeFilePath = (filePath: string): string => {
 /** Does the path name its own root (`/…`, `C:\…`)? Mirrors normalizeFilePath. */
 const HAS_ROOT = /^([A-Za-z]:[\\/]|\/)/;
 
+/** Does the path start with the home shorthand `~` (host expands it)? */
+const HAS_HOME = /^~([\\/]|$)/;
+
 /**
  * Resolve a path that may be relative to the session workdir into the absolute,
  * normalized path a host can act on. Used at the click boundary: a mention chip
@@ -416,6 +419,10 @@ export const toAbsoluteFilePath = (
   workdir?: string,
 ): string | null => {
   if (!filePath) return null;
+  // `~` is the home shorthand the host expands (user-level config files such as
+  // `~/.wave/mcp.json` reach us this way): joining it with the workdir would
+  // turn it into `<workdir>/~/…`, which exists nowhere.
+  if (HAS_HOME.test(filePath)) return filePath;
   if (HAS_ROOT.test(filePath)) return normalizeFilePath(filePath);
   if (!workdir) return null;
   return normalizeFilePath(`${workdir.replace(/[\\/]+$/, "")}/${filePath}`);
