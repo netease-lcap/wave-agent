@@ -211,9 +211,6 @@ const h = vi.hoisted(() => ({
     | ((v: { resolvedPath: string; dirs: string[] }) => void),
   // getWorkspaceDiff RPC result, returned verbatim to the diff panel.
   workspaceDiffResult: null as unknown,
-  // 会话用量 RPC 回包（`Agent.getSessionUsage()` 的快照），原样转给 webview。
-  // null = 这个 pane 当前没有活动会话。
-  sessionUsageResult: null as unknown,
   // When set, the getWorkspaceDiff RPC rejects (host unreachable, daemon gone,
   // workdir not a repo) — the panel must fall back to the non-repo placeholder.
   workspaceDiffError: null as Error | null,
@@ -663,7 +660,6 @@ vi.mock("wave-agent-sdk/host", async (importOriginal) => ({
         type: "builtin",
       },
     ]);
-    getSessionUsage = vi.fn(async () => h.sessionUsageResult);
     remoteControlStatus = vi.fn(async () => ({
       state: "online",
       url: "wss://relay.example/v1/hosts/ws/h1/client",
@@ -1104,7 +1100,6 @@ type MockAgent = {
   deleteSubagent: ReturnType<typeof vi.fn>;
   getHooksByScope: ReturnType<typeof vi.fn>;
   deleteHook: ReturnType<typeof vi.fn>;
-  getSessionUsage: ReturnType<typeof vi.fn>;
   remoteControlStatus: ReturnType<typeof vi.fn>;
   remoteControlConnect: ReturnType<typeof vi.fn>;
   remoteControlDisconnect: ReturnType<typeof vi.fn>;
@@ -1217,7 +1212,6 @@ beforeEach(() => {
   h.dirListGate = false;
   h.dirListRelease = null;
   h.workspaceDiffResult = null;
-  h.sessionUsageResult = null;
   h.workspaceDiffError = null;
   h.relocateResult = null;
   h.relocateError = null;
@@ -16302,72 +16296,6 @@ describe("desktopGetWorkspaceDiff (diff panel)", () => {
 
     // 一次失败不该让这个范围在窗口内一直显示「非 git 仓库」。
     expect(diffRequests()).toHaveLength(2);
-  });
-});
-
-describe("desktopGetSessionUsage (会话用量)", () => {
-  const usage = {
-    startedAt: 1_700_000_000_000,
-    context: { tokens: 12000, window: 200000, percent: 6 },
-    tokens: {
-      prompt: 9000,
-      completion: 800,
-      cacheRead: 2000,
-      cacheCreation: 200,
-    },
-    rateLimits: [
-      { kind: "weekly", percentUsed: 42, resetsAt: 1_700_500_000_000 },
-    ],
-    model: "claude-sonnet-4-5",
-  };
-
-  it("forwards the agent's snapshot verbatim (no renaming, no unit conversion)", async () => {
-    const { host, sent } = await readyHost();
-    lastAgent().getSessionUsage = vi.fn(async () => usage);
-
-    await host.handleWebviewMessage({ command: "desktopGetSessionUsage" });
-
-    // 字段原样过线：webview 接的就是 `Agent.getSessionUsage()` 那份形状
-    // （`startedAt` 毫秒、`context.percent` 已是百分数），宿主做任何改名或换算
-    // 都会让两端口径对不上。
-    expect(sent("desktopSessionUsage")[0]).toMatchObject({
-      usage,
-      paneId: expect.any(String),
-    });
-  });
-
-  it("echoes requestId so a superseded snapshot can be dropped", async () => {
-    const { host, sent } = await readyHost();
-
-    await host.handleWebviewMessage({
-      command: "desktopGetSessionUsage",
-      requestId: "usage-3",
-    });
-
-    expect(sent("desktopSessionUsage")[0]).toMatchObject({
-      requestId: "usage-3",
-    });
-  });
-
-  it("answers usage: null when there is no active session", async () => {
-    // 还没选目录、agent 还没建：问不到用量是正常状态而不是失败 —— 不抛错、不带
-    // error 字段，webview 收到 null 收起用量区即可。
-    const { host, sent } = createHost();
-
-    await host.handleWebviewMessage({ command: "desktopGetSessionUsage" });
-
-    expect(sent("desktopSessionUsage")[0]).toMatchObject({ usage: null });
-  });
-
-  it("answers usage: null when the session goes away mid-request", async () => {
-    const { host, sent } = await readyHost();
-    lastAgent().getSessionUsage = vi.fn(async () => {
-      throw new Error("No active session");
-    });
-
-    await host.handleWebviewMessage({ command: "desktopGetSessionUsage" });
-
-    expect(sent("desktopSessionUsage")[0]).toMatchObject({ usage: null });
   });
 });
 

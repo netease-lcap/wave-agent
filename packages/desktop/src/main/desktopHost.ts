@@ -6404,34 +6404,6 @@ export class DesktopHost {
         break;
       }
 
-      // 会话用量（spec ecosystem/plugin-mods.md「会话用量」）：把该 pane 自己
-      // agent 的 `Agent.getSessionUsage()` 原样转给 webview —— 字段不改名、不做
-      // 单位换算（`startedAt` 是毫秒、`context.percent` 已是百分数）。没有活动
-      // 会话（agent 还没建 / 会话已关）时回 `usage: null`：那是正常状态而不是
-      // 失败，所以不抛错，也不发一条错误回复。
-      case "desktopGetSessionUsage": {
-        const paneAgent = this.agentForPane(pid);
-        let usage: unknown = null;
-        if (paneAgent) {
-          try {
-            usage = await paneAgent.getSessionUsage();
-          } catch {
-            // 会话在 RPC 途中被关掉（子进程已退出 / 会话没了）：同样按「没有
-            // 活动会话」回，不把内部错误文本漏给 webview。
-            usage = null;
-          }
-        }
-        this.postMessage({
-          command: "desktopSessionUsage",
-          paneId: pid,
-          // 与 `getContextBreakdown` 同一口径：回执永远带 requestId（webview 没
-          // 给就空串），它才能丢弃被后一次刷新淘汰的旧快照。
-          requestId: (msg.requestId as string) ?? "",
-          usage,
-        });
-        break;
-      }
-
       // -- terminal panel ---------------------------------------------------
       case "desktopTerminalCreate": {
         const paneAgent = this.agentForPane(pid);
