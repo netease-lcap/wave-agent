@@ -38,6 +38,7 @@ import type {
   SubagentConfiguration,
   SkillMetadata,
   ContextBreakdown,
+  ContextUsage,
   RemoteControlSnapshot,
   ConfiguredModel,
   ServerNotificationMethod,
@@ -224,7 +225,8 @@ export interface StdioAgentCallbacks {
   /** Full plan-file content after the model writes it (spec: 计划文件更新后刷新计划面板). */
   onPlanFileUpdated?: (content: string) => void;
   onLoadingChange?: (loading: boolean) => void;
-  onContextUsage?: (percent: number) => void;
+  /** 上下文用量（percent + 同一份快照里的 tokens/window，见 `ContextUsage`）。 */
+  onContextUsage?: (usage: ContextUsage) => void;
   /** 额度响应头（`x-codechat-quota-*`，每次模型调用都带），原样透传、不解析
    *  （spec: docs/specs/desktop/desktop-account.md「额度响应头」）。 */
   onQuotaHeaders?: (headers: Record<string, string>) => void;
@@ -1332,8 +1334,9 @@ export class StdioAgent {
         break;
       }
       case "contextUsage": {
-        const p = params as { percent: number };
-        this.callbacks.onContextUsage?.(p.percent);
+        // 整份转交，不在这一层拆字段：环与卡片要的是同一个对象（percent 与
+        // tokens/window 同源），拆开再拼就给了两条链路各自演化回去的机会。
+        this.callbacks.onContextUsage?.(params as ContextUsage);
         break;
       }
       case "quotaHeaders": {

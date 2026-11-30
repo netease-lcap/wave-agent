@@ -1,0 +1,179 @@
+/* 对话流「本轮的改动条」（spec desktop/desktop-session-rail.md
+   「对话流本轮的改动条」）。
+
+   它挂在每一轮最后一条助手消息下面、在同一个虚拟行里，所以左缘跟着正文那一列
+   走：普通视图与时间线行同一条内衬线（12 / 桌面 20），聚焦视图里时间线节点被
+   关掉，卡片本身也顶到左边，这条跟着归零。不参与 `.message` 的布局，正文与
+   动作按钮的样式一概不受影响。 */
+
+.turn-changes {
+  margin: 6px 0 0 12px;
+  border: 1px solid var(--vscode-widget-border, rgba(128, 128, 128, 0.24));
+  border-radius: 8px;
+  background: var(--vscode-editorWidget-background, rgba(128, 128, 128, 0.06));
+  color: var(--vscode-foreground);
+  font-size: 12px;
+  line-height: 18px;
+  overflow: hidden;
+}
+
+[data-host="desktop"] .turn-changes {
+  margin-left: 20px;
+  font-size: 13px;
+}
+
+/* 聚焦视图里时间线节点不画了、消息顶到左边，这条也跟着对齐（含卡内那一行）。 */
+.messages-container[data-focus-view="true"] .turn-changes {
+  margin-left: 0;
+}
+
+/* 标题行：文件数 + 合计增删 + 右侧「撤销」。一个文件时不渲染这一行。 */
+.turn-changes-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  min-height: 30px;
+  padding: 4px 10px;
+  border-bottom: 1px solid
+    var(--vscode-widget-border, rgba(128, 128, 128, 0.18));
+}
+
+.turn-changes-title {
+  flex: none;
+  font-weight: 500;
+}
+
+.turn-changes-totals {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  color: var(--vscode-descriptionForeground, #999);
+  font-variant-numeric: tabular-nums;
+}
+
+.turn-changes-add {
+  color: var(--vscode-gitDecoration-addedResourceForeground, #73c991);
+  font-variant-numeric: tabular-nums;
+}
+
+.turn-changes-del {
+  color: var(--vscode-gitDecoration-deletedResourceForeground, #f85149);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 一行文件：文件名（等宽，末段之间宽度不跳） + 父目录（灰、可截断） + 增删。 */
+.turn-changes-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 26px;
+  padding: 2px 10px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+button.turn-changes-row {
+  cursor: pointer;
+}
+
+button.turn-changes-row:hover {
+  background: var(--vscode-list-hoverBackground, rgba(128, 128, 128, 0.12));
+}
+
+.turn-changes-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-family: var(--vscode-editor-font-family, monospace);
+}
+
+.turn-changes-dir {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--vscode-descriptionForeground, #999);
+  font-family: var(--vscode-editor-font-family, monospace);
+  /* 目录越长越该留住靠近文件名的那一段（`packages/webview/src` 比 `a/b/c` 有用）。 */
+  direction: rtl;
+  text-align: left;
+}
+
+.turn-changes-diff {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  margin-left: auto;
+}
+
+/* 单文件形态：文件行 + 同一行右侧的「撤销」。 */
+.turn-changes-single {
+  display: flex;
+  align-items: center;
+}
+
+.turn-changes-single .turn-changes-row {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+}
+
+.turn-changes-single .turn-changes-undo {
+  margin: 0 8px 0 0;
+}
+
+/* 「还有 N 个文件」/「收起」：整行可点，次要信息一档灰度。 */
+.turn-changes-more {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 26px;
+  padding: 2px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--vscode-descriptionForeground, #999);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+
+.turn-changes-more:hover {
+  background: var(--vscode-list-hoverBackground, rgba(128, 128, 128, 0.12));
+}
+
+/* 撤销：文字按钮，右对齐；它不是危险动作（发一条消息给模型，不改磁盘），
+   所以用链接色而不是红色。 */
+.turn-changes-undo {
+  flex: none;
+  margin-left: auto;
+  padding: 0 6px;
+  height: 20px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--vscode-textLink-foreground, #1676d2);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.turn-changes-undo:hover {
+  background: var(--vscode-list-hoverBackground, rgba(128, 128, 128, 0.12));
+}
+
+.turn-changes-row:focus-visible,
+.turn-changes-more:focus-visible,
+.turn-changes-undo:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder, #1676d2);
+  outline-offset: -1px;
+}

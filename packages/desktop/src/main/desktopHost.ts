@@ -44,6 +44,7 @@ import type {
   StartupStage,
   BtwHistoryTurn,
   TranscriptOutlineEntry,
+  ContextUsage,
 } from "wave-agent-sdk/host";
 import {
   EDIT_TOOL_NAME,
@@ -286,9 +287,10 @@ const DEEP_LINK_DEDUPE_MS = 3_000;
  * How long a workspace-diff reply may be reused for the same
  * (host, workdir, commit, scope).
  *
- * One switch asks twice — the rail's changes card and the diff panel each fire
- * their own `desktopGetWorkspaceDiff` — and switching back and forth asks
- * again for a workspace that has not changed. The answer costs one CLI RPC plus
+ * The diff panel is the only asker — the turn-changes bar in the transcript
+ * opens that same panel and points it at one file rather than asking for a diff
+ * of its own — and switching back and forth asks again for a workspace that has
+ * not changed. The answer costs one CLI RPC plus
  * a dozen `git` processes wherever the session runs (1.3–1.4 s measured in this
  * repo, ~170 ms per git invocation), so the reply is memoised in the host and
  * dropped at turn boundaries, which is where the worktree actually goes dirty.
@@ -566,7 +568,10 @@ export class DesktopHost {
    * right after a conversation switch instead of staying empty until the next
    * turn (spec「上下文用量指示器」场景 6). Weak keys: entries die with the agent.
    */
-  private contextUsageByAgent = new WeakMap<StdioAgent, number>();
+  // 缓存的是**整份**用量快照（percent + tokens + window），不是单个百分比：
+  // 切会话时的重放要把上下文卡的百分比与 tokens 行一起补回来，两个数必须出自
+  // 同一次推送（spec desktop/desktop-session-rail.md「上下文卡」）。
+  private contextUsageByAgent = new WeakMap<StdioAgent, ContextUsage>();
   /**
    * Tail of the agent-recreation promise chain (see updateAgentConfig). Config
    * and plugin applies destroy + recreate every live session on the CLI, and
@@ -2579,17 +2584,19 @@ export class DesktopHost {
         }
         this.refreshSessionTree();
       },
-      onContextUsage: (percent: number) => {
+      onContextUsage: (usage: ContextUsage) => {
         // Cache before the pane check: the replay that follows a session
         // restore typically lands while the agent is still mid-restore — not
         // yet bound to any pane (runPaneRestore restores, then activates) — so
         // forwarding alone would drop it. activateAgentInPane replays the cache
         // once the pane binds (spec「上下文用量指示器」场景 6: the ring shows the
         // session's usage right after the switch, no need to wait for a turn).
-        this.contextUsageByAgent.set(agentRef, percent);
+        this.contextUsageByAgent.set(agentRef, usage);
         const paneId = paneIdOf();
+        // 整份转发（percent + tokens + window）：环只读 percent、上下文卡三样全读，
+        // 两边都是同一个对象，不存在「卡里的 tokens 比百分比晚一轮」。
         if (paneId)
-          this.postMessage({ command: "contextUsage", paneId, percent });
+          this.postMessage({ command: "contextUsage", paneId, ...usage });
       },
       onCommandRunningChange: (running: boolean) => {
         const paneId = paneIdOf();
@@ -2941,7 +2948,7 @@ export class DesktopHost {
     // attributed to the incoming session.
     const usage = this.contextUsageByAgent.get(agent);
     if (usage !== undefined) {
-      this.postMessage({ command: "contextUsage", paneId, percent: usage });
+      this.postMessage({ command: "contextUsage", paneId, ...usage });
     }
     this.postMessage({ command: "scrollToBottom", paneId });
     this.postMessage({ command: "focusInput", paneId });
@@ -6393,34 +6400,6 @@ export class DesktopHost {
           // newer request (commit switches and refreshes race).
           requestId: msg.requestId,
           result,
-        });
-        break;
-      }
-
-      // 会话用量（spec ecosystem/plugin-mods.md「会话用量」）：把该 pane 自己
-      // agent 的 `Agent.getSessionUsage()` 原样转给 webview —— 字段不改名、不做
-      // 单位换算（`startedAt` 是毫秒、`context.percent` 已是百分数）。没有活动
-      // 会话（agent 还没建 / 会话已关）时回 `usage: null`：那是正常状态而不是
-      // 失败，所以不抛错，也不发一条错误回复。
-      case "desktopGetSessionUsage": {
-        const paneAgent = this.agentForPane(pid);
-        let usage: unknown = null;
-        if (paneAgent) {
-          try {
-            usage = await paneAgent.getSessionUsage();
-          } catch {
-            // 会话在 RPC 途中被关掉（子进程已退出 / 会话没了）：同样按「没有
-            // 活动会话」回，不把内部错误文本漏给 webview。
-            usage = null;
-          }
-        }
-        this.postMessage({
-          command: "desktopSessionUsage",
-          paneId: pid,
-          // 与 `getContextBreakdown` 同一口径：回执永远带 requestId（webview 没
-          // 给就空串），它才能丢弃被后一次刷新淘汰的旧快照。
-          requestId: (msg.requestId as string) ?? "",
-          usage,
         });
         break;
       }

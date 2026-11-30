@@ -149,9 +149,12 @@ describe("remoteNotifications", () => {
     // Absent tokens must not become an explicit `undefined` on the frame — the
     // CLI host knows the flag but not always the count.
     expect(remoteWire.loadingChange(false)).toEqual({ loading: false });
-    // 环的口径是窗口分母：50k / 200k = 25%（与 /context 面板同一个数）。
+    // 环的口径是窗口分母：50k / 200k = 25%（与 /context 面板同一个数）。百分比
+    // 与它的两个原料一起走：界面上「百分比」与「已用 / 窗口」必须出自同一份数据。
     expect(remoteWire.contextUsage(50_000, 200_000)).toEqual({
       percent: 25,
+      tokens: 50_000,
+      window: 200_000,
     });
     expect(remoteWire.permissionModeChange("plan")).toEqual({ mode: "plan" });
     expect(

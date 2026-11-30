@@ -47,3 +47,17 @@
   width: 14px;
   height: 14px;
 }
+
+/* 每行左端的小字 label（主机 / 文件夹 / 工作树 / 分支）。照 CC 的 Session info 卡
+   —— 那张卡的行里没有类别图标，只有左侧一枚弱化小字和右侧的值。墨色取次要信息那
+   一路（`.session-rail-row-secondary` 用同一枚令牌），字号也同档 12px，不当主文案
+   抢视线。定宽 3em（12px 下 36px，正好三个汉字）：`主机``分支` 这种两个字的也占
+   同样宽度，右边那一列的左缘才齐平。 */
+.session-rail-env-row-label {
+  flex-shrink: 0;
+  width: 3em;
+  font-size: 12px;
+  line-height: 20px;
+  color: var(--vscode-descriptionForeground, #999);
+  white-space: nowrap;
+}

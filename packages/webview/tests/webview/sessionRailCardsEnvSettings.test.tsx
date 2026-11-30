@@ -13,48 +13,50 @@ import { SettingsCard } from "../../src/components/sessionRailCards/SettingsCard
  */
 
 describe("对话信息栏 · 环境卡", () => {
-  it("目录行只显示末段、完整路径进 title，摘要给主机与分支", () => {
+  it("三行齐活：地点行充当摘要，文件夹行只留末段 + 弱化父目录，分支行带图标", () => {
     const onCopyPath = vi.fn();
     render(
       <EnvironmentCard
         workdir="/home/dev/wave-agent"
         hostKind="ssh"
         hostLabel="build-01"
-        repoName="wave-agent"
         branch="feat/rail"
         onCopyPath={onCopyPath}
       />,
     );
 
-    expect(screen.getByTestId("session-rail-card-environment")).toBeTruthy();
+    const card = screen.getByTestId("session-rail-card-environment");
+    expect(card).toBeTruthy();
     expect(screen.getByText("环境")).toBeTruthy();
-    expect(screen.getByText("SSH build-01 · feat/rail")).toBeTruthy();
 
-    const dirPrimary = screen
-      .getByTestId("environment-row-directory")
-      .querySelector(".session-rail-row-primary");
+    // 地点行同时是摘要：远端主机用宿主给的显示名，不再拼 "SSH " 前缀、也不再
+    // 把分支塞进摘要（分支有自己的行）。
+    expect(
+      screen
+        .getByTestId("environment-row-place")
+        .querySelector(".session-rail-row-primary")?.textContent,
+    ).toBe("build-01");
+    expect(card.querySelector(".session-rail-card-summary")?.textContent).toBe(
+      "build-01",
+    );
+
+    const dirRow = screen.getByTestId("environment-row-directory");
+    const dirPrimary = dirRow.querySelector(".session-rail-row-primary");
     expect(dirPrimary?.textContent).toBe("wave-agent");
     expect(dirPrimary?.getAttribute("title")).toBe("/home/dev/wave-agent");
-
-    const repoRow = screen.getByTestId("environment-row-repo");
-    expect(
-      repoRow.querySelector(".session-rail-row-primary")?.textContent,
-    ).toBe("wave-agent");
-    expect(
-      repoRow.querySelector(".session-rail-row-secondary")?.textContent,
-    ).toBe("feat/rail");
+    // 文件夹行只有末段 + 完整路径进 title：父目录不另占一段。
+    expect(dirRow.querySelector(".session-rail-row-secondary")).toBeNull();
 
     fireEvent.click(screen.getByTestId("environment-copy-path"));
     expect(onCopyPath).toHaveBeenCalledTimes(1);
   });
 
-  it("复制按钮不把目录行撑高：三行同高 24px、热区仍是 22×22", () => {
-    // 目录行带复制键、仓库行带分支次要信息、「切换目录」本身就是一颗按钮：
-    // 三种行混在一张卡里，盒高必须一致（22px 热区不许外扩行高）。
+  it("复制按钮与图标都不撑高行：四行同高 24px、热区仍是 22×22", () => {
+    // 文件夹行带复制键、其余行带 12px 小字 label、「切换目录」本身就是一颗按钮：
+    // 这几种行混在一张卡里，盒高必须一致（22px 热区不许外扩行高）。
     render(
       <EnvironmentCard
         workdir="/home/dev/wave-agent"
-        repoName="wave-agent"
         branch="feat/rail"
         onCopyPath={vi.fn()}
         onChooseFolder={vi.fn()}
@@ -64,10 +66,11 @@ describe("对话信息栏 · 环境卡", () => {
     const height = (testId: string) =>
       screen.getByTestId(testId).getBoundingClientRect().height;
     expect([
+      height("environment-row-place"),
       height("environment-row-directory"),
-      height("environment-row-repo"),
+      height("environment-row-branch"),
       height("environment-row-choose-folder"),
-    ]).toEqual([24, 24, 24]);
+    ]).toEqual([24, 24, 24, 24]);
 
     // 行高不外扩不能靠缩热区换来：复制键仍是 22×22（真 Chromium 量出来的盒）。
     const copy = screen
@@ -76,35 +79,142 @@ describe("对话信息栏 · 环境卡", () => {
     expect([copy.width, copy.height]).toEqual([22, 22]);
   });
 
-  it("Windows 路径同样按末段取 label", () => {
+  it("Windows 路径同样按末段取 label，完整路径进 title", () => {
     const workdir = String.raw`C:\Users\dev\wave-agent`;
     render(<EnvironmentCard workdir={workdir} />);
 
-    const dirPrimary = screen
-      .getByTestId("environment-row-directory")
-      .querySelector(".session-rail-row-primary");
+    const dirRow = screen.getByTestId("environment-row-directory");
+    const dirPrimary = dirRow.querySelector(".session-rail-row-primary");
     expect(dirPrimary?.textContent).toBe("wave-agent");
     expect(dirPrimary?.getAttribute("title")).toBe(workdir);
   });
 
-  it("缺字段的行整行不渲染（只剩目录行时没有仓库、切换目录、复制按钮）", () => {
+  it("缺字段的行整行不渲染（只剩地点行与文件夹行时没有分支、切换目录、复制按钮）", () => {
     render(<EnvironmentCard workdir="/home/dev/wave-agent" />);
 
-    expect(screen.queryByTestId("environment-row-repo")).toBeNull();
+    expect(screen.queryByTestId("environment-row-branch")).toBeNull();
     expect(screen.queryByTestId("environment-row-choose-folder")).toBeNull();
     expect(screen.queryByTestId("environment-copy-path")).toBeNull();
-    // hostKind 省略 = local。
-    expect(screen.getByText("本地")).toBeTruthy();
+    // hostKind 省略 = local。摘要与地点行的**值**同文字（摘要 = 地点行），
+    // 所以锚 primary 而不锚整行：整行还带着左端那枚「主机」label。
+    expect(
+      screen
+        .getByTestId("environment-row-place")
+        .querySelector(".session-rail-row-primary")?.textContent,
+    ).toBe("本地");
   });
 
-  it("只给分支时仓库行以分支为名，不再重复一列次要信息", () => {
+  it("分支行：小字 label「分支」+ 分支名，不再单开仓库那一行", () => {
     render(<EnvironmentCard workdir="/home/dev/wave-agent" branch="main" />);
 
-    const repoRow = screen.getByTestId("environment-row-repo");
+    const branchRow = screen.getByTestId("environment-row-branch");
     expect(
-      repoRow.querySelector(".session-rail-row-primary")?.textContent,
+      branchRow.querySelector(".session-rail-env-row-label")?.textContent,
+    ).toBe("分支");
+    expect(
+      branchRow.querySelector(".session-rail-row-primary")?.textContent,
     ).toBe("main");
-    expect(repoRow.querySelector(".session-rail-row-secondary")).toBeNull();
+    // 仓库名就是文件夹行的末段，不再重复一行。
+    expect(screen.queryByTestId("environment-row-repo")).toBeNull();
+  });
+
+  it("地点行：本地 / ssh / wsl 用宿主给的显示名，目录名不进地点行", () => {
+    const place = () =>
+      screen
+        .getByTestId("environment-row-place")
+        .querySelector(".session-rail-row-primary")?.textContent;
+    const summary = () =>
+      screen
+        .getByTestId("session-rail-card-environment")
+        .querySelector(".session-rail-card-summary")?.textContent;
+
+    const local = render(<EnvironmentCard workdir="/home/dev/wave-agent" />);
+    expect(place()).toBe("本地");
+    expect(summary()).toBe("本地");
+    local.unmount();
+
+    // 远端只用宿主给的名字（`Ubuntu (WSL)` / SSH 主机名），不再拼 "SSH " 前缀。
+    const ssh = render(
+      <EnvironmentCard
+        workdir="/home/dev/wave-agent"
+        hostKind="ssh"
+        hostLabel="build-01"
+      />,
+    );
+    expect(place()).toBe("build-01");
+    ssh.unmount();
+
+    const wsl = render(
+      <EnvironmentCard
+        workdir="/home/dev/wave-agent"
+        hostKind="wsl"
+        hostLabel="Ubuntu (WSL)"
+      />,
+    );
+    expect(place()).toBe("Ubuntu (WSL)");
+    wsl.unmount();
+
+    // 工作树会话：地点行仍然只回答「在哪台机器上」，工作树另占一行（不再往地点行
+    // 塞目录名——那会和文件夹行同名）。
+    render(
+      <EnvironmentCard
+        workdir="/home/dev/wave-agent"
+        worktree="/home/dev/.wave/worktrees/feat-rail"
+      />,
+    );
+    expect(place()).toBe("本地");
+    expect(summary()).toBe("本地");
+  });
+
+  it("工作树会话多出一行工作树：末段 + 完整路径进 title + 复制整条", () => {
+    const onCopyWorktreePath = vi.fn();
+    const worktree = "/home/dev/.wave/worktrees/feat-rail";
+    render(
+      <EnvironmentCard
+        workdir="/home/dev/wave-agent"
+        worktree={worktree}
+        branch="worktree-feat-rail"
+        onCopyWorktreePath={onCopyWorktreePath}
+      />,
+    );
+
+    // 文件夹行给会话起点、工作树行给工作树：两行各答一件事，不同名。
+    expect(
+      screen
+        .getByTestId("environment-row-directory")
+        .querySelector(".session-rail-row-primary")?.textContent,
+    ).toBe("wave-agent");
+    const row = screen.getByTestId("environment-row-worktree");
+    const primary = row.querySelector(".session-rail-row-primary");
+    expect(primary?.textContent).toBe("feat-rail");
+    expect(primary?.getAttribute("title")).toBe(worktree);
+
+    fireEvent.click(screen.getByTestId("environment-copy-worktree"));
+    expect(onCopyWorktreePath).toHaveBeenCalledTimes(1);
+  });
+
+  it("没有工作树就没有工作树行，也没有那枚复制键", () => {
+    render(<EnvironmentCard workdir="/home/dev/wave-agent" />);
+    expect(screen.queryByTestId("environment-row-worktree")).toBeNull();
+    expect(screen.queryByTestId("environment-copy-worktree")).toBeNull();
+  });
+
+  it("远端会话不出现工作树行：工作树在远端，不在这张卡的口径里", () => {
+    render(
+      <EnvironmentCard
+        workdir="/home/dev/wave-agent"
+        hostKind="ssh"
+        hostLabel="build-01"
+        worktree="/home/dev/.wave/worktrees/feat-rail"
+      />,
+    );
+
+    expect(
+      screen
+        .getByTestId("environment-row-place")
+        .querySelector(".session-rail-row-primary")?.textContent,
+    ).toBe("build-01");
+    expect(screen.queryByTestId("environment-row-worktree")).toBeNull();
   });
 
   it("给了 onChooseFolder 才有「切换目录」行，点了回调一次", () => {
@@ -121,6 +231,32 @@ describe("对话信息栏 · 环境卡", () => {
     expect(row.textContent).toBe("切换目录");
     fireEvent.click(row);
     expect(onChooseFolder).toHaveBeenCalledTimes(1);
+  });
+
+  it("四行都是「小字 label + 值」：label 文本各就各位、值不跟着 label 走", () => {
+    render(
+      <EnvironmentCard
+        workdir="/home/dev/wave-agent"
+        hostLabel="build-01"
+        worktree="/home/dev/worktrees/wave-agent/feat-rail"
+        branch="main"
+      />,
+    );
+
+    const labelOf = (id: string) =>
+      screen.getByTestId(id).querySelector(".session-rail-env-row-label")
+        ?.textContent;
+    expect(labelOf("environment-row-place")).toBe("主机");
+    expect(labelOf("environment-row-directory")).toBe("文件夹");
+    expect(labelOf("environment-row-worktree")).toBe("工作树");
+    expect(labelOf("environment-row-branch")).toBe("分支");
+
+    // label 只是分类记号：地点行的值仍是那句话（本地会话 = 本地）。
+    expect(
+      screen
+        .getByTestId("environment-row-place")
+        .querySelector(".session-rail-row-primary")?.textContent,
+    ).toBe("本地");
   });
 
   it("目录为空且没有任何其它字段时整卡不渲染", () => {

@@ -62,6 +62,7 @@ import type {
   ModToastPayload,
   ModSessionUsage,
   ContextBreakdown,
+  ContextUsage,
   TranscriptOutlineEntry,
 } from "wave-agent-sdk/types";
 
@@ -1233,24 +1234,6 @@ export interface ContextBreakdownResponseMessage
 }
 
 /**
- * Reply to the webview's `desktopGetSessionUsage` request（会话用量，spec
- * `ecosystem/plugin-mods.md`「会话用量」）。仅桌面端：宿主把它自己 agent 的
- * `Agent.getSessionUsage()` **原样**转过来 —— 不改名、不做单位换算
- * （`startedAt` 是毫秒时间戳、`context.percent` 已经是百分数），webview 只负责
- * 展示。
- *
- * `usage: null` 表示这个 pane 当前没有活动会话（agent 还没建好 / 会话已关）。
- * 那是正常状态而不是失败，所以没有 `error` 字段，也不会收到一条错误回复 ——
- * webview 拿到 null 就该收起用量区，别当成「加载失败」。
- */
-export interface DesktopSessionUsageMessage extends HostToWebviewMessageBase {
-  command: "desktopSessionUsage";
-  /** 请求带来的 requestId 原样回带（请求没带就是空串，与 `contextBreakdownResponse` 同口径）。 */
-  requestId: string;
-  usage: ModSessionUsage | null;
-}
-
-/**
  * Reply to the webview's `remoteControl` request (the `/remote-control`
  * dialog): the host asked its own `wave --stdio` child what the outbound relay
  * link looks like, and forwards the child's snapshot verbatim.
@@ -1398,14 +1381,22 @@ export interface AgentsContentSavedMessage extends HostToWebviewMessageBase {
 }
 
 /**
- * Context-window usage push for the 压缩上下文 button (percentage of the
- * current context window consumed, 0–100). Sent by the host when usage
- * changes (message stream, compaction, session switch).
+ * Context-window usage push (percentage of the current context window consumed,
+ * 0–100). Sent by the host when usage changes (message stream, compaction,
+ * session switch).
+ *
+ * 一份快照同时喂两处：输入框那颗环只读 `percent`，对话信息栏的上下文卡读三样
+ * （百分比摘要、用量条、`tokens / window` 那一行）—— **同一个对象**，所以两处
+ * 不可能一个显示 42%、另一个显示别的分母算出来的数。
+ *
+ * `tokens` / `window` 可缺：老宿主只发 `percent`（VS Code 那条 webviewReady
+ * 重放也仍然只有百分比，它搭的是 `getMessages` 回包）。缺字段 = 「这一份没说」，
+ * 卡照常画百分比、只是不画 tokens 行。
  */
-export interface ContextUsageMessage extends HostToWebviewMessageBase {
+export interface ContextUsageMessage
+  extends HostToWebviewMessageBase,
+    ContextUsage {
   command: "contextUsage";
-  /** Percentage of the context window used, rounded up (0–100). */
-  percent: number;
 }
 
 export interface LoginResponseMessage extends HostToWebviewMessageBase {
@@ -2182,7 +2173,6 @@ export type HostToWebviewMessage =
   | ConfigurationUpdatedMessage
   | StatusResponseMessage
   | ContextBreakdownResponseMessage
-  | DesktopSessionUsageMessage
   | ConfigurationErrorMessage
   | FocusInputMessage
   | TriggerShortcutMessage
@@ -2319,7 +2309,6 @@ type ReplyAttribution = {
   contextBreakdownResponse: "requestId";
   // 会话用量：pane 可反复刷新，取数途中还能切会话 —— 晚到的旧快照必须按
   // requestId 丢弃，否则会把上一场会话的用量贴到这一次上。
-  desktopSessionUsage: "requestId";
   // 手机页会话列表的行级动作：删除 / 删除前读工作树改动。两笔都是「一次点击一笔
   // 请求」，但同一行可以被反复操作（关掉确认卡再点一次、换一行再点），晚到的旧回复
   // 必须按 requestId 丢弃，否则会替另一行收起卡片或贴上别人的改动数字。
@@ -2417,7 +2406,6 @@ export const replyAttributionLocked = {
   remoteControlResponse: true,
   rewindResult: true,
   contextBreakdownResponse: true,
-  desktopSessionUsage: true,
   sessionDeleted: true,
   sessionWorktreeChanges: true,
   desktopArtifactsList: true,

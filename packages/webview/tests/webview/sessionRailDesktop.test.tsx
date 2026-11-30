@@ -146,14 +146,17 @@ describe("对话信息栏 · 桌面端落位", () => {
 });
 
 /**
- * 九张卡的装配（spec desktop-session-rail.md「列里首批承载的卡片」）。
+ * 八张卡的装配（spec desktop-session-rail.md「列里首批承载的卡片」）。
  *
  * 卡的内部样式与判空在各自的单测里钉；这里钉的是**接线**：ChatApp 把这一轮的
- * 状态摆进列里之后，九张卡是不是真的各就各位。数据一律从既有消息注入 —— 与真机
+ * 状态摆进列里之后，八张卡是不是真的各就各位。数据一律从既有消息注入 —— 与真机
  * 同一条路（configuredModels / updateTasks / updateBackgroundTasks /
- * mcpServersResponse / contextUsage，外加两条桌面 RPC 的回包）。
+ * mcpServersResponse / contextUsage，外加桌面 RPC 的回包）。
+ *
+ * 「本次用量」卡已被删掉（用户拍板：不补任何替代入口），所以这里顺带钉住它不再
+ * 出现在列里。
  */
-describe("对话信息栏 · 九张卡在真桌面布局里", () => {
+describe("对话信息栏 · 八张卡在真桌面布局里", () => {
   /** 一条「本会话动过这个文件」的助手消息：产出卡靠它。 */
   const fileTouched = {
     id: "m1",
@@ -178,14 +181,12 @@ describe("对话信息栏 · 九张卡在真桌面布局里", () => {
     "settings",
     "progress",
     "backgroundTasks",
-    "changes",
     "outputs",
     "context",
-    "usage",
     "connectors",
   ];
 
-  it("九类数据都有时九张卡都画出来，顺序就是装配顺序", async () => {
+  it("八类数据都有时八张卡都画出来，顺序就是装配顺序", async () => {
     const { vscode } = renderDesktopApp();
     bootDesktop({
       workdir: "/Users/dev/projects/wave-agent",
@@ -220,10 +221,18 @@ describe("对话信息栏 · 九张卡在真桌面布局里", () => {
         servers: [{ name: "filesystem", status: "connected", toolCount: 3 }],
       }),
     );
-    act(() => sendCommand("contextUsage", { percent: 42 }));
+    // 宿主推来的用量快照就是环与上下文卡的唯一来源（percent + 同一份里的
+    // tokens / window），所以这里一条消息就够两张卡。
+    act(() =>
+      sendCommand("contextUsage", {
+        percent: 42,
+        tokens: 84_000,
+        window: 200_000,
+      }),
+    );
     await twoFrames();
 
-    // 两条桌面 RPC：列显示时各问一次，这里按真机的回包路径答应。两处细节：
+    // 桌面 RPC：列显示时问一次，这里按真机的回包路径答应。两处细节：
     // 1) 按 sentCommands 里真实出现过的 requestId 逐条答（而不是自己造一个）——
     //    「哪个实例发的、发了几个」由另外那条用例钉住，这里只管回执，别把两件事
     //    耦合在一起；
@@ -237,63 +246,12 @@ describe("对话信息栏 · 九张卡在真桌面布局里", () => {
             .map((message) => message.requestId),
         ),
       ].filter((requestId) => requestId !== undefined);
-    await expect
-      .poll(
-        async () => {
-          for (const requestId of pendingOf("desktopGetWorkspaceDiff")) {
-            act(() =>
-              sendCommand("desktopWorkspaceDiff", {
-                requestId,
-                result: {
-                  kind: "ok",
-                  files: [
-                    {
-                      path: "src/main.ts",
-                      status: "modified",
-                      additions: 3,
-                      deletions: 1,
-                    },
-                  ],
-                },
-              }),
-            );
-          }
-          await twoFrames();
-          return Boolean(
-            document.querySelector('[data-testid="session-rail-card-changes"]'),
-          );
-        },
-        { timeout: 4000 },
-      )
-      .toBe(true);
-    await expect
-      .poll(
-        async () => {
-          for (const requestId of pendingOf("desktopGetSessionUsage")) {
-            act(() =>
-              sendCommand("desktopSessionUsage", {
-                requestId,
-                usage: {
-                  startedAt: Date.now() - 60_000,
-                  context: { tokens: 12_000, window: 200_000, percent: 6 },
-                  tokens: {
-                    prompt: 9_000,
-                    completion: 1_200,
-                    cacheRead: 3_000,
-                    cacheCreation: 0,
-                  },
-                },
-              }),
-            );
-          }
-          await twoFrames();
-          return Boolean(
-            document.querySelector('[data-testid="session-rail-card-usage"]'),
-          );
-        },
-        { timeout: 4000 },
-      )
-      .toBe(true);
+    // 「本次用量」卡已删：列不再问那条用量 RPC，也不该再画出那张卡（用户拍板
+    // 不补任何替代入口）。
+    expect(pendingOf("desktopGetSessionUsage")).toEqual([]);
+    expect(
+      document.querySelector('[data-testid="session-rail-card-usage"]'),
+    ).toBeNull();
 
     // 画出来的列只有一份：桌面端 root 与 pane 两个实例都会跑 ChatApp 的渲染体，
     // 只有真挂了对话列、且放得下这一列的那个才画（取数同条件，见 ChatApp 里
@@ -328,7 +286,6 @@ describe("对话信息栏 · 九张卡在真桌面布局里", () => {
     expect(document.querySelector(RAIL)).toBeNull();
     // 列收起时不该有 RPC 往返（spec 场景 18：默认关着，跑成熟再改默认值）
     expect(lastSent(vscode, "desktopGetSessionUsage")).toBeUndefined();
-    expect(lastSent(vscode, "desktopGetWorkspaceDiff")).toBeUndefined();
   });
 
   it("卡上的「⋯」能隐藏并恢复：列注入的动作真的接到了这张卡", async () => {
@@ -406,11 +363,10 @@ describe("对话信息栏 · 窄窗里 ⓘ 的说明", () => {
  * 桌面端同一份文档里同时挂着 root 实例（`paneId` 未定义，只画 DesktopShell）与
  * 各 pane 的实例。root 那个永远量不到行宽（对话列压根没挂），而几何判据把「还没
  * 量到」当成「放得下」（首帧先画出来的取舍，见 SessionRail 的 placement）——于是
- * 它一路放行，跟着 pane 各发一次：切一次会话宿主收到两轮 git 读取、两条用量 RPC、
- * 两次 getMcpServers，而画出来的列只有一份。
+ * 它一路放行，跟着 pane 各发两次 getMcpServers，而画出来的列只有一份。
  */
 describe("对话信息栏 · 取数只由画出这一列的实例发起", () => {
-  it("分屏常驻时三条取数各只发一次，root 实例一条都不发", async () => {
+  it("分屏常驻时窗口级取数只发一次，root 实例一条都不发", async () => {
     await page.viewport(2100, 900);
     const { vscode } = renderDesktopApp();
     bootDesktop({});
@@ -422,104 +378,285 @@ describe("对话信息栏 · 取数只由画出这一列的实例发起", () => 
 
     const of = (command: string) =>
       sentCommands(vscode).filter((message) => message.command === command);
-    // 实例身份的唯一口径就是 paneId：root 发的消息不带它，pane 发的都带。
-    const fromRoot = (command: string) =>
-      of(command).filter((message) => message.paneId === undefined);
-    expect(fromRoot("desktopGetSessionUsage")).toEqual([]);
-    expect(fromRoot("desktopGetWorkspaceDiff")).toEqual([]);
     // getMcpServers 本身不带 paneId（窗口级命令），只能按条数钉。
     expect(of("getMcpServers")).toHaveLength(1);
-    expect(of("desktopGetSessionUsage")).toHaveLength(1);
-    expect(of("desktopGetWorkspaceDiff")).toHaveLength(1);
+    // 上下文卡的数走推送，「本次用量」卡删掉之后没人再要那条用量 RPC；这里一条
+    // 会话级取数都不该出现。
+    expect(of("desktopGetSessionUsage")).toHaveLength(0);
+    expect(of("desktopGetWorkspaceDiff")).toHaveLength(0);
   });
 });
 
 /**
- * 改动统计只在**停下那一刻**重取，不跟「开始生成」一起推。
+ * 上下文卡的「实时 + 同源」（spec desktop-session-rail.md「上下文卡」）。
  *
- * `desktopGetWorkspaceDiff` 的代价落在 git 进程数上：一次 11–13 个，本仓实测
- * 1.3–1.4s。原先 `isStreaming` 在请求 key 里，于是「开始生成」也要再取一次 ——
- * 那一帧拿到的还是上一轮留下的清单，白跑一遍 git，还把宿主侧那份短 TTL 记忆顶成
- * 半路的值。所以只认「停下」这个边沿。
+ * 一张卡的百分比和 tokens 行必须出自**同一次推送**：宿主把三个数放进同一份
+ * `contextUsage` 发下来（percent 是拿窗口当分母算好的），卡片不再去另一条 RPC
+ * 借一个分母不同的百分比来凑。这里只用**真实形状**的 payload（percent 与
+ * tokens/window 自洽）钉两件事：一份数据驱动两行、下一次推送直接改两行 —— 不必
+ * 等回合结束，也不会有「百分比已经变了、tokens 还是上一轮」的中间态。
  */
-describe("对话信息栏 · 改动统计只跟「停下」重取", () => {
-  it("开始生成不重取，停下才重取", async () => {
+describe("对话信息栏 · 上下文卡读同一次推送", () => {
+  const CARD = '[data-testid="session-rail-card-context"]';
+
+  it("一份 payload 同时驱动摘要百分比与 tokens 行，下一次推送两行一起变", async () => {
     await page.viewport(2100, 900);
-    const { vscode } = renderDesktopApp();
+    renderDesktopApp();
+    bootDesktop({});
+    // 84,000 / 200,000 = 42%：宿主那份 payload 自己就是自洽的。
+    act(() =>
+      sendCommand("contextUsage", {
+        percent: 42,
+        tokens: 84_000,
+        window: 200_000,
+      }),
+    );
+    await twoFrames();
+
+    const card = () => document.querySelector(CARD) as HTMLElement | null;
+    expect(card()).toBeTruthy();
+    expect(card()!.textContent).toContain("42% 已用");
+    expect(card()!.textContent).toContain("84,000 / 200,000 tokens");
+
+    // 下一轮（流式途中也行）：宿主再推一份就够，两行一起前进。
+    act(() =>
+      sendCommand("contextUsage", {
+        percent: 47,
+        tokens: 94_000,
+        window: 200_000,
+      }),
+    );
+    await twoFrames();
+    expect(card()!.textContent).toContain("47% 已用");
+    expect(card()!.textContent).toContain("94,000 / 200,000 tokens");
+  });
+
+  it("老宿主只发 percent：百分比照常，tokens 行不画", async () => {
+    await page.viewport(2100, 900);
+    renderDesktopApp();
     bootDesktop({});
     act(() => sendCommand("contextUsage", { percent: 42 }));
     await twoFrames();
 
-    const diffs = () =>
-      sentCommands(vscode).filter(
-        (message) => message.command === "desktopGetWorkspaceDiff",
-      );
-    // 先钉住列真在屏上：否则「只取一次」是空集上的假绿。
-    expect(document.querySelector(RAIL)).toBeTruthy();
-    expect(diffs()).toHaveLength(1);
-
-    act(() => sendCommand("startStreaming"));
-    await twoFrames();
-    expect(diffs()).toHaveLength(1);
-
-    act(() => sendCommand("endStreaming"));
-    await twoFrames();
-    expect(diffs()).toHaveLength(2);
+    const card = document.querySelector(CARD) as HTMLElement | null;
+    expect(card).toBeTruthy();
+    expect(card!.textContent).toContain("42% 已用");
+    // 缺字段 = 「这一份没说」，不是 0 —— 宁缺一行，也不写「0 / 0 tokens」。
+    expect(
+      document.querySelector('[data-testid="session-rail-context-tokens"]'),
+    ).toBeNull();
   });
 });
 
 /**
- * 「改动」卡的行带的是 git diff 的**相对仓库根**路径，而宿主的 `openFile` 是按
- * 自己的进程 cwd 去 stat 文件的 —— 原样交过去只会读到 app 自己的安装目录（或另一
- * 个仓库）里的同名路径，回包 `missing`，刚点开的文件就被面板判成「文件已不存
- * 在」。工作树会话里这条路径必然不在进程 cwd 下，所以点一个挂一个。
+ * 对话流里「本轮的改动条」的接线（spec desktop/desktop-session-rail.md
+ * 「对话流本轮的改动条」）。
+ *
+ * 改动条读的是**这一轮写文件工具调用的结果**（不是 git 的工作区差异），所以
+ * 数据从消息注入就是真机那条路。点一行文件打开的是右侧**差异面板**并聚焦那个
+ * 文件（spec 场景 30）—— 与在面板的文件树里点同一个文件同一条落点，不是把文件
+ * 全文塞进文件面板；插件端没有面板机制，才走 openFile。
  */
-describe("对话信息栏 · 改动卡点文件：相对路径先补成绝对路径", () => {
-  it("交给宿主的 openFile 落在会话工作根下", async () => {
+describe("对话流本轮的改动条 · 点一行打开差异面板", () => {
+  it("打开差异面板并展开改动条点的那一个文件", async () => {
     await page.viewport(2100, 900);
     const { vscode } = renderDesktopApp();
     const workdir = "/Users/dev/projects/wave-agent";
-    bootDesktop({ workdir });
-    act(() => sendCommand("contextUsage", { percent: 42 }));
-    await twoFrames();
-
-    // 按真机路径答应「列要的那次 diff」：requestId 从已发出的请求里取，别自己
-    // 造一个（同一帧可能有 root 与 pane 两个实例，答错一个就当没答）。
-    const pendingDiffIds = () =>
-      [
-        ...new Set(
-          sentCommands(vscode)
-            .filter((message) => message.command === "desktopGetWorkspaceDiff")
-            .map((message) => message.requestId),
-        ),
-      ].filter((requestId) => requestId !== undefined);
-    await waitFor(() => {
-      for (const requestId of pendingDiffIds()) {
-        act(() =>
-          sendCommand("desktopWorkspaceDiff", {
-            requestId,
-            result: {
-              kind: "ok",
-              files: [
-                {
-                  path: "src/main.ts",
-                  status: "modified",
-                  additions: 3,
-                  deletions: 1,
-                },
-              ],
+    bootDesktop({
+      workdir,
+      messages: [
+        {
+          id: "u1",
+          role: "user",
+          blocks: [{ type: "text", content: "把入口改一下" }],
+        },
+        {
+          id: "a1",
+          role: "assistant",
+          blocks: [
+            {
+              type: "tool",
+              id: "t1",
+              name: "Edit",
+              stage: "end",
+              success: true,
+              data: {
+                filePath: "src/main.ts",
+                linesAdded: 3,
+                linesRemoved: 1,
+              },
             },
-          }),
-        );
-      }
-      expect(screen.getByText("main.ts")).toBeTruthy();
+          ],
+        },
+      ],
     });
-
-    fireEvent.click(screen.getByText("main.ts"));
     await twoFrames();
 
-    // 相对路径原样发出去 = 宿主拿它的进程 cwd 去 stat（bug）；补成工作根下的
-    // 绝对路径才是会话真正指向的那个文件。
-    expect(lastSent(vscode, "openFile")?.path).toBe(`${workdir}/src/main.ts`);
+    // 改动条挂在最后一条助手消息下面（不是吸在输入框上方的那条常驻条）。
+    const bar = screen.getByTestId("turn-changes");
+    expect(bar).toHaveTextContent("main.ts");
+    expect(bar).toHaveTextContent("+3");
+    expect(bar).toHaveTextContent("−1");
+
+    fireEvent.click(screen.getByTestId("turn-changes-row"));
+    await twoFrames();
+
+    // 桌面端这一行打开的是**差异面板**并聚焦那个文件（spec 场景 30），不是把
+    // 文件全文塞进文件面板 —— 所以一个 openFile 都不该发出去，面板倒是要问一次
+    // 工作区差异。
+    expect(lastSent(vscode, "openFile")).toBeUndefined();
+    const diffRequest = lastSent(vscode, "desktopGetWorkspaceDiff");
+    expect(diffRequest).toBeTruthy();
+
+    // 焦点落在改动条点的那一行上：同一份结果里另一个文件不展开，它展开。
+    act(() =>
+      sendCommand("desktopWorkspaceDiff", {
+        requestId: diffRequest?.requestId,
+        result: {
+          kind: "ok",
+          files: [
+            {
+              path: "src/main.ts",
+              status: "modified",
+              additions: 3,
+              deletions: 1,
+              hunks: "@@ -1 +1 @@\n-a\n+b",
+              truncated: false,
+              binary: false,
+            },
+            {
+              path: "src/other.ts",
+              status: "modified",
+              additions: 1,
+              deletions: 1,
+              hunks: "@@ -1 +1 @@\n-a\n+b",
+              truncated: false,
+              binary: false,
+            },
+          ],
+        },
+      }),
+    );
+    await twoFrames();
+
+    const blocks = [
+      ...document.querySelectorAll('[data-testid="diff-file-modified"]'),
+    ];
+    const expandedOf = (name: string) =>
+      blocks
+        .find((el) => el.textContent?.includes(name))
+        ?.querySelector(".diff-file-header")
+        ?.getAttribute("aria-expanded");
+    expect(expandedOf("main.ts")).toBe("true");
+    expect(expandedOf("other.ts")).toBe("false");
+  });
+  it("历史轮次各自的条留在自己那一轮末尾", async () => {
+    await page.viewport(1280, 900);
+    renderDesktopApp();
+    bootDesktop({
+      workdir: "/work/a",
+      messages: [
+        {
+          id: "u1",
+          role: "user",
+          blocks: [{ type: "text", content: "第一问" }],
+        },
+        {
+          id: "a1",
+          role: "assistant",
+          blocks: [
+            {
+              type: "tool",
+              id: "t1",
+              name: "Edit",
+              stage: "end",
+              success: true,
+              data: { filePath: "src/old.ts", linesAdded: 1, linesRemoved: 1 },
+            },
+          ],
+        },
+        {
+          id: "a2",
+          role: "assistant",
+          blocks: [{ type: "text", content: "改好了" }],
+        },
+        {
+          id: "u2",
+          role: "user",
+          blocks: [{ type: "text", content: "第二问" }],
+        },
+        {
+          id: "a3",
+          role: "assistant",
+          blocks: [
+            {
+              type: "tool",
+              id: "t2",
+              name: "Write",
+              stage: "end",
+              success: true,
+              data: {
+                filePath: "src/new.ts",
+                linesAdded: 4,
+                linesRemoved: 0,
+                type: "create",
+              },
+            },
+          ],
+        },
+      ],
+    });
+    await twoFrames();
+
+    const bars = [...document.querySelectorAll('[data-testid="turn-changes"]')];
+    expect(bars).toHaveLength(2);
+    // 每一条都落在**那一轮最后一条助手消息**的虚拟行里（a2 是第一轮的轮尾，
+    // a3 是第二轮唯一的助手消息）。
+    expect(
+      bars.map((bar) =>
+        bar.closest(".virtual-row")?.getAttribute("data-measured-message-id"),
+      ),
+    ).toEqual(["a2", "a3"]);
+    expect(bars[0]).toHaveTextContent("old.ts");
+    expect(bars[1]).toHaveTextContent("new.ts");
+  });
+
+  it("聚焦视图收起态：条挂在整张折叠卡的末尾", async () => {
+    // 聚焦视图把这一轮的工具活动收成一行卡头；这一轮没有轮尾答复，整轮进卡。
+    window.localStorage.setItem("wave.chat.focusView", "1");
+    await page.viewport(1280, 900);
+    renderDesktopApp();
+    bootDesktop({
+      workdir: "/work/a",
+      messages: [
+        {
+          id: "u1",
+          role: "user",
+          blocks: [{ type: "text", content: "改一下" }],
+        },
+        {
+          id: "a1",
+          role: "assistant",
+          blocks: [
+            {
+              type: "tool",
+              id: "t1",
+              name: "Edit",
+              stage: "end",
+              success: true,
+              data: { filePath: "src/main.ts", linesAdded: 2, linesRemoved: 1 },
+            },
+          ],
+        },
+      ],
+    });
+    await twoFrames();
+
+    const bar = screen.getByTestId("turn-changes");
+    const row = bar.closest(".virtual-row");
+    expect(row?.querySelector('[data-testid="focus-fold"]')).not.toBeNull();
+    // 卡头行不是某一条消息的行（卡里那一轮的消息都没有独立行）——条的落点由
+    // 这一轮最后一条助手消息的行坐标翻译过来，正好是卡头那一行。
+    expect(row?.getAttribute("data-measured-message-id")).toBeNull();
   });
 });

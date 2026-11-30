@@ -5,7 +5,7 @@
    host-desktop.css），不在组件样式里再写死一份。
 
    分块方式：卡与卡之间一条细分隔线（不做独立描边/圆角/卡背景 —— 一整列读下来是
-   一条连续的清单，不是九张浮起来的卡片）。字号与图标档位见下方各条。 */
+   一条连续的清单，不是八张浮起来的卡片）。字号与图标档位见下方各条。 */
 
 .session-rail-card {
   display: flex;
@@ -259,7 +259,7 @@
 }
 
 /* 浮层贴在「⋯」下方右对齐；列 body 自身可滚，卡片贴着底时它会被裁一点，但这一列
-   只有九张卡、且浮层只有三条，不为此引入 portal（与 ChatHeader 的小菜单同档）。
+   只有八张卡、且浮层只有三条，不为此引入 portal（与 ChatHeader 的小菜单同档）。
 
    几何按 `common-components.md` 的菜单契约：浮层 12px 圆角 + 8px 内衬、与触发器
    间距 4px（`design-system.md`「Menu gap defaults to 4px without an arrow」）；

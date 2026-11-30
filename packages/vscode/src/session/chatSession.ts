@@ -26,6 +26,7 @@ import type {
   ModBandRenderResult,
   ModPanelEventPayload,
   ModPaneViewPayload,
+  ContextUsage,
 } from "wave-agent-sdk/host";
 import { StdioClient } from "../stdio/stdioClient";
 import {
@@ -44,7 +45,7 @@ export interface ChatSessionCallbacks {
   onWorkflowRunsChange?: (runs: SerializableWorkflowRun[]) => void;
   onSessionIdChange: (sessionId: string) => void;
   onStreamingChange: (isStreaming: boolean) => void;
-  onContextUsage?: (percent: number) => void;
+  onContextUsage?: (usage: ContextUsage) => void;
   onCompactionStateChange?: (isCompacting: boolean) => void;
   onCompactionContentUpdate?: (content: string) => void;
   /** Full plan-file content after the model writes it (spec: 计划文件更新后刷新计划面板). */
@@ -283,8 +284,9 @@ export class ChatSession {
           this.isStreaming = loading;
           this.callbacks.onStreamingChange(loading);
         },
-        onContextUsage: (percent: number) => {
-          this.callbacks.onContextUsage?.(percent);
+        onContextUsage: (usage: ContextUsage) => {
+          // 整份透传：宿主只是转发的管道，拆字段就等于在这里立了第二套形状。
+          this.callbacks.onContextUsage?.(usage);
         },
         onCommandRunningChange: (running: boolean) => {
           this.isCommandRunning = running;

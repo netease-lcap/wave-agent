@@ -763,9 +763,11 @@ test("onLatestTotalTokensChange emits contextUsage notification", async () => {
   // 环的百分比是窗口分母（50000 / 200000），与 /context 面板同一个数 —— CLI 那行
   // `N% until auto-compact` 才用压缩阈值分母（见 remoteNotifications 的
   // remainingPercentOf，方向是剩余）。
+  // 推送带的是整份快照：百分比加上算它用的两个原料（tokens / 窗口）。界面上的
+  // 「已用 / 窗口」那一行读同一份数据，不去另一条 RPC 借数。
   expect(notifications).toContainEqual({
     method: "contextUsage",
-    params: { percent: 25 },
+    params: { percent: 25, tokens: 50_000, window: 200_000 },
     sessionId: "test-session-id",
   });
 });
@@ -4133,7 +4135,7 @@ test("restoreSession to the live session replays the current contextUsage so the
   expect(mockAgent.restoreSession).not.toHaveBeenCalled();
   expect(notifications).toContainEqual({
     method: "contextUsage",
-    params: { percent: 25 }, // 50000 / 200000 (window denominator)
+    params: { percent: 25, tokens: 50_000, window: 200_000 }, // 50000 / 200000 (window denominator)
     sessionId,
   });
 });
@@ -4162,7 +4164,7 @@ test("restoreSession to a DIFFERENT session re-emits contextUsage even when the 
   expect(mockAgent.restoreSession).toHaveBeenCalledWith("other-session");
   expect(notifications).toContainEqual({
     method: "contextUsage",
-    params: { percent: 25 }, // 50000 / 200000 (window denominator)
+    params: { percent: 25, tokens: 50_000, window: 200_000 }, // 50000 / 200000 (window denominator)
     sessionId,
   });
 });

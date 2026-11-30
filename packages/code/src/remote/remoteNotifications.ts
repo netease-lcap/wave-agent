@@ -158,8 +158,19 @@ export const remoteWire = {
     ...(latestTotalTokens === undefined ? {} : { latestTotalTokens }),
   }),
 
+  /**
+   * 上下文用量：百分比与它的两个原料（已用 tokens、窗口）**一起走**。
+   *
+   * 只发 percent 的话，界面上「百分比」和「已用 / 窗口」两行就落在两条不同的
+   * 链路上（推 vs 拉），两条链路的取数时机与分母都不同，迟早对不上同一个会话
+   * （spec desktop/desktop-session-rail.md「上下文卡」）。分母固定是窗口
+   * （`ringPercentOf`），不是自动压缩阈值 —— 后者是 CLI 那行
+   * `N% until auto-compact` 的口径。
+   */
   contextUsage: (latestTotalTokens: number, contextWindow: number) => ({
     percent: ringPercentOf(latestTotalTokens, contextWindow),
+    tokens: latestTotalTokens,
+    window: contextWindow,
   }),
 
   permissionModeChange: (mode: PermissionMode) => ({ mode }),

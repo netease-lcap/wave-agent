@@ -345,6 +345,15 @@ export type ServerNotificationMethod =
   | "planFileUpdated"
   | "backgroundTasksChange"
   | "btwContent"
+  /**
+   * 上下文用量。Params: {@link ContextUsage} —— `percent` 与 `tokens` / `window`
+   * 是**同一次推送里的同一份数据**：百分比的分母就是 `window`，所以卡片不必去
+   * 另一条 RPC 借一个分母不同的百分比来凑（一半推、一半拉必然漂移）。`percent`
+   * 由宿主算（窗口口径，`ringPercentOf`），消费端一律不重算。
+   *
+   * 只在「有实测用量」时发（tokens > 0）：0 与「还不知道」同义，界面收到 0 不该
+   * 画出「0% 已用」（spec `desktop/desktop-session-rail.md`「上下文卡」）。
+   */
   | "contextUsage"
   /**
    * 额度响应头（`x-codechat-quota-*`），来自**每一次**模型调用的响应（成功与
@@ -457,3 +466,19 @@ export type ServerNotificationMethod =
    * dimmed, and only Tab (the person accepting it) puts the text in.
    */
   | "modPromptSuggest";
+
+/**
+ * 上下文用量的一份快照：**同一个对象**同时喂输入框那颗环和对话信息栏的上下文卡。
+ *
+ * `tokens` / `window` 可选是为了向后兼容：老宿主、以及 `getMessages` 回包里那条
+ * 只有百分比的用量重放，都只给得出 `percent`。消费端此时照常画百分比，只是画不出
+ * 「已用 / 窗口」那一行 —— 缺字段是「这一份没说」，不是「0」。
+ */
+export interface ContextUsage {
+  /** 已用百分比（0–100），分母是**上下文窗口**，由宿主算好（界面不重算）。 */
+  percent: number;
+  /** 最近一次带 usage 的响应报出的上下文总 tokens。 */
+  tokens?: number;
+  /** 上下文窗口，也就是上面那个百分比的分母。 */
+  window?: number;
+}
