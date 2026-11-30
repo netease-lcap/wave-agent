@@ -1,5 +1,6 @@
 import type { ComponentProps, ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { userEvent } from "vitest/browser";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { SessionRail } from "../../src/components/SessionRail";
 import { SessionRailCard } from "../../src/components/SessionRailCard";
@@ -414,5 +415,102 @@ describe("对话信息栏 · 卡片排序与隐藏", () => {
       act(() => writeSessionRailOrder(["ctx", "env"]));
       expect(idsIn(container)).toEqual(["ctx", "env"]);
     });
+  });
+});
+
+/**
+ * 卡片壳与列的几何（spec desktop-session-rail.md「列里的一块内容」）。
+ *
+ * 本套件跑在真 Chromium 里，量的都是真盒：卡头里谁吸收剩余空间、第一张卡的
+ * 焦点环能不能装进滚动容器的内衬，这两件事只有真布局能说话。
+ */
+describe("对话信息栏 · 卡片几何", () => {
+  const box = (node: Element) => node.getBoundingClientRect();
+
+  /** 280 宽的列里的一张卡（列宽来自 SESSION_RAIL_WIDTH）。 */
+  function renderCardInRailWidth(extra: { summary?: string }) {
+    const { container } = render(
+      <div style={{ width: 280 }}>
+        <SessionRailCard
+          id="tail"
+          title="环境"
+          summary={extra.summary}
+          onOpenPane={vi.fn()}
+          onHide={vi.fn()}
+        />
+      </div>,
+    );
+    const q = (selector: string) =>
+      container.querySelector<HTMLElement>(selector)!;
+    return {
+      header: q(".session-rail-card-header"),
+      toggle: q(".session-rail-card-toggle"),
+      open: q(".session-rail-card-open"),
+      more: q(".session-rail-card-more"),
+      container,
+    };
+  }
+
+  it("没有摘要的卡，尾部按钮仍贴右缘（不靠 summary 撑开）", () => {
+    const { header, toggle, open, more, container } = renderCardInRailWidth({});
+    // summary 是可选 prop：没传时卡头里没有别的 flex-grow，尾部按钮也不能贴标题。
+    expect(container.querySelector(".session-rail-card-summary")).toBeNull();
+
+    expect(Math.abs(box(more).right - box(header).right)).toBeLessThanOrEqual(
+      0.5,
+    );
+    // 中间那一大段空白由 margin-left: auto 吸收
+    expect(box(open).left - box(toggle).right).toBeGreaterThan(100);
+    // 两颗尾部按钮之间仍是卡头那一档 gap（6px）：两条 auto 平分会把「打开面板」
+    // 推到行中间，这里钉住它没被平分。
+    expect(box(more).left - box(open).right).toBeCloseTo(6, 0);
+  });
+
+  it("有摘要时两颗尾部按钮仍紧挨着（auto 不叠加成双倍）", () => {
+    const { header, open, more, container } = renderCardInRailWidth({
+      summary: "3 个",
+    });
+    const summary = container.querySelector<HTMLElement>(
+      ".session-rail-card-summary",
+    )!;
+
+    expect(box(open).left - box(summary).right).toBeCloseTo(6, 0);
+    expect(box(more).left - box(open).right).toBeCloseTo(6, 0);
+    expect(Math.abs(box(more).right - box(header).right)).toBeLessThanOrEqual(
+      0.5,
+    );
+  });
+
+  it("第一张卡的键盘焦点环不被列的滚动容器裁掉", async () => {
+    renderRail(["env", "ctx"]);
+    const body = screen.getByTestId("session-rail-body");
+    const toggle = document.querySelector<HTMLElement>(
+      ".session-rail-card-toggle",
+    )!;
+
+    // 真键盘 Tab：`:focus-visible` 只在键盘序列里成立（脚本 focus 不保证），
+    // 而焦点环只有匹配上了才有线宽可量。
+    (document.activeElement as HTMLElement | null)?.blur();
+    await userEvent.keyboard("{Tab}");
+    expect(document.activeElement).toBe(toggle);
+
+    const style = getComputedStyle(toggle);
+    expect(style.outlineStyle).toBe("solid");
+    // 环向外的伸展量 = 线宽 + offset（1 + 2）
+    const ring =
+      parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+
+    const toggleRect = box(toggle);
+    const bodyRect = box(body);
+    // 环的四边都落在滚动容器的 padding box 里：上边不再被裁成一个 ⊔ 形。
+    expect(toggleRect.top - ring).toBeGreaterThanOrEqual(bodyRect.top);
+    expect(toggleRect.bottom + ring).toBeLessThanOrEqual(bodyRect.bottom);
+    expect(toggleRect.left - ring).toBeGreaterThanOrEqual(bodyRect.left);
+    expect(toggleRect.right + ring).toBeLessThanOrEqual(bodyRect.right);
+
+    // 排版没被推乱：第一张卡到栏头的距离就是那点内衬，正好等于环的伸展量。
+    const headerRect = box(document.querySelector(".session-rail-header")!);
+    const cardRect = box(document.querySelector(".session-rail-card")!);
+    expect(cardRect.top - headerRect.bottom).toBe(ring);
   });
 });

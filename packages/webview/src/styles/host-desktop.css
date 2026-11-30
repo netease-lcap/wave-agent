@@ -3136,6 +3136,13 @@
   height: 24px;
 }
 
+/* 组内间距也取品牌行图标组那一档（`.desktop-sidebar-actions` 8px）：24×24 盒下
+   两处视觉墨迹间距同为 8px，并排看才是一套。插件端仍是 ChatHeader.css 基类的
+   4px（它那一档 22×22 盒从没跟过这份设计稿）。 */
+[data-host="desktop"] .header-buttons {
+  gap: 8px;
+}
+
 /* 关闭按钮族（用户 0916 两条指示）：
    ①「pane 头部关闭也一起」→ `.desktop-pane-close`（24×24，改前 4px）纳上一族。
    ②「toast 关闭 / 确认弹层关闭应该是和 pane 头部关闭用同一个图标，同样的圆角」

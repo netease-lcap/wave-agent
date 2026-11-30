@@ -167,12 +167,13 @@
   margin-top: 4px;
 }
 
-/* Grouped header buttons (gap matches the chat header's .header-buttons) —
-   keeps them adjacent under the space-between title. */
+/* Grouped header buttons：8px，与桌面端对话顶栏的 `.header-buttons` 同一档
+   （两处都是 24×24 盒 + 16px 图标的独立操作按钮），靠这个间距在 space-between
+   的标题右侧贴成一组。 */
 .desktop-sidebar-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 8px;
 }
 
 .desktop-sidebar-more-btn {

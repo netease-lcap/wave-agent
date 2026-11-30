@@ -1,6 +1,8 @@
 /* 对话信息栏的卡片壳（spec desktop-session-rail.md）。与列里原有的
    `.session-rail-section` 并存：新内容用卡片（带标题行、可折叠），旧的单块内容仍
-   按 section 渲染。尺寸/字号与列的其余部分同一档，颜色只取 vscode 主题变量。
+   按 section 渲染。尺寸/字号与列的其余部分同一档；颜色优先取 vscode 主题变量，
+   桌面设计稿里定死的图标墨色与悬停面走 `--cc-*` 令牌（浅深两档都声明在
+   host-desktop.css），不在组件样式里再写死一份。
 
    分块方式：卡与卡之间一条细分隔线（不做独立描边/圆角/卡背景 —— 一整列读下来是
    一条连续的清单，不是九张浮起来的卡片）。字号与图标档位见下方各条。 */
@@ -61,10 +63,10 @@
 
 .session-rail-card-title {
   /* 卡标题是「分组标题」，不是元数据：12px 是 `design-system.md` 给元数据定的
-     下限档，标题停在这档会和 12px 摘要只差字重。取 `--cc-font-size-sm` 13px：
+     下限档，标题停在这档会和 12px 摘要只差字重。这里取 14px/600（行高 22），与
      同族面板标题 `.desktop-panel-toolbar-title`、卡片标题 `.session-card-title`
-     用的是 14px/600，与之同档；实测 14/22 不改变卡高（78px）也不加溢出
-     （列内容 1320 / 可视 1312，与 12/20 时逐值相同）。 */
+     同档；实测 14/22 不改变卡高（78px）也不加溢出（列内容 1320 / 可视 1312，
+     与 12/20 时逐值相同）。 */
   min-width: 0;
   font-size: 14px;
   font-weight: 600;
@@ -89,7 +91,10 @@
 
 /* 卡头的图标按钮：22px 热区装 14px 图标、8px 圆角（`common-components.md`
    「Desktop icon-only and toolbar action buttons use 8px radius, including
-   compact 22–24px boxes. Keep glyph size separate from the hit target.」）。 */
+   compact 22–24px boxes. Keep glyph size separate from the hit target.」）。
+   尾部按钮组无条件贴右缘：撑开剩余空间的 `.session-rail-card-summary` 是可选
+   prop（`summary?`），没有它时卡头里就没有别的 flex 项能吸收剩余空间，两颗
+   按钮就会贴着标题。 */
 .session-rail-card-open {
   display: flex;
   align-items: center;
@@ -97,18 +102,20 @@
   flex-shrink: 0;
   width: 22px;
   height: 22px;
+  margin-left: auto;
   padding: 0;
   border: none;
   border-radius: 8px;
   background: transparent;
-  color: #565a60;
+  color: var(--cc-composer-icon, #565a60);
   cursor: pointer;
 }
 
 /* 卡头的两颗图标按钮（外链 / ⋯）整套状态对齐 `.preview-pane-button`
    （参照物四条规则在 `host-desktop.css:2993-3005`，桌面端两档）：
-   - 静止墨色 #565a60 / #9a9ea5；
-   - hover 底 #eef0f3 / 8% 白，同时把墨色提到 #1f2329 / #ffffff。
+   - 静止墨色取 `--cc-composer-icon`（浅色 #565a60 / 深色 #9a9ea5 —— 令牌本身
+     就带深色值，所以这里不再写 `[data-theme="dark"]` 的颜色覆盖）；
+   - hover 底 `--cc-fill-hover` / 8% 白，同时把墨色提到 #1f2329 / #ffffff。
    改前静止用 `--vscode-icon-foreground`（#606060 / #CCCCCC），hover 只用
    `--vscode-toolbar-hoverBackground`（浅色合成 ≈ #E0E0E0、深色 31% 灰）铺底、
    不动墨色 —— 比列表悬停面重一档，看上去像「压了一层灰」而不是悬停，深色下
@@ -121,11 +128,6 @@
   /* 墨色与参照物逐值相同（`--vscode-foreground` 浅色落到 #202020，与 #1f2329
      差 1/255；这里直接取参照物的值，便于与面板工具条并排核对）。 */
   color: #1f2329;
-}
-
-[data-theme="dark"] .session-rail-card-open,
-[data-theme="dark"] .session-rail-card-more {
-  color: #9a9ea5;
 }
 
 [data-theme="dark"] .session-rail-card-open:hover,
@@ -222,6 +224,14 @@
 .session-rail-card-menu-wrap {
   position: relative;
   flex-shrink: 0;
+  /* 与 `.session-rail-card-open` 同一条规则：尾部按钮组自己贴右缘，不靠摘要
+     撑开。两颗并排时只有前一颗吸收剩余空间 —— 两条 `margin-left: auto` 会平分
+     自由空间，把「打开面板」推到行中间。 */
+  margin-left: auto;
+}
+
+.session-rail-card-open + .session-rail-card-menu-wrap {
+  margin-left: 0;
 }
 
 .session-rail-card-more {
@@ -234,7 +244,7 @@
   border: none;
   border-radius: 8px;
   background: transparent;
-  color: #565a60;
+  color: var(--cc-composer-icon, #565a60);
   cursor: pointer;
 }
 

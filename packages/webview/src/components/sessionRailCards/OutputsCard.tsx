@@ -63,29 +63,69 @@ const fileName = (path: string): string => {
  * 调用方给的 `label` 有两种：普通行是文件名本身（与左侧主文案一模一样，再画一遍
  * 只是噪音），重名行是相对路径（`packages/webview/src/x/SessionRail.css`，比 280px
  * 的列宽得多）。所以这里只留「父目录」的末一段（`sessionRailCards`）；末一段撞了
- * 才再往上带一级。左侧是文件名、右侧是它在哪个目录，一眼能分开同名文件。
+ * 就逐级往上带一级，直到这一行与同组其它行读起来不同。左侧是文件名、右侧是它在
+ * 哪个目录，一眼能分开同名文件。
+ *
+ * `label` 不含路径分隔符时（调用方给的是展示名，比如创作集的「运营活动原型」），
+ * 整条原样当作次要信息：`label` 的公开语义就是「行右端的次要信息」，它不一定是
+ * 路径，也就没有目录可往上带。
  */
 const folderLabels = (
   rows: Array<{ path: string; label?: string }>,
 ): Array<string | undefined> => {
-  const parents = rows.map((row) => {
+  // 每行的 label 拆段；`null` = 这行不给次要信息（没 label，或 label 就是文件名本身）。
+  const segments = rows.map((row) => {
     if (!row.label || row.label === fileName(row.path)) return null;
-    const parts = Array.from(row.label, (ch) => (isSeparator(ch) ? "/" : ch))
+    return Array.from(row.label, (ch) => (isSeparator(ch) ? "/" : ch))
       .join("")
       .split("/")
       .filter(Boolean);
-    return parts.length > 1 ? parts.slice(0, -1) : null;
   });
-  const last = parents.map((p) => (p ? p[p.length - 1] : undefined));
-  const collided = new Set(
-    last.filter(
-      (value, index) => value !== undefined && last.indexOf(value) !== index,
-    ),
-  );
-  return parents.map((p, index) => {
-    if (!p) return undefined;
-    return collided.has(last[index]) ? p.slice(-2).join("/") : last[index];
+
+  const labels: Array<string | undefined> = rows.map(() => undefined);
+  // 拆不出目录段的行（展示名）整条原样给出，不参与下面的路径消歧 —— 它不是路径，
+  // 往上带一级只会把展示名切碎。有父目录的行进 `paths` 逐级往上带。
+  const paths: number[] = [];
+  segments.forEach((parts, index) => {
+    if (!parts) return;
+    if (parts.length === 1) labels[index] = parts[0];
+    else paths.push(index);
   });
+
+  // 同组消歧：depth 从 1（父目录末段）逐级加到父目录的全部段数，某一行在这一组
+  // 候选里第一次唯一时就定下来；取到根仍撞（两条完全同名的相对路径）退回整条
+  // label。已经定下来的行也算进比较 —— 它的字仍显示在列里，候选撞上它照样让
+  // 两行读起来一样。
+  const depth = new Map<number, number>(paths.map((index) => [index, 1]));
+  let pending = paths;
+  while (pending.length > 0) {
+    const parentsOf = (index: number) => segments[index]!.slice(0, -1);
+    const candidates = new Map<number, string>();
+    for (const index of pending) {
+      const parents = parentsOf(index);
+      candidates.set(index, parents.slice(-depth.get(index)!).join("/"));
+    }
+    const seen = new Map<string, number>();
+    for (const value of [...labels, ...candidates.values()]) {
+      if (value === undefined) continue;
+      seen.set(value, (seen.get(value) ?? 0) + 1);
+    }
+    const next: number[] = [];
+    for (const index of pending) {
+      const candidate = candidates.get(index)!;
+      if ((seen.get(candidate) ?? 0) === 1) {
+        labels[index] = candidate;
+      } else if (depth.get(index)! >= parentsOf(index).length) {
+        labels[index] = segments[index]!.join("/");
+      } else {
+        depth.set(index, depth.get(index)! + 1);
+        next.push(index);
+      }
+    }
+    pending = next;
+  }
+
+  return labels;
 };
 
 export const OutputsCard: React.FC<OutputsCardProps> = ({

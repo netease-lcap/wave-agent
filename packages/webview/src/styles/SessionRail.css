@@ -53,14 +53,18 @@
   text-overflow: ellipsis;
 }
 
-/* 内容超长时只有这一层滚：列自身高度钉死，不撑高聊天区、不产生整页滚动。 */
+/* 内容超长时只有这一层滚：列自身高度钉死，不撑高聊天区、不产生整页滚动。
+   顶部留 3px 内衬专为第一张卡的键盘焦点环：卡标题的 `:focus-visible` 是
+   outline 1px + outline-offset 2px，而滚动容器按 padding box 裁切 —— 顶部为 0
+   时第一张卡的环上边落在裁切区外，只剩一个 ⊔ 形。3 = 1 + 2，只容下环、不参与
+   行距（第一张卡到栏头的距离等于这 3px）。 */
 .session-rail-body {
   display: flex;
   flex-direction: column;
   flex: 1;
   min-height: 0;
   gap: 8px;
-  padding: 0 12px 12px;
+  padding: 3px 12px 12px;
   overflow-y: auto;
   overflow-x: hidden;
 }
