@@ -43,6 +43,7 @@ export const ModSurface: React.FC<ModSurfaceProps> = ({ part }) => {
     renderModBand,
     sendModPanelEvent,
     reportModPaneView,
+    modRasterFrames,
   } = useChat();
   const { rows } = useTerminalSize();
 
@@ -178,6 +179,7 @@ export const ModSurface: React.FC<ModSurfaceProps> = ({ part }) => {
               }));
               setModFocusPaneId(null);
             }}
+            rasterFrames={modRasterFrames}
           />
         </Box>
       </Box>
@@ -198,6 +200,7 @@ export const ModSurface: React.FC<ModSurfaceProps> = ({ part }) => {
       revision={bandRevision}
       maxRows={bandRows}
       renderBand={renderModBand}
+      rasterFrames={modRasterFrames}
     />
   );
 };
@@ -213,7 +216,9 @@ const ModBand: React.FC<{
   /** 每条带的行数上限（由 `ModSurface` 按终端高度分配）。 */
   maxRows: number;
   renderBand: () => Promise<ModBandRenderResult[]>;
-}> = ({ revision, maxRows, renderBand }) => {
+  /** 已经收到的 blit 帧（spec「画一张 cell 画布」）。 */
+  rasterFrames?: Record<string, import("./ModRaster.js").ModRasterFrame>;
+}> = ({ revision, maxRows, renderBand, rasterFrames }) => {
   const [bands, setBands] = useState<ModBandRenderResult[]>([]);
   const seq = useRef(0);
 
@@ -241,7 +246,14 @@ const ModBand: React.FC<{
           flexShrink={0}
         >
           {band.error ? <Text color="red">{band.error}</Text> : null}
-          {band.tree !== null ? <ModTreeView node={band.tree} /> : null}
+          {band.tree !== null ? (
+            <ModTreeView
+              node={band.tree}
+              // 带没有自己的 pane id：一个 mod 一条，站点实例就是那个固定值。
+              requestId={MOD_BAND_INSTANCE_ID}
+              rasterFrames={rasterFrames}
+            />
+          ) : null}
         </Box>
       ))}
     </Box>

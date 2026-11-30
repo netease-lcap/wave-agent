@@ -1181,6 +1181,9 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   modBandsRef.current = modBands;
   const [modStatuses, setModStatuses] = useState<ModStatusFrame[]>([]);
   const [modToasts, setModToasts] = useState<ModToastFrame[]>([]);
+  // 插件贴在输入框那行的提示（`PromptHint` 站点，spec「`PromptHint`：输入框那
+  // 行提示」）：一次只有一句（单实例），拉取由输入框按草稿态/忙碌态发起。
+  const [modPromptHint, setModPromptHint] = useState("");
   // 输入框里摆着的那条暗色建议（`prompt.suggest`，spec「输入框里的建议与焦点」）。
   // 谁提的不进渲染：`requestId` 只用来在回执时对上号，采纳时把 `text` 变成草稿。
   const [modSuggestion, setModSuggestion] = useState<{
@@ -2572,6 +2575,17 @@ export const ChatApp: React.FC<ChatAppProps> = ({
         );
         break;
       }
+      case "desktopModPromptHint": {
+        // `modPromptHintRender` 的回包（spec「`PromptHint`：输入框那行提示」）：
+        // 一行纯文本，整个替换上一帧 —— 这次没有 mod 说话就回到空串，行随之消失。
+        // 归属键是 `requestId`：草稿态连着来回时会有两笔在途，晚到的那笔即弃
+        // （画回去等于把提示停在用户已经离开的状态上）。
+        if (!forThisPane(message)) break;
+        const reply = message as { requestId?: unknown; text?: unknown };
+        if (String(reply.requestId) !== String(modHintSeqRef.current)) break;
+        setModPromptHint(typeof reply.text === "string" ? reply.text : "");
+        break;
+      }
       case "desktopModStatus": {
         // 每个插件一条常驻行（spec「状态带、状态行与提示」）：后一次调用替换前
         // 一次，`text: null` 清除。只推不拉 —— 没请求可归属，也不进对话上下文。
@@ -3696,6 +3710,28 @@ export const ChatApp: React.FC<ChatAppProps> = ({
       ...(isDesktop ? {} : { payload: measureModSurface(".mod-ide-stack") }),
     });
   }, [postToHost, isDesktop]);
+
+  // 输入框那行提示（spec「`PromptHint`：输入框那行提示」）：来由是输入框自己
+  // （草稿态只它有），这里只负责把它送到宿主。视口与带同口径 —— 桌面端由宿主
+  // 的输入卡决定宽度，不报；插件端报 `mod-ide-stack` 那列。
+  //
+  // 带 `requestId` 是因为「草稿空 ↔ 非空」可以连着来回：一笔 hook 慢的时候两笔
+  // 请求会在途，回包只认最新那一笔（模数在 `modHintSeqRef` 里）。
+  const modHintSeqRef = useRef(0);
+  const requestModPromptHint = useCallback(
+    (props: { isDraft: boolean; isWorking: boolean }) => {
+      modHintSeqRef.current += 1;
+      postToHost({
+        command: "modPromptHintRender",
+        requestId: String(modHintSeqRef.current),
+        payload: {
+          ...props,
+          ...(isDesktop ? {} : measureModSurface(".mod-ide-stack")),
+        },
+      });
+    },
+    [postToHost, isDesktop],
+  );
 
   // 头部标题就地编辑（spec session-management.md「会话重命名入口：CLI 与插件端」场景 8/9）：乐观更新走 reducer（sessions 列表 + currentSession 一起
   // 改，头部立即变），失败时 useSessionRename 回滚，头部就地给出可见提示。
@@ -7035,6 +7071,8 @@ export const ChatApp: React.FC<ChatAppProps> = ({
                   placeholder={inputDisabledReason}
                   modSuggestion={modSuggestion}
                   onModSuggestionDismiss={() => setModSuggestion(null)}
+                  modHint={modPromptHint}
+                  onRequestModHint={requestModPromptHint}
                   workdirSelector={
                     host?.type === "desktop" &&
                     isNewSessionState(paneHasContent, state.messages) ? (

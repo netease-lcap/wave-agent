@@ -15,12 +15,17 @@ import type { Message } from "../types/messaging.js";
 import {
   MOD_BAND_INSTANCE_ID,
   MOD_LIMITS,
+  MOD_PROMPT_HINT_INSTANCE_ID,
+  MOD_PROMPT_HINT_MAX_TEXT,
   MOD_RENDER_BAND_ROWS,
   MOD_RENDER_BODY_COLUMNS,
   MOD_RENDER_INLINE_ROWS,
   MOD_RENDER_PANE_ROWS,
+  MOD_SURFACE_ELEMENTS,
   type ModAgentInfo,
   type ModBandRenderResult,
+  type ModBlitArgs,
+  type ModBlitResult,
   type ModCommandBridge,
   type ModCommandRunOutcome,
   type ModCommandSpec,
@@ -684,6 +689,35 @@ function viewportOf(metrics: ModSurfaceMetrics): Record<string, unknown> {
 }
 
 /**
+ * 从 `PromptHint` 的返回树里取那一行文本（spec「`PromptHint`：输入框那行提示」）。
+ *
+ * 只取文本：字符串子节点按出现顺序拼起来，空白折叠成单个空格，截到
+ * {@link MOD_PROMPT_HINT_MAX_TEXT}。`Button` / `Input` 这类要交互的节点在这里没有
+ * 意义 —— 那一行是单行省略的提示，不是一块能点的面板（与 Claude Code 桌面端把它
+ * 渲染成 `truncate` 的单行文本一致）。
+ */
+function hintTextOf(tree: ModPanelTree): string {
+  const parts: string[] = [];
+  const walk = (node: unknown): void => {
+    if (typeof node === "string") {
+      parts.push(node);
+
+      return;
+    }
+    if (node === null || typeof node !== "object") return;
+    const children = (node as { children?: unknown }).children;
+    if (!Array.isArray(children)) return;
+    for (const child of children) walk(child);
+  };
+  walk(tree);
+
+  return parts
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, MOD_PROMPT_HINT_MAX_TEXT);
+}
+/**
  * 从 `AbovePromptList` 的返回树里认出「它留下了哪些行」，按出现顺序给下标。
  *
  * 按**值**比较（先比引用，再比 JSON）：社区写法 `rows.map(r => r.tree)` 交回来
@@ -882,6 +916,14 @@ export class ModManager {
     text: string;
     surface?: ModRenderSurface;
   }) => Promise<ModUiCopyResult>;
+  /**
+   * `$.ui.blit` 的出口（spec「画一张 cell 画布」）。
+   *
+   * 与 `copySink` 同形：真的去换像素的是界面那一端，会话这边只知道「发下去」
+   * 和「换上了没有」。「这一端有没有画布」由这里先判（见 {@link blitRaster}），
+   * 配对、超时、宿主通道留在 `Agent` 那边。
+   */
+  private blitSink?: (request: ModBlitArgs) => Promise<ModBlitResult>;
   /**
    * `$.session.usage()` 的数据源。
    *
@@ -1111,6 +1153,13 @@ export class ModManager {
     this.copySink = fn;
   }
 
+  /** 接上画布通道（见 `blitSink`）。 */
+  setRasterBlitSink(
+    fn: (request: ModBlitArgs) => Promise<ModBlitResult>,
+  ): void {
+    this.blitSink = fn;
+  }
+
   /**
    * 编译并实例化所有插件里的 mod。
    *
@@ -1256,6 +1305,7 @@ export class ModManager {
               showNotice: (toolUseId, text) =>
                 this.publishNotice(plugin.name, toolUseId, text),
               copyText: (request) => this.copyText(request),
+              blit: (request) => this.blitRaster(request),
               envGet: (name) => this.facts.env(name),
               settingsRead: (query) => this.facts.settings(query),
               sleep: (ms, signal) => this.startSleep(mod.id, ms, signal),
@@ -3416,6 +3466,41 @@ export class ModManager {
   }
 
   /**
+   * 换掉一块已画出来的 `Raster` 的像素（spec「画一张 cell 画布」）。
+   *
+   * 第一道闸是**这一端有没有字符画布**：`Raster` 只在终端元素表里（桌面端 /
+   * IDE 画不出逐 cell 的画），没画布时答 `{ deny }` 而不是抛错 —— 动画的下一帧
+   * 还会来，插件靠这个返回值自己降级（Claude Code 里是 `kit.Raster ===
+   * undefined`，同一件事的两种说法）。第二道闸是宿主有没有把通道接上：`wave
+   * -p` 也声明 `terminal` 却不画，所以两道都要判。
+   */
+  private async blitRaster(request: ModBlitArgs): Promise<ModBlitResult> {
+    if (this.disposed) return { deny: "会话已结束" };
+    if (!this.canDrawRaster()) {
+      return { deny: "这一端没有字符画布（Raster 只在终端里画）" };
+    }
+    const blit = this.blitSink;
+    if (!blit) return { deny: "这一端没有接上画布通道" };
+    try {
+      return await blit(request);
+    } catch (error) {
+      logger.debug("[Wave] $.ui.blit 失败", error);
+      return { deny: "画布没有接住这一帧" };
+    }
+  }
+
+  /** 这一刻在画的表面里，有没有一端能画 `Raster`。 */
+  private canDrawRaster(): boolean {
+    return this.facts.surfaces().some((surface) => {
+      // `mobile` 这类没有元素表的端名由 `?? []` 兜过去：没表就是画不出。
+      const elements =
+        MOD_SURFACE_ELEMENTS[surface as keyof typeof MOD_SURFACE_ELEMENTS] ??
+        [];
+      return (elements as readonly string[]).includes("Raster");
+    });
+  }
+
+  /**
    * 定时器回调抛错：记日志，并把错误摘要叠在该 mod 的每个面板上。
    *
    * 面板不是错误态换掉树，而是「错误条 + 上一帧照旧」（与元素回调抛错同一条
@@ -3862,6 +3947,52 @@ export class ModManager {
       : bands;
   }
 
+  /**
+   * 第四个渲染站点 `PromptHint`：输入框那行提示（spec「`PromptHint`：输入框那行
+   * 提示」）。
+   *
+   * 只问**显式在 matcher 里点名这个站点的** mod（`hasSiteHook`）—— 与
+   * `AbovePromptList` 同一条纪律：没写 matcher 的处理器会收到每一个站点，「只画
+   * 自己那一行」的插件在这里同样会把自己那棵树交回来，按文本读出来就是乱的。
+   *
+   * 第一个给出非空文本的 mod 说了算（按插件加载顺序）。钩子抛错、树不合法、文本
+   * 为空都算「这一票弃权」，接着问下一个：这一行每帧都随输入状态重算，没有「上一
+   * 帧」可留，所以不做失败保留（与面板/带那两处不同）。
+   *
+   * `props` 是输入框那一端才有的事实（有没有草稿、是不是正在跑），所以随请求从
+   * surface 上来，不从引擎猜。
+   */
+  async renderPromptHint(
+    props: { isDraft?: boolean; isWorking?: boolean } = {},
+    metrics: ModSurfaceMetrics = {},
+  ): Promise<string> {
+    if (this.disposed) return "";
+    for (const loaded of this.mods.values()) {
+      if (loaded.error || !loaded.runtime) continue;
+      const runtime = loaded.runtime;
+      if (!runtime.hasSiteHook("ui.render", "PromptHint")) continue;
+      const result = await runtime.callHook("ui.render", {
+        surface: this.currentSurface(),
+        component: "PromptHint",
+        requestId: MOD_PROMPT_HINT_INSTANCE_ID,
+        plugin: loaded.plugin,
+        props: {
+          isDraft: props.isDraft === true,
+          isWorking: props.isWorking === true,
+          // 一期宿主没有自己那行提示，两个字段按 Claude Code 的形状留空串。
+          hint: "",
+          tail: "",
+        },
+        viewport: viewportOf(metrics),
+      });
+      if (!result.ok || result.value === undefined) continue;
+      const validated = validateModTree(result.value, this.currentSurface());
+      if (!validated.ok) continue;
+      const text = hintTextOf(validated.tree);
+      if (text !== "") return text;
+    }
+    return "";
+  }
   /**
    * 第三个渲染站点 `AbovePromptList`：把这一帧所有行摊给 mod 看，让它重排/隐藏
    * （spec「状态带、状态行与提示」）。

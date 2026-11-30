@@ -59,6 +59,7 @@ import type {
   DesktopModPanelUpdateMessage,
   DesktopModPanelRenderMessage,
   DesktopModBandMessage,
+  DesktopModPromptHintMessage,
   DesktopModStatusMessage,
   DesktopModToastMessage,
   DesktopModPromptFillMessage,
@@ -252,6 +253,10 @@ export interface Fixtures {
     bands: ModBandRenderResult[],
     overrides?: Overrides<DesktopModBandMessage>,
   ) => DesktopModBandMessage;
+  desktopModPromptHint: (
+    text: string,
+    overrides?: Overrides<DesktopModPromptHintMessage>,
+  ) => DesktopModPromptHintMessage;
   desktopModStatus: (
     payload: ModStatusPayload,
     overrides?: Overrides<DesktopModStatusMessage>,
@@ -554,6 +559,13 @@ export const fixtures: Fixtures = {
   desktopModBand: (bands, overrides = {}) => ({
     command: "desktopModBand",
     bands,
+    ...overrides,
+  }),
+
+  desktopModPromptHint: (text, overrides = {}) => ({
+    command: "desktopModPromptHint",
+    requestId: "1",
+    text,
     ...overrides,
   }),
 

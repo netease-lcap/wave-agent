@@ -224,6 +224,11 @@ export type RequestMethod =
   // — one entry per mod that registers `ui.render`; an entry whose `tree` is null
   // takes no space.
   | "modBandRender"
+  // The single line for the `PromptHint` site (spec PromptHint：输入框那行提示).
+  // Params: `{ isDraft?, isWorking? }` plus the surface metrics; returns the
+  // line as a string (empty = draw nothing). Same pull discipline as the band:
+  // every call runs the mod rendering hook again.
+  | "modPromptHintRender"
   // Every open mod panel's **metadata** (no trees — the surface pulls each tree
   // with `modPanelRender`). Session-scoped resync: a host that attached after
   // `session.start` (session restore, remote re-attach) would otherwise miss the

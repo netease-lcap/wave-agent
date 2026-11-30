@@ -229,6 +229,7 @@
     // 所以这三个不是「将来某个操作才会点到」，而是每次开页面就发。静默丢弃：
     // 落到 `default:` 就是每新建一次对话在屏幕顶上弹一句「还没有接通」。
     modBandRender: "Web 端不显示插件 mod 的状态带（一期只做桌面端）",
+    modPromptHintRender: "Web 端不显示插件 mod 的输入框提示（一期只做桌面端）",
     modPanelRender: "Web 端不显示插件 mod 的面板（一期只做桌面端）",
     modPanelEvent: "Web 端没有插件 mod 的交互入口（一期只做桌面端）",
     // 挂载时也会主动报一次「这一端摊开的是哪个面板」（全 null），同样静默丢弃。

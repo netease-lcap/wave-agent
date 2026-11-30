@@ -5366,3 +5366,248 @@ describe("编译走排队的那条路", () => {
     expect(probe.batches).toBe(0);
   });
 });
+
+/**
+ * `PromptHint` 站点（spec「`PromptHint`：输入框那行提示」）：输入框那行只有一句
+ * 文本，所以引擎读的是 mod 交回来的树里的文字，而不是整棵树 —— 这一站没有
+ * `revision`，也没有「上一帧」可留。
+ */
+describe("ModManager 的输入框提示", () => {
+  const hintMod = (body: string) => `
+exports.register = function ($, on) {
+  on("ui.render", { component: "PromptHint" }, function (e) {
+    ${body}
+  });
+};
+`;
+
+  it("只问在 matcher 里点名 PromptHint 的 mod，信封带的是那一站的固定值", async () => {
+    const hint = path.join(ROOT, "mods", "hint.tsx");
+    const noMatcher = path.join(ROOT, "mods", "no-matcher.tsx");
+    const { manager } = createManager({
+      // 「每个站点都回同一句」的插件：要是也问了它，用户就会在输入框那行看到
+      // 它那句与输入状态无关的话。
+      [noMatcher]: `
+exports.register = function ($, on) {
+  on("ui.render", function () { return __wave.h("Text", null, "谁都别问"); });
+};
+`,
+      [hint]: hintMod(
+        'return __wave.h("Text", null, e.component + ":" + e.requestId + ":" + e.props.isDraft + ":" + e.props.isWorking + ":" + e.surface);',
+      ),
+    });
+    await manager.loadFromPlugins([
+      plugin([
+        { id: "todo:no-matcher", path: noMatcher },
+        { id: "todo:hint", path: hint },
+      ]),
+    ]);
+    await manager.startSession();
+
+    await expect(
+      manager.renderPromptHint({ isDraft: true, isWorking: false }),
+    ).resolves.toBe("PromptHint:prompt-hint:true:false:desktop");
+
+    await manager.dispose();
+  });
+
+  it("第一个给出非空文本的 mod 说了算，交回空树等于弃权", async () => {
+    const silent = path.join(ROOT, "mods", "hint-silent.tsx");
+    const talker = path.join(ROOT, "mods", "hint-talker.tsx");
+    const { manager } = createManager({
+      [silent]: hintMod('return __wave.h("Box", null);'),
+      [talker]: hintMod('return __wave.h("Text", null, "先说这句");'),
+    });
+    await manager.loadFromPlugins([
+      plugin([
+        { id: "todo:silent", path: silent },
+        { id: "todo:talker", path: talker },
+      ]),
+    ]);
+    await manager.startSession();
+
+    await expect(manager.renderPromptHint()).resolves.toBe("先说这句");
+
+    await manager.dispose();
+  });
+
+  it("多个文字节点拼成一句：空白折叠、trim、上限 512 字符", async () => {
+    const hint = path.join(ROOT, "mods", "hint.tsx");
+    const { manager } = createManager({
+      [hint]: hintMod(
+        'return __wave.h("Box", null, __wave.h("Text", null, "  收好  了 "), __wave.h("Text", null, "x".repeat(600)));',
+      ),
+    });
+    await manager.loadFromPlugins([plugin([{ id: "todo:hint", path: hint }])]);
+    await manager.startSession();
+
+    const text = await manager.renderPromptHint();
+    // 两个 Text 之间用空格连（与 Claude Code 桌面端 `[hint, tail].join(" ")` 同
+    // 一条），再按整句折叠空白 —— 否则 mod 的排版缩进会原样进到那一行里。
+    expect(text.startsWith("收好 了 x")).toBe(true);
+    expect(text.length).toBe(512);
+
+    await manager.dispose();
+  });
+
+  it("抛错或交回不合法的树都算弃权（这一行没有上一帧可留）", async () => {
+    const throws = path.join(ROOT, "mods", "hint-throws.tsx");
+    const invalid = path.join(ROOT, "mods", "hint-invalid.tsx");
+    const { manager } = createManager({
+      [throws]: hintMod('throw new Error("崩了");'),
+      [invalid]: hintMod(
+        'return { type: "NotAnElement", props: {}, children: [] };',
+      ),
+    });
+    await manager.loadFromPlugins([
+      plugin([
+        { id: "todo:throws", path: throws },
+        { id: "todo:invalid", path: invalid },
+      ]),
+    ]);
+    await manager.startSession();
+
+    await expect(manager.renderPromptHint()).resolves.toBe("");
+
+    await manager.dispose();
+    // 释放之后再问也只是一句空话，不会去碰已经拆掉的沙箱。
+    await expect(manager.renderPromptHint()).resolves.toBe("");
+  });
+});
+/**
+ * `$.ui.blit`（spec「画一张 cell 画布」）：只换像素、不重跑 `ui.render`。
+ *
+ * 会话这边判两件事 —— 这一端有没有字符画布、参数合不合法；「那块画布在不在、
+ * 尺寸对不对」是 surface 的事（终端那边由 `ModRaster` 的台账答）。
+ */
+describe("$.ui.blit", () => {
+  /** 一张 `columns × rows` 的合法 cells（`[码点, fg, bg]` 三元组，行优先）。 */
+  function cellsOf(columns: number, rows: number): string {
+    const bytes = Buffer.alloc(columns * rows * 12);
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    for (let i = 0; i < columns * rows; i += 1) {
+      view.setUint32(i * 12, 0x2588, true);
+      view.setUint32(i * 12 + 4, 0x01000000, true);
+      view.setUint32(i * 12 + 8, 0x000000, true);
+    }
+    return bytes.toString("base64");
+  }
+
+  /** 面板渲染时调一次 `$.ui.blit`，把回执画成一行文字（`ok` / `deny:…`）。 */
+  const blitMod = (request: string) => `
+exports.register = function ($, on) {
+  on("session.start", function () { $.ui.open({ id: "p1", title: "地图" }); });
+  on("ui.render", { component: "Pane" }, async function (e) {
+    const result = await $.ui.blit(${request});
+    return __wave.h("Text", null, result.deny ? "deny:" + result.deny : "ok");
+  });
+};
+`;
+
+  /** 面板调 blit 的那份参数：`requestId` 用站点实例（面板就是 pane id）。 */
+  const requestOf = (overrides: Record<string, unknown> = {}) =>
+    JSON.stringify({
+      requestId: "p1",
+      key: "estate",
+      columns: 2,
+      rows: 1,
+      cells: cellsOf(2, 1),
+      ...overrides,
+    });
+
+  it("终端：把校验过的参数交给画布通道，回执照原样交回 mod", async () => {
+    const mod = path.join(ROOT, "mods", "blit.tsx");
+    const { manager } = createManager(
+      { [mod]: blitMod("JSON.parse(" + JSON.stringify(requestOf()) + ")") },
+      { sessionFacts: factsWith({ surfaces: () => ["terminal"] as const }) },
+    );
+    const blit = vi.fn(async () => ({}));
+    manager.setRasterBlitSink(blit);
+    await manager.loadFromPlugins([plugin([{ id: "todo:blit", path: mod }])]);
+    await manager.startSession();
+
+    const frame = await manager.renderPane("todo:blit", "p1");
+
+    expect(frame.tree).toMatchObject({ children: ["ok"] });
+    expect(blit).toHaveBeenCalledWith({
+      requestId: "p1",
+      key: "estate",
+      columns: 2,
+      rows: 1,
+      cells: cellsOf(2, 1),
+    });
+
+    await manager.dispose();
+  });
+
+  it("桌面端没有字符画布：直接 deny，连通道都不问", async () => {
+    const mod = path.join(ROOT, "mods", "blit.tsx");
+    const { manager } = createManager({
+      [mod]: blitMod("JSON.parse(" + JSON.stringify(requestOf()) + ")"),
+    });
+    const blit = vi.fn(async () => ({}));
+    manager.setRasterBlitSink(blit);
+    await manager.loadFromPlugins([plugin([{ id: "todo:blit", path: mod }])]);
+    await manager.startSession();
+
+    const frame = await manager.renderPane("todo:blit", "p1");
+    const text = JSON.stringify(frame.tree);
+
+    expect(text).toContain("deny:");
+    expect(text).toContain("字符画布");
+    expect(blit).not.toHaveBeenCalled();
+
+    await manager.dispose();
+  });
+
+  it("终端但宿主没接通道：也是一句 deny，不是抛错", async () => {
+    const mod = path.join(ROOT, "mods", "blit.tsx");
+    const { manager } = createManager(
+      { [mod]: blitMod("JSON.parse(" + JSON.stringify(requestOf()) + ")") },
+      { sessionFacts: factsWith({ surfaces: () => ["terminal"] as const }) },
+    );
+    await manager.loadFromPlugins([plugin([{ id: "todo:blit", path: mod }])]);
+    await manager.startSession();
+
+    const frame = await manager.renderPane("todo:blit", "p1");
+    const text = JSON.stringify(frame.tree);
+
+    expect(text).toContain("deny:");
+    expect(text).toContain("画布通道");
+
+    await manager.dispose();
+  });
+
+  const invalid: Array<[string, Record<string, unknown>, string]> = [
+    ["columns 为 0", { columns: 0 }, "columns"],
+    ["key 空串", { key: "" }, "key"],
+    // 尺寸改成 2×2，cells 还是 2×1 那份：解码出来的字节数对不上。
+    ["cells 与尺寸对不上", { rows: 2 }, "而 2×2 需要"],
+  ];
+
+  it.each(invalid)(
+    "参数不合法当场报错：%s",
+    async (_name, overrides, message) => {
+      const mod = path.join(ROOT, "mods", "blit.tsx");
+      const { manager } = createManager(
+        {
+          [mod]: blitMod(
+            "JSON.parse(" + JSON.stringify(requestOf(overrides)) + ")",
+          ),
+        },
+        { sessionFacts: factsWith({ surfaces: () => ["terminal"] as const }) },
+      );
+      const blit = vi.fn(async () => ({}));
+      manager.setRasterBlitSink(blit);
+      await manager.loadFromPlugins([plugin([{ id: "todo:blit", path: mod }])]);
+      await manager.startSession();
+
+      const frame = await manager.renderPane("todo:blit", "p1");
+
+      expect(frame.error).toContain(message);
+      expect(blit).not.toHaveBeenCalled();
+
+      await manager.dispose();
+    },
+  );
+});

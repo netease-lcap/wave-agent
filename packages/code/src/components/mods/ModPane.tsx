@@ -16,6 +16,7 @@ import type {
 } from "wave-agent-sdk/types";
 import { useTerminalSize } from "../../contexts/useTerminalSize.js";
 import { ModTreeView, collectFocusKeys } from "./ModTreeView.js";
+import type { ModRasterFrame } from "./ModRaster.js";
 import { ScrolledContent } from "../ScrolledContent.js";
 
 /**
@@ -70,6 +71,8 @@ export interface ModPaneProps {
   ) => Promise<Partial<import("wave-agent-sdk/types").ModPanelEventResult>>;
   /** 用户要收起这块面板（`Esc`）。 */
   onDismiss: () => void;
+  /** 已经收到的 blit 帧（spec「画一张 cell 画布」），透给树里的 `Raster`。 */
+  rasterFrames?: Record<string, ModRasterFrame>;
 }
 
 interface OpenSelect {
@@ -85,6 +88,7 @@ export const ModPane: React.FC<ModPaneProps> = ({
   renderTree,
   onEvent,
   onDismiss,
+  rasterFrames,
 }) => {
   const [tree, setTree] = useState<ModPanelTree | null>(null);
   // 拉回来的错误（连同它是为哪一条推送拉的）：错误条由它与 `panel.error` 在
@@ -452,6 +456,8 @@ export const ModPane: React.FC<ModPaneProps> = ({
               focusKey={focusKey}
               draft={draft}
               openSelect={openSelect ?? undefined}
+              requestId={panel.paneId}
+              rasterFrames={rasterFrames}
             />
           )}
         </ScrolledContent>

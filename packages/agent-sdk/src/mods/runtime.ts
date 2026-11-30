@@ -4,6 +4,8 @@ import * as path from "node:path";
 import type {
   ModAgentInfo,
   ModAskOptions,
+  ModBlitArgs,
+  ModBlitResult,
   ModCommandInfo,
   ModCommandSpec,
   ModConfigRow,
@@ -47,6 +49,7 @@ import {
   MOD_SETTINGS_SOURCES,
   MOD_SURFACE_ELEMENTS,
 } from "../types/mods.js";
+import { assertRasterCells, assertRasterSize } from "./validate.js";
 import { ModFs } from "./files.js";
 import { modFetch } from "./http.js";
 import { atom, read, update } from "./atoms.js";
@@ -212,22 +215,24 @@ const COMMUNITY_MODULE_SPECIFIER = "claude-code";
 /**
  * 这一端上能画的站点：`ui.render` 的 `e.component`。
  *
- * 一期三处：右侧面板（`Pane`）、输入框上方的带（`AbovePrompt`）、以及「带里的
- * 行怎么排」（`AbovePromptList`，见 spec「状态带、状态行与提示」）—— 宿主三处
- * 都会发 `ui.render`，漏一个就等于让那一处的 mod 在 `$.ui.resolve(e)` 上抛错。
- * CC 的表里还有 15 个（`ToolUse`、`PromptHint`…），加站点时往这里加，别在别处
- * 另写一份。
+ * 一期四处：右侧面板（`Pane`）、输入框上方的带（`AbovePrompt`）、「带里的行
+ * 怎么排」（`AbovePromptList`，见 spec「状态带、状态行与提示」）与输入框那行提示
+ * （`PromptHint`，见 spec「`PromptHint`：输入框那行提示」）—— 宿主这四处的
+ * 发点里，漏一个就等于让那一处的 mod 在 `$.ui.resolve(e)` 上抛错。CC 的表里还
+ * 有十四个（`ToolUse`、`SessionMode`…），加站点时往这里加，别在别处另写一份。
  */
 const RENDER_SITES: readonly string[] = [
   "Pane",
   "AbovePrompt",
   "AbovePromptList",
+  "PromptHint",
 ];
 
 /**
  * 一张元素表（`$.ui.resolve(e)` 与 `require("claude-code")` 拿到的是同一份）。
  *
- * 名字全部取自 {@link MOD_SURFACE_ELEMENTS}：桌面端 10 个，终端 9 个（少 `Svg`）。
+ * 名字全部取自 {@link MOD_SURFACE_ELEMENTS}：两端各 10 个，差别只有一对 —— 桌面端
+ * / IDE 有 `Svg` 没有 `Raster`，终端反过来（像素画布只有终端画得出）。
  * 模块导入拿到的是**并集**（两端名字都在），按端裁剪只发生在 `$.ui.resolve(e)`
  * 与校验 —— 给了画不出的名字，mod 编出的树会被 `validateModTree` 拒掉，错误离
  * 原因更远。
@@ -781,7 +786,7 @@ export interface ModDollar {
     /**
      * `ui.render` 的事件 → **这一端**可用的元素构造器表（spec「元素表按端分」）。
      *
-     * 表按 `e.surface` 裁剪：桌面端 10 个，终端 9 个（没有 `Svg`）。所以返回类型
+     * 表按 `e.surface` 裁剪（两端各 10 个，桌面端没有 `Raster`、终端没有 `Svg`）。所以返回类型
      * 是部分表 —— 照桌面端写的 `const { Svg } = $.ui.resolve(e)` 在终端里拿到
      * `undefined`，与 Claude Code 同一个行为。
      */
@@ -869,6 +874,18 @@ export interface ModDollar {
       text: string;
       surface?: ModRenderSurface;
     }): Promise<ModUiCopyResult>;
+    /**
+     * 换掉一块已经画出来的 `Raster` 的像素（spec「画一张 cell 画布」）。
+     *
+     * 与 `invalidate` 的分工：`invalidate` 让宿主重跑 `ui.render` 重新画一棵
+     * 树（一次 5 秒预算里跑得完，但一帧一帧的动画跑不起），`blit` 只把 cells
+     * 灌进那块画布 —— 不调钩子、不重画树、不进上下文。
+     *
+     * `requestId` 是站点实例（`ui.render` 事件里那个），`key` 是画布元素的
+     * key：两者一起才定位得到目标。答 `{ deny: reason }` 是正常结果（这一端
+     * 没有字符画布、画布还没画出来、尺寸与已画的那块不一致），不 reject。
+     */
+    blit(args: ModBlitArgs): Promise<ModBlitResult>;
   };
   state: {
     get(key: string): unknown;
@@ -1426,6 +1443,15 @@ export interface ModRuntimeHost {
     text: string;
     surface?: ModRenderSurface;
   }): Promise<ModUiCopyResult>;
+  /**
+   * `$.ui.blit`：换掉一块 `Raster` 的像素（spec「画一张 cell 画布」）。
+   *
+   * 参数已由 runtime 校验过（尺寸在限额内、cells 的字节数与 `columns × rows`
+   * 精确对得上）。「这一端没有字符画布」「那块画布没画出来 / 尺寸不一致」都
+   * 由实现方答 `{ deny }`，不抛错 —— 动画的下一帧还会来，插件只需要知道这一
+   * 帧没画上去。
+   */
+  blit(request: ModBlitArgs): Promise<ModBlitResult>;
   /** `$.env.get`：会话 env 快照与 OS env 合并后按名字取。 */
   envGet(name: string): string | undefined;
   /**
@@ -2269,6 +2295,41 @@ export class ModRuntime {
             );
           }
           return this.withBudget(() => host.copyText({ text, surface }));
+        },
+        // 只换像素、不重画树（spec「画一张 cell 画布」）：动画一帧一帧地来，
+        // 每帧走一次 `invalidate` 就得把整棵树的构建 + 校验都算进去，5 秒预算
+        // 撑不住几个 140ms 的帧。校验放这里与其它 `$` 方法同一条纪律 —— 形状
+        // 错了是 mod 写错了，要在调用点带着能改的文案报出来。
+        blit: (args) => {
+          const request = args as
+            | {
+                requestId?: unknown;
+                key?: unknown;
+                columns?: unknown;
+                rows?: unknown;
+                cells?: unknown;
+              }
+            | undefined;
+          const requestId = request?.requestId;
+          if (typeof requestId !== "string" || requestId.length === 0) {
+            throw new Error(
+              "$.ui.blit 需要一个非空的 requestId（ui.render 事件里那个）",
+            );
+          }
+          const key = request?.key;
+          if (typeof key !== "string" || key.length === 0) {
+            throw new Error("$.ui.blit 需要一个非空的 key（画布元素的 key）");
+          }
+          assertRasterSize(request?.columns, request?.rows);
+          const columns = request?.columns as number;
+          const rows = request?.rows as number;
+          assertRasterCells(request?.cells, columns, rows);
+          const cells = request?.cells as string;
+          // 等的是一个回执（这一帧换上了没有），不是等人按键；与 `$.ui.copy`
+          // 同一条口径：失败是返回值，不是异常。
+          return this.withBudget(() =>
+            host.blit({ requestId, key, columns, rows, cells }),
+          );
         },
       },
       state: {

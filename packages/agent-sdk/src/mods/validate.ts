@@ -123,6 +123,7 @@ const ELEMENT_PROPS: Record<ModElementType, ReadonlySet<string>> = {
   Code: new Set(["source", "language", "path", "startLine", "format", "wrap"]),
   Markdown: new Set(["text"]),
   Progress: new Set(["label", "value", "max", "valueText", "color"]),
+  Raster: new Set(["key", "columns", "rows", "cells"]),
 };
 
 /**
@@ -200,7 +201,7 @@ function isAllowedHref(href: string): boolean {
 }
 
 /** 这三个都是叶子：带 children 说明作者把有内容的元素搞混了。 */
-const LEAF_ELEMENTS = new Set(["Select", "Svg", "Progress"]);
+const LEAF_ELEMENTS = new Set(["Select", "Svg", "Progress", "Raster"]);
 
 /** `Svg` 的 `width` / `height`：可选，但给出来就是 0–4096 的有限正数。 */
 function isSvgDimension(value: unknown): boolean {
@@ -296,6 +297,84 @@ function checkSvgProps(props: Record<string, unknown>): void {
   }
 }
 
+/**
+ * `columns` / `rows`：`Raster` 与 `$.ui.blit` 共用的那两个尺寸字段。
+ *
+ * 只收 1..`rasterDimension` 的整数：0 列画不出东西，分数列没有意义，超大值在
+ * 解码之前就该拒掉（512×512 的解码要 1.5 MB 字节）。
+ */
+export function assertRasterSize(columns: unknown, rows: unknown): void {
+  for (const [name, value] of [
+    ["columns", columns],
+    ["rows", rows],
+  ] as const) {
+    if (
+      typeof value !== "number" ||
+      !Number.isSafeInteger(value) ||
+      value < 1 ||
+      value > MOD_LIMITS.rasterDimension
+    ) {
+      throw new Error(
+        `Raster 的 ${name} 是 1 到 ${MOD_LIMITS.rasterDimension} 的整数`,
+      );
+    }
+  }
+}
+
+/**
+ * `cells` 与 `columns` / `rows` 对不对得上（spec「画一张 cell 画布」）。
+ *
+ * 编码是 base64 的 `columns * rows` 个小端 u32 三元组 `[codePoint, fg, bg]`，
+ * 一个格子 12 字节 —— 所以长度能反推出格子数：先按字符上限判（宿主拿到的就是
+ * 字符串，解码之前得判掉），再按 base64 的字符集、填充与反推出来的字节数，与
+ * `columns * rows * 12` 精确相等。「差不多」在这里不成立：少一格的图会整体错位，
+ * 多一格则会写到画布外面。
+ */
+export function assertRasterCells(
+  cells: unknown,
+  columns: number,
+  rows: number,
+): void {
+  if (typeof cells !== "string") {
+    throw new Error("Raster 的 cells 是 base64 字符串");
+  }
+  if (cells.length > MOD_LIMITS.rasterCellsChars) {
+    throw new Error(
+      `Raster 的 cells 超过 ${MOD_LIMITS.rasterCellsChars} 个字符（一份 ${Math.floor(
+        MOD_LIMITS.rasterCellsChars / 16,
+      )} 格左右的上限）`,
+    );
+  }
+  if (cells.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(cells)) {
+    throw new Error("Raster 的 cells 不是完整的 base64");
+  }
+  const padding = cells.endsWith("==") ? 2 : cells.endsWith("=") ? 1 : 0;
+  const bytes = (cells.length / 4) * 3 - padding;
+  const expected = columns * rows * 12;
+  if (bytes !== expected) {
+    throw new Error(
+      `Raster 的 cells 是 ${bytes} 字节，而 ${columns}×${rows} 需要 ${expected} 字节`,
+    );
+  }
+}
+
+/**
+ * `Raster` 的 props 校验：`key`（blit 的目标）、尺寸、cells。
+ *
+ * `key` 必填的理由与 `Button` 不同：按钮靠它回传事件，画布靠它接 `$.ui.blit`
+ * ——没有 key 的画布画得出、却永远改不了像素。
+ */
+function checkRasterProps(props: Record<string, unknown>): void {
+  const key = props.key;
+  if (typeof key !== "string" || key === "") {
+    throw new Error(
+      `Raster 必须带一个非空的字符串 key（$.ui.blit 靠它找这块画布）`,
+    );
+  }
+  assertRasterSize(props.columns, props.rows);
+  assertRasterCells(props.cells, props.columns as number, props.rows as number);
+}
+
 function checkProgressProps(props: Record<string, unknown>): void {
   const label = props.label;
   if (typeof label !== "string" || label.trim() === "") {
@@ -317,6 +396,7 @@ const ELEMENT_CHECKS: Readonly<
   Select: checkSelectProps,
   Svg: checkSvgProps,
   Progress: checkProgressProps,
+  Raster: checkRasterProps,
 };
 
 /** 取值是枚举的 prop（spec「元素」）：写别的当场点名，不静默画成默认样子。 */

@@ -801,6 +801,23 @@ export class StdioAgent {
   }
 
   /**
+   * 输入框那行提示（spec「`PromptHint`：输入框那行提示」）。
+   *
+   * 第四个渲染站点、单实例：`props` 是这一端输入框的事实（有没有草稿、是不是正
+   * 在跑），随请求一起上来；`metrics` 是它量到的版面。回空串就是「这行不显示」。
+   */
+  async renderModPromptHint(
+    props: { isDraft?: boolean; isWorking?: boolean } = {},
+    metrics: ModSurfaceMetrics = {},
+  ): Promise<string> {
+    return (await this.client.request(
+      "modPromptHintRender",
+      { ...props, ...metrics },
+      this.sessionId,
+    )) as string;
+  }
+
+  /**
    * 告诉引擎「这一端摊开的是哪个面板、键盘在哪个」（spec「面板的显示与焦点」）。
    *
    * `$.ui.panes()` 的 `isShown` / `isFocused` 就靠这条通道 —— 这两个是**这一端

@@ -7387,6 +7387,31 @@ export class DesktopHost {
         break;
       }
 
+      // 输入框那行提示（spec「`PromptHint`：输入框那行提示」）：与带同一条拉取
+      // 链路，只有一句文本。回包带 `paneId` —— 多栏并排时提示只能落在发它的那
+      // 个输入框上。
+      case "modPromptHintRender": {
+        const agent = this.agentForPane(pid);
+        if (agent) {
+          const payload = (msg.payload ?? {}) as {
+            isDraft?: boolean;
+            isWorking?: boolean;
+          };
+          const text = await agent.renderModPromptHint({
+            isDraft: payload.isDraft === true,
+            isWorking: payload.isWorking === true,
+          });
+          this.postMessage({
+            command: "desktopModPromptHint",
+            paneId: pid,
+            // 归属键原样带回：草稿态连着来回时两笔请求会在途，webview 只认最新。
+            requestId: msg.requestId,
+            text,
+          });
+        }
+        break;
+      }
+
       // 插件 mod 面板里的交互（spec ecosystem/plugin-mods.md）：点按钮 / 提交
       // 输入运到 CLI 进程交给 mod；关面板只是宿主丢掉快照，mod 收不到通知。
       case "modPanelEvent": {

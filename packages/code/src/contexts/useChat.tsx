@@ -33,6 +33,7 @@ import type {
   ModPanelUpdatePayload,
   ModStatusPayload,
   ModToastPayload,
+  ModRasterBlitRequest,
   ModPanelRenderResult,
   ModBandRenderResult,
   ModPaneLayout,
@@ -60,6 +61,11 @@ import { formatContextBreakdown } from "../utils/formatContextBreakdown.js";
 import { renderTranscriptPlainText } from "../utils/exportRenderer.js";
 import { setClipboardText } from "../utils/clipboard.js";
 import { expandLongTextPlaceholders } from "../managers/inputHandlers.js";
+import {
+  modRasterDimsOf,
+  rasterCanvasKey,
+  type ModRasterFrame,
+} from "../components/mods/ModRaster.js";
 import { remoteNotifications } from "../remote/remoteNotifications.js";
 import type { RemoteNotify } from "../remote/remoteNotifications.js";
 import { readFile, writeFile } from "node:fs/promises";
@@ -316,6 +322,11 @@ export interface ChatContextType {
   modStatuses: import("wave-agent-sdk").ModStatusPayload[];
   /** 短暂提示（`$.ui.toast`），到点自己消失。 */
   modToasts: import("wave-agent-sdk").ModToastPayload[];
+  /**
+   * 已经收到的 `$.ui.blit` 帧（spec「画一张 cell 画布」），键是
+   * `rasterCanvasKey(站点实例, 元素 key)` —— 树里的 `Raster` 自己来取最新那份。
+   */
+  modRasterFrames: Record<string, ModRasterFrame>;
   /** 上报这一端摊开的是哪个面板、键盘在哪个（`$.ui.panes()` 的 `isShown` / `isFocused`）。 */
   reportModPaneView: (
     shown: import("wave-agent-sdk").ModPaneRef | null,
@@ -327,6 +338,14 @@ export interface ChatContextType {
     layout?: import("wave-agent-sdk").ModPaneLayout,
   ) => Promise<import("wave-agent-sdk").ModPanelRenderResult>;
   renderModBand: () => Promise<import("wave-agent-sdk").ModBandRenderResult[]>;
+  /**
+   * 输入框那行提示（`PromptHint` 站点）：把「有没有草稿、是不是正在跑」报给
+   * mod，拿它给的一行文本；空串是「这行不显示」。
+   */
+  renderModPromptHint: (props: {
+    isDraft: boolean;
+    isWorking: boolean;
+  }) => Promise<string>;
   /**
    * 把面板里的一次交互交回给 mod。返回值只有 `focus` 与 `close` 用得上：插件接
    * 没接这一下方向键、接到哪个控件（spec「`ui.focus`：方向键先问 mod」），以及
@@ -917,6 +936,34 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({
           }, payload.timeoutMs);
           timer.unref?.();
         },
+        // `$.ui.blit`：只换像素、不重画树（spec「画一张 cell 画布」）。画布是这
+        // 一端画的，所以「有没有这块画布」「尺寸对不对」也只有这里答得出 ——
+        // 换了尺寸的那一帧得走 `ui.render` 重画一棵树，硬盖上去只会错位。
+        onModBlit: (payload: ModRasterBlitRequest) => {
+          const agent = agentRef.current;
+          const dims = modRasterDimsOf(payload.requestId, payload.key);
+          if (!dims) {
+            agent?.resolveModBlit(payload.blitId, {
+              deny: "这块画布现在没画在屏幕上",
+            });
+            return;
+          }
+          if (dims.columns !== payload.columns || dims.rows !== payload.rows) {
+            agent?.resolveModBlit(payload.blitId, {
+              deny: `画布是 ${dims.columns}×${dims.rows}，这一帧是 ${payload.columns}×${payload.rows}（改尺寸要重新 ui.render）`,
+            });
+            return;
+          }
+          setModRasterFrames((prev) => ({
+            ...prev,
+            [rasterCanvasKey(payload.requestId, payload.key)]: {
+              columns: payload.columns,
+              rows: payload.rows,
+              cells: payload.cells,
+            },
+          }));
+          agent?.resolveModBlit(payload.blitId, {});
+        },
         // ── Incremental message updates (no full-list pushes) ──────
         // Every update applies immediately via setMessages — no data-layer
         // throttling (removed 2026-10-15, see docs/specs/core/stream-content-updates.md).
@@ -1227,6 +1274,11 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({
   const [modFocusPaneId, setModFocusPaneId] = useState<string | null>(null);
   const [modStatuses, setModStatuses] = useState<ModStatusPayload[]>([]);
   const [modToasts, setModToasts] = useState<ModToastPayload[]>([]);
+  // `$.ui.blit` 换上去的像素：按「站点实例 + 元素 key」存最新一帧，`Raster` 从
+  // 这里取，不重跑 `ui.render`（spec「画一张 cell 画布」）。
+  const [modRasterFrames, setModRasterFrames] = useState<
+    Record<string, ModRasterFrame>
+  >({});
 
   const showHint = useCallback((message: string) => {
     setHint(message);
@@ -1270,6 +1322,21 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({
     if (!agent) return [];
     return agent.renderModBand();
   }, []);
+
+  // 输入框那行提示（spec「`PromptHint`：输入框那行提示」）：三个入参里只有
+  // 「有没有草稿」「是不是正在跑」需要从这一端报上去，节流（300ms）由 InputBox
+  // 做 —— 它才是敲键那一路的拥有者。
+  const renderModPromptHint = useCallback(
+    async (props: {
+      isDraft: boolean;
+      isWorking: boolean;
+    }): Promise<string> => {
+      const agent = agentRef.current;
+      if (!agent) return "";
+      return agent.renderModPromptHint(props);
+    },
+    [],
+  );
 
   const sendModPanelEvent = useCallback(
     async (
@@ -2146,9 +2213,11 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({
     setModFocusPaneId,
     modStatuses,
     modToasts,
+    modRasterFrames,
     reportModPaneView,
     renderModPanel,
     renderModBand,
+    renderModPromptHint,
     sendModPanelEvent,
   };
 

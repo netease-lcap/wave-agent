@@ -566,6 +566,125 @@ describe("validateModTree", () => {
     });
   });
 
+  describe("Raster（终端那块逐 cell 的画布）", () => {
+    /** 一张 `columns × rows` 的合法 cells：每个格子 `[码点, fg, bg]` 三元组。 */
+    function cellsOf(columns: number, rows: number): string {
+      const bytes = Buffer.alloc(columns * rows * 12);
+      const view = new DataView(
+        bytes.buffer,
+        bytes.byteOffset,
+        bytes.byteLength,
+      );
+      for (let i = 0; i < columns * rows; i += 1) {
+        view.setUint32(i * 12, 0x2588, true);
+        view.setUint32(i * 12 + 4, 0x01000000, true);
+        view.setUint32(i * 12 + 8, 0x000000, true);
+      }
+      return bytes.toString("base64");
+    }
+
+    // 属性这一层一律按终端校验：`Raster` 只有终端那张表里有，桌面端会在元素名
+    // 那一关就拒掉，走不到 prop 检查。
+    const raster = (props: Record<string, unknown>, children: unknown[] = []) =>
+      validateModTree({ type: "Raster", props, children }, "terminal");
+
+    it("接受 key / columns / rows / cells，并保留原样", () => {
+      const cells = cellsOf(4, 2);
+      const result = validateModTree(
+        {
+          type: "Raster",
+          props: { key: "estate", columns: 4, rows: 2, cells },
+          children: [],
+        },
+        "terminal",
+      );
+
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.tree.props).toEqual({
+        key: "estate",
+        columns: 4,
+        rows: 2,
+        cells,
+      });
+    });
+
+    it("只有终端那张表里有它：桌面端与 IDE 端按端拒绝", () => {
+      const tree: ModTreeNode = {
+        type: "Raster",
+        props: { key: "estate", columns: 2, rows: 1, cells: cellsOf(2, 1) },
+        children: [],
+      };
+
+      for (const surface of ["desktop", "vscode"] as const) {
+        const result = validateModTree(tree, surface);
+        expect(result.ok).toBe(false);
+        if (result.ok) continue;
+        expect(result.error).toContain(surface);
+        expect(result.error).toContain("Raster");
+      }
+    });
+
+    it.each([
+      [{ columns: 2, rows: 1, cells: cellsOf(2, 1) }, "非空的字符串 key"],
+      [
+        { key: "", columns: 2, rows: 1, cells: cellsOf(2, 1) },
+        "非空的字符串 key",
+      ],
+      [{ key: "k", columns: 0, rows: 1, cells: cellsOf(1, 1) }, "columns"],
+      [{ key: "k", columns: 2, rows: 1.5, cells: cellsOf(2, 1) }, "rows"],
+      [
+        {
+          key: "k",
+          columns: MOD_LIMITS.rasterDimension + 1,
+          rows: 1,
+          cells: cellsOf(1, 1),
+        },
+        "columns",
+      ],
+      [{ key: "k", columns: 2, rows: 1, cells: 42 }, "base64 字符串"],
+      [
+        { key: "k", columns: 2, rows: 1, cells: "not base64!" },
+        "完整的 base64",
+      ],
+      [{ key: "k", columns: 2, rows: 1, cells: cellsOf(2, 2) }, "而 2×1 需要"],
+      [
+        { key: "k", columns: 1, rows: 1, cells: cellsOf(1, 1), fill: "#fff" },
+        "上没有 prop",
+      ],
+    ])("拒绝 %j", (props, message) => {
+      const result = raster(props);
+
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.error).toContain(message);
+    });
+
+    it("cells 超过字符上限就拒绝（解码之前就判）", () => {
+      const cells = "A".repeat(MOD_LIMITS.rasterCellsChars + 4);
+      const result = raster({ key: "k", columns: 2, rows: 1, cells });
+
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.error).toContain("超过");
+    });
+
+    it("是叶子元素，带 children 就拒绝", () => {
+      const result = validateModTree(
+        {
+          type: "Raster",
+          props: { key: "k", columns: 2, rows: 1, cells: cellsOf(2, 1) },
+          children: [text("x")],
+        },
+        "terminal",
+      );
+
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.error).toContain("叶子元素");
+    });
+  });
+
   it("按节点数上限（含根节点）拦截", () => {
     const atLimit = box(
       ...Array.from({ length: MOD_LIMITS.treeNodes - 1 }, (_, i) =>

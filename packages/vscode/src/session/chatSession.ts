@@ -984,6 +984,16 @@ export class ChatSession {
     return await this.agent.renderModBand(metrics);
   }
 
+  public async renderModPromptHint(
+    props: { isDraft?: boolean; isWorking?: boolean } = {},
+    metrics: ModSurfaceMetrics = {},
+  ): Promise<string> {
+    if (!this.agent) {
+      return "";
+    }
+    return await this.agent.renderModPromptHint(props, metrics);
+  }
+
   /** 当前所有 mod 面板的快照（webview 重建后补画面板用，spec「生命周期」）。 */
   public async getModPanels(): Promise<ModPanelUpdatePayload[]> {
     if (!this.agent) {

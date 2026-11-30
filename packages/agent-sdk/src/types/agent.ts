@@ -267,6 +267,16 @@ export interface AgentCallbacks
    */
   onModCopy?: (payload: import("./mods.js").ModCopyRequest) => void;
   /**
+   * A plugin mod wants to repaint one `Raster` without re-running `ui.render`
+   * (`$.ui.blit`; spec `ecosystem/plugin-mods.md`「画一张 cell 画布」).
+   *
+   * Only surfaces that draw a cell canvas ever see this — ModManager refuses
+   * `{ deny }` for the others before the callback is reached, so desktop / IDE
+   * hosts may leave it unwired. Reply with `Agent.resolveModBlit(blitId,
+   * result)`; `{}` means the frame landed, `{ deny }` is a normal answer.
+   */
+  onModBlit?: (payload: import("./mods.js").ModRasterBlitRequest) => void;
+  /**
    * A plugin mod wants one line under a tool call (`$.ui.notice`; spec
    * 「工具行下面的一行」). `text: null` removes it. Hosts without tool blocks
    * leave it unwired.
