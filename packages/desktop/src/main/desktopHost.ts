@@ -283,6 +283,22 @@ const DEEP_LINK_CLONE_TIMEOUT_MS = 10 * 60 * 1000;
 const DEEP_LINK_DEDUPE_MS = 3_000;
 
 /**
+ * How long a workspace-diff reply may be reused for the same
+ * (host, workdir, commit, scope).
+ *
+ * One switch asks twice — the rail's changes card and the diff panel each fire
+ * their own `desktopGetWorkspaceDiff` — and switching back and forth asks
+ * again for a workspace that has not changed. The answer costs one CLI RPC plus
+ * a dozen `git` processes wherever the session runs (1.3–1.4 s measured in this
+ * repo, ~170 ms per git invocation), so the reply is memoised in the host and
+ * dropped at turn boundaries, which is where the worktree actually goes dirty.
+ * Claude Code's desktop host memoises the same query for 30 s and invalidates it
+ * from a git watcher; ours is shorter because the invalidation signal is coarser
+ * (turn edges, not file events).
+ */
+const WORKSPACE_DIFF_MEMO_TTL_MS = 10_000;
+
+/**
  * Pull the useful part out of a failed `git` invocation: the last few stderr
  * lines carry the real reason (auth rejected, host unreachable, no space), the
  * first line usually just names the command.
@@ -456,6 +472,16 @@ export class DesktopHost {
 
   /** Last deep link accepted, for the double-click guard (see DEEP_LINK_DEDUPE_MS). */
   private lastDeepLink: { url: string; at: number } | undefined;
+
+  /**
+   * Memoised `getWorkspaceDiff` replies, keyed by host + workdir + commit +
+   * scope (see WORKSPACE_DIFF_MEMO_TTL_MS). The value is the in-flight promise,
+   * so a rail card and a diff panel asking in the same frame share one RPC.
+   */
+  private readonly workspaceDiffMemo = new Map<
+    string,
+    { at: number; reply: Promise<unknown> }
+  >();
 
   // stdio infrastructure
   private client: StdioClient | null = null;
@@ -2482,6 +2508,11 @@ export class DesktopHost {
         this.pushPanes();
       },
       onLoadingChange: (loading: boolean) => {
+        // A turn edge is when the worktree goes dirty (the agent's edits land
+        // during `loading`), so it is where the memoised diff replies stop
+        // being trustworthy. The rail card and the panel both re-ask after this
+        // edge; without the drop they would render the pre-turn file list.
+        this.workspaceDiffMemo.clear();
         // StdioAgent already wrote isStreaming on the agent; refresh the sidebar
         // running-dot for every session, not just the visible ones.
         const paneId = paneIdOf();
@@ -5640,6 +5671,53 @@ export class DesktopHost {
     }
   }
 
+  /**
+   * One `getWorkspaceDiff` RPC, memoised for WORKSPACE_DIFF_MEMO_TTL_MS.
+   *
+   * The reply is the promise itself, so callers that ask in the same frame (the
+   * rail's changes card and a visible diff panel) share one round trip. `fresh`
+   * — a user-pressed refresh — skips and replaces the entry; a rejected reply is
+   * never kept, so the next caller retries instead of inheriting the error for
+   * the rest of the window.
+   */
+  private workspaceDiffReply(
+    host: string,
+    workdir: string,
+    commit: string | undefined,
+    scope: string | undefined,
+    fresh: boolean,
+  ): Promise<unknown> {
+    const key = `${host}\0${workdir}\0${commit ?? ""}\0${scope ?? ""}`;
+    const now = Date.now();
+    const memo = fresh ? undefined : this.workspaceDiffMemo.get(key);
+    if (memo && now - memo.at <= WORKSPACE_DIFF_MEMO_TTL_MS) return memo.reply;
+
+    const reply = (async () => {
+      // A fresh launch's first query can land before the client exists.
+      await this.ensureClientFor(host);
+      return this.utilityClientFor(host).request("getWorkspaceDiff", {
+        workdir,
+        ...(commit ? { commit } : {}),
+        ...(scope ? { scope } : {}),
+      });
+    })();
+    this.workspaceDiffMemo.set(key, { at: now, reply });
+    reply.catch(() => {
+      if (this.workspaceDiffMemo.get(key)?.reply === reply)
+        this.workspaceDiffMemo.delete(key);
+    });
+    this.pruneWorkspaceDiffMemo(now);
+    return reply;
+  }
+
+  /** Drop entries past the window: a long session must not grow the map. */
+  private pruneWorkspaceDiffMemo(now: number): void {
+    for (const [key, entry] of this.workspaceDiffMemo) {
+      if (now - entry.at > WORKSPACE_DIFF_MEMO_TTL_MS)
+        this.workspaceDiffMemo.delete(key);
+    }
+  }
+
   /** FR-052 proxy: branch list for the new-session worktree selector. The
    * reply carries paneId so each pane consumes only its own branch list — a
    * sibling pane focusing and re-querying must not overwrite this pane. */
@@ -6287,18 +6365,19 @@ export class DesktopHost {
         // Viewing range: "uncommitted" measures against HEAD, anything else
         // (or absent) keeps the fork-point base.
         const scope = msg.scope as string | undefined;
+        // The panel's refresh button (and a range re-selection that lands on the
+        // same range) must reach git even if a reply is still fresh — otherwise
+        // the affordance silently does nothing.
+        const fresh = msg.fresh === true;
         let result: unknown = { kind: "not-a-repo" };
         if (cwd) {
           try {
-            // A fresh launch's first query can land before the client exists.
-            await this.ensureClientFor(host);
-            result = await this.utilityClientFor(host).request(
-              "getWorkspaceDiff",
-              {
-                workdir: cwd,
-                ...(commit ? { commit } : {}),
-                ...(scope ? { scope } : {}),
-              },
+            result = await this.workspaceDiffReply(
+              host,
+              cwd,
+              commit,
+              scope,
+              fresh,
             );
           } catch {
             // Host unreachable / daemon gone / not a repo — the panel falls

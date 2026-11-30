@@ -181,6 +181,9 @@ export const DiffPane: React.FC<DiffPaneProps> = ({
     selection: DiffSelection;
     /** 发出这一版请求时的上下文键：回包落地时连它一起写回。 */
     contextKey: string;
+    /** 用户亲手点的刷新：宿主据此跳过自己的回包记忆（见 desktopHost 的
+     *  WORKSPACE_DIFF_MEMO_TTL_MS），否则那颗按钮在窗口内等于没点。 */
+    fresh: boolean;
   } | null>(null);
   const [answeredId, setAnsweredId] = useState(0);
   const refreshing = request !== null && request.id > answeredId;
@@ -242,12 +245,13 @@ export const DiffPane: React.FC<DiffPaneProps> = ({
   /** 打一次差异请求：推进请求身份并记下这次要的范围。唯一入口 —— 事件处理器与
    *  下面的 render 期触发结算共用；消息由那个 effect 发出，它只发消息、不写任何
    *  state，所以「转圈」不晚一帧。 */
-  const issueRequest = (next: DiffSelection = selection) => {
+  const issueRequest = (next: DiffSelection = selection, fresh = false) => {
     requestedKeyRef.current = diffSelectionKey(next);
     setRequest((prev) => ({
       id: (prev?.id ?? 0) + 1,
       selection: next,
       contextKey,
+      fresh,
     }));
   };
 
@@ -267,6 +271,7 @@ export const DiffPane: React.FC<DiffPaneProps> = ({
       ...(request.selection.kind === "uncommitted"
         ? { scope: "uncommitted" }
         : {}),
+      ...(request.fresh ? { fresh: true } : {}),
     });
   }, [request, vscode, paneId]);
 
@@ -627,7 +632,7 @@ export const DiffPane: React.FC<DiffPaneProps> = ({
                 className="preview-pane-button"
                 aria-label="刷新"
                 data-testid="diff-refresh"
-                onClick={() => issueRequest()}
+                onClick={() => issueRequest(selection, true)}
               >
                 <RefreshIcon
                   className={`preview-pane-icon${refreshing ? " is-spinning" : ""}`}

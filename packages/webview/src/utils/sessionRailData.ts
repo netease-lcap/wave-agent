@@ -54,7 +54,13 @@ export interface SessionRailChangesOptions {
   sessionId?: string;
   /** 工作目录，参与「什么时候重取」。 */
   workdir?: string;
-  /** 生成中不重取，停下后再取一次（回包在半路会被下一轮的改动顶掉）。 */
+  /**
+   * 生成中不重取，停下后再取一次（回包在半路会被下一轮的改动顶掉）。
+   *
+   * 只在「停下」这一刻取：开局那一帧的清单与本轮改动无关，取它等于让 git 白跑
+   * 一遍（这一仓一次 diff 是十来个 git 进程、实测 1.3–1.4s），宿主侧的记忆缓存
+   * 也会被这半路的一份顶掉。
+   */
   isStreaming: boolean;
   /** 分屏时只收本 pane 的回执（宿主按 paneId 打标，DiffPane 同一口径）。 */
   paneId?: string;
@@ -77,12 +83,17 @@ export function useSessionRailChanges(
   const [changes, setChanges] = useState<SessionRailChange[]>([]);
   const requestIdRef = useRef(0);
   const answeredRef = useRef(0);
-  const contextKey = `${sessionId ?? ""}|${workdir ?? ""}|${isStreaming ? 1 : 0}`;
+  // 会话 / 目录变了要重取；另外「生成结束」那一刻也要重取（本轮可能刚改过文件）。
+  // 生成开始不算触发点：那一帧取到的还是上一轮的清单，等于多跑一遍 git。
+  const contextKey = `${sessionId ?? ""}|${workdir ?? ""}`;
   const lastKeyRef = useRef<string | null>(null);
+  const wasStreamingRef = useRef(isStreaming);
 
   useEffect(() => {
+    const stopped = wasStreamingRef.current && !isStreaming;
+    wasStreamingRef.current = isStreaming;
     if (!enabled || vscode === undefined) return;
-    if (lastKeyRef.current === contextKey) return;
+    if (lastKeyRef.current === contextKey && !stopped) return;
     lastKeyRef.current = contextKey;
     const requestId = ++requestIdRef.current;
     vscode.postMessage({
@@ -91,7 +102,7 @@ export function useSessionRailChanges(
       scope: "uncommitted",
       ...(paneId === undefined ? {} : { paneId }),
     });
-  }, [enabled, vscode, contextKey, paneId]);
+  }, [enabled, vscode, contextKey, isStreaming, paneId]);
 
   // 列收起时把上一次的清单留下（不做清空）：再打开时先显示旧值、回包到了替换，
   // 比先闪成空白好；会话换了则靠 requestId 关联让旧值被新回包覆盖。
