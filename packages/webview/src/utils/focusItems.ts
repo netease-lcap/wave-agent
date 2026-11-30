@@ -64,7 +64,23 @@ export interface FocusNoticeItem {
   text: string;
 }
 
-export type FocusItem = FocusFoldItem | FocusMessageItem | FocusNoticeItem;
+/**
+ * 压缩进行中的临时块。它不是一条消息，但和「更早的消息无法显示」那条说明一样
+ * 是一行**布局项**：只有落进虚拟列表，行的左内衬、gutter 里的节点、竖线的起
+ * 收、轮间留白、纵向坐标才由同一套机制算出来 —— 真实摘要块就地替换它时几何
+ * 天然重合，不靠任何手工补偿。
+ */
+export interface FocusCompactionItem {
+  kind: "compaction";
+  /** 虚拟列表的行 key：全局只有一个这条临时块。 */
+  key: string;
+}
+
+export type FocusItem =
+  | FocusFoldItem
+  | FocusMessageItem
+  | FocusNoticeItem
+  | FocusCompactionItem;
 
 export interface FocusItems {
   items: FocusItem[];
@@ -376,6 +392,11 @@ export function buildFocusItems(
    * push 时按 `items.length` 现算，所以插在最前面不会让消息坐标错位。
    */
   notice?: string,
+  /**
+   * 压缩进行中：在最末尾追加一行临时块（真实摘要块还没落地）。位置与上面那条
+   * 说明行同一套做法 —— 固定 key、不参与消息坐标映射。
+   */
+  isCompacting?: boolean,
 ): FocusItems {
   const items: FocusItem[] = [];
   const rowIndexByMessageIndex: number[] = new Array(messages.length).fill(0);
@@ -432,8 +453,16 @@ export function buildFocusItems(
     });
   };
 
+  /** 压缩进行中：末尾一行临时块（两条返回路径都要追加）。 */
+  const pushCompaction = () => {
+    if (isCompacting) {
+      items.push({ kind: "compaction", key: "compaction-hint" });
+    }
+  };
+
   if (!focus) {
     messages.forEach(pushMessage);
+    pushCompaction();
     return { items, rowIndexByMessageIndex, processRowByMessageIndex };
   }
 
@@ -560,6 +589,8 @@ export function buildFocusItems(
     }
     index = runEnd;
   }
+
+  pushCompaction();
 
   return { items, rowIndexByMessageIndex, processRowByMessageIndex };
 }

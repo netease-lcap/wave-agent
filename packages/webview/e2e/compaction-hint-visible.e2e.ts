@@ -12,6 +12,12 @@ import type { Message } from "wave-agent-sdk";
  * clipped the tail). The hint must keep its own height (flex-shrink: 0) and
  * be re-pinned into the viewport when compaction starts (scrollToEnd only
  * accounts for row heights, leaving the hint below the fold).
+ *
+ * Second regression: the temporary block has to sit exactly where the real
+ * compact block will land — same left baseline, same timeline dot and line,
+ * same y. Off by 12px (it was not wrapped in a `.timeline-row`) and off by
+ * 10px vertically (it followed the spacer without the virtualizer's origin
+ * offset) meant the swap visibly jumped.
  */
 
 function buildMessages(): Message[] {
@@ -106,6 +112,52 @@ test.describe("compaction loading hint visibility", () => {
       /正在压缩对话/,
     );
 
+    // ── Same geometry as the real compact block: gutter dot on the same
+    //    vertical line as the row above, title on the same left baseline, and
+    //    the timeline line drawn down to this dot ──
+    const align = await webviewPage.evaluate(() => {
+      const hint = document.querySelector(
+        '[data-testid="compaction-hint"]',
+      ) as HTMLElement;
+      const row = hint.querySelector(".timeline-row") as HTMLElement;
+      const rr = row.getBoundingClientRect();
+      const before = getComputedStyle(row, "::before");
+      const after = getComputedStyle(row, "::after");
+      const title = row.querySelector(".reasoning-title") as HTMLElement;
+      // 临时块自己也是一行（hint 在那行里），挑「上一条真实活动行」时要排掉它。
+      const rows = (
+        Array.from(
+          document.querySelectorAll(".virtual-row .timeline-row"),
+        ) as HTMLElement[]
+      ).filter((el) => !el.closest("[data-compaction-hint]"));
+      const prev = rows[rows.length - 1];
+      const pr = prev.getBoundingClientRect();
+      const pbefore = getComputedStyle(prev, "::before");
+      const prevText = prev.querySelector(".message-content, p") as HTMLElement;
+      const pafter = getComputedStyle(prev, "::after");
+      return {
+        dotCenterX:
+          rr.left + parseFloat(before.left) + parseFloat(before.width) / 2,
+        prevDotCenterX:
+          pr.left + parseFloat(pbefore.left) + parseFloat(pbefore.width) / 2,
+        titleLeft: title.getBoundingClientRect().left,
+        prevTextLeft: prevText.getBoundingClientRect().left,
+        lineDisplay: after.display,
+        lineHeight: after.height,
+        // 上面那行的竖线必须真的画出来：这一段的结尾落在临时块上，它不再是
+        // 只有一个点的 single run —— 漏了这层，竖线在 single 档被整段关掉，
+        // 临时块那颗点就成了孤点（真实摘要块落地时线又突然长出来）。
+        prevLineDisplay: pafter.display,
+        prevLineBottom: pafter.bottom,
+      };
+    });
+    expect(align.dotCenterX).toBeCloseTo(align.prevDotCenterX, 0);
+    expect(align.titleLeft).toBeCloseTo(align.prevTextLeft, 0);
+    expect(align.lineDisplay).not.toBe("none");
+    expect(align.lineHeight).toBe("18px");
+    expect(align.prevLineDisplay).toBe("block");
+    expect(align.prevLineBottom).toBe("0px");
+
     // ── Streamed summary arrives: tail shows, also inside the viewport ──
     const longContent =
       "这是一个非常长的压缩总结，包含了对整个会话所有关键决策与结论的浓缩……" +
@@ -136,9 +188,22 @@ test.describe("compaction loading hint visibility", () => {
       webviewPage.locator('[data-testid="compaction-hint-tail"]'),
     ).toHaveText(/^…/);
 
-    // ── Compaction ends: hint and tail disappear ──
-    await injector.simulateExtensionMessage("compactionStateChange", {
-      isCompacting: false,
+    // ── The real compact block lands: the temporary block yields in the same
+    //    frame and at the same place (no jump in x or y) ──
+    const before = await webviewPage.evaluate(() => {
+      const t = document.querySelector(
+        '[data-testid="compaction-hint"] .reasoning-title',
+      ) as HTMLElement;
+      const r = t.getBoundingClientRect();
+      return { left: r.left, centerY: r.top + r.height / 2 };
+    });
+    await injector.simulateExtensionMessage("appendMessage", {
+      message: {
+        id: "msg_compact_1",
+        role: "assistant",
+        timestamp: new Date().toISOString(),
+        blocks: [{ type: "compact", content: "对话摘要" }],
+      },
     });
     await expect(
       webviewPage.locator('[data-testid="compaction-hint"]'),
@@ -146,5 +211,31 @@ test.describe("compaction loading hint visibility", () => {
     await expect(
       webviewPage.locator('[data-testid="compaction-hint-tail"]'),
     ).toHaveCount(0);
+    const landed = await webviewPage.evaluate(() => {
+      const titles = Array.from(
+        document.querySelectorAll(".compact-block .reasoning-title"),
+      ) as HTMLElement[];
+      const t = titles[titles.length - 1];
+      const r = t.getBoundingClientRect();
+      return {
+        count: titles.length,
+        left: r.left,
+        centerY: r.top + r.height / 2,
+        text: t.textContent,
+      };
+    });
+    expect(landed.count).toBe(1);
+    expect(landed.text).toBe("对话已压缩");
+    expect(landed.left).toBeCloseTo(before.left, 0);
+    expect(landed.centerY).toBeCloseTo(before.centerY, 0);
+
+    // ── Compaction ends: nothing new shows up (the real block stays) ──
+    await injector.simulateExtensionMessage("compactionStateChange", {
+      isCompacting: false,
+    });
+    await expect(
+      webviewPage.locator('[data-testid="compaction-hint"]'),
+    ).toHaveCount(0);
+    await expect(webviewPage.getByText("对话已压缩")).toHaveCount(1);
   });
 });

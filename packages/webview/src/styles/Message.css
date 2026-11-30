@@ -226,55 +226,32 @@
   word-break: break-word;
 }
 
-/* The streaming caret is a flex item of the conversation column
-   (.messages-column, which owns the flex-column layout) so it lands at the
-   column's content left edge, exactly as it did when the column WAS
-   .messages-container. */
-.messages-container.streaming .messages-column::after {
-  content: "▋";
-  animation: blink 1s ease-in-out infinite;
-  align-self: flex-start;
-  padding-left: 2px;
-  line-height: 1;
-}
-
-/* While compacting, the hint below carries its own blinking cursor — suppress
-   the container's plain streaming cursor to avoid a double cursor. */
-.messages-container.compacting .messages-column::after {
-  content: none;
-}
-
+/* 压缩进行中的临时块：它是虚拟列表里的一行（见 MessageList 的 renderRow），
+   结构与真实压缩块同构 —— 一个 `.timeline-row`（节点进左侧 gutter，竖线由该行
+   的 ::before / ::after 画）+ 思考块「生成中」的头部（标题 + 流式尾部，不可点、
+   不可展开）。位置、左内衬、节点、竖线起收、轮间留白全走行那一套，所以它和真
+   实块落在同一条左基准线与同一条时间线上，摘要块就地替换它时横纵都不跳。 */
 .compaction-hint {
-  /* The hint sits after the virtualizer's in-flow spacer (flex-shrink: 0) in
-     the flex-column message container. Without an explicit flex-shrink: 0 the
-     hint — the only remaining shrinkable item once the spacer fills the
-     column — absorbs all the negative free space and collapses to zero height
-     (overflow: hidden then clips the streaming tail too), making the loading
-     text and tail invisible. */
-  flex-shrink: 0;
-  align-self: flex-start;
-  max-width: 100%;
-  padding-left: 2px;
-  line-height: 1;
-  color: var(--vscode-descriptionForeground);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  /* 节点与竖线的颜色取压缩块那一档（与 `.compact-dot` 同源）。块内那颗 dot
+     由 `.timeline-row .reasoning-dot` 隐藏，真正露出来的是 gutter 里这颗。 */
+  --dot-color: var(
+    --vscode-textLink-foreground,
+    var(--vscode-descriptionForeground)
+  );
 }
 
-.compaction-hint-cursor {
-  animation: blink 1s ease-in-out infinite;
-  color: var(--vscode-foreground);
-  margin-right: 2px;
+/* 聚焦视图：卡外的行不画节点与竖线（口径同 MessageList.css 里那条），临时块
+   一样不给，节点让出的左内衬也一并收掉。 */
+.messages-container[data-focus-view="true"]
+  .compaction-hint
+  .timeline-row::before,
+.messages-container[data-focus-view="true"]
+  .compaction-hint
+  .timeline-row::after {
+  display: none;
 }
-
-/* Streaming tail after the hint (last 30 chars of the compaction fork's text,
-   flattened with "\n" escapes) — same single-line dim style as the CLI. */
-.compaction-hint-tail {
-  margin-left: 8px;
-  color: var(--vscode-descriptionForeground);
-  white-space: pre;
-  user-select: text;
+.messages-container[data-focus-view="true"] .compaction-hint .timeline-row {
+  padding-left: 0;
 }
 /* Content Container for Mixed HTML/Mermaid Content */
 .message-content-container {

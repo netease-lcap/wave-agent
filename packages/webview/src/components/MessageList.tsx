@@ -55,6 +55,11 @@ const FOCUS_FOLD_HEAD_HEIGHT_PX = 30;
  * 一行 12px 小字 + 上下 8px 内边距。
  */
 const TRUNCATED_NOTICE_HEIGHT_PX = 30;
+/**
+ * 压缩进行中那块临时行的高度（估高用，实测由 measureRow 校正）：一行 14px 标题
+ * （行高 21）+ 行顶 10px 内衬。
+ */
+const COMPACTION_HINT_HEIGHT_PX = 32;
 
 /** 布局项里的消息（折叠行没有单条消息，返回 undefined）。 */
 const messageOfItem = (item: FocusItem | undefined) =>
@@ -124,6 +129,9 @@ const stickyAnchorText = (message: MessageType) => {
 function timelineDotCount(message: MessageType): number {
   return countTimelineBlocks(message.blocks ?? []);
 }
+
+/** 一轮结束后到下一轮之间的留白（见 `timelineRuns` 的墨迹口径说明）。 */
+const AFTER_TURN_GAP = 29;
 
 export const MessageList = forwardRef<
   {
@@ -288,6 +296,10 @@ export const MessageList = forwardRef<
         earlierTruncated && !hasEarlier
           ? "更早的消息无法显示：这条会话太大，不能完整加载。"
           : undefined,
+        // 压缩进行中：末尾多一行临时块。做成布局项（而不是列外的兄弟节点）
+        // 才能让行的左内衬、节点、竖线起收、轮间留白、纵向坐标都由虚拟列表
+        // 那一套算出来 —— 真实摘要块就地替换它时几何天然重合。
+        isCompacting,
       ),
     [
       visibleMessages,
@@ -296,6 +308,7 @@ export const MessageList = forwardRef<
       expandedFolds,
       earlierTruncated,
       hasEarlier,
+      isCompacting,
     ],
   );
   const items = focusLayout.items;
@@ -378,21 +391,21 @@ export const MessageList = forwardRef<
     //   一轮的最后一行是正文，文字墨迹底比内容盒底高 3 → 29。
     // 轮内的行之间仍是 0，贴着走。
     const AFTER_USER_GAP = 26;
-    const AFTER_TURN_GAP = 29;
     let runStart = -1;
     let dots = 0;
     const flushRun = (end: number) => {
       if (runStart === -1) return;
       if (dots <= 1) {
         for (let i = runStart; i <= end; i++) {
-          // single 的标记只给真实活动行：卡头没有 `.timeline-row`，给它也没用；
-          // 而展开卡里那唯一一条活动（独立虚拟行）必须自己拿到这个 class，才关
-          // 得掉自己那段两头都空的竖线。
-          if (items[i].kind === "message") {
+          // single 的标记只给带 `.timeline-row` 的行：卡头没有那一层，给它也没用；
+          // 而展开卡里那唯一一条活动（独立虚拟行）与压缩中的临时块都必须自己拿到
+          // 这个 class，才关得掉自己那段两头都空的竖线。
+          if (items[i].kind === "message" || items[i].kind === "compaction") {
             classes[i] = "timeline-run--single";
           }
           // 间距仍按整段 run 算（卡头也算一行）：整轮进卡时卡头就是 run 的末行，
-          // 少了它这一份，轮间留白会塌成一半。
+          // 少了它这一份，轮间留白会塌成一半。留白跟着 run 的结尾走 —— 压缩进行
+          // 中结尾就是临时块那一行，它自带这一份，摘要块落地时位置不动。
           paddings[i] = i === end ? AFTER_TURN_GAP : 0;
         }
       } else {
@@ -445,6 +458,13 @@ export const MessageList = forwardRef<
         // 第一条消息自己）。
         return;
       }
+      if (item.kind === "compaction") {
+        // 临时压缩块是列表里最后一颗点：竖线因此一路接到它身上，摘要块落地时
+        // 线不会突然长出来。它自己就是 run 的末行，轮间留白照常落在这一行。
+        if (runStart === -1) runStart = i;
+        dots += 1;
+        return;
+      }
       if (item.kind === "fold") {
         // 折叠卡**不**算一个圆点（2026-11-27 设计师定档）：卡头只是这一轮的
         // 目录条，不是一次真实活动，收起态也不画时间线节点。所以一轮若只剩卡
@@ -480,6 +500,7 @@ export const MessageList = forwardRef<
         return estimateRowHeight(item.message, { textWidth });
       }
       if (item.kind === "notice") return TRUNCATED_NOTICE_HEIGHT_PX;
+      if (item.kind === "compaction") return COMPACTION_HINT_HEIGHT_PX;
       // 卡头恒为一行：展开态的活动各自是独立的行，高度由各自的消息估算与实测
       // 负责。把整轮的消息高度加起来当一行的估高，既估不准（工具输出差着数量
       // 级），也让整轮只有一行 —— 虚拟列表没得窗口化。
@@ -1557,7 +1578,7 @@ export const MessageList = forwardRef<
       <div
         ref={containerRef}
         id="messagesContainer"
-        className={`messages-container${isStreaming ? " streaming" : ""}${isCompacting ? " compacting" : ""} messages-container--virtual`}
+        className={`messages-container${isStreaming ? " streaming" : ""} messages-container--virtual`}
         data-testid="messages-container"
         // 聚焦视图下折叠卡以外的助手行不画时间线节点（点只属于卡内那些真实
         // 活动）。把它做成容器上的一个状态位，而不是让 CSS 用 `:has(.focus-fold)`
@@ -1658,6 +1679,40 @@ export const MessageList = forwardRef<
                       >
                         {item.text}
                       </div>
+                    ) : item?.kind === "compaction" ? (
+                      // 压缩进行中：与思考块「生成中」同款的临时块（圆点 + 标题 +
+                      // 流式尾部，不可点、不可展开），不依赖 isStreaming —— 自动压缩
+                      // 发生在两轮之间。真实摘要块追加进列表时它立刻让位（ChatApp 把
+                      // isCompacting 收窄成「还没落地」），两行不并存。
+                      //
+                      // 它是列表里的一行：左内衬、gutter 里的节点、竖线的起收、轮间
+                      // 留白、纵向坐标都由虚拟列表那一套算出来，所以真实摘要块就地替换
+                      // 它时几何天然重合。容器上的 [data-compaction-hint] 是给「单行 run
+                      // 不画竖线」那条按 [data-message-id] 写的选择器认的。
+                      <div
+                        className="compaction-hint"
+                        data-compaction-hint=""
+                        data-testid="compaction-hint"
+                      >
+                        <div className="timeline-row timeline-row--last timeline-row--running">
+                          <div className="reasoning-block compact-block">
+                            <div className="reasoning-header reasoning-header--static">
+                              <span className="reasoning-dot compact-dot" />
+                              <span className="reasoning-title">
+                                正在压缩对话
+                              </span>
+                              {compactionStream && (
+                                <span
+                                  className="reasoning-tail"
+                                  data-testid="compaction-hint-tail"
+                                >
+                                  {streamingTail(compactionStream)}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
                     ) : item?.kind === "fold" ? (
                       <FocusFoldRow
                         item={item}
@@ -1675,22 +1730,6 @@ export const MessageList = forwardRef<
               })}
             </div>
           </>
-          {/* Compaction hint: blinking cursor + label pinned to the end of the
-            message list, independent of isStreaming (auto-compaction runs between
-            turns, after the streaming cursor is gone). */}
-          {isCompacting && (
-            <div className="compaction-hint" data-testid="compaction-hint">
-              <span className="compaction-hint-cursor">▋</span>正在压缩对话
-              {compactionStream && (
-                <span
-                  className="compaction-hint-tail"
-                  data-testid="compaction-hint-tail"
-                >
-                  {streamingTail(compactionStream)}
-                </span>
-              )}
-            </div>
-          )}
         </div>
         {/* 「回到最新」入口（spec: 离开底部时的「回到最新」入口）。它不属于消息
           流：位置只跟「输入框上方」这一条有关，所以不参与本文列的布局 —— 用

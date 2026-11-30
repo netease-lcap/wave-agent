@@ -33,7 +33,7 @@ describe("Compaction hint", () => {
     vi.clearAllMocks();
   });
 
-  it("shows the hint after the blinking cursor while compacting and hides it on completion", () => {
+  it("renders the temporary block in the reasoning-block shape while compacting and drops it on completion", () => {
     renderChatApp();
     addUserMessage();
 
@@ -43,16 +43,60 @@ describe("Compaction hint", () => {
 
     const hint = screen.getByTestId("compaction-hint");
     expect(hint).toHaveTextContent("正在压缩对话");
-    expect(screen.getByTestId("messages-container").className).toContain(
-      "compacting",
+    // 与思考块「生成中」同款的一行：圆点 + 标题，没有闪烁光标、
+    // 没有折叠箭头、不是 button（生成中的思考块也不是）。
+    expect(hint.querySelector(".reasoning-dot.compact-dot")).not.toBeNull();
+    // 与真实压缩块同构：包着一层 .timeline-row（节点进 gutter、竖线由它画），
+    // 这一段的收口也落在这一行上 —— 缺了这层，临时块会比真实块右缩 12px、
+    // 也没有时间线（几何口径见 e2e compaction-hint-visible）。
+    const row = hint.querySelector(".timeline-row.timeline-row--last");
+    expect(row).not.toBeNull();
+    // run 类挂在**虚拟行**上：临时块是列表里的一行，时间线的起收由 timelineRuns
+    // 按「它也是一颗点」算出来，不是块自己写死的。这一轮只有它一颗点（用户消息
+    // 不算点），所以判成 single —— 孤点不画竖线，与真实行同一套口径；连着上一条
+    // 助手活动的 multi-dot 情形由 e2e compaction-hint-visible 覆盖。
+    const virtualRow = hint.closest(".virtual-row");
+    expect(virtualRow).not.toBeNull();
+    expect(virtualRow?.classList.contains("timeline-run--single")).toBe(true);
+    // 块内那颗 dot 在真实渲染里由 .timeline-row .reasoning-dot 隐藏，露出来的
+    // 是 gutter 里那颗（样式不参与单测，所以这里只锁结构）。
+    expect(row?.querySelector(".reasoning-title")).toHaveTextContent(
+      "正在压缩对话",
     );
+    expect(hint.querySelector(".reasoning-title")).toHaveTextContent(
+      "正在压缩对话",
+    );
+    expect(hint.querySelector(".reasoning-chevron")).toBeNull();
+    expect(hint.querySelector("button")).toBeNull();
+    expect(hint.textContent).not.toContain("▋");
 
     sendCommand("compactionStateChange", { isCompacting: false });
 
     expect(screen.queryByTestId("compaction-hint")).not.toBeInTheDocument();
-    expect(screen.getByTestId("messages-container").className).not.toContain(
-      "compacting",
-    );
+  });
+
+  it("drops the temporary block as soon as the real compact block is appended", () => {
+    // spec message-compact 场景 5：SDK 的顺序是**先** append 真实摘要块、隔一段
+    // （PostCompact hooks）才把 isCompacting 置 false —— 这段窗口里不得同时出现
+    // 「正在压缩对话」和「对话已压缩」两行。
+    renderChatApp();
+    addUserMessage();
+
+    sendCommand("compactionStateChange", { isCompacting: true });
+    expect(screen.getByTestId("compaction-hint")).toBeInTheDocument();
+
+    sendCommand("appendMessage", {
+      message: {
+        id: "msg_compact_1",
+        role: "assistant",
+        timestamp: "2024-01-01T00:00:10.000Z",
+        blocks: [{ type: "compact", content: "对话摘要" }],
+      },
+    });
+
+    // isCompacting 还没回落，临时块已经让位，真实块已经就位。
+    expect(screen.queryByTestId("compaction-hint")).not.toBeInTheDocument();
+    expect(screen.getByText("对话已压缩")).toBeInTheDocument();
   });
 
   it("does not add a system message to the list when compaction state changes", () => {
