@@ -224,8 +224,9 @@ describe("对话信息栏 · 九张卡在真桌面布局里", () => {
     await twoFrames();
 
     // 两条桌面 RPC：列显示时各问一次，这里按真机的回包路径答应。两处细节：
-    // 1) 桌面端同时挂着 root 与 pane 两个 ChatApp，各发过一条请求，回执要逐条答
-    //    （每个实例只认自己那个 requestId）；
+    // 1) 按 sentCommands 里真实出现过的 requestId 逐条答（而不是自己造一个）——
+    //    「哪个实例发的、发了几个」由另外那条用例钉住，这里只管回执，别把两件事
+    //    耦合在一起；
     // 2) 判据用「轮询到卡出现」而不是「答一次就算」—— 会话绑定/生成态变化会让刷新
     //    键前进、列再问一次。
     const pendingOf = (command: string) =>
@@ -295,8 +296,8 @@ describe("对话信息栏 · 九张卡在真桌面布局里", () => {
       .toBe(true);
 
     // 画出来的列只有一份：桌面端 root 与 pane 两个实例都会跑 ChatApp 的渲染体，
-    // 几何判据保证只有放得下这一列的那个真把它画出来（取数两边都会发 — 已知代价，
-    // 见 ChatApp 里 sessionRailFits 的注释）。
+    // 只有真挂了对话列、且放得下这一列的那个才画（取数同条件，见 ChatApp 里
+    // sessionRailDataEnabled 的注释）。
     expect(
       document.querySelectorAll('[data-testid="session-rail"]'),
     ).toHaveLength(1);
@@ -396,5 +397,39 @@ describe("对话信息栏 · 窄窗里 ⓘ 的说明", () => {
       expect(tooltip).not.toBeNull();
       expect(tooltip).toHaveTextContent("窗口放不下，拉宽后显示");
     });
+  });
+});
+
+/**
+ * 取数只由**真画出这一列**的实例发起（#3206）。
+ *
+ * 桌面端同一份文档里同时挂着 root 实例（`paneId` 未定义，只画 DesktopShell）与
+ * 各 pane 的实例。root 那个永远量不到行宽（对话列压根没挂），而几何判据把「还没
+ * 量到」当成「放得下」（首帧先画出来的取舍，见 SessionRail 的 placement）——于是
+ * 它一路放行，跟着 pane 各发一次：切一次会话宿主收到两轮 git 读取、两条用量 RPC、
+ * 两次 getMcpServers，而画出来的列只有一份。
+ */
+describe("对话信息栏 · 取数只由画出这一列的实例发起", () => {
+  it("分屏常驻时三条取数各只发一次，root 实例一条都不发", async () => {
+    await page.viewport(2100, 900);
+    const { vscode } = renderDesktopApp();
+    bootDesktop({});
+    act(() => sendCommand("contextUsage", { percent: 42 }));
+    await twoFrames();
+
+    // 先钉住列真在屏上：否则「只取一次」是拿「什么都没画」换来的。
+    expect(document.querySelector(RAIL)).toBeTruthy();
+
+    const of = (command: string) =>
+      sentCommands(vscode).filter((message) => message.command === command);
+    // 实例身份的唯一口径就是 paneId：root 发的消息不带它，pane 发的都带。
+    const fromRoot = (command: string) =>
+      of(command).filter((message) => message.paneId === undefined);
+    expect(fromRoot("desktopGetSessionUsage")).toEqual([]);
+    expect(fromRoot("desktopGetWorkspaceDiff")).toEqual([]);
+    // getMcpServers 本身不带 paneId（窗口级命令），只能按条数钉。
+    expect(of("getMcpServers")).toHaveLength(1);
+    expect(of("desktopGetSessionUsage")).toHaveLength(1);
+    expect(of("desktopGetWorkspaceDiff")).toHaveLength(1);
   });
 });

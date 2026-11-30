@@ -1428,12 +1428,12 @@ export const ChatApp: React.FC<ChatAppProps> = ({
           ),
         );
   /**
-   * 这一列此刻放不放得下（纯几何，与「有没有内容」无关）。取数也按它闸住：
-   * 桌面端同时挂着 root 与 pane 两个 ChatApp，两个实例都会跑 ChatApp 的渲染体，
-   * 但只有放得下列的那个才真会把它画出来 —— 不闸的话每次切会话都多一轮 git 读取
-   * 和一条用量 RPC（实测两个实例各发一次）。
+   * 这一列此刻放不放得下（纯几何，与「有没有内容」无关）。取数也按它闸住：列自动
+   * 让位（窄窗、面板占宽）时不该有 git 读取或 RPC 往返。
    *
-   * 行宽是实测值（首帧为 null），所以这一列在第一帧量完之前不会去问宿主。
+   * 光有几何不够：行宽是实测值（首帧为 null），而「未量到」按首帧取舍算作放得下
+   * —— 桌面端不画对话列的那个实例永远量不到，会一路放行。取数的闸门因此还要求
+   * 这个实例真量到过行宽（见下）。
    */
   const sessionRailFits = isSessionRailVisible({
     enabled: sessionRailEnabled,
@@ -1442,11 +1442,9 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     panelWidth: effectivePanelWidth,
   });
   /**
-   * 宿主侧已有数据里，这一列有没有东西可摆（不含三条 RPC 的产物）。
-   *
-   * 取数也按它闸住：桌面端 root 与 pane 两个实例都会跑 ChatApp 的渲染体，root 手里
-   * 没有工作目录、会话任务与上下文用量，列在它那儿根本不会出现 —— 不闸的话每次切会话
-   * 都要多付一轮 git 读取和一条用量 RPC（实测两个实例各发一次）。
+   * 宿主侧已有数据里，这一列有没有东西可摆（不含三条 RPC 的产物）：它决定这一列
+   * 画不画（`showSessionRail`）。不作为取数闸门 —— 三条 RPC 自己的产物也算内容，
+   * 拿它闸会让连接器卡永远问不到（工作目录为空时那列只剩空壳）。
    */
   const sessionRailLocalContent =
     Boolean(effectiveWorkdir) ||
@@ -1457,11 +1455,16 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     conversationFiles.length > 0 ||
     contextUsage !== undefined;
   // 列里各卡的取数（spec desktop-session-rail.md 故事 2）：都只在列真在屏上时问宿主
-  // —— 列收起时不该有 git 读取或 RPC 往返；生成结束时再取一次，这一轮的用量与改动
-  // 是那时才定下来的。
-  // 不按 sessionRailLocalContent 再闸一层：连接器卡的数据本身要发一次 getMcpServers，
-  // 用「本地已有内容」当闸会让它永远问不到（工作目录为空时那列就永远只有空壳）。
-  const sessionRailDataEnabled = isDesktop && sessionRailFits;
+  // —— 列收起 / 让位时不该有 git 读取或 RPC 往返；生成结束时再取一次，这一轮的用量
+  // 与改动是那时才定下来的。
+  //
+  // 「真在屏上」= 偏好开着 + 行宽放得下 + **这个实例真的量到过行宽**。最后一条不能
+  // 省：行宽是 `.chat-container` 的实测值，量不到就说明这个实例压根没挂对话列（桌面端
+  // root 实例只画 DesktopShell、握手期只画占位），而几何判据把「还没量到」当成放得下
+  // （首帧先画出来的取舍）。少了它，每切一次会话宿主就多收一轮 git 读取、一条用量
+  // RPC 和一次 getMcpServers，屏幕上的列却只有一份（#3206）。
+  const sessionRailDataEnabled =
+    isDesktop && sessionRailFits && chatRowWidth !== null;
   const sessionRailUsage = useSessionRailUsage(
     sessionRailDataEnabled,
     vscode,
