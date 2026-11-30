@@ -1462,7 +1462,9 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     state.tasks.length > 0 ||
     state.backgroundTasks.length > 0 ||
     conversationFiles.length > 0 ||
-    contextUsage !== undefined;
+    // 压缩刚结束那一段宿主推的是 0（＝还没有实测用量），不算「这一列有东西」：
+    // 否则列会为一张不渲染的上下文卡留着位置（spec 场景 8「不占位」）。
+    (contextUsage ?? 0) > 0;
   // 列里各卡的取数（spec desktop-session-rail.md 故事 2）：都只在列真在屏上时问宿主
   // —— 列收起 / 让位时不该有 git 读取或 RPC 往返；生成结束时再取一次，这一轮的用量
   // 与改动是那时才定下来的。
