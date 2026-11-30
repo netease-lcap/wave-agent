@@ -72,6 +72,7 @@ import {
   type SubagentConfiguration,
   type SkillMetadata,
   type ContextBreakdown,
+  type ModSessionUsage,
   type PluginReloadResult,
   type RemoteControlSnapshot,
   type CompletionSnippet,
@@ -749,6 +750,8 @@ export class AgentBridge {
         return this.getSkillMetadata(sessionId);
       case "getContextBreakdown":
         return this.getContextBreakdown(sessionId);
+      case "getSessionUsage":
+        return this.getSessionUsage(sessionId);
       case "exportTranscript":
         // `/export` 的归档形态（spec commands/export-command.md）。读的是**本进程
         // 所在机器**上的转录：远端会话的转录在远端盘上，主进程根本打不开它。
@@ -2916,6 +2919,15 @@ export class AgentBridge {
   ): Promise<ContextBreakdown> {
     const entry = this.requireSessionForRead(sessionId);
     return await entry.agent.getContextBreakdown();
+  }
+
+  /**
+   * 会话用量快照（spec `ecosystem/plugin-mods.md`「会话用量」）：`Agent` 上本来
+   * 就是同步的只读快照，这里不加工也不换算，字段原样回给宿主。
+   */
+  private getSessionUsage(sessionId?: string): ModSessionUsage {
+    const entry = this.requireSessionForRead(sessionId);
+    return entry.agent.getSessionUsage();
   }
 
   /**

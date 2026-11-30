@@ -1,0 +1,269 @@
+/* 对话信息栏的卡片壳（spec desktop-session-rail.md）。与列里原有的
+   `.session-rail-section` 并存：新内容用卡片（带标题行、可折叠），旧的单块内容仍
+   按 section 渲染。尺寸/字号与列的其余部分同一档，颜色只取 vscode 主题变量。 */
+
+.session-rail-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+/* 卡片之间用一条细分隔线，但只有「上一张与这一张都非空」时才画 —— 空卡由
+   `Children.toArray` 直接丢掉，这里只需要处理顺序邻居。 */
+.session-rail-card + .session-rail-card {
+  border-top: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.16));
+  padding-top: 8px;
+}
+
+.session-rail-card-header {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.session-rail-card-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  padding: 2px 0;
+  border: none;
+  background: transparent;
+  color: var(--vscode-descriptionForeground, #999);
+  cursor: pointer;
+  text-align: left;
+}
+
+.session-rail-card-toggle:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder, #007fd4);
+  outline-offset: -1px;
+}
+
+.session-rail-card-title {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+}
+
+.session-rail-card-summary {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--vscode-descriptionForeground, #999);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.session-rail-card-open {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--vscode-icon-foreground, var(--vscode-foreground));
+  cursor: pointer;
+}
+
+.session-rail-card-open:hover {
+  background: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, 0.18));
+}
+
+.session-rail-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--vscode-foreground);
+}
+
+/* 卡里的一行（文件、任务、连接器…）：左边内容、右边次要信息，超长省略。 */
+.session-rail-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  width: 100%;
+  padding: 2px 4px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.session-rail-row:hover {
+  background: var(--vscode-list-hoverBackground, rgba(128, 128, 128, 0.14));
+}
+
+.session-rail-row--static {
+  cursor: default;
+}
+
+.session-rail-row--static:hover {
+  background: transparent;
+}
+
+.session-rail-row-primary {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-rail-row-secondary {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--vscode-descriptionForeground, #999);
+  font-variant-numeric: tabular-nums;
+}
+
+.session-rail-empty {
+  padding: 2px 4px;
+  font-size: 11px;
+  color: var(--vscode-descriptionForeground, #999);
+}
+
+/* ── 卡片「⋯」浮层与列底部「已隐藏 N 张 · 恢复」 ──────────────────────────
+   「卡片的顺序与隐藏」这条能力的样式统一落在本文件（SessionRail.css 只放列的
+   骨架几何，不再往里混卡片级视觉）。 */
+
+.session-rail-card-menu-wrap {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.session-rail-card-more {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--vscode-icon-foreground, var(--vscode-foreground));
+  cursor: pointer;
+}
+
+.session-rail-card-more-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.session-rail-card-more:hover {
+  background: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, 0.18));
+}
+
+.session-rail-card-more:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder, #007fd4);
+  outline-offset: -1px;
+}
+
+/* 浮层贴在「⋯」下方右对齐；列 body 自身可滚，卡片贴着底时它会被裁一点，但这一列
+   只有九张卡、且浮层只有三条，不为此引入 portal（与 ChatHeader 的小菜单同档）。 */
+.session-rail-card-menu {
+  position: absolute;
+  top: calc(100% + 2px);
+  right: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  min-width: 128px;
+  padding: 4px;
+  border: 1px solid
+    var(
+      --vscode-menu-border,
+      var(--vscode-panel-border, rgba(128, 128, 128, 0.28))
+    );
+  border-radius: 6px;
+  background: var(
+    --vscode-menu-background,
+    var(--vscode-sideBar-background, var(--vscode-panel-background))
+  );
+  box-shadow: 0 2px 8px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.28));
+}
+
+.session-rail-card-menu-item {
+  padding: 4px 8px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--vscode-menu-foreground, var(--vscode-foreground));
+  font-size: 12px;
+  line-height: 18px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.session-rail-card-menu-item:hover {
+  background: var(--vscode-menu-selectionBackground, rgba(128, 128, 128, 0.18));
+}
+
+.session-rail-card-menu-item:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder, #007fd4);
+  outline-offset: -1px;
+}
+
+/* 不可用的动作真置灰：HTML disabled（点不动）+ 这套观感。只写浅色不写 disabled 会
+   变成「看着灰、点得动」的假置灰。 */
+.session-rail-card-menu-item:disabled {
+  color: var(--vscode-disabledForeground, rgba(128, 128, 128, 0.66));
+  cursor: default;
+}
+
+.session-rail-card-menu-item:disabled:hover {
+  background: transparent;
+}
+
+/* 列底部的「已隐藏 N 张 · 恢复」：钉在列的最后一格（body 滚它不滚），是恢复的唯一入口。 */
+.session-rail-hidden-note {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  flex-shrink: 0;
+  padding: 6px 12px 8px;
+  border-top: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.16));
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--vscode-descriptionForeground, #999);
+}
+
+.session-rail-hidden-restore {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--vscode-textLink-foreground, #3794ff);
+  font-size: 11px;
+  line-height: 16px;
+  cursor: pointer;
+}
+
+.session-rail-hidden-restore:hover {
+  text-decoration: underline;
+}
+
+.session-rail-hidden-restore:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder, #007fd4);
+  outline-offset: 1px;
+}

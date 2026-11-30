@@ -1,0 +1,197 @@
+import { describe, expect, it, vi } from "vitest";
+import React from "react";
+import { fireEvent, render, screen } from "./test-utils";
+import { OutputsCard } from "../../src/components/sessionRailCards/OutputsCard";
+import { ConnectorsCard } from "../../src/components/sessionRailCards/ConnectorsCard";
+
+/**
+ * 对话信息栏的「产出」卡与「连接器」卡（spec desktop-session-rail.md「列里首批承载
+ * 的卡片」）。两张卡都是纯展示：这里只钉「画出来的字/色对不对」「空数组整卡不渲染」
+ * 与「回调给了才可点」三件事，取数不在这一层。
+ */
+
+/** Windows 路径的反斜杠按码点拼，免得测试源码里出现层层转义。 */
+const BS = String.fromCharCode(92);
+
+describe("对话信息栏「产出」卡", () => {
+  const ITEMS = [
+    { path: "/repo/src/app.ts" },
+    { path: "/repo/src/util.ts", kind: "diff" as const },
+    {
+      path: "/repo/pages/index.html",
+      kind: "artifact" as const,
+      label: "运营活动原型",
+    },
+  ];
+
+  it("逐行列出末段文件名：完整路径进 title、名称走等宽字体、kind 各给前缀", () => {
+    render(<OutputsCard items={ITEMS} />);
+
+    // 标题与摘要（摘要给总数，折叠起来也能看到）。
+    expect(screen.getByTestId("session-rail-card-outputs")).toBeInTheDocument();
+    expect(screen.getByText("产出")).toBeInTheDocument();
+    expect(screen.getByText("3 个")).toBeInTheDocument();
+
+    // 行文案只有末段，完整路径放 title。
+    const rows = screen.getAllByTestId(/^outputs-row-/);
+    expect(rows).toHaveLength(3);
+    expect(rows[0].getAttribute("title")).toBe("/repo/src/app.ts");
+    expect(rows[0].textContent).toBe("app.ts");
+    expect(screen.queryByText("/repo/src/app.ts")).toBeNull();
+
+    // 文件名等宽（从 CSS 取，路径要能对齐看）。
+    const name = rows[0].querySelector(".session-rail-output-name")!;
+    expect(getComputedStyle(name).fontFamily).toContain("monospace");
+
+    // kind 前缀：file 不给、diff 给增删号、artifact 给「作」字。
+    expect(rows[0].querySelector(".session-rail-output-prefix")).toBeNull();
+    expect(
+      rows[1].querySelector(".session-rail-output-prefix")?.textContent,
+    ).toBe("+/−");
+    expect(
+      rows[2].querySelector(".session-rail-output-prefix")?.textContent,
+    ).toBe("作");
+    // label 落在右侧次要信息位，行文案仍是文件名。
+    expect(rows[2].textContent).toBe("作index.html运营活动原型");
+  });
+
+  it("Windows 反斜杠路径也取末段", () => {
+    render(
+      <OutputsCard
+        items={[{ path: ["C:", "repo", "src", "a.ts"].join(BS) }]}
+      />,
+    );
+
+    const row = screen.getByTestId("outputs-row-0");
+    expect(row.querySelector(".session-rail-output-name")?.textContent).toBe(
+      "a.ts",
+    );
+  });
+
+  it("items 为空时返回 null（不发空壳）", () => {
+    const { container } = render(<OutputsCard items={[]} />);
+
+    expect(container.firstChild).toBeNull();
+    expect(screen.queryByTestId("session-rail-card-outputs")).toBeNull();
+  });
+
+  it("超过 maxRows（默认 5）的折成「还有 N 个」", () => {
+    const six = Array.from({ length: 6 }, (_, i) => ({
+      path: `/repo/f${i}.ts`,
+    }));
+    render(<OutputsCard items={six} />);
+
+    expect(screen.getAllByTestId(/^outputs-row-/)).toHaveLength(5);
+    expect(screen.getByText("还有 1 个")).toBeInTheDocument();
+  });
+
+  it("maxRows 由调用方给时按它折，且刚好放得下时不显示「还有」", () => {
+    const three = Array.from({ length: 3 }, (_, i) => ({
+      path: `/repo/f${i}.ts`,
+    }));
+    const { unmount } = render(<OutputsCard items={three} maxRows={2} />);
+
+    expect(screen.getAllByTestId(/^outputs-row-/)).toHaveLength(2);
+    expect(screen.getByText("还有 1 个")).toBeInTheDocument();
+    unmount();
+
+    render(<OutputsCard items={three} maxRows={3} />);
+    expect(screen.getAllByTestId(/^outputs-row-/)).toHaveLength(3);
+    expect(screen.queryByTestId("outputs-more")).toBeNull();
+  });
+
+  it("只有给了 onOpen 的行才可点，点回原始 path", () => {
+    const onOpen = vi.fn();
+    render(<OutputsCard items={ITEMS} onOpen={onOpen} />);
+
+    const rows = screen.getAllByTestId(/^outputs-row-/);
+    expect(rows[0].tagName).toBe("BUTTON");
+    fireEvent.click(rows[2]);
+    expect(onOpen).toHaveBeenCalledWith("/repo/pages/index.html");
+  });
+
+  it("没给 onOpen 时行是纯展示（不是按钮）", () => {
+    render(<OutputsCard items={ITEMS} />);
+
+    const rows = screen.getAllByTestId(/^outputs-row-/);
+    expect(rows[0].tagName).toBe("DIV");
+    expect(rows[0].className).toContain("session-rail-row--static");
+  });
+});
+
+describe("对话信息栏「连接器」卡", () => {
+  const SERVERS = [
+    { name: "context7", status: "connected" as const, toolCount: 4 },
+    { name: "filesystem", status: "connected" as const, toolCount: 11 },
+    { name: "gitlab", status: "failed" as const },
+  ];
+
+  it("逐行「名称 + 状态字」，摘要给「已连 N/M」", () => {
+    render(<ConnectorsCard servers={SERVERS} />);
+
+    expect(
+      screen.getByTestId("session-rail-card-connectors"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("连接器")).toBeInTheDocument();
+    expect(screen.getByText("已连 2/3")).toBeInTheDocument();
+
+    const rows = screen.getAllByTestId(/^connectors-row-/);
+    expect(rows.map((r) => r.textContent)).toEqual([
+      "context7已连接",
+      "filesystem已连接",
+      "gitlab失败",
+    ]);
+  });
+
+  it("失败行状态字用 errorForeground，其余行不是这个色", () => {
+    render(<ConnectorsCard servers={SERVERS} />);
+
+    const failed = screen.getByTestId("connectors-status-2");
+    const connected = screen.getByTestId("connectors-status-0");
+    expect(failed.dataset.status).toBe("failed");
+    // 颜色来自 connectors.css：var(--vscode-errorForeground, #f14c4c)。
+    expect(getComputedStyle(failed).color).toBe("rgb(241, 76, 76)");
+    expect(getComputedStyle(connected).color).not.toBe("rgb(241, 76, 76)");
+  });
+
+  it("「连接中」「已停用」各有自己的状态字", () => {
+    render(
+      <ConnectorsCard
+        servers={[
+          { name: "sentry", status: "connecting" },
+          { name: "old-jira", status: "disabled" },
+        ]}
+      />,
+    );
+
+    expect(screen.getByText("已连 0/2")).toBeInTheDocument();
+    expect(screen.getByTestId("connectors-status-0").textContent).toBe(
+      "连接中",
+    );
+    expect(screen.getByTestId("connectors-status-1").textContent).toBe(
+      "已停用",
+    );
+  });
+
+  it("servers 为空时返回 null（不发空壳）", () => {
+    const { container } = render(<ConnectorsCard servers={[]} />);
+
+    expect(container.firstChild).toBeNull();
+    expect(screen.queryByTestId("session-rail-card-connectors")).toBeNull();
+  });
+
+  it("给了 onOpenSettings 才出现「管理连接器」箭头，点它回调", () => {
+    const onOpenSettings = vi.fn();
+    const { unmount } = render(
+      <ConnectorsCard servers={SERVERS} onOpenSettings={onOpenSettings} />,
+    );
+
+    const open = screen.getByRole("button", { name: "管理连接器" });
+    fireEvent.click(open);
+    expect(onOpenSettings).toHaveBeenCalledTimes(1);
+    unmount();
+
+    render(<ConnectorsCard servers={SERVERS} />);
+    expect(screen.queryByRole("button", { name: "管理连接器" })).toBeNull();
+  });
+});

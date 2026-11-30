@@ -1,0 +1,86 @@
+/* 聊天区右侧常驻的信息列（spec desktop-session-rail.md）。
+   几何对齐右侧面板槽位：同高、贴行右缘，分隔线与面板左侧那条同色同宽，两条线
+   首尾相接成贯穿整列的分割线。宽度由组件 inline 给（SESSION_RAIL_WIDTH），这里
+   只兜住「内容不许反向撑宽」。 */
+
+.session-rail {
+  /* 宽度按 inline 给的 280 算总数（含左侧 1px 分隔线）：阈值 640/842 是按 280 推的，
+     多出来的 1px 会让「刚好放得下」的档位差一像素。 */
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  min-height: 0;
+  min-width: 0;
+  height: 100%;
+  overflow: hidden;
+  border-left: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.2));
+  background: var(--vscode-sideBar-background, var(--vscode-panel-background));
+}
+
+/* 欢迎页（空会话）：对话顶栏是浮层（absolute + z-index 5，见 ChatApp.css
+   `.chat-container--welcome > .chat-header`），列从 y=0 起会被顶栏盖住头部。与面板
+   槽位用同一个让量变量、同一组 `align-self/height` 处理（那里也是这么修的）：
+   减掉顶栏高度后从顶栏下面开始。非欢迎页顶栏在流内，行本来就从它下面开始，不需要
+   这段偏移。 */
+.chat-container--welcome .session-rail {
+  margin-top: var(--desktop-panel-top-offset, 45px);
+  align-self: stretch;
+  height: auto;
+}
+
+.session-rail-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+  gap: 8px;
+  height: var(--desktop-panel-tabs-height, 44px);
+  padding: 0 8px 0 12px;
+}
+
+.session-rail-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--vscode-foreground);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 内容超长时只有这一层滚：列自身高度钉死，不撑高聊天区、不产生整页滚动。 */
+.session-rail-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  gap: 8px;
+  padding: 0 12px 12px;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.session-rail-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.session-rail-section:empty {
+  display: none;
+}
+
+.session-rail-context-value {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--vscode-foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+.session-rail-section-title {
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  color: var(--vscode-descriptionForeground, #999);
+}

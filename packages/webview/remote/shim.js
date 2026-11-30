@@ -245,6 +245,9 @@
     getTranscriptOutline:
       "Web 端不查整条会话的消息索引（大纲只覆盖已加载的一页）",
     loadMessagePage: "Web 端不跳转到未加载的历史（大纲点击只作用于当前一页）",
+    // 对话信息栏的连接器卡（spec desktop/session-rail.md 故事 2）只在桌面端渲染，
+    // 但页面按「列开着就问一次」的写法发这条请求；手机页没有那张卡，静默丢弃。
+    getMcpServers: "Web 端没有对话信息栏的连接器卡（列只在桌面端显示）",
   };
   /**
    * "The channel would carry this method, but **this host** has not implemented
@@ -2165,7 +2168,7 @@
         // conversation at all — the state right after the last one is deleted.
         // Both session reads are skipped then: the machine answers a session-less
         // `getMessages` with 「Session ID is required」, which surfaced as a red
-        // banner on top of the honest 「电脑侧还没有正在跑的会话。」. Everything
+        // banner on top of the honest 「电脑侧还没有正在跑的对话。」. Everything
         // below this point is process-wide (the pending approvals, the workflow
         // runs), so the empty snapshot still paints.
         //
@@ -2365,7 +2368,7 @@
         // chain reads `getSessionInfo` itself and folds it into
         // `setInitialState` — one read, one paint. The paths that do not rebuild
         // the snapshot (reconnect, remount, resume) use `refreshSessionState`.
-        if (!sessionId) showStatus("电脑侧还没有正在跑的会话。");
+        if (!sessionId) showStatus("电脑侧还没有正在跑的对话。");
         else clearStatus();
         return true;
       })

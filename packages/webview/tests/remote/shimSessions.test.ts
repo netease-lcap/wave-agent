@@ -3085,13 +3085,13 @@ describe("remote page session list actions", () => {
     await page.answer("listDaemonSessions", { sessions: [] });
 
     // 没有会话可读时不能再去问 `getMessages`：机器会以「Session ID is required」
-    // 拒掉，红色横幅就压在「电脑侧还没有正在跑的会话。」上面，看上去像删除出错。
+    // 拒掉，红色横幅就压在「电脑侧还没有正在跑的对话。」上面，看上去像删除出错。
     expect(page.requests("getMessages")).toBe(readsBefore);
 
     await page.answer("listPendingPermissions", { requests: [] });
     // 读文案里的那段文本，不读整行：这一行还带着动作与关闭（`×`）。
     expect(document.getElementById("remote-status-text")?.textContent).toBe(
-      "电脑侧还没有正在跑的会话。",
+      "电脑侧还没有正在跑的对话。",
     );
     // 视图仍要重画成空的那一份（消息清空、当前会话为空）。
     expect(

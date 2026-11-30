@@ -80,6 +80,10 @@ export type RequestMethod =
   // `/context` 的报告数据：按来源拆开的上下文构成（spec
   // commands/context-command.md）。只读快照，不触发模型请求。
   | "getContextBreakdown"
+  // 会话用量快照（spec ecosystem/plugin-mods.md「会话用量」）：与 mod 的
+  // `$.session.usage()` 同一份（`Agent.getSessionUsage()`），字段原样过线，
+  // 不做任何换算。只读快照，不触发模型请求。
+  | "getSessionUsage"
   | "deleteSkill"
   | "deleteSubagent"
   | "getHooksByScope"

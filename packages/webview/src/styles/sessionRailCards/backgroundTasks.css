@@ -1,0 +1,23 @@
+/* 对话信息栏「后台任务」卡（spec desktop-session-rail.md）。行借卡片壳的
+   .session-rail-row--static，这里只补运行中的静态圆点。颜色只取 vscode 主题变量。 */
+
+/* 运行中的行首圆点：**静态**，没有任何 animation —— 卡随任务快照重绘，动的东西在
+   这么窄的一列里读起来像卡顿。6px 与行内 6px 间距对齐。 */
+.session-rail-background-task-dot {
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--vscode-progressBar-background, #0e70c0);
+}
+
+/* 非运行中的行把描述压成次要色：一行里「已完成 / 失败 / 已停止」是结果，任务名是
+   回顾，不该跟运行中的任务抢同一档亮度。 */
+.session-rail-background-task-row[data-status="completed"]
+  .session-rail-row-primary,
+.session-rail-background-task-row[data-status="failed"]
+  .session-rail-row-primary,
+.session-rail-background-task-row[data-status="killed"]
+  .session-rail-row-primary {
+  color: var(--vscode-descriptionForeground, #999);
+}

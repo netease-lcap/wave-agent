@@ -66,6 +66,7 @@ import type {
   ModCopyRequest,
   ModNoticePayload,
   ModStatusPayload,
+  ModSessionUsage,
   ModToastPayload,
 } from "../types/index.js";
 import type { BtwAskOptions, BtwHistoryTurn } from "../types/btw.js";
@@ -1167,6 +1168,22 @@ export class StdioAgent {
       undefined,
       this.sessionId,
     )) as ContextBreakdown;
+  }
+
+  /**
+   * 会话用量快照（spec `ecosystem/plugin-mods.md`「会话用量」）：与 mod 的
+   * `$.session.usage()` 同一份数据源，只读。
+   *
+   * 字段原样过线——宿主与 webview 都不改名、不做单位换算（`startedAt` 是毫秒，
+   * `context.percent` 已经是百分数）。要换算就该在 SDK 里换算，否则两端会各自
+   * 猜一遍口径。
+   */
+  async getSessionUsage(): Promise<ModSessionUsage> {
+    return (await this.client.request(
+      "getSessionUsage",
+      undefined,
+      this.sessionId,
+    )) as ModSessionUsage;
   }
 
   // ── Remote control ────────────────────────────────────────────
