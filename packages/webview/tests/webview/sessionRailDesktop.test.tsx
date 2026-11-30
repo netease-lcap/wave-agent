@@ -433,3 +433,37 @@ describe("对话信息栏 · 取数只由画出这一列的实例发起", () => 
     expect(of("desktopGetWorkspaceDiff")).toHaveLength(1);
   });
 });
+
+/**
+ * 改动统计只在**停下那一刻**重取，不跟「开始生成」一起推。
+ *
+ * `desktopGetWorkspaceDiff` 的代价落在 git 进程数上：一次 11–13 个，本仓实测
+ * 1.3–1.4s。原先 `isStreaming` 在请求 key 里，于是「开始生成」也要再取一次 ——
+ * 那一帧拿到的还是上一轮留下的清单，白跑一遍 git，还把宿主侧那份短 TTL 记忆顶成
+ * 半路的值。所以只认「停下」这个边沿。
+ */
+describe("对话信息栏 · 改动统计只跟「停下」重取", () => {
+  it("开始生成不重取，停下才重取", async () => {
+    await page.viewport(2100, 900);
+    const { vscode } = renderDesktopApp();
+    bootDesktop({});
+    act(() => sendCommand("contextUsage", { percent: 42 }));
+    await twoFrames();
+
+    const diffs = () =>
+      sentCommands(vscode).filter(
+        (message) => message.command === "desktopGetWorkspaceDiff",
+      );
+    // 先钉住列真在屏上：否则「只取一次」是空集上的假绿。
+    expect(document.querySelector(RAIL)).toBeTruthy();
+    expect(diffs()).toHaveLength(1);
+
+    act(() => sendCommand("startStreaming"));
+    await twoFrames();
+    expect(diffs()).toHaveLength(1);
+
+    act(() => sendCommand("endStreaming"));
+    await twoFrames();
+    expect(diffs()).toHaveLength(2);
+  });
+});

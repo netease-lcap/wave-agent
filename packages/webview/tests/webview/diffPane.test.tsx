@@ -931,8 +931,15 @@ describe("DiffPane", () => {
   it("refresh button requests the diff again", () => {
     const { vscode } = renderPane();
     expect(lastDiffRequest(vscode)).toHaveLength(1);
+    // 自发的取数可以走宿主那层短 TTL 记忆；用户按下刷新必须是**真的再取一次**，
+    // 否则记忆窗口内点刷新拿到的是同一份，读起来就是「点了没反应」。
+    expect(latestDiffPayload(vscode)).not.toHaveProperty("fresh");
     fireEvent.click(screen.getByTestId("diff-refresh"));
     expect(lastDiffRequest(vscode)).toHaveLength(2);
+    expect(latestDiffPayload(vscode)).toMatchObject({
+      command: "desktopGetWorkspaceDiff",
+      fresh: true,
+    });
   });
 
   it("has no in-pane close button (关闭统一由一级 tab 控制)", () => {

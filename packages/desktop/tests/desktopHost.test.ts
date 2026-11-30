@@ -16201,6 +16201,93 @@ describe("desktopGetWorkspaceDiff (diff panel)", () => {
       .find((msg) => msg.command === "desktopWorkspaceDiff");
     expect(reply?.result).toEqual({ kind: "not-a-repo" });
   });
+
+  /** 同一条 diff 在仓库里是十来个 git 进程（本仓实测 1.3–1.4s，单条 git
+   *  ~170ms）。切一次会话，改动卡与差异面板会各问一次；同一范围连着问，不该让
+   *  git 跑第二遍。 */
+  const diffRequests = () =>
+    h.clientRequests.filter((r) => r.method === "getWorkspaceDiff");
+
+  it("reuses one reply for the same range across the rail card and the panel", async () => {
+    const { host } = await readyHost();
+    h.workspaceDiffResult = { kind: "ok", base: null, commits: [], files: [] };
+
+    await host.handleWebviewMessage({
+      command: "desktopGetWorkspaceDiff",
+      requestId: 1,
+    });
+    await host.handleWebviewMessage({
+      command: "desktopGetWorkspaceDiff",
+      requestId: 2,
+    });
+
+    expect(diffRequests()).toHaveLength(1);
+  });
+
+  it("keeps ranges apart: uncommitted is not the whole-range reply", async () => {
+    const { host } = await readyHost();
+    h.workspaceDiffResult = { kind: "ok", base: null, commits: [], files: [] };
+
+    await host.handleWebviewMessage({ command: "desktopGetWorkspaceDiff" });
+    await host.handleWebviewMessage({
+      command: "desktopGetWorkspaceDiff",
+      scope: "uncommitted",
+    });
+
+    expect(diffRequests()).toHaveLength(2);
+  });
+
+  it("a user-pressed refresh bypasses the memo", async () => {
+    const { host } = await readyHost();
+    h.workspaceDiffResult = { kind: "ok", base: null, commits: [], files: [] };
+
+    await host.handleWebviewMessage({
+      command: "desktopGetWorkspaceDiff",
+      requestId: 1,
+    });
+    await host.handleWebviewMessage({
+      command: "desktopGetWorkspaceDiff",
+      requestId: 2,
+      fresh: true,
+    });
+
+    // 那颗按钮在窗口内不能等于没点。
+    expect(diffRequests()).toHaveLength(2);
+  });
+
+  it("drops the memo at a turn edge so the post-turn ask sees the new files", async () => {
+    const { host } = await readyHost();
+    h.workspaceDiffResult = { kind: "ok", base: null, commits: [], files: [] };
+    await host.handleWebviewMessage({ command: "desktopGetWorkspaceDiff" });
+
+    // 一个回合跑了，工作区此刻才真的变脏：改动卡在 loading:false 之后重取，
+    // 若还吃旧回包就会画出本回合之前的那份清单。
+    const callbacks = lastAgent().callbacks;
+    callbacks.onLoadingChange(true);
+    callbacks.onLoadingChange(false);
+    await host.handleWebviewMessage({ command: "desktopGetWorkspaceDiff" });
+
+    expect(diffRequests()).toHaveLength(2);
+  });
+
+  it("does not memoise a failed request", async () => {
+    const { host } = await readyHost();
+    h.workspaceDiffError = new Error("Host unreachable");
+    await host.handleWebviewMessage({
+      command: "desktopGetWorkspaceDiff",
+      requestId: 1,
+    });
+
+    h.workspaceDiffError = null;
+    h.workspaceDiffResult = { kind: "ok", base: null, commits: [], files: [] };
+    await host.handleWebviewMessage({
+      command: "desktopGetWorkspaceDiff",
+      requestId: 2,
+    });
+
+    // 一次失败不该让这个范围在窗口内一直显示「非 git 仓库」。
+    expect(diffRequests()).toHaveLength(2);
+  });
 });
 
 describe("desktopGetSessionUsage (会话用量)", () => {
