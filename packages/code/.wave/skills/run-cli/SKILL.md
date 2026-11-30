@@ -104,4 +104,4 @@ node "$REPO/packages/code/.wave/skills/run-cli/driver.mjs" --workdir "$T/work" <
 ## 分工
 
 - 命令行面（`-p` / `--output-format stream-json` / 读模型真实收到的 prompt）→ `verifier-cli`。
-- 桌面端、webview、远控页的跑法 → `real-machine-testing`。本技能只覆盖 CLI。
+- 桌面端、webview、远控页的跑法 → `/run-desktop`、`/run-remote-page`。本技能只覆盖 CLI。

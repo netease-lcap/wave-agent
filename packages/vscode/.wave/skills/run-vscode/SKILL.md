@@ -75,5 +75,5 @@ pnpm vsce:run
 ## 分工
 
 - 共享 UI（`packages/webview/src`）的行为与样式 → `/run-remote-page`（远控页）或 webview 的 e2e（`pnpm -F wave-webview run test:e2e`）。
-- 扩展的自动化套件（行内补全 / IDE 上下文，真 IDE + 真模型）→ `pnpm -F wave-vscode run test:e2e:completion`、`test:e2e:ide-context`，写法见 `.wave/skills/real-machine-testing` 的插件端一节。
+- 扩展的自动化套件（行内补全 / IDE 上下文，真 IDE + 真模型，会真计费）→ `pnpm -F wave-vscode run test:e2e:completion`、`test:e2e:ide-context`。
 - CLI 侧（终端界面、工具调用、权限弹窗）→ `/run-cli`；SDK → `/run-agent-sdk`。

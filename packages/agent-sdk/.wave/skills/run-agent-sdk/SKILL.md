@@ -123,7 +123,7 @@ DRIVER-TOOL-OK
 cd packages/agent-sdk && pnpm exec tsx examples/getting-started/hi.ts
 ```
 
-输出是一轮真回复 + `Cleaning up...` / `Cleanup complete.`。开头会有一行 `DEP0205 module.register()` 弃用警告——tsx 的噪声，不是错误（driver 用 `NODE_OPTIONS=--no-deprecation` 压掉了它）。要写**会入库、可反复跑**的探针（而不是这次性 REPL），照 `real-machine-testing/references/sdk.md` 的骨架放进 `examples/`，别往本技能里塞 .ts。
+输出是一轮真回复 + `Cleaning up...` / `Cleanup complete.`。开头会有一行 `DEP0205 module.register()` 弃用警告——tsx 的噪声，不是错误（driver 用 `NODE_OPTIONS=--no-deprecation` 压掉了它）。要写**会入库、可反复跑**的探针（而不是这次性 REPL），放进 `packages/agent-sdk/examples/`，别往本技能里塞 .ts。
 
 ## 坑（都踩过）
 
@@ -141,5 +141,5 @@ cd packages/agent-sdk && pnpm exec tsx examples/getting-started/hi.ts
 
 - CLI 的 TUI 渲染、键序、权限弹窗 → `run-cli`。
 - CLI 层组装出的那份 prompt / 非交互 `-p` / stream-json → `verifier-cli`。
-- 要入库的长期 SDK 探针（`examples/*.ts`，会进仓库、可被复跑）→ `real-machine-testing` 的 `references/sdk.md`。
-- 桌面端真窗口、webview 渲染 → `run-desktop` / `real-machine-testing`。
+- 要入库的长期 SDK 探针（`examples/*.ts`，会进仓库、可被复跑）→ 就写在 `packages/agent-sdk/examples/`。
+- 桌面端真窗口、webview 渲染 → `/run-desktop` / `pnpm -F wave-webview run test:e2e`。

@@ -50,7 +50,7 @@ pnpm jb:run
 - **选择器必须是 XPath**：`JCefUI.findElements` 走 `document.evaluate`，写 CSS 选择器会在浏览器里抛错、表现成空结果。
 - **DOM 点击之后要 `jcef { setFocus() }`**：只点 DOM 不会把 Swing 焦点移进 JCEF 画布，接着敲的键会掉到别处。
 - **截图会被别的窗口盖住**：Robot 抓的是屏幕像素，被盖住就只能拍到盖住它的那个。harness 的做法是「从本进程的 `Frame.getFrames()` 里挑面积最大的那个（IDE 主窗口）→ `isAlwaysOnTop = true` + `toFront()` + `requestFocus()` → 只抓这个窗口的 rect → 抓完复位置顶」。只 `requestFocus()` 不够（实测两次抓回来的都是用户自己的窗口），置顶才是硬保证。
-- **截图里会出现你自己的真实会话**：这套不隔离 HOME，测试 IDE 读的就是你的 `~/.wave`，所以侧栏会话列表是真实的那几条。要干净画面就先 `pnpm jb:build` 并在假 HOME 下跑（见 `real-machine-testing` 的 `references/environment.md`）。
+- **截图里会出现你自己的真实会话**：这套不隔离 HOME，测试 IDE 读的就是你的 `~/.wave`，所以侧栏会话列表是真实的那几条。要干净画面就先 `pnpm jb:build` 并在假 HOME 下跑。
 - **没有 ImageMagick 也行**：VS Code 那套 `import -window root` 在 Windows 上没有；这里走 Robot，跨平台一致。
 - **`pnpm jb:test:ui --` 后面那个 `--tests`** 要带引号（`"*ChatPanelRealIdeTest*"`），否则 shell 先展开。
 - **第一次跑别用 `| tail` 看输出**：`pnpm … | tail` 会把 Gradle 的整个进度吞掉（实测只剩 0 字节日志），落文件再 tail。
@@ -68,5 +68,5 @@ pnpm jb:run
 ## 分工
 
 - 共享 UI（`packages/webview/src`）的行为与样式 → `/run-remote-page` 或 webview 的 e2e。
-- 插件端另外三套真 IDE 套件（补全 / next-edit / `@终端`）→ `pnpm jb:test:ui`（不带 `--tests`），写法与判红口径见 `.wave/skills/real-machine-testing/references/plugin-hosts.md`。
+- 插件端另外三套真 IDE 套件（补全 / next-edit / `@终端`）→ `pnpm jb:test:ui`（不带 `--tests`，三套都会真调模型）。
 - VS Code 侧 → `/run-vscode`；CLI → `/run-cli`；SDK → `/run-agent-sdk`。

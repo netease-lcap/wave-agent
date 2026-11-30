@@ -104,6 +104,6 @@ node packages/webview/.wave/skills/run-remote-page/driver.mjs --viewport desktop
 
 ## 分工
 
-- webview 共享 UI 的 e2e（真 Chromium + 宿主消息 mock，不带远控 shim）→ `pnpm -F wave-webview run test:e2e`，口径见 `real-machine-testing/references/webview.md`。
+- webview 共享 UI 的 e2e（真 Chromium + 宿主消息 mock，不带远控 shim）→ `pnpm -F wave-webview run test:e2e`。
 - 桌面端 / CLI / SDK → `run-desktop` / `run-cli` / `run-agent-sdk`。
 - 远控页发布（`--type remote`）→ `ops-upload`。

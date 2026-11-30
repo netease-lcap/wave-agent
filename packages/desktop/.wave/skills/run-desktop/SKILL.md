@@ -92,5 +92,5 @@ pnpm -F wave-desktop run run
 ## 分工
 
 - CLI / TUI（终端界面、权限弹窗、工具调用渲染）→ `/run-cli`（`packages/code/.wave/skills/run-cli`）。
-- 桌面端**主进程 ↔ CLI 协议**（不是界面）→ `/real-machine-testing` 的 `pnpm -F wave-desktop run test:realhost`。
-- webview 单测/e2e（Playwright + mock 宿主）→ `/real-machine-testing` 的 webview 一节。本技能覆盖的是「真窗口里的 UI」。
+- 桌面端**主进程 ↔ CLI 协议**（不是界面）→ `pnpm -F wave-desktop run test:realhost`（真 host ↔ 真 stdio，模型走假 server）。
+- webview 单测/e2e（Playwright + mock 宿主）→ `pnpm -F wave-webview run test:e2e`。本技能覆盖的是「真窗口里的 UI」。
