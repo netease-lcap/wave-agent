@@ -150,8 +150,8 @@ export default {
           ],
         },
         {
-          text: "四、实现网页自动化测试",
-          link: "/tutorials#四、实现网页自动化测试",
+          text: "四、实现端到端自动化测试",
+          link: "/tutorials#四、实现端到端自动化测试",
           collapsed: false,
           items: [
             {
