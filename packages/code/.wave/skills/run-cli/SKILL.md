@@ -96,7 +96,7 @@ node "$REPO/packages/code/.wave/skills/run-cli/driver.mjs" --workdir "$T/work" <
 
 - **不重建 SDK 也能验**：driver 传了 `--tsconfig packages/code/tsconfig.dev.json`，它把 `wave-agent-sdk` 映射到 `packages/agent-sdk/src/index.ts`（实测 `import.meta.resolve("wave-agent-sdk")` 就指向 src），改 SDK 源码刷新即可；漏掉这个 flag 会去读 `dist` 的旧产物，改完源码看到老行为。
 - **假 HOME 是必需的**，不是洁癖：本机 `~/.wave` 里有 token 时 SSO 分支会赢，`WAVE_BASE_URL` 直接被忽略。
-- **一次写一个完整按键**：`send` 把文本与回车分两次写、间隔 120ms，别合并成一次 `child.write("…\r")`——Ink 的输入处理对这两种的读法不一样。
+- **一次写一个完整按键**：`send` 把文本与回车分两次写、间隔 120ms。合并成一次 `child.write("…\r")` 走的是另一条路径——`packages/code/src/managers/inputReducer.ts` 的 SSH-coalesced-Enter 分支（剥掉 `\r` 后立刻提交），和你逐字敲进去不等价；同一个缺陷可能一次复现一次不复现。
 - **Windows 路径**：给 Node 的路径用 `C:/...`，git-bash 的 `/c/...` 传进去会变成 `C:\c\...`。
 - **node-pty 从 `packages/desktop` 解析**（desktop 的依赖里有它），依赖没装就直接报错。
 - 启动慢不代表卡死：`wait-idle`、「屏幕有内容」两个条件都满足才返回，超时会打印提示而不是静默继续。
