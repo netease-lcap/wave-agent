@@ -197,7 +197,7 @@ const PERMISSION_MODES: { value: PermissionMode; label: string }[] = [
   { value: "plan", label: "计划模式" },
   { value: "bypassPermissions", label: "跳过权限确认" },
 ];
-const permissionModeLabel = (m?: PermissionMode): string =>
+export const permissionModeLabel = (m?: PermissionMode): string =>
   PERMISSION_MODES.find((x) => x.value === m)?.label ?? "修改前询问";
 
 const permissionModeIcon = (m?: PermissionMode): React.ReactNode => {

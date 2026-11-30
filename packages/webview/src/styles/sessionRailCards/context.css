@@ -1,0 +1,35 @@
+/* 对话信息栏「上下文」卡（spec desktop-session-rail.md「列里的一张卡」）。
+   尺寸与列里其余部分同一档（11/12px、tabular-nums），颜色只取 vscode 主题变量。 */
+
+.session-rail-context-meter {
+  height: 4px;
+  border-radius: 2px;
+  /* 中性轨道，与账号卡用量条同一套取色：主题蓝只留给条本体，用尽时显示空条
+     才不会看起来像满格。 */
+  background-color: color-mix(
+    in srgb,
+    var(--vscode-descriptionForeground, #9d9d9d) 25%,
+    transparent
+  );
+  overflow: hidden;
+}
+
+.session-rail-context-meter-fill {
+  height: 100%;
+  border-radius: 2px;
+  background-color: var(
+    --vscode-progressBar-background,
+    var(--vscode-button-background, #2f81ae)
+  );
+  transition: width 0.2s ease;
+}
+
+.session-rail-context-tokens {
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--vscode-descriptionForeground, #999);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

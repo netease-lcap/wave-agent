@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Tooltip } from "./Tooltip";
 import {
+  ApiInfoIcon,
   NewSessionIcon,
   HistoryIcon,
   MoreIcon,
@@ -38,6 +39,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
   sessionListOpen = false,
   onSessionListClose,
   panelToggle,
+  railToggle,
   leading,
   macTrafficSpacer = false,
   windowDrag = false,
@@ -103,6 +105,18 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
     const result = await onRenameSession(currentSession.id, next, previous);
     setRenameError(result.ok ? undefined : (result.error ?? "重命名失败"));
   };
+
+  // 对话信息栏那颗 ⓘ 的文案：tooltip 在「偏好开着但放不下」时换成说明，按钮位置
+  // 与图标不变；aria-label 始终描述「点了会怎样」（那一刻仍然是关掉偏好）。
+  const railToggleLabel = railToggle
+    ? railToggle.expanded
+      ? "隐藏对话信息栏"
+      : "显示对话信息栏"
+    : "";
+  const railToggleHint =
+    railToggle?.expanded && railToggle.blockedHint
+      ? railToggle.blockedHint
+      : railToggleLabel;
 
   return (
     <div
@@ -175,7 +189,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
         </div>
       )}
       <div className="header-buttons">
-        {/* 新建对话：插件端一对齐全出；远控页与「会话」入口成对出现（图标重绑
+        {/* 新建对话：插件端一对齐全出；远控页与「对话」入口成对出现（图标重绑
             到 RemoteNewSessionDialog，底层是 initialize 而非 clearChat —— spec
             remote/remote-web.md「Web 端也能发起新会话」故事）；桌面端仍由
             DesktopSidebar 拥有，不在此渲染。 */}
@@ -192,7 +206,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
             </button>
           </Tooltip>
         )}
-        {/* 历史对话：仅插件端。远控页的列表入口是右侧的「会话」按钮。 */}
+        {/* 历史对话：仅插件端。远控页的列表入口是右侧的「对话」按钮。 */}
         {!hideSessionButtons && (
           <Tooltip text="历史对话" position="bottom">
             <button
@@ -206,7 +220,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
           </Tooltip>
         )}
         {sessionSwitchButton && (
-          <Tooltip text="会话" position="bottom">
+          <Tooltip text="对话" position="bottom">
             <button
               className="header-button"
               onClick={() =>
@@ -215,10 +229,10 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
                   : setShowSessionList((prev) => !prev)
               }
               data-testid="session-switch-btn"
-              aria-label="会话"
+              aria-label="对话"
               aria-expanded={sessionListVisible}
             >
-              {/* 这一端列的是**会话**（进程内活会话，可切可标记），不是「历史」——
+              {/* 这一端列的是**对话**（进程内活对话，可切可标记），不是「历史」——
                   复用插件端那个 HistoryIcon（时钟 + 回溯箭头）会让图标说一件页面上
                   不存在的事（页面不提供历史入口，见 spec remote/remote-web.md「Web 页
                   作为第五种宿主」场景 5/21）。codicon 双气泡读作「多条对话」，与
@@ -273,6 +287,25 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
             </button>
           </Tooltip>
         )}
+        {/* 对话信息栏的显示 / 隐藏（spec desktop-session-rail.md 故事 3）。
+            入口必须在列**外面**：按钮放进列头的话，列一收起来按钮就跟着消失，
+            只能单向隐藏、恢复得跑一趟设置页。对标 CC 桌面端 —— 它把这颗放在
+            pane 顶栏右上角（⋯ 左边），图标是 ⓘ，tooltip 在「隐藏 / 显示 session
+            rail」之间切、带 pressed 态；顶栏挤不下时同一颗（同一图标、同一文案）
+            收进「⋯」菜单。 */}
+        {railToggle && (
+          <Tooltip text={railToggleHint} position="bottom">
+            <button
+              className="header-button header-rail-toggle"
+              onClick={railToggle.onToggle}
+              data-testid="rail-toggle-btn"
+              aria-label={railToggleLabel}
+              aria-expanded={railToggle.expanded}
+            >
+              <ApiInfoIcon className="header-icon" />
+            </button>
+          </Tooltip>
+        )}
         {headerActions}
       </div>
       {/* 远控页改成整页列表后，这个下拉在那一端不再渲染（`onOpenSessionPage`
@@ -288,7 +321,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
           // The remote page's list holds what the serving process is running, not
           // history, and it spans every working directory of that process — so it
           // says so, and shows the project the way the desktop modal does.
-          title={sessionSwitchButton ? "会话" : "历史对话"}
+          title={sessionSwitchButton ? "对话" : "历史对话"}
           showProject={sessionSwitchButton}
           sessionStatus={sessionStatus}
         />

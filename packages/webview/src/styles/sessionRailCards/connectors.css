@@ -1,0 +1,8 @@
+/* 对话信息栏「连接器」卡（spec desktop-session-rail.md 列里承载的卡片）。
+   行本身复用 SessionRailCard.css 的 .session-rail-row 系列，这里只补状态字：
+   已连接 / 连接中 / 已停用沿用次要信息的描述灰（继承 .session-rail-row-secondary），
+   失败态单独染红 —— 它是这一列里唯一需要用户动手的信号。 */
+
+.session-rail-row-secondary.session-rail-connector-status--failed {
+  color: var(--vscode-errorForeground, #f14c4c);
+}

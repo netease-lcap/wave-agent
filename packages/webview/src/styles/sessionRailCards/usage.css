@@ -1,0 +1,10 @@
+/* 对话信息栏「本次用量」卡（spec desktop-session-rail.md「列里的一张卡」）。
+   行的骨架复用卡片壳的 .session-rail-row，这里只把右侧数值从「次要灰」提回正文
+   色 —— 用量卡右边那一列就是主角，不该比标签还弱。 */
+
+.session-rail-usage-value {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--vscode-foreground);
+  font-variant-numeric: tabular-nums;
+}

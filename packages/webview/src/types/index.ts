@@ -1063,11 +1063,22 @@ export interface PanelToggleProps {
 /** Header panel control: expand/collapse the right-hand panel. Collapsing only
  *  hides the slot — the open tabs, their active tab and the dragged width all
  *  survive, and the next expand restores them. */
-export interface PanelExpandProps {
-  /** Whether the panel is currently expanded (visible). */
+/**
+ * 对话顶栏里一颗「开 / 关」双向 toggle 的形状（右侧面板、对话信息栏共用）。
+ *
+ * `expanded` 只表示**用户偏好**：这一刻屏上有没有它由布局另行决定（面板被用户
+ * 收起、对话信息栏在窄窗里放不下都会自动让出位置），所以按钮不因为「这一刻看不见」
+ * 就变成另一档 —— 再点一下仍然是关。
+ */
+export interface HeaderToggleProps {
   expanded: boolean;
-  /** Expand/collapse the panel. */
   onToggle: () => void;
+  /**
+   * 偏好开着、但**这一刻布局放不下**时的说明（`expanded` 仍是 true，按钮仍可点
+   * —— 再点一下就是关掉偏好）。只有对话信息栏会传：窄窗里列自动让位，此时点 ⓘ
+   * 屏幕上不会有任何变化，需要一句话把「没反应」和「坏了」分开。
+   */
+  blockedHint?: string;
 }
 
 /**
@@ -1154,7 +1165,11 @@ export interface ChatHeaderProps {
   sessionListOpen?: boolean;
   onSessionListClose?: () => void;
   // Desktop host: conversation-level panel expand/collapse control.
-  panelToggle?: PanelExpandProps;
+  panelToggle?: HeaderToggleProps;
+  // Desktop host: show/hide the session rail. 这是它**唯一**的入口：不在列里
+  // （列一收起按钮就跟着没了），也不在设置页（同一个开关两个入口，用户第一反应
+  // 是「这两颗什么关系」；同族的右侧面板也只在顶栏有开合，设置页没有复本）。
+  railToggle?: HeaderToggleProps;
   /** Optional slot at the header's left edge (desktop sidebar expand button). */
   leading?: React.ReactNode;
   /** macOS hidden-titlebar (desktop + sidebar collapsed): reserve the leftmost

@@ -17,7 +17,7 @@ interface RemoteResumeListPageProps {
 }
 
 /**
- * 远控 Web 页的「恢复会话」整页列表（spec remote/remote-web.md「手机端也能接着
+ * 远控 Web 页的「恢复对话」整页列表（spec remote/remote-web.md「手机端也能接着
  * 磁盘上的历史会话聊」）。
  *
  * 与「手机端的会话列表与删除」那张整页列表是**两张不同的表**，刻意不复用同一份
@@ -65,7 +65,7 @@ export const RemoteResumeListPage: React.FC<RemoteResumeListPageProps> = ({
       data-testid="remote-resume-page"
       role="dialog"
       aria-modal="true"
-      aria-label="恢复会话"
+      aria-label="恢复对话"
     >
       <div className="remote-session-page-header">
         <button
@@ -78,7 +78,7 @@ export const RemoteResumeListPage: React.FC<RemoteResumeListPageProps> = ({
           <span className="codicon codicon-chevron-left" aria-hidden="true" />
           <span>返回</span>
         </button>
-        <div className="remote-session-page-title">恢复会话</div>
+        <div className="remote-session-page-title">恢复对话</div>
       </div>
 
       <input
@@ -115,8 +115,8 @@ export const RemoteResumeListPage: React.FC<RemoteResumeListPageProps> = ({
       ) : filtered.length === 0 ? (
         <div className="remote-session-page-empty">
           {sessions.length === 0
-            ? "电脑侧还没有历史会话。"
-            : "未找到匹配的会话"}
+            ? "电脑侧还没有历史对话。"
+            : "未找到匹配的对话"}
         </div>
       ) : (
         <ul

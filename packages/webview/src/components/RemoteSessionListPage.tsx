@@ -327,7 +327,7 @@ export const RemoteSessionListPage: React.FC<RemoteSessionListPageProps> = ({
       data-testid="remote-session-page"
       role="dialog"
       aria-modal="true"
-      aria-label="会话"
+      aria-label="对话"
     >
       <div className="remote-session-page-header">
         <button
@@ -340,7 +340,7 @@ export const RemoteSessionListPage: React.FC<RemoteSessionListPageProps> = ({
           <span className="codicon codicon-chevron-left" aria-hidden="true" />
           <span>返回</span>
         </button>
-        <div className="remote-session-page-title">会话</div>
+        <div className="remote-session-page-title">对话</div>
       </div>
 
       <input
@@ -367,8 +367,8 @@ export const RemoteSessionListPage: React.FC<RemoteSessionListPageProps> = ({
       ) : filtered.length === 0 ? (
         <div className="remote-session-page-empty">
           {sessions.length === 0
-            ? "电脑侧还没有正在跑的会话。"
-            : "未找到匹配的会话"}
+            ? "电脑侧还没有正在跑的对话。"
+            : "未找到匹配的对话"}
         </div>
       ) : (
         <ul

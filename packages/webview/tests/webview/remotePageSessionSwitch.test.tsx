@@ -89,12 +89,12 @@ describe("remote page session list", () => {
     expect(screen.queryByTestId("session-switch-btn")).not.toBeInTheDocument();
   });
 
-  it("opens a full page — 返回 + 会话, a search box, no borrowed dropdown", () => {
+  it("opens a full page — 返回 + 对话, a search box, no borrowed dropdown", () => {
     renderRemotePage();
     const page = openSessionPage();
 
     expect(within(page).getByTestId("remote-session-page-back")).toBeVisible();
-    expect(within(page).getByText("会话")).toBeInTheDocument();
+    expect(within(page).getByText("对话")).toBeInTheDocument();
     expect(
       within(page).getByTestId("remote-session-page-search"),
     ).toBeVisible();

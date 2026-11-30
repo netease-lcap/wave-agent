@@ -8,7 +8,7 @@ import React, {
   useSyncExternalStore,
 } from "react";
 import { MessageList } from "./MessageList";
-import { MessageInput } from "./MessageInput";
+import { MessageInput, permissionModeLabel } from "./MessageInput";
 import type { MessageInputHandle } from "./MessageInput";
 import { ChatHeader } from "./ChatHeader";
 import { Tooltip } from "./Tooltip";
@@ -62,6 +62,16 @@ import { FilePane } from "./FilePane";
 import { PlanPane } from "./PlanPane";
 import { DesktopPanelTabs } from "./DesktopPanelTabs";
 import { PanelEmptyState } from "./PanelEmptyState";
+import { SessionRail, isSessionRailVisible } from "./SessionRail";
+import { EnvironmentCard } from "./sessionRailCards/EnvironmentCard";
+import { SettingsCard } from "./sessionRailCards/SettingsCard";
+import { ProgressCard } from "./sessionRailCards/ProgressCard";
+import { BackgroundTasksCard } from "./sessionRailCards/BackgroundTasksCard";
+import { ChangesCard } from "./sessionRailCards/ChangesCard";
+import { OutputsCard } from "./sessionRailCards/OutputsCard";
+import { ContextCard } from "./sessionRailCards/ContextCard";
+import { UsageCard } from "./sessionRailCards/UsageCard";
+import { ConnectorsCard } from "./sessionRailCards/ConnectorsCard";
 import { ModPanelRenderer } from "./ModPanelRenderer";
 import { ModIdePanes, type ModIdePaneFrame } from "./ModIdePanes";
 import {
@@ -143,8 +153,17 @@ import { isMacHiddenTitlebar, isRemotePageHost } from "../utils/platform";
 import { useMediaQuery } from "../utils/useMediaQuery";
 import {
   readFocusViewPreference,
+  readSessionRailPreference,
   subscribeFocusViewPreference,
+  subscribeSessionRailPreference,
+  writeSessionRailPreference,
 } from "../utils/displayPreferences";
+import {
+  sessionRailProgress,
+  useSessionRailChanges,
+  useSessionRailConnectors,
+  useSessionRailUsage,
+} from "../utils/sessionRailData";
 import {
   measureElementCells,
   measureViewportCells,
@@ -868,6 +887,22 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   // Context-usage percentage pushed by the host (batch 2 compress button).
   // Undefined = no usage info received yet (spec 场景 4: label without %).
   const [contextUsage, setContextUsage] = useState<number | undefined>();
+  // 对话信息栏的显示偏好（spec desktop-session-rail.md 故事 3）：与聚焦视图同档 ——
+  // 存 localStorage、默认收起（偏好先关着跑，成熟后再评估默认值）。入口只有顶栏那颗
+  // ⓘ：它属于「当前视图的开关」，与面板收起按钮同族，设置页不挂复本（同一开关两个
+  // 入口，用户先得问一句「这两颗什么关系」）。双通道照旧（同页 listeners + storage）。
+  const [sessionRailEnabled, setSessionRailEnabled] = useState(
+    readSessionRailPreference,
+  );
+  useEffect(() => subscribeSessionRailPreference(setSessionRailEnabled), []);
+  /** 用户主动收起：改的是偏好，所以之后面板关掉 / 窗口拉宽都不会自己弹回来。 */
+  // 顶栏那颗 ⓘ 的双向开关，也是这列**唯一**的入口：收起来之后入口还在顶栏上（列一
+  // 收，放进列里的按钮就跟着没了 —— 那是单向操作，恢复得另找入口）。
+  const handleToggleSessionRail = useCallback(() => {
+    const next = !sessionRailEnabled;
+    setSessionRailEnabled(next);
+    writeSessionRailPreference(next);
+  }, [sessionRailEnabled]);
   // `/context` 浮层的锚点（spec commands/context-command.md 场景 1）：打开时从
   // MessageInput 现取一次用量环的矩形 —— 期间滚动/换会话都不会让它指错地方。
   const [contextAnchorRect, setContextAnchorRect] =
@@ -1371,6 +1406,17 @@ export const ChatApp: React.FC<ChatAppProps> = ({
    * 活动 preview guest 的 `width` —— 必须同源：否则被裁切时 guest 仍按记忆宽度
    * 排版，页面内容与可见区域错位。
    */
+  /**
+   * 对话信息栏此刻是否在屏上（spec desktop-session-rail.md 场景 1–4）：偏好开着
+   * **且**行宽放得下。判据用行宽而不是窗口宽度——分屏时一个 pane 只有半窗宽；
+   * 「面板算不算开着」与槽位自身的渲染条件同源，否则会出现「面板其实藏着、列却
+   * 按它在算」的错档。预览全屏时对话列缩成浮动对话框，列没有落脚处，一并收起。
+   *
+   * 面板优先：面板按用户拖出的宽度占位，列在扣掉面板之后剩下的行宽里再要自己的
+   * 640（正文 360 + 列 280）—— 反过来「列在屏上就把面板压窄 280」会把面板压到
+   * 380，它的文件树按自己的宽度规则收起，用户拖好的宽度白丢。所以这里排在
+   * `effectivePanelWidth` 之后算。
+   */
   const effectivePanelWidth =
     chatRowWidth === null
       ? panelWidth
@@ -1381,6 +1427,59 @@ export const ChatApp: React.FC<ChatAppProps> = ({
             Math.max(PANEL_MIN_WIDTH, chatRowWidth - CHAT_MAIN_MIN_WIDTH),
           ),
         );
+  /**
+   * 这一列此刻放不放得下（纯几何，与「有没有内容」无关）。取数也按它闸住：
+   * 桌面端同时挂着 root 与 pane 两个 ChatApp，两个实例都会跑 ChatApp 的渲染体，
+   * 但只有放得下列的那个才真会把它画出来 —— 不闸的话每次切会话都多一轮 git 读取
+   * 和一条用量 RPC（实测两个实例各发一次）。
+   *
+   * 行宽是实测值（首帧为 null），所以这一列在第一帧量完之前不会去问宿主。
+   */
+  const sessionRailFits = isSessionRailVisible({
+    enabled: sessionRailEnabled,
+    rowWidth: chatRowWidth,
+    panelOpen: panelExpanded || tabs.length > 0,
+    panelWidth: effectivePanelWidth,
+  });
+  /**
+   * 宿主侧已有数据里，这一列有没有东西可摆（不含三条 RPC 的产物）。
+   *
+   * 取数也按它闸住：桌面端 root 与 pane 两个实例都会跑 ChatApp 的渲染体，root 手里
+   * 没有工作目录、会话任务与上下文用量，列在它那儿根本不会出现 —— 不闸的话每次切会话
+   * 都要多付一轮 git 读取和一条用量 RPC（实测两个实例各发一次）。
+   */
+  const sessionRailLocalContent =
+    Boolean(effectiveWorkdir) ||
+    currentModel !== undefined ||
+    state.permissionMode !== undefined ||
+    state.tasks.length > 0 ||
+    state.backgroundTasks.length > 0 ||
+    conversationFiles.length > 0 ||
+    contextUsage !== undefined;
+  // 列里各卡的取数（spec desktop-session-rail.md 故事 2）：都只在列真在屏上时问宿主
+  // —— 列收起时不该有 git 读取或 RPC 往返；生成结束时再取一次，这一轮的用量与改动
+  // 是那时才定下来的。
+  // 不按 sessionRailLocalContent 再闸一层：连接器卡的数据本身要发一次 getMcpServers，
+  // 用「本地已有内容」当闸会让它永远问不到（工作目录为空时那列就永远只有空壳）。
+  const sessionRailDataEnabled = isDesktop && sessionRailFits;
+  const sessionRailUsage = useSessionRailUsage(
+    sessionRailDataEnabled,
+    vscode,
+    `${state.currentSession?.id ?? ""}|${state.isStreaming ? 1 : 0}`,
+    paneId,
+  );
+  const sessionRailChanges = useSessionRailChanges({
+    enabled: sessionRailDataEnabled,
+    vscode,
+    sessionId: state.currentSession?.id,
+    workdir: effectiveWorkdir,
+    isStreaming: state.isStreaming,
+    paneId,
+  });
+  const sessionRailConnectors = useSessionRailConnectors(
+    sessionRailDataEnabled,
+    vscode,
+  );
   // The shared panel slot; its left-edge drag handle (rendered once on the slot,
   // see .panel-slot-drag-handle) anchors on this element's fixed right edge.
   const panelSlotRef = useRef<HTMLDivElement>(null);
@@ -7275,7 +7374,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
       {isDesktop && resumePickerOpen && (
         <SessionListPopup
           variant="modal"
-          title="恢复会话"
+          title="恢复对话"
           sessions={resumeSessions}
           currentSession={state.currentSession}
           onSessionSelect={handleResumeSelect}
@@ -7402,6 +7501,101 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     </>
   );
 
+  // ---- 对话信息栏的各张卡（spec desktop-session-rail.md 故事 2）-----------------
+  // 顺序就是列里的顺序：先说「我在哪」（环境 / 设置），再说「这一轮在干什么」
+  // （进度 / 后台任务 / 改动 / 产出），最后是用量与连接。每张卡自己判空 ——
+  // 没数据的那张返回 null，Children.toArray 会把它丢掉，整列跟着「一张都不剩」
+  // 一起消失，不会留下空列或分隔线。
+  // 「这一列现在有没有内容」按**数据**判，不按节点判：九张卡都是无条件挂上去的
+  // 元素（各自内部返回 null），Children.toArray 永远非空，用它判会让一张卡都没
+  // 内容时也画出一条空列。判据与各卡自己那条判空逐条对应。
+  const sessionRailHasContent =
+    sessionRailLocalContent ||
+    sessionRailChanges.length > 0 ||
+    sessionRailUsage !== null ||
+    sessionRailConnectors.length > 0;
+  const sessionRailChildren = [
+    <EnvironmentCard
+      key="environment"
+      id="environment"
+      workdir={effectiveWorkdir ?? ""}
+      branch={
+        paneGitBranches !== null && paneGitBranches.workdir === effectiveWorkdir
+          ? paneGitBranches.current
+          : undefined
+      }
+      onCopyPath={
+        effectiveWorkdir
+          ? () => {
+              void copyTextToClipboard(effectiveWorkdir);
+            }
+          : undefined
+      }
+    />,
+    <SettingsCard
+      key="settings"
+      id="settings"
+      rows={[
+        { label: "模型", value: currentModel ?? "默认" },
+        {
+          label: "权限模式",
+          value: permissionModeLabel(state.permissionMode),
+        },
+      ]}
+    />,
+    <ProgressCard
+      id="progress"
+      key="progress"
+      todos={sessionRailProgress(state.tasks)}
+    />,
+    <BackgroundTasksCard
+      id="backgroundTasks"
+      key="backgroundTasks"
+      tasks={state.backgroundTasks}
+      onOpen={() => openTasksSurface()}
+    />,
+    <ChangesCard
+      id="changes"
+      key="changes"
+      files={sessionRailChanges}
+      onOpenFile={handleOpenFile}
+    />,
+    <OutputsCard
+      id="outputs"
+      key="outputs"
+      items={conversationFiles.map((file) => ({
+        path: file.path,
+        label: file.name,
+      }))}
+      onOpen={handleOpenFile}
+    />,
+    <ContextCard
+      id="context"
+      key="context"
+      usedPercent={contextUsage ?? sessionRailUsage?.context.percent}
+      usedTokens={sessionRailUsage?.context.tokens}
+      windowTokens={sessionRailUsage?.context.window}
+      onOpenPanel={openContextPanel}
+    />,
+    <UsageCard
+      id="usage"
+      key="usage"
+      inputTokens={sessionRailUsage?.tokens.prompt}
+      outputTokens={sessionRailUsage?.tokens.completion}
+      cacheReadTokens={sessionRailUsage?.tokens.cacheRead}
+      durationMs={
+        sessionRailUsage ? Date.now() - sessionRailUsage.startedAt : undefined
+      }
+    />,
+    <ConnectorsCard
+      id="connectors"
+      key="connectors"
+      servers={sessionRailConnectors}
+      onOpenSettings={() => handleOpenSettings("mcp")}
+    />,
+  ];
+  const showSessionRail =
+    !previewFullscreen && sessionRailHasContent && sessionRailFits;
   const chatContainer = (
     <div
       className={`chat-container${
@@ -7511,6 +7705,22 @@ export const ChatApp: React.FC<ChatAppProps> = ({
             ? {
                 expanded: panelExpanded,
                 onToggle: handleTogglePanelExpanded,
+              }
+            : undefined
+        }
+        // 对话信息栏的开/关：紧跟面板那颗（右起第二颗），位置与屏幕上的顺序一致
+        // （面板在列左边）。只在桌面端 —— 插件端与远控页没有这一列。
+        railToggle={
+          isDesktop
+            ? {
+                expanded: sessionRailEnabled,
+                onToggle: handleToggleSessionRail,
+                // 偏好开着却看不到时，唯一的解释入口：列在窄窗里自动让位时，
+                // 点这颗当下不会有任何变化（spec 场景 17）。
+                blockedHint:
+                  sessionRailEnabled && !sessionRailFits
+                    ? "窗口放不下，拉宽后显示"
+                    : undefined,
               }
             : undefined
         }
@@ -7648,6 +7858,10 @@ export const ChatApp: React.FC<ChatAppProps> = ({
               )}
             </div>
           ) : null}
+          {/* 对话信息栏（spec desktop-session-rail.md）：常驻在面板槽位右侧 —— 面板
+              开着时它在最右，面板关掉时顶到行右缘。九张卡在 `sessionRailChildren`
+              里装配（各自判空），列本身只管宽度、滚动与收起。 */}
+          {showSessionRail && <SessionRail>{sessionRailChildren}</SessionRail>}
         </div>
       ) : (
         // plugin hosts: the chat body always renders inside two flex wrappers.

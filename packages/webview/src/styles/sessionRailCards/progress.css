@@ -1,0 +1,38 @@
+/* 对话信息栏「进度」卡（spec desktop-session-rail.md）。行本身借卡片壳的
+   .session-rail-row--static，这里只补行首状态字形与三档状态的观感。颜色只取 vscode
+   主题变量，深浅色由主题自己换档。 */
+
+.session-rail-progress-mark {
+  flex-shrink: 0;
+  /* 与每行 18px 行高同宽，字形居中后各行文字左缘对齐。 */
+  width: 14px;
+  font-size: 10px;
+  line-height: 18px;
+  text-align: center;
+}
+
+/* 已完成：勾 + 次要色 + 删除线（与对话流清单块的已完成行同一口径）。 */
+.session-rail-progress-row--completed .session-rail-progress-mark,
+.session-rail-progress-row--completed .session-rail-row-primary {
+  color: var(--vscode-descriptionForeground, #999);
+}
+
+.session-rail-progress-row--completed .session-rail-row-primary {
+  text-decoration: line-through;
+}
+
+/* 进行中：只用主题 accent 上色，不加动画 —— 这一行随每轮刷新重绘，动的东西在这
+   么窄的一列里读起来像卡顿。 */
+.session-rail-progress-row--in_progress .session-rail-progress-mark {
+  color: var(--vscode-button-background, var(--vscode-focusBorder, #0e639c));
+}
+
+.session-rail-progress-row--in_progress .session-rail-row-primary {
+  color: var(--vscode-foreground);
+  font-weight: 500;
+}
+
+/* 待办：只让字形退成灰色，正文与其余行同色。 */
+.session-rail-progress-row--pending .session-rail-progress-mark {
+  color: var(--vscode-descriptionForeground, #999);
+}
