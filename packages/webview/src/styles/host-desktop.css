@@ -5605,6 +5605,10 @@
    选择器同时命中「控件自身」与「控件内的 svg/.codicon」——后者用于修掉那些给图标写了
    独立 color 的元素（如 `.desktop-session-group-header .codicon`）。 */
 
+/* 1130 评论（点 `svg.toolbar-icon-32` 的「+」）：「浅色模式图标的 hover 色参考」，
+   定为「保持 #565A60、只换底色」——所以浅色这一族清单里不放 `.toolbar-icon-button`：
+   它的 hover 只走 `--cc-composer-icon-hover` 的底，墨色仍是静止档的 #565A60。
+   深色侧不受影响（仍按原清单提到 #FFFFFF）。 */
 [data-host="desktop"][data-theme="light"]
   :is(
     .desktop-sidebar-more-btn:not(.is-active),
@@ -5616,7 +5620,6 @@
     .header-button:not(.active),
     .desktop-pane-close,
     .write-preview-open,
-    .toolbar-icon-button,
     .desktop-panel-tabs-add,
     .message-action-btn,
     .task-list-chevron,
@@ -5634,7 +5637,6 @@
     .header-button:not(.active),
     .desktop-pane-close,
     .write-preview-open,
-    .toolbar-icon-button,
     .desktop-panel-tabs-add,
     .message-action-btn,
     .task-list-chevron,
