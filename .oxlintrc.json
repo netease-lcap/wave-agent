@@ -153,7 +153,8 @@
         "**/tests/**/*",
         "**/e2e/**/*",
         "**/scripts/**/*",
-        "**/examples/**/*"
+        "**/examples/**/*",
+        "**/.wave/skills/**/*"
       ],
       "rules": {
         "no-restricted-imports": "off",

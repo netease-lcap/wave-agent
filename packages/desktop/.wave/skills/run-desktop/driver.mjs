@@ -2,7 +2,7 @@
 /**
  * run-desktop driver — launch the real CodeWave IDE (Electron) and drive it.
  *
- *   node packages/desktop/.wave/skills/run-desktop/driver.mjs [--shots <dir>] [--keep]
+ *   node packages/desktop/.wave/skills/run-desktop/driver.mjs [--shots <dir>] [--fresh]
  *
  * One command per line on stdin:
  *   launch | ss [file] | text [selector] | click <selector> | fill <selector> <text>
@@ -28,7 +28,6 @@ function arg(name, fallback) {
 const shotsDir = path.resolve(
   arg("shots", path.join(os.tmpdir(), "run-desktop-shots")),
 );
-const keepProfile = process.argv.includes("--keep");
 
 const reqDesktop = createRequire(path.join(DESKTOP, "package.json"));
 const reqWebview = createRequire(
