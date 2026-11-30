@@ -1088,17 +1088,16 @@ Artifact：把本地 HTML 或 Markdown 文件发布成一个可分享的网页�
 
 **官方插件市场（wave-plugins-official）** 随产品内置启用，与其他市场一样在打开插件市场界面时自动刷新市场清单，提供以下插件：
 
-| 插件            | 用途                                                                     |
-| --------------- | ------------------------------------------------------------------------ |
-| document-skills | 文档处理套件：docx / xlsx / pptx / pdf 的读取、创建与编辑                |
-| typescript-lsp  | TypeScript / JavaScript 语言服务器（补全、跳转、诊断等代码智能）         |
-| chrome-devtools | Chrome DevTools MCP：浏览器自动化（导航、元素检查、截图、网络监控）      |
-| code2spec       | 从代码库生成 requirements / plan / tasks 等规格文档                      |
-| code2cwspec     | 从老系统（.NET、Java 等）逆向生成 CodeWave 格式规格模板（含 4 个子代理） |
-| commit-skills   | Git 工作流技能集（commit / push MR / push PR / 等待合并）                |
-| deep-wiki       | AI Wiki 生成器（Mermaid 图表、源码引用、llms.txt，含 3 个子代理）        |
-| tavily-search   | Tavily 搜索引擎 MCP，为 Agent 提供实时网络搜索能力                       |
-| frontend-design | 生产级前端界面设计技能                                                   |
+| 插件            | 用途                                                                |
+| --------------- | ------------------------------------------------------------------- |
+| document-skills | 文档处理套件：docx / xlsx / pptx / pdf 的读取、创建与编辑           |
+| typescript-lsp  | TypeScript / JavaScript 语言服务器（补全、跳转、诊断等代码智能）    |
+| chrome-devtools | Chrome DevTools MCP：浏览器自动化（导航、元素检查、截图、网络监控） |
+| code2spec       | 从代码库生成 requirements / plan / tasks 等规格文档                 |
+| commit-skills   | Git 工作流技能集（commit / push MR / push PR / 等待合并）           |
+| deep-wiki       | AI Wiki 生成器（Mermaid 图表、源码引用、llms.txt，含 3 个子代理）   |
+| tavily-search   | Tavily 搜索引擎 MCP，为 Agent 提供实时网络搜索能力                  |
+| frontend-design | 生产级前端界面设计技能                                              |
 
 #### 1）安装插件
 
