@@ -119,16 +119,25 @@
   color: var(--vscode-foreground);
 }
 
-/* 卡里的一行（文件、任务、连接器…）：左边内容、右边次要信息，超长省略。 */
+/* 卡里的一行（文件、任务、连接器…）：左边内容、右边次要信息，超长省略。
+   文字左边缘必须与卡标题齐平（卡标题贴内容左边界），但行需要 4px 横向内衬让
+   hover 底色不贴字。两侧各用 -4px 负外边距抵掉内衬：底色比标题多出 4px、文字
+   回到标题那条线上；静态行与可点行走同一套，肉眼读数一致。 */
 .session-rail-row {
   display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
   width: 100%;
+  /* 静态行（div）与可点行（button）默认盒模型不同：button 是 border-box，
+     同样 `width:100%` 会把自己的 8px 内衬吃掉，hover 底色的右边界比静态行少 8px。
+     统一成 content-box，两种行的底色都正好比文字各宽 4px。 */
+  box-sizing: content-box;
+  margin: 0 -4px;
   padding: 2px 4px;
   border: none;
-  border-radius: 4px;
+  /* hover 底色的圆角与菜单选项同档（`common-components.md`：选项 6px）。 */
+  border-radius: 6px;
   background: transparent;
   color: inherit;
   font: inherit;
@@ -173,6 +182,8 @@
 }
 
 .session-rail-empty {
+  /* 与 .session-rail-row 同一套内衬/负外边距，空态文字也落在标题那条线上。 */
+  margin: 0 -4px;
   padding: 2px 4px;
   font-size: 12px;
   line-height: 20px;
@@ -229,20 +240,17 @@
   z-index: 20;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
   min-width: 168px;
   padding: 8px;
-  border: 1px solid
-    var(
-      --vscode-menu-border,
-      var(--vscode-panel-border, rgba(128, 128, 128, 0.28))
-    );
-  border-radius: 12px;
-  background: var(
-    --vscode-menu-background,
-    var(--vscode-sideBar-background, var(--vscode-panel-background))
-  );
-  box-shadow: 0 2px 8px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.28));
+  /* 菜单壳四件套按 `common-components.md` / `design-system.md` 的「Menus」：
+     bg-overlay + 1px lighter border + 12px radius + 8px inset，阴影用
+     shadow-popover。原来取 vscode 原生 menu-background / menu-border / widget-shadow，
+     浅色落在 #F7F8FB、描边偏重，与同屏其它菜单不是一套。 */
+  border: 1px solid var(--cc-border-lighter, var(--vscode-menu-border, rgba(128, 128, 128, 0.28)));
+  border-radius: var(--cc-radius-lg, 12px);
+  background: var(--cc-bg-overlay, var(--vscode-menu-background, var(--vscode-panel-background)));
+  box-shadow: var(--cc-shadow-popover, 0 0 12px rgba(0, 0, 0, 0.12));
 }
 
 .session-rail-card-menu-item {
@@ -263,7 +271,7 @@
 }
 
 .session-rail-card-menu-item:hover {
-  background: var(--vscode-list-hoverBackground, rgba(128, 128, 128, 0.14));
+  background: var(--cc-fill-hover, var(--vscode-list-hoverBackground, rgba(128, 128, 128, 0.14)));
 }
 
 .session-rail-card-menu-item:focus-visible {

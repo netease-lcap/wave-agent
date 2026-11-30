@@ -15,7 +15,9 @@
   height: 100%;
   overflow: hidden;
   border-left: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.2));
-  background: var(--vscode-sideBar-background, var(--vscode-panel-background));
+  /* 不额外铺面：列直接坐在画布上，只靠左侧那条 1px 线与对话区分开（原来取
+     sideBar-background，比画布灰一档，等于给这一列又加了一层壳）。 */
+  background: transparent;
 }
 
 /* 欢迎页（空会话）：对话顶栏是浮层（absolute + z-index 5，见 ChatApp.css
