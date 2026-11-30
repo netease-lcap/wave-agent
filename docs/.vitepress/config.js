@@ -150,8 +150,8 @@ export default {
           ],
         },
         {
-          text: "四、实现网页自动化测试",
-          link: "/tutorials#四、实现网页自动化测试",
+          text: "四、实现端到端自动化测试",
+          link: "/tutorials#四、实现端到端自动化测试",
           collapsed: false,
           items: [
             {
@@ -257,8 +257,19 @@ export default {
           ],
         },
         {
-          text: "十一、CI 里跑 Wave：PR 自动审查",
-          link: "/tutorials#ci-review",
+          text: "十一、代码评审",
+          link: "/tutorials#code-review",
+          collapsed: false,
+          items: [
+            {
+              text: "手动：在会话里审一次 diff",
+              link: "/tutorials#code-review-manual",
+            },
+            {
+              text: "自动：CI 里每个 PR 都跑",
+              link: "/tutorials#code-review-ci",
+            },
+          ],
         },
       ],
       "/guide": [
