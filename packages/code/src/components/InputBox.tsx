@@ -593,10 +593,19 @@ export const InputBox: React.FC<InputBoxProps> = ({
                     </Text>
                   </Box>
                   <Box justifyContent="space-between">
-                    <StatusLine
-                      permissionMode={permissionMode}
-                      isShellCommand={isShellCommand}
-                    />
+                    {/* 权限模式提示与 mod 那句提示同走左侧：Claude Code 的
+                        `PromptHint` 就贴在模式指示之后，右端留给通知类
+                        （docs/specs/ecosystem/plugin-mods.md「终端里这三样的
+                        落点」）。 */}
+                    <Box>
+                      <StatusLine
+                        permissionMode={permissionMode}
+                        isShellCommand={isShellCommand}
+                      />
+                      {modPromptHint ? (
+                        <Text color="gray"> · {modPromptHint}</Text>
+                      ) : null}
+                    </Box>
                     <Notifications
                       latestTotalTokens={latestTotalTokens}
                       contextWindow={contextWindow}
@@ -606,7 +615,6 @@ export const InputBox: React.FC<InputBoxProps> = ({
                         modToast ? `${modToast.plugin}: ${modToast.text}` : hint
                       }
                       modStatus={modStatusLine}
-                      modHint={modPromptHint}
                     />
                   </Box>
                 </Box>

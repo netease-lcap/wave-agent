@@ -20,13 +20,6 @@ export interface NotificationsProps {
    * 「状态带、状态行与提示」）。
    */
   modStatus?: string | null;
-  /**
-   * 插件在输入框那行给出的提示（`ui.render` 的 `PromptHint` 站点）：一行纯文本，
-   * 贴在这一行的最右端。与 `modStatus` 互不覆盖 —— 状态在左、提示在右；两者都没
-   * 内容时这一行不留空位（docs/specs/ecosystem/plugin-mods.md「`PromptHint`：输
-   * 入框那行提示」）。
-   */
-  modHint?: string | null;
 }
 
 export const Notifications: React.FC<NotificationsProps> = ({
@@ -36,7 +29,6 @@ export const Notifications: React.FC<NotificationsProps> = ({
   showLoginHint = false,
   hint = null,
   modStatus = null,
-  modHint = null,
 }) => {
   // 剩余百分比（分母 = 自动压缩阈值，与图形界面的窗口分母不是一个口径 —— 见
   // docs/specs/ui/notifications.md）。术语照抄 Claude Code 的 CLI：句子里带
@@ -55,7 +47,6 @@ export const Notifications: React.FC<NotificationsProps> = ({
     <Box gap={1}>
       {modStatus && <Text color="gray">{modStatus}</Text>}
       {hint && <Text color="gray">{hint}</Text>}
-      {modHint && <Text color="gray">{modHint}</Text>}
       {showLoginHint && <Text color="gray">Type /login to authenticate</Text>}
       {remaining !== undefined && (
         <Text color={contextColor}>
