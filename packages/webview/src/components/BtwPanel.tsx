@@ -97,9 +97,6 @@ const plainTail = (text: string): string =>
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/[ \t]+/g, " ");
 
-/** 列表离底部多近算「仍停在底部」（behaviour 见 spec 场景 5）。 */
-const NEAR_BOTTOM_PX = 48;
-
 export const BtwPanel: React.FC<BtwPanelProps> = ({
   turns,
   draft,
@@ -110,7 +107,8 @@ export const BtwPanel: React.FC<BtwPanelProps> = ({
   const panelRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  const nearBottomRef = useRef(true);
+  /** 上一帧的轮次数：「多了一句新问题」是唯一会动视口的时机。 */
+  const turnCountRef = useRef(turns.length);
   /** 打开面板时没能送出去的那次聚焦（见下面的 effect）。 */
   const pendingFocusRef = useRef(false);
 
@@ -165,12 +163,23 @@ export const BtwPanel: React.FC<BtwPanelProps> = ({
     };
   }, [isLoading]);
 
-  // 新的一轮出现 / 答案增长时贴到底部，除非用户已经上滚看旧轮次
-  // （spec「Webview 端继续提问」场景 6）。
+  // 只在**新问题被加进面板的那一下**动视口：把视口带到这条新问题上，让用户看得见
+  // 自己刚问的那句（追问时尤其需要，否则新问题落在视口外，屏幕上什么也不变）。
+  // 那时它下面还只有一行「正在回答」，滚不过去就被浏览器夹在底部——够用就行。
+  // 答案落地时不动：完整 Markdown 整段挂载，那一刻再滚就会把用户从问题那一屏
+  // 直接甩到答案末尾（spec「Webview 端继续提问」场景 6）。
   useLayoutEffect(() => {
+    const grew = turns.length > turnCountRef.current;
+    turnCountRef.current = turns.length;
     const el = listRef.current;
-    if (!el || !nearBottomRef.current) return;
-    el.scrollTop = el.scrollHeight;
+    if (!grew || !el) return;
+    const lastTurn = el.lastElementChild;
+    if (!lastTurn) return;
+    const paddingTop = parseFloat(getComputedStyle(el).paddingTop) || 0;
+    el.scrollTop +=
+      lastTurn.getBoundingClientRect().top -
+      el.getBoundingClientRect().top -
+      paddingTop;
   }, [turns]);
 
   const submit = () => {
@@ -198,16 +207,11 @@ export const BtwPanel: React.FC<BtwPanelProps> = ({
           <CloseIcon className="btw-panel-close-icon" />
         </button>
       </div>
-      <div
-        className="btw-panel-turns"
-        ref={listRef}
-        data-testid="btw-turns"
-        onScroll={(event) => {
-          const el = event.currentTarget;
-          nearBottomRef.current =
-            el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX;
-        }}
-      >
+      {/* 视口只在「新问题出现」那一下被带走（上面的 effect），之后一整轮都不动：
+          加载期只多一行「正在回答 + 流式尾部」，答案落地时完整 Markdown 才整段
+          挂载——「跟到底」会把用户直接甩到答案末尾。所以落地时停在新问题那一屏，
+          答案从它下面展开，长答案自己往下读（spec「Webview 端继续提问」场景 6）。 */}
+      <div className="btw-panel-turns" ref={listRef} data-testid="btw-turns">
         {turns.length === 0 && (
           <div className="btw-panel-empty" data-testid="btw-panel-empty">
             {"用法：/btw <你的问题>"}
