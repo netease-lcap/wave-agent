@@ -326,7 +326,7 @@ export const InputBox: React.FC<InputBoxProps> = ({
   // 可能给出不同的句子，顺序错了会停在上一拍的提示上。
   const [modPromptHint, setModPromptHint] = useState("");
   const modHintSeq = useRef(0);
-  const isDraft = inputText.trim() !== "";
+  const isDraft = Boolean(inputText?.trim());
   useEffect(() => {
     const timer = setTimeout(() => {
       const seq = ++modHintSeq.current;
