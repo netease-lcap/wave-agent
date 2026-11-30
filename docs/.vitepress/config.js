@@ -271,6 +271,34 @@ export default {
             },
           ],
         },
+        {
+          text: "十二、老代码现代化",
+          link: "/tutorials#code-modernization",
+          collapsed: false,
+          items: [
+            {
+              text: "什么时候用它",
+              link: "/tutorials#code-modernization-when",
+            },
+            { text: "开始", link: "/tutorials#code-modernization-start" },
+            {
+              text: "每一步产出什么",
+              link: "/tutorials#code-modernization-outputs",
+            },
+            {
+              text: "六个由人拍板的点",
+              link: "/tutorials#code-modernization-decisions",
+            },
+            {
+              text: "「证明」是怎么来的",
+              link: "/tutorials#code-modernization-proof",
+            },
+            {
+              text: "前提与边界",
+              link: "/tutorials#code-modernization-limits",
+            },
+          ],
+        },
       ],
       "/guide": [
         {

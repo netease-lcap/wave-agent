@@ -1,0 +1,5 @@
+# 建 worktree 时从主检出带进来的、被 gitignore 掉的本地产物。
+# 语法同 .gitignore（以 / 结尾表示目录），只有 gitignore 掉的文件才会被复制。
+# 文档站的截图是 `pnpm run docs:screenshots` 的产物，不生成时 `docs:dev` 里
+# 所有 /screenshots/*.webp 都会裂成未解析的 import。
+docs/public/screenshots/

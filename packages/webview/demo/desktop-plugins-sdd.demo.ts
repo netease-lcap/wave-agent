@@ -284,4 +284,203 @@ order: 1
     await expect(webviewPage.getByTestId("plugin-market-page")).toHaveCount(0);
     await expect(webviewPage.getByTestId("chat-container")).toBeVisible();
   });
+
+  test("5.2 3) 插件画的面板：code-modernization 现代化进度", async ({
+    webviewPage,
+  }) => {
+    const injector = new MessageInjector(webviewPage);
+    await webviewPage.setViewportSize({ width: 1200, height: 940 });
+
+    const messages: Message[] = [
+      {
+        id: "msg_cm_user",
+        role: "user",
+        timestamp: "2025-07-10T10:00:00.000Z",
+        blocks: [
+          {
+            type: "text",
+            content:
+              "/code-modernization:modernize-preflight crm-core --source ./legacy/crm\n\n这个系统是 Java 8 + Spring 3 的老客户管理系统，没人敢动。先带我看清它现在跑什么，再规划怎么升到当前的 LTS。",
+          },
+        ],
+      },
+      {
+        id: "msg_cm_assistant",
+        role: "assistant",
+        timestamp: "2025-07-10T10:00:06.000Z",
+        blocks: [
+          {
+            type: "text",
+            content:
+              "预检过了：**142 个文件、11 个模块**，`mvn -o test` 能在这台机器上跑通，有 3 处源码指向已下线的内部仓库。评估建议 **uplift**（同栈升级），不建议重写。\n\n进度面板已经开在右侧，下面每一步都会自己刷新。",
+          },
+        ],
+      },
+    ];
+    await setup(webviewPage, injector, messages);
+
+    // 插件跑在 CLI 进程里，面板只把**元信息**推给宿主；树由 surface 拉、宿主回包
+    // （spec `ecosystem/plugin-mods.md`「架构约束」）。这里两份都由测试直接注入。
+    const modId = "code-modernization:modernize";
+    const paneId = "progress";
+    await injector.simulateExtensionMessage("desktopModPanelUpdate", {
+      payload: {
+        sessionId: "demo",
+        modId,
+        paneId,
+        title: "现代化进度",
+        revision: 1,
+        stale: true,
+      },
+    });
+    // 一步一行：左侧状态字形 + 中间「第几步 · 命令」与这步产出 + 右侧状态。
+    const step = (
+      mark: string,
+      markColor: string,
+      title: string,
+      detail: string,
+      state: string,
+      stateColor: string,
+    ) => ({
+      type: "Box",
+      props: { flexDirection: "row", gap: "sm", alignItems: "flex-start" },
+      children: [
+        {
+          type: "Text",
+          props: { size: "footnote", color: markColor },
+          children: [mark],
+        },
+        {
+          type: "Box",
+          props: { flexDirection: "column", flexGrow: 1, gap: 2 },
+          children: [
+            {
+              type: "Text",
+              props: { size: "body", weight: "medium" },
+              children: [title],
+            },
+            {
+              type: "Text",
+              props: { size: "caption", color: "subtle" },
+              children: [detail],
+            },
+          ],
+        },
+        {
+          type: "Text",
+          props: { size: "caption", color: stateColor },
+          children: [state],
+        },
+      ],
+    });
+    const done = (title: string, detail: string) =>
+      step("✓", "success", title, detail, "已完成", "success");
+    const next = (title: string, detail: string) =>
+      step("○", "inactive", title, detail, "待运行", "inactive");
+
+    await injector.simulateExtensionMessage("desktopModPanelRender", {
+      tabId: `mod:${modId}:${paneId}`,
+      revision: 1,
+      tree: {
+        type: "Box",
+        props: { flexDirection: "column", gap: "lg", padding: "lg" },
+        children: [
+          {
+            type: "Box",
+            props: { flexDirection: "column", gap: 4 },
+            children: [
+              {
+                type: "Text",
+                props: { size: "title", weight: "semibold" },
+                children: ["CRM 核心 · 现代化"],
+              },
+              {
+                type: "Text",
+                props: { size: "footnote", color: "subtle" },
+                children: ["第 4 步 / 共 9 步 · uplift 同栈升级"],
+              },
+            ],
+          },
+          {
+            type: "Progress",
+            props: { label: "整体进度", value: 32, max: 100 },
+            children: [],
+          },
+          {
+            type: "Box",
+            props: { flexDirection: "column", gap: "md" },
+            children: [
+              done("1 意图 · modernize", "uplift（同栈升级）· 写进 INTENT.md"),
+              done("2 预检 · preflight", "构建可复现 · 3 处缺失源已找到"),
+              done("3 评估 · assess", "142 个文件 · 9 处高风险依赖"),
+              step(
+                "●",
+                "claude",
+                "4 结构图 · map",
+                "依赖、数据流、入口点与业务流",
+                "进行中",
+                "claude",
+              ),
+              next("5 业务规则 · extract-rules", "给定/当/则 卡片 + 代码位置"),
+              next("6 规则复核 · review", "人确认或纠正判错的规则"),
+              next("7 方案 · brief", "分阶段计划，批准后才动代码"),
+              next("8 迁移 · uplift", "按阶段改代码，一次一单元"),
+              next("9 验证 · prove", "新旧行为比对 · 金丝雀"),
+            ],
+          },
+          {
+            type: "Box",
+            props: { flexDirection: "column", gap: 4 },
+            children: [
+              {
+                type: "Text",
+                props: { size: "footnote", color: "subtle" },
+                children: ["下一步"],
+              },
+              {
+                type: "Text",
+                props: { size: "body" },
+                children: [
+                  "modernize-extract-rules —— 把业务规则抽成带 file:line 的卡片，每条再由另一个 agent 复核一遍",
+                ],
+              },
+            ],
+          },
+          {
+            type: "Box",
+            props: { flexDirection: "row", gap: "sm" },
+            children: [
+              {
+                type: "Button",
+                props: {
+                  key: "report",
+                  variant: "primary",
+                  label: "打开 REPORT.html",
+                },
+                children: [],
+              },
+              {
+                type: "Button",
+                props: {
+                  key: "next",
+                  variant: "secondary",
+                  label: "运行下一步",
+                },
+                children: [],
+              },
+            ],
+          },
+        ],
+      },
+    });
+
+    await webviewPage.waitForSelector('[data-testid="mod-panel"]', {
+      state: "visible",
+    });
+    await expect(webviewPage.getByText("CRM 核心 · 现代化")).toBeVisible();
+    await screenshotWebp(
+      webviewPage,
+      "../../docs/public/screenshots/desktop-code-modernization.webp",
+    );
+  });
 });
