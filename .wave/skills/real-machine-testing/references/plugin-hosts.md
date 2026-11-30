@@ -4,6 +4,8 @@
 
 ## VS Code
 
+要「把扩展跑起来看一眼、点几下截图」（而不是跑套件判红）→ `/run-vscode`：真 Extension Development Host + 一个 stdin 计划（`exec/wait/ss`）+ CDP 截图，不起模型、零计费。本文件讲的是套件怎么跑、红了怎么判。
+
 ```sh
 pnpm -F wave-vscode run test:e2e:completion             # 用已构建的 dist/
 pnpm -F wave-vscode run test:e2e:completion -- --build  # 先重编扩展（含 bundleCli）
@@ -27,6 +29,8 @@ pnpm -F wave-vscode run test:e2e:ide-context   # 真终端 + 真诊断，不调�
 - 想测「没有活动终端」分支时注意：真机上随时可能有别的终端是 active，断言要写成「成功则文本非空 / 失败则带原因」，不要写死 ok=false。
 
 ## JetBrains
+
+要「起一个装了插件的真 IDE，打开 Wave 工具窗口、等 webview 渲染出来再截图」→ `/run-jetbrains`（`ChatPanelRealIdeTest`，只断言到输入框存在，不发消息、不调模型）。本文件讲的是另外三套会真调模型的套件怎么跑、红了怎么判。
 
 ```sh
 pnpm jb:test:ui                            # 全部 integrationTest
