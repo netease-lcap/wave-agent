@@ -128,6 +128,9 @@ export const SessionRailCard: React.FC<SessionRailCardProps> = ({
       data-testid={`session-rail-card-${id}`}
     >
       <div className="session-rail-card-header">
+        {/* 折叠开关只包「标题 + 折叠指示」：摘要（计数/状态）是只读信息，不该
+            跟着变成按钮的一部分 —— 否则整行都成了热区，鼠标划过时还整行浮一层
+            底色，读起来像列表行而不是「标题能展开」。 */}
         <button
           type="button"
           className="session-rail-card-toggle"
@@ -135,12 +138,17 @@ export const SessionRailCard: React.FC<SessionRailCardProps> = ({
           aria-controls={bodyId}
           onClick={toggle}
         >
-          <span className="session-rail-card-title">{title}</span>
-          {summary !== undefined && summary !== null && (
-            <span className="session-rail-card-summary">{summary}</span>
-          )}
-          <ChevronIcon expanded={!isCollapsed} size={12} />
+          <span className="session-rail-card-heading">
+            <span className="session-rail-card-title">{title}</span>
+            {/* 折叠指示跟着标题走（对标 Claude 桌面端 rail 的 `Environment ▾`）：
+                它标的是「这一段能展开」，不是「这一行能点」，所以不该被推到行末
+                挤在摘要后面。 */}
+            <ChevronIcon expanded={!isCollapsed} size={14} />
+          </span>
         </button>
+        {summary !== undefined && summary !== null && (
+          <span className="session-rail-card-summary">{summary}</span>
+        )}
         {onOpenPane && (
           <button
             type="button"
@@ -149,7 +157,7 @@ export const SessionRailCard: React.FC<SessionRailCardProps> = ({
             title={openPaneLabel}
             onClick={onOpenPane}
           >
-            <ChevronIcon expanded={false} size={12} />
+            <ChevronIcon expanded={false} size={14} />
           </button>
         )}
         {hasActions && (
