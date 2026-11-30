@@ -39,6 +39,7 @@ WAVE_BASE_URL=http://127.0.0.1:8791/v1 WAVE_API_KEY=fixture WAVE_MODEL=mock-mode
 - **cwd 要是空目录**：在仓库根跑会把项目 `AGENTS.md`、`.wave/rules`、`settings.json` 全部拖进 prompt（也拖慢一眼看出证据）。用临时 workdir + tsx/tsconfig 绝对路径；`pnpm run wave` 只能在仓库根跑，所以这里直接叫 tsx。
 - **端口**：一次探测一个端口，用完换下一个（8791 → 8792 → …），Windows 上回收慢。
 - **git-bash 的 `/c/...` 交给 Node/Write 会变成 `C:\\c\\...`**：给 Node 的路径用 `C:/...`。
+- **探斜杠命令要给 `-p` 那个前缀加 `MSYS_NO_PATHCONV=1`**：否则 git-bash 把 `"/modernize x"` 改写成 `C:/Program Files/Git/modernize x`，CLI 照常成功（exit 0、`result` 正常）、只是根本没命中命令 —— 没有报错，只有读 `req-1.json` 里的 user content 才看得出来。
 - `DEP0205 module.register()` 是噪音，不是失败。
 - 剧本里的 `usage` 有时读成 0 / `model_usage` 为空，与判定无关。
 
