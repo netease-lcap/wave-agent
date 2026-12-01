@@ -80,8 +80,18 @@ test("卡头上方与下方的墨迹缝一样宽", async ({ webviewPage }) => {
     sessions: [],
     permissionMode: "default",
   });
-  await injector.updateMessages(build());
-  await injector.endStreaming();
+  // 这一轮必须**还在跑**：结算后中间的叙述会被折进整轮卡、只留末段文本在卡外
+  // （spec ui/focus-view.md 场景 2），「卡头上下都挨着正文行」这种形态只存在于
+  // 进行中的一轮里。这里量的是卡头自身的内衬节奏，与卡在哪一侧贴着正文无关。
+  //
+  // 进行态由两个信号共同决定：运行时 isStreaming，以及末条活动消息**看起来还
+  // 没写完**（末段文本仍是 streaming、或者还有没结束的工具）。
+  const messages = build();
+  (
+    messages[messages.length - 1].blocks as { stage?: "streaming" | "end" }[]
+  )[0].stage = "streaming";
+  await injector.updateMessages(messages);
+  await injector.startStreaming();
 
   await webviewPage.getByTestId("more-btn").click();
   await webviewPage.getByTestId("more-menu-focus-view-on").click();

@@ -6,10 +6,18 @@ import type { TurnChange } from "./turnChanges";
 /**
  * Focus 视图的布局项。
  *
- * 切分单位是**助手文本块**（spec ui/focus-view.md 场景 2）：非空文本块、成功
- * 交付的文件卡片、通知行是「结果」，各自常驻成行；夹在它们之间的过程块（工具
- * 调用、思考、压缩块）收进一张折叠卡。所以一条消息可能被切成多段、一段过程也
- * 可能跨几条消息 —— 行粒度因此是「片段」而不是「消息」。
+ * 切分单位**随这一轮的状态切换**（spec ui/focus-view.md 头部定案）：
+ *
+ * - **进行中**按助手文本块切分：非空文本块、成功交付的文件卡片、通知行是
+ *   「结果」，各自常驻成行；夹在它们之间的过程块（工具调用、思考、压缩块）
+ *   收进一张折叠卡。所以一条消息可能被切成多段、一段过程也可能跨几条消息
+ *   —— 行粒度因此是「片段」而不是「消息」。
+ * - **已结束的轮**收成「一张卡 + 最后一段叙述」：除这一轮最后一段非空文本
+ *   外，前面那些叙述与所有过程块一起进同一张卡；交付内容与通知行仍留卡外
+ *   （会把整轮卡切开）。
+ *
+ * 两种形态共用同一套片段与卡：形态差异只在「叙述算结果还是算过程」，渲染层
+ * 与虚拟列表一个字都不用改。
  *
  * 折叠**只改变布局项**，不改变消息本身：收起态一张卡收成一行，展开态把卡里的
  * 过程片段各自放回列表 —— 两种情况都由虚拟列表按行窗口化。参考实现 Claude
@@ -18,10 +26,10 @@ import type { TurnChange } from "./turnChanges";
  */
 export interface FocusFoldItem {
   kind: "fold";
-  /** 虚拟列表的行 key（`focus-fold:<卡内首段的片段 id>`），跨轮不重复。 */
+  /** 虚拟列表的行 key（`focus-fold:<卡内首段过程的片段 id>`），跨轮不重复。 */
   key: string;
   /**
-   * 卡内的过程片段（已按块切过）。
+   * 卡内的片段（已按块切过）：过程块，以及结算轮里被折的中间叙述。
    *
    * 只用于卡头的计数与「有没有思考」的判定 —— 卡内内容不从这里渲染。声明展开
    * 态后，这些片段由 `FocusMessageItem` 各自成行（带 `foldKey`）。
@@ -153,11 +161,14 @@ export interface FocusItems {
  * - `kept`：非空文本块、通知行、成功交付的文件卡片、助手消息上的图片 —— 都是
  *   给人看的结果，折进卡里用户就看不见/点不到了。
  * - `process`：工具调用、思考、压缩块 —— 这一轮「做了什么」。
+ * - `narration`：**结算轮里被折进卡的那几段叙述**（除这一轮最后一段之外的
+ *   非空文本块）。它和 `process` 一样进卡、展开后一样成行，只是不参与「卡的
+ *   身份」（见 `foldKeyOf`），所以单独成一档而不并进 `process`。
  * - `null`：渲染不出东西的块（空白文本、空白思考、`file_history`、
  *   `task_notification`）。既不常驻也不进卡，也不构成切分点 —— 否则会凭空
  *   多出一个空行或把一段过程切成两段。
  */
-type BlockRole = "kept" | "process" | null;
+type BlockRole = "kept" | "process" | "narration" | null;
 
 const isToolBlock = (block: MessageBlock): boolean => block.type === "tool";
 
@@ -178,10 +189,16 @@ function isDeliveredFileBlock(block: MessageBlock): boolean {
   return readDeliveredFiles(block).files.length > 0;
 }
 
-function blockRole(message: Message, block: MessageBlock): BlockRole {
+function blockRole(
+  message: Message,
+  block: MessageBlock,
+  /** 这一段文本属于「结算轮里被折的叙述」。只对 `text` 块有意义。 */
+  foldNarration: boolean,
+): BlockRole {
   switch (block.type) {
     case "text":
-      return block.content?.trim() ? "kept" : null;
+      if (!block.content?.trim()) return null;
+      return foldNarration ? "narration" : "kept";
     case "notice":
       return "kept";
     case "image":
@@ -204,7 +221,8 @@ function blockRole(message: Message, block: MessageBlock): BlockRole {
 /** 一条消息里连续同类块合成的一段。 */
 interface Segment {
   message: Message;
-  role: "kept" | "process";
+  /** `narration` = 结算轮里被折的那几段叙述（与过程块同理进卡）。 */
+  role: "kept" | "process" | "narration";
   /** 它来自可见消息里的哪一条。 */
   sourceIndex: number;
 }
@@ -213,13 +231,21 @@ interface Segment {
  * 把一条消息按「结果 / 过程」切成片段。
  *
  * 相邻同类块合成一段（`process` 段就是展开后的一行）：一段里的工具调用之间
- * 本来就有间距与时间线，拆得更碎只会多出空行。渲染层仍按片段消息渲染
+ * 本来就有间距与时间线，拆得更碎只会多出空行。被折的叙述单独成段（`narration`），
+ * 既不会并进相邻的工具行，也不影响卡的身份（见 `foldKeyOf`）。渲染层仍按片段消息渲染
  * （`<Message message={…} />` 只认 `blocks`），所以切分不需要给 Message 加参数。
  */
-function splitMessage(message: Message, sourceIndex: number): Segment[] {
+function splitMessage(
+  message: Message,
+  sourceIndex: number,
+  /** 结算轮：叙述文本按过程折起（**除了** `keepText` 指到的那一段）。 */
+  foldNarration: boolean,
+  /** 这一轮最后一段非空文本（`message.id + ":" + 块下标`）：唯一留在卡外的叙述。 */
+  keepText?: string,
+): Segment[] {
   const segments: Segment[] = [];
   let current: {
-    role: "kept" | "process";
+    role: "kept" | "process" | "narration";
     blocks: MessageBlock[];
     start: number;
   } | null = null;
@@ -237,7 +263,11 @@ function splitMessage(message: Message, sourceIndex: number): Segment[] {
     current = null;
   };
   (message.blocks ?? []).forEach((block, index) => {
-    const role = blockRole(message, block);
+    const role = blockRole(
+      message,
+      block,
+      foldNarration && message.id + ":" + index !== keepText,
+    );
     if (role === null) return;
     if (current && current.role === role) {
       current.blocks.push(block);
@@ -347,15 +377,67 @@ function hasReasoningBlock(messages: Message[]): boolean {
 }
 
 /**
+ * 这一轮最后一段非空助手文本（`message.id + ":" + 块下标`）。
+ *
+ * 结算后它是这一轮**唯一留在卡外**的叙述，其余叙述都按过程折进整轮卡
+ * （spec ui/focus-view.md 场景 2）。空白文本不算。
+ */
+function lastTextKey(messages: Message[]): string | undefined {
+  for (let m = messages.length - 1; m >= 0; m--) {
+    const blocks = messages[m].blocks ?? [];
+    for (let b = blocks.length - 1; b >= 0; b--) {
+      const block = blocks[b];
+      if (block.type === "text" && block.content?.trim()) {
+        return messages[m].id + ":" + b;
+      }
+    }
+  }
+  return undefined;
+}
+
+/**
+ * 这一轮有没有过程块（工具、思考、压缩）—— 没有就没什么可折的。
+ *
+ * 只有叙述的一轮（模型只说话、中间夹了一次成功交付也算）不折叙述：折了会把
+ * 一轮纯文本变成「一张只有叙述的空卡」，纯属噪声（spec「边界情况 › 空轮与
+ * 单条消息」）。
+ */
+function hasProcessBlock(messages: Message[]): boolean {
+  return messages.some((message) =>
+    (message.blocks ?? []).some(
+      (block) => blockRole(message, block, false) === "process",
+    ),
+  );
+}
+
+/**
+ * 一张卡的身份：卡内**第一段过程**的片段 id（被折的叙述跳过）。
+ *
+ * 跳过叙述是为了让身份跨「进行中 → 结算」不变：进行中的第一张卡从一段过程
+ * 开头，结算后它前面多出几段被折的叙述，那段过程还是同一段 ⇒ 用户刚展开的
+ * 卡不会被轮结束那一下收回去（spec ui/focus-view.md 场景 4）。整张卡都是被折
+ * 的叙述（中间只有一次成功交付、没有工具与思考）时退回首段。
+ */
+function foldKeyOf(segments: Segment[]): string {
+  const anchor =
+    segments.find((segment) => segment.role === "process") ?? segments[0];
+  return "focus-fold:" + anchor.message.id;
+}
+
+/**
  * 把可见消息折叠成布局项。
  *
- * 切分单位是**助手文本块**（spec ui/focus-view.md 场景 2）：每条助手消息先按
- * 「结果 / 过程」切成片段，轮内相邻的过程片段（哪怕跨消息）合成一张卡，结果
- * 片段各自常驻成行。所以同一轮有几段文本，就最多有几张卡，卡始终就地排在它
- * 两侧的两段文本之间 —— 原始顺序不变。
+ * 一条助手消息先按「结果 / 过程」切成片段，轮内相邻的可折片段（过程块、以及
+ * 结算轮里被折的叙述）合成一张卡、哪怕跨消息；结果片段各自常驻成行。形态由
+ * 「这一轮在不在跑」决定：
  *
- * 不折叠的情况：关闭 focus 视图，以及一轮里没有任何过程块（只有文本），后者
- * 不生成卡（没东西可折，卡反而增加噪声）。
+ * - **进行中**（spec 场景 3）：叙述全算结果。同一轮有几段文本就最多有几张卡，
+ *   卡始终就地排在它两侧的两段文本之间 —— 模型正在写的过渡语当场可见。
+ * - **已结束**（spec 场景 2）：除最后一段文本，前面几段叙述也算过程。于是整轮
+ *   收成「一张卡 + 末段文本」（交付内容与通知行仍留卡外、把卡切开）。
+ *
+ * 不折叠的情况：关闭 focus 视图，以及一轮里既没有任何过程块也没有被折的叙述
+ * （只有一段文本），后者不生成卡（没东西可折，卡反而增加噪声）。
  *
  * `isStreaming` 是「这一轮真的在跑」这个**运行时信号**（宿主 `onLoadingChange`
  * 推过来的那一颗）。进行态的卡必须由它说了算：用户按 Esc 中断时 SDK 不会再补
@@ -468,14 +550,38 @@ export function buildFocusItems(
     const run = messages.slice(startIndex, runEnd);
     index = runEnd;
 
+    // 这一轮是否已经收口：末条活动消息既没有未结束的块、也没有工具块
+    // （工具刚跑完、模型还没开始下一段响应时这一轮并没有结束）。中断的收尾
+    // 提示另算 —— 那是「这一轮为什么停了」的确定判据。
+    const lastMessage = run[run.length - 1];
+    const activity = lastActivityMessage(run) ?? lastMessage;
+    const ended =
+      endsWithErrorNotice(lastMessage) ||
+      (!hasFoldableToolBlock(activity) && !messageIsLive(activity));
+    const isTailRun = runEnd >= messages.length;
+    const liveTurn = isTailRun && !ended && isStreaming;
+
+    // **收口了就折叙述**：除这一轮最后一段文本，前面几段与过程块一起进卡，
+    // 整轮收成「一张卡 + 末段文本」（spec 场景 2）。进行中不折 —— 模型正在写
+    // 的过渡语必须当场看得见（spec 场景 3），所以同一轮一结束会重排一次。
+    const foldNarration = !liveTurn && hasProcessBlock(run);
+    const keepText = foldNarration ? lastTextKey(run) : undefined;
     const segments: Segment[] = [];
     run.forEach((runMessage, offset) =>
-      segments.push(...splitMessage(runMessage, startIndex + offset)),
+      segments.push(
+        ...splitMessage(
+          runMessage,
+          startIndex + offset,
+          foldNarration,
+          keepText,
+        ),
+      ),
     );
     // 整轮都渲染不出东西（上游已滤掉这种消息，这里只兜底）。
     if (segments.length === 0) continue;
 
-    // 轮内相邻的过程片段合成一张卡（可以跨消息）；结果片段各自一段。
+    // 轮内相邻的可折片段（过程块 + 被折的叙述）合成一张卡（可以跨消息）；
+    // 结果片段各自一段。
     const entries: Array<
       { kind: "kept"; segment: Segment } | { kind: "fold"; segments: Segment[] }
     > = [];
@@ -488,17 +594,6 @@ export function buildFocusItems(
       if (previous && previous.kind === "fold") previous.segments.push(segment);
       else entries.push({ kind: "fold", segments: [segment] });
     }
-
-    // 这一轮是否已经收口：末条活动消息既没有未结束的块、也没有工具块
-    // （工具刚跑完、模型还没开始下一段响应时这一轮并没有结束）。中断的收尾
-    // 提示另算 —— 那是「这一轮为什么停了」的确定判据。
-    const lastMessage = run[run.length - 1];
-    const activity = lastActivityMessage(run) ?? lastMessage;
-    const ended =
-      endsWithErrorNotice(lastMessage) ||
-      (!hasFoldableToolBlock(activity) && !messageIsLive(activity));
-    const isTailRun = runEnd >= messages.length;
-    const liveTurn = isTailRun && !ended && isStreaming;
 
     // 消息级操作只挂在源消息「最后一个结果片段」上（没有结果片段时退回最后一个
     // 片段）：折叠后它才在卡外看得见，也只出现一次。
@@ -519,8 +614,7 @@ export function buildFocusItems(
     );
     const lastFoldKey =
       foldEntries.length > 0
-        ? "focus-fold:" +
-          foldEntries[foldEntries.length - 1].segments[0].message.id
+        ? foldKeyOf(foldEntries[foldEntries.length - 1].segments)
         : undefined;
     if (isCompacting && liveTurn && lastFoldKey) {
       compactionFoldKey = lastFoldKey;
@@ -534,7 +628,7 @@ export function buildFocusItems(
         );
         continue;
       }
-      const foldKey = "focus-fold:" + entry.segments[0].message.id;
+      const foldKey = foldKeyOf(entry.segments);
       const isLastFold = foldKey === lastFoldKey;
       const expanded = expandedFolds?.has(foldKey) === true;
       const folded = entry.segments.map((segment) => segment.message);
