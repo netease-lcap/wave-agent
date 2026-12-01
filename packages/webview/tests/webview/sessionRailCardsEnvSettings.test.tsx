@@ -445,6 +445,46 @@ describe("对话信息栏 · 环境卡的附加目录", () => {
     expect(screen.queryByTestId("environment-row-extra-folder-1")).toBeNull();
   });
 
+  it("复制键跟着目录名走（不钉在行尾）：它在值那一格里，「+」在值格之外", () => {
+    // 照 CC 的槽位分工：复制键在名字之后的 `after` 槽、行尾 `trailing` 槽只放
+    // 「+」。两颗键都塞进行尾时（`.session-rail-row-primary` 的 `flex: 1 1 auto`
+    // 把剩余空间全吃掉），文件夹行多一颗「+」，它的复制键就要偏离工作树行一整颗键
+    // 的位置 —— 这条用例钉住「谁在哪一格」，几何由 e2e / 真机截图看。
+    render(
+      <EnvironmentCard
+        workdir="/home/dev/wave-agent"
+        worktree="/home/dev/wave-agent/.wave/worktrees/feat-rail"
+        onCopyPath={vi.fn()}
+        onCopyWorktreePath={vi.fn()}
+        onAddDirectory={vi.fn()}
+      />,
+    );
+
+    const dirRow = screen.getByTestId("environment-row-directory");
+    const dirValue = dirRow.querySelector(".session-rail-env-row-value");
+    expect(
+      dirValue?.querySelector(".session-rail-env-row-text")?.textContent,
+    ).toBe("wave-agent");
+    expect(
+      dirValue?.querySelector('[data-testid="environment-copy-path"]'),
+    ).not.toBeNull();
+    // 「+」不进值那一格：它是行尾的 trailing 槽。
+    expect(
+      dirValue?.querySelector('[data-testid="environment-add-directory"]'),
+    ).toBeNull();
+    expect(dirRow.querySelector(".session-rail-env-trailing")).not.toBeNull();
+
+    const worktreeValue = screen
+      .getByTestId("environment-row-worktree")
+      .querySelector(".session-rail-env-row-value");
+    expect(
+      worktreeValue?.querySelector(".session-rail-env-row-text")?.textContent,
+    ).toBe("feat-rail");
+    expect(
+      worktreeValue?.querySelector('[data-testid="environment-copy-worktree"]'),
+    ).not.toBeNull();
+  });
+
   it("「+」只在给了 onAddDirectory 时渲染，点了只把意图交出去、不多出行", () => {
     const onAddDirectory = vi.fn();
     render(

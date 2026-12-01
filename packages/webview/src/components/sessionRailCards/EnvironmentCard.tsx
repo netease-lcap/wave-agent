@@ -16,9 +16,13 @@ import "../../styles/sessionRailCards/environment.css";
  * 那行我方没有数据源，**留空**——不铺假数据也不放占位。
  *
  * 每一行也是照 CC 摆的：左端一枚弱化小字 label（主机 / 文件夹 / 工作树 / 分支），
- * 右边是值。CC 的行没有类别图标——它的行渲染里只有 label 与 value（附加一个只有
- * `sessionId` 行才有的复制键）——所以这里也不放图标：14px 下「文件夹」和「工作树」
- * 两个近似的目录图形分不出谁是谁，而汉字 label 一眼就能读。
+ * 右边是值。CC 的行没有类别图标——它的行渲染里只有 label 与 value——所以这里也不放
+ * 图标：14px 下「文件夹」和「工作树」两个近似的目录图形分不出谁是谁，而汉字 label
+ * 一眼就能读。
+ *
+ * 复制键的位置也照 CC 的槽位分工：复制键在名字**之后**（`after` 槽，卷 A 的
+ * `zD`），行尾 `trailing` 槽只留给「+」。所以文件夹行与工作树行的复制键是各自
+ * 跟着目录名走的、本来就不在同一列 —— 不为了让这两行对齐把两颗键都推到行尾。
  *
  * 「这一行没数据」由这里判断 —— 缺字段的那一行不渲染，一行正文都拼不出来时整卡
  * 返回 `null`：卡片壳的注释说得很明白，不要发出一个空壳。
@@ -157,28 +161,33 @@ export const EnvironmentCard: React.FC<EnvironmentCardProps> = ({
           data-testid="environment-row-directory"
         >
           <span className="session-rail-env-row-label">文件夹</span>
-          <span className="session-rail-row-primary" title={workdir}>
-            {lastPathSegment(path)}
+          <span
+            className="session-rail-row-primary session-rail-env-row-value"
+            title={workdir}
+          >
+            <span className="session-rail-env-row-text">
+              {lastPathSegment(path)}
+            </span>
+            {onCopyPath && (
+              <button
+                type="button"
+                className="session-rail-env-copy"
+                aria-label="复制路径"
+                title="复制路径"
+                data-testid="environment-copy-path"
+                onClick={onCopyPath}
+              >
+                <CopyPathIcon className="session-rail-env-copy-icon" />
+              </button>
+            )}
           </span>
-          {onCopyPath && (
-            <button
-              type="button"
-              className="session-rail-env-copy"
-              aria-label="复制路径"
-              title="复制路径"
-              data-testid="environment-copy-path"
-              onClick={onCopyPath}
-            >
-              <CopyPathIcon className="session-rail-env-copy-icon" />
-            </button>
-          )}
           {/* 「+」：照 CC 把添加键挂在文件夹行尾（它的 `addFolder.picker` 就在这一行）。
               点它只发一个意图，目录选择器与「加进安全区」都在宿主那边；这里既不弹
               窗也不往列表里塞行 —— 加成功的唯一凭据是宿主回推的那份列表。 */}
           {onAddDirectory && (
             <button
               type="button"
-              className="session-rail-env-copy"
+              className="session-rail-env-copy session-rail-env-trailing"
               aria-label="添加目录"
               title="添加目录到本会话"
               data-testid="environment-add-directory"
@@ -217,21 +226,26 @@ export const EnvironmentCard: React.FC<EnvironmentCardProps> = ({
           data-testid="environment-row-worktree"
         >
           <span className="session-rail-env-row-label">工作树</span>
-          <span className="session-rail-row-primary" title={worktreePath}>
-            {lastPathSegment(worktreePath)}
+          <span
+            className="session-rail-row-primary session-rail-env-row-value"
+            title={worktreePath}
+          >
+            <span className="session-rail-env-row-text">
+              {lastPathSegment(worktreePath)}
+            </span>
+            {onCopyWorktreePath && (
+              <button
+                type="button"
+                className="session-rail-env-copy"
+                aria-label="复制工作树路径"
+                title="复制工作树路径"
+                data-testid="environment-copy-worktree"
+                onClick={onCopyWorktreePath}
+              >
+                <CopyPathIcon className="session-rail-env-copy-icon" />
+              </button>
+            )}
           </span>
-          {onCopyWorktreePath && (
-            <button
-              type="button"
-              className="session-rail-env-copy"
-              aria-label="复制工作树路径"
-              title="复制工作树路径"
-              data-testid="environment-copy-worktree"
-              onClick={onCopyWorktreePath}
-            >
-              <CopyPathIcon className="session-rail-env-copy-icon" />
-            </button>
-          )}
         </div>
       )}
       {hasBranch && (
