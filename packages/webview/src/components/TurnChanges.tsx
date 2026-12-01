@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React from "react";
 import { isInsideSessionFolders, type TurnChange } from "../utils/turnChanges";
 import { Tooltip } from "./Tooltip";
 import "../styles/TurnChanges.css";
@@ -61,6 +61,14 @@ function parentDirOf(filePath: string): string {
 export interface TurnChangesProps {
   changes: TurnChange[];
   /**
+   * 当前展开着吗。**展开态由调用方持有**，不在组件里 `useState`：条挂在虚拟
+   * 行里，行随时会被卸载重建（新消息插进来、滚出视口再回来），存在组件里的
+   * 话用户什么都没做，它自己就变回收起了。
+   */
+  expanded: boolean;
+  /** 点「还有 N 个文件」/「收起」：交给调用方按轮记下这个选择。 */
+  onToggleExpanded: (next: boolean) => void;
+  /**
    * 点一行文件。路径原样交出去 —— 补绝对路径的口径只有一处
    * （ChatApp 的 `handleOpenFile`），这里再拼一次就会和消息里点路径分叉。
    */
@@ -77,11 +85,12 @@ export interface TurnChangesProps {
 
 export const TurnChanges: React.FC<TurnChangesProps> = ({
   changes,
+  expanded,
+  onToggleExpanded,
   onOpenFile,
   onUndo,
   roots,
 }) => {
-  const [expanded, setExpanded] = useState(false);
   // 这一轮没改文件：连壳都不留（空白与分隔线也算噪音，spec 场景 23）。
   if (changes.length === 0) return null;
 
@@ -203,7 +212,7 @@ export const TurnChanges: React.FC<TurnChangesProps> = ({
               className="turn-changes-more"
               data-testid="turn-changes-more"
               aria-expanded={expanded}
-              onClick={() => setExpanded((prev) => !prev)}
+              onClick={() => onToggleExpanded(!expanded)}
             >
               {expanded ? "收起" : `还有 ${hiddenCount} 个文件`}
             </button>

@@ -102,6 +102,11 @@ export interface FocusTurnChangesItem {
   kind: "turn-changes";
   /** 虚拟列表的行 key：全局只有一个这一行。 */
   key: string;
+  /**
+   * 展开态的 key = 这一轮的标识（轮首用户消息 id）：它跟着**轮**走，而 `key`
+   * 跟着**行**走 —— 新一轮开始时这是同一行，但已经不是同一轮了。
+   */
+  expandKey: string;
   changes: TurnChange[];
 }
 
