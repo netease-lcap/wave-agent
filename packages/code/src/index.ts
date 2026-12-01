@@ -43,6 +43,41 @@ export function parseSkillSourcesFlag(
   });
 }
 
+/**
+ * 解析 --max-turns。与 Claude Code 的差别是**有意收紧**：它用 `argParser(Number)`
+ * 不校验，于是 `0` 与非数字因 falsy 被静默当成「无上限」；评测脚本最不该遇到的
+ * 就是「设了上限其实没生效」，所以这里非法值直接抛错，启动即退出。
+ */
+export function parseMaxTurnsFlag(
+  flag: string | undefined,
+): number | undefined {
+  if (flag === undefined) return undefined;
+  const value = Number(flag);
+  if (!Number.isInteger(value) || value <= 0) {
+    throw new Error(
+      `Invalid --max-turns value: "${flag}". Expected a positive integer.`,
+    );
+  }
+  return value;
+}
+
+/**
+ * 解析 --skills。形状照 `parseSkillSourcesFlag`：未给出 ⇒ undefined（不传，
+ * 行为完全不变）；空串 ⇒ `[]`（一个技能都不留）；逗号分隔、逐项 trim。与来源
+ * 那条的区别是空项直接丢掉（`"a,,"` 就是 `["a"]`）：名单项没有值域，空项只可能
+ * 是手误，不值得让整条命令失败。
+ */
+export function parseSkillsFlag(
+  flag: string | undefined,
+): string[] | undefined {
+  if (flag === undefined) return undefined;
+  if (flag === "") return [];
+  return flag
+    .split(",")
+    .map((raw) => raw.trim())
+    .filter((name) => name !== "");
+}
+
 // Export main function for external use
 export async function main() {
   try {
@@ -130,6 +165,36 @@ export async function main() {
         description:
           "Comma-separated skill sources to load (e.g. 'user,project'). Use \"\" to load neither. Builtin and plugin skills are always loaded.",
         type: "string",
+        global: false,
+      })
+      .option("skills", {
+        description:
+          'Print mode only: keep only these skills (comma-separated; plugin skills as "plugin:name"). Use "" to keep none.',
+        type: "string",
+        global: false,
+      })
+      .option("max-turns", {
+        description:
+          "Print mode only: stop after N model requests (reported as error_max_turns)",
+        type: "string",
+        global: false,
+      })
+      .option("include-partial-messages", {
+        description:
+          "Print mode with --output-format stream-json only: emit tool begin / delta events while parameters stream",
+        type: "boolean",
+        global: false,
+      })
+      .option("session-persistence", {
+        description:
+          "Print mode only: --no-session-persistence keeps this run out of the transcript (no session file, no subagent transcript)",
+        type: "boolean",
+        global: false,
+      })
+      .option("verbose", {
+        description:
+          "Accepted for compatibility with Claude Code command lines; wave does not need it and it changes nothing",
+        type: "boolean",
         global: false,
       })
       .option("tools", {
@@ -745,6 +810,55 @@ export async function main() {
       process.exit(1);
     }
 
+    // 两个解析都是「写错就启动即报错」，理由同上一段：评测脚本最怕的是开关看着
+    // 生效、其实被静默吞掉。
+    let maxTurns: number | undefined;
+    let skillsAllowlist: string[] | undefined;
+    try {
+      maxTurns = parseMaxTurnsFlag(argv.maxTurns);
+      skillsAllowlist = parseSkillsFlag(argv.skills);
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : String(error));
+      process.exit(1);
+    }
+
+    // 这几个开关只在 print 模式有意义：别处的 stdout 属于 Ink UI，静默接受等于
+    // 让人以为它生效了。`--verbose` 是例外——它本来就是给从 Claude Code 抄来的
+    // 命令行兜底的，任何模式都接受且什么都不做。
+    if (argv.print === undefined) {
+      const offending = [
+        ["--max-turns", argv.maxTurns !== undefined],
+        ["--include-partial-messages", argv.includePartialMessages === true],
+        ["--skills", argv.skills !== undefined],
+        ["--no-session-persistence", argv.sessionPersistence === false],
+      ].find(([, given]) => given);
+      if (offending) {
+        console.error(`${offending[0]} requires print mode (-p).`);
+        process.exit(1);
+      }
+    } else {
+      // 同 Claude Code：部分消息就是「流式事件的出口」，不给流式格式就没有意义。
+      if (
+        argv.includePartialMessages === true &&
+        argv.outputFormat !== "stream-json"
+      ) {
+        console.error(
+          "--include-partial-messages requires print mode with --output-format stream-json.",
+        );
+        process.exit(1);
+      }
+      // 有意收紧（CC 允许这种组合）：恢复了却不落盘是半截语义，宁可启动即拒。
+      if (
+        argv.sessionPersistence === false &&
+        (argv.restore !== undefined || argv.continue === true)
+      ) {
+        console.error(
+          "--no-session-persistence cannot be combined with --restore or --continue.",
+        );
+        process.exit(1);
+      }
+    }
+
     let worktreeSession: WorktreeSession | undefined;
     if (
       argv.worktree !== undefined ||
@@ -861,6 +975,10 @@ export async function main() {
         continueLastSession: argv.continue as boolean | undefined,
         message: argv.print,
         outputFormat: argv.outputFormat as "text" | "json" | "stream-json",
+        maxTurns,
+        includePartialMessages: argv.includePartialMessages === true,
+        skillsAllowlist,
+        persistSession: argv.sessionPersistence !== false,
         bypassPermissions: argv.dangerouslySkipPermissions as
           | boolean
           | undefined,

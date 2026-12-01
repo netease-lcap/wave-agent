@@ -1411,6 +1411,15 @@ export class Agent {
     return this.aiManager.isLoading;
   }
 
+  /**
+   * 本会话的回合循环是否撞上 `maxTurns`（`-p --max-turns`）停下。到限是正常
+   * 收尾不是崩溃，所以循环不抛错、只留这条事实给信封层区分
+   * （spec automation/headless-eval.md 验收场景 1-2）。
+   */
+  public get turnLimitReached(): boolean {
+    return this.aiManager.getTurnLimitReached();
+  }
+
   /** Get message compaction status */
   public get isCompacting(): boolean {
     return this.aiManager.getIsCompacting();

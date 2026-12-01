@@ -184,6 +184,8 @@ describe("AIManager maxTurns", () => {
 
     // maxTurns: 2 means depth 0 + depth 1 = 2 calls, then stopped
     expect(aiService.callAgent).toHaveBeenCalledTimes(2);
+    // 到限是正常收尾（不抛错），但这条事实要留给信封层区分「到限」与「报错」
+    expect(aiManager.getTurnLimitReached()).toBe(true);
   });
 
   it("should not affect behavior when maxTurns is unset", async () => {
@@ -252,6 +254,44 @@ describe("AIManager maxTurns", () => {
 
     // maxTurns: 1 means only the initial call, no recursion
     expect(aiService.callAgent).toHaveBeenCalledTimes(1);
+  });
+
+  it("没到限时不留「到限」标记，没设上限时也不留", async () => {
+    let callCount = 0;
+    vi.mocked(aiService.callAgent).mockImplementation(async () => {
+      callCount++;
+      // 第一轮调工具，第二轮正常结束：两轮都跑完了，不算到限
+      if (callCount === 1) {
+        return {
+          content: "Tool response",
+          usage: { prompt_tokens: 10, completion_tokens: 20, total_tokens: 30 },
+          tool_calls: [
+            {
+              type: "function" as const,
+              id: "call-1",
+              function: { name: "test-tool", arguments: "{}" },
+            },
+          ],
+        };
+      }
+      return {
+        content: "done",
+        usage: { prompt_tokens: 10, completion_tokens: 20, total_tokens: 30 },
+        tool_calls: [],
+      };
+    });
+
+    const container = createContainer();
+    const aiManager = new AIManager(container, {
+      workdir: "/test/workdir",
+      stream: false,
+      maxTurns: 3,
+    });
+
+    await aiManager.sendAIMessage({ recursionDepth: 0 });
+
+    expect(aiService.callAgent).toHaveBeenCalledTimes(2);
+    expect(aiManager.getTurnLimitReached()).toBe(false);
   });
 
   it("should log when maxTurns stops recursion", async () => {

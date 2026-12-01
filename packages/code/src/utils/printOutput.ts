@@ -50,8 +50,14 @@ export interface ToolCallRecord {
  */
 export interface PrintResult {
   type: "result";
-  subtype: "success" | "error_during_execution";
+  /**
+   * `error_max_turns` 是 --max-turns 到限的专用档（与 CC 同名同义）：到限不是
+   * 崩溃，但也不能说成成功，所以单独一档而不是并进 `error_during_execution`。
+   */
+  subtype: "success" | "error_during_execution" | "error_max_turns";
   is_error: boolean;
+  /** 循环为什么结束。目前只有 `max_turns` 一档取值，其余情形不出现。 */
+  terminal_reason?: "max_turns";
   result?: string;
   session_id: string;
   num_turns: number;
@@ -69,6 +75,10 @@ export interface PrintSessionInit {
   cwd: string;
   permissionMode: PermissionMode;
   tools: string[];
+  /** 模型这次真正能看到的技能名单（`--skills` 过滤之后），与 CC 的 init 同形。 */
+  skills: string[];
+  /** 本次运行会不会写转录；`--no-session-persistence` 时为 false。 */
+  persistSession: boolean;
 }
 
 export interface PrintResultInput {
@@ -77,10 +87,19 @@ export interface PrintResultInput {
   usages: Usage[];
   /** 运行本身失败（建 agent / 发消息抛错），不是工具级失败。 */
   isError?: boolean;
+  /** 回合循环撞上 --max-turns 上限停下（`Agent.turnLimitReached`）。 */
+  turnLimitReached?: boolean;
+  /** 传进来的上限值：到限路径的 `num_turns` 要等于它。 */
+  maxTurns?: number;
 }
 
 export interface PrintOutputOptions {
   format: OutputFormat;
+  /**
+   * `--include-partial-messages`：工具一冒头就写 `begin`、参数增量写 `delta`。
+   * 关着的时候这两个 subtype 一个都不出现，其余事件与今天逐字段一致。
+   */
+  includePartialMessages?: boolean;
   /** stdout 写入口，便于单测注入。 */
   write?: (chunk: string) => void;
 }
@@ -88,6 +107,9 @@ export interface PrintOutputOptions {
 export class PrintOutput {
   readonly format: OutputFormat;
   private readonly writeStdout: (chunk: string) => void;
+  private readonly includePartialMessages: boolean;
+  /** 已经写过 `begin` 的工具：同一个 id 只报一次「冒头」。 */
+  private readonly begunTools = new Set<string>();
 
   private readonly assistantTexts: string[] = [];
   private readonly toolCalls = new Map<string, ToolCallRecord>();
@@ -106,6 +128,7 @@ export class PrintOutput {
 
   constructor(options: PrintOutputOptions) {
     this.format = options.format;
+    this.includePartialMessages = options.includePartialMessages ?? false;
     this.writeStdout =
       options.write ?? ((chunk: string) => void process.stdout.write(chunk));
   }
@@ -127,6 +150,8 @@ export class PrintOutput {
         cwd: snapshot.cwd,
         permission_mode: snapshot.permissionMode,
         tools: snapshot.tools,
+        skills: snapshot.skills,
+        persist_session: snapshot.persistSession,
       }) + "\n",
     );
     for (const line of this.pendingBeforeInit) this.writeStdout(line);
@@ -183,15 +208,56 @@ export class PrintOutput {
   /**
    * 工具事件。
    *
-   * 只看两个阶段：
-   * - `running`：执行开始，参数已完整。**按 id 去重**——`onShortResultUpdate`
-   *   会带着 `running` 再发一次，不去重就会重复记一条调用。
-   * - `end`：拿到最终成功/失败。权限拒绝的路径**只有 end 没有 running**，
+   * SDK 的四个阶段一一对应到事件：
+   * - `start`：工具刚冒头（名字与 id 已知，参数还在流里）→ `begin`。只在
+   *   `--include-partial-messages` 下发出，一个 id 一次。
+   * - `streaming`：参数增量 → `delta`（`input_delta`），同样只在那个开关下发出。
+   * - `running`：执行开始，参数已完整 → `start`。**按 id 去重**——
+   *   `onShortResultUpdate` 会带着 `running` 再发一次，不去重就会重复记一条调用。
+   * - `end`：拿到最终成功/失败 → `end`。权限拒绝的路径**只有 end 没有 running**，
    *   所以条目必须在两个阶段都能建立，否则被拒的工具会从序列里消失。
+   *
+   * `end` 必须真的是执行结束。Messages 后端在内容块收尾时会先发一个**执行前**的
+   * `end`（`services/anthropicMessagesApi.ts` 的 `content_block_stop` 分支，只带
+   * 参数、不带结果），它在执行层之外，不能算这次调用的结束：照单收下会让
+   * `tool/end` 抢在 `tool/start` 前面，并把这个 id 的去重位占掉，真正执行开始时
+   * 反而被吞。执行结束的每个 `end` 都带 `success`，那条不收即可。
    */
   toolUpdate(params: ToolBlockUpdateCallbackParams): void {
     const { id, stage } = params;
     if (!id) return;
+
+    if (stage === "start") {
+      if (!this.includePartialMessages || this.begunTools.has(id)) return;
+      this.begunTools.add(id);
+      if (this.format === "stream-json") {
+        this.writeEvent({
+          type: "tool",
+          subtype: "begin",
+          message_id: params.messageId,
+          tool_use_id: id,
+          name: params.name,
+        });
+      }
+      return;
+    }
+
+    if (stage === "streaming") {
+      if (!this.includePartialMessages) return;
+      const inputDelta = params.parametersChunk;
+      // 空帧不写：没内容的增量是噪音，消费方按序拼接时也用不上。
+      if (!inputDelta) return;
+      if (this.format === "stream-json") {
+        this.writeEvent({
+          type: "tool",
+          subtype: "delta",
+          message_id: params.messageId,
+          tool_use_id: id,
+          input_delta: inputDelta,
+        });
+      }
+      return;
+    }
 
     if (stage === "running") {
       if (this.toolCalls.has(id)) return;
@@ -210,6 +276,8 @@ export class PrintOutput {
     }
 
     if (stage === "end") {
+      // 执行前的那个 end（参数收齐、还没跑）只带参数：不是这条调用的结束。
+      if (params.success === undefined) return;
       const record = this.upsertToolCall(id, params);
       record.success = params.success;
       if (params.error) record.error = params.error;
@@ -225,8 +293,6 @@ export class PrintOutput {
         });
       }
     }
-    // start / streaming：参数还在流里（start 无完整参数、streaming 是增量片段），
-    // 都不构成一条可读的工具调用记录。
   }
 
   /** 错误块：进 `errors`，不改 `is_error`——工具失败不等于本次运行失败。 */
@@ -238,23 +304,45 @@ export class PrintOutput {
 
   /** 生成 envelope；结构化模式下同时写出去（json 单条 / stream-json 末行）。 */
   result(input: PrintResultInput): PrintResult {
+    const turnLimitReached = input.turnLimitReached === true;
     const errors = [...this.errors];
     const resultText = this.finalText();
+    // 到限是「循环自己停下」，文案照抄 CC，并进 errors 让消费方不必读
+    // terminal_reason 也能看出原因；已经有一条同样的话就不重复塞。
+    const maxTurnsMessage =
+      turnLimitReached && input.maxTurns !== undefined
+        ? `Reached maximum number of turns (${input.maxTurns})`
+        : turnLimitReached
+          ? "Reached maximum number of turns"
+          : undefined;
+    if (maxTurnsMessage && !errors.includes(maxTurnsMessage)) {
+      errors.push(maxTurnsMessage);
+    }
     // 除了「抛错」，还有一类运行失败不会抛出：模型不可用 / 鉴权失败这类请求级
     // 错误只落一个错误块，循环正常收尾。判据取「有错且一句话正文都没产出」——
     // 压缩失败、hook 报错这类可恢复错误后面还跟着回答，不会被算成失败。
     const isError =
-      (input.isError ?? false) || (errors.length > 0 && resultText === "");
+      (input.isError ?? false) ||
+      turnLimitReached ||
+      (errors.length > 0 && resultText === "");
     const envelope: PrintResult = {
       type: "result",
-      subtype: isError ? "error_during_execution" : "success",
+      subtype: turnLimitReached
+        ? "error_max_turns"
+        : isError
+          ? "error_during_execution"
+          : "success",
       is_error: isError,
       session_id: input.sessionId,
-      num_turns: this.numTurns,
+      // 到限路径的 num_turns 就是传进来的上限（那是真正发起的请求次数）；
+      // 成功路径维持既有口径（按 assistant 消息累计）。
+      num_turns:
+        turnLimitReached && input.maxTurns ? input.maxTurns : this.numTurns,
       duration_ms: input.durationMs,
       usage: sumUsage(input.usages),
       model_usage: calculateTokenSummary(input.usages),
       tool_calls: [...this.toolCalls.values()],
+      ...(turnLimitReached ? { terminal_reason: "max_turns" as const } : {}),
       ...(errors.length > 0 ? { errors } : {}),
       // 失败版没有 result（对齐 CC 的错误版）；成功版即使为空也给空串
       ...(isError ? {} : { result: resultText }),
@@ -263,10 +351,14 @@ export class PrintOutput {
       this.writeEvent(envelope, false);
     } else {
       // text 模式的唯一 stdout 写点：最终答案（结尾补一个换行），失败时是
-      // Claude Code 的同款文案「Execution error」，**不带**结尾换行（它只在
-      // 成功分支补换行），逐字照抄。
+      // Claude Code 的同款文案「Execution error」（**不带**结尾换行，它只在
+      // 成功分支补换行，逐字照抄）；到限用 CC 的 `Error: Reached max turns (N)`。
       this.writeStdout(
-        isError ? "Execution error" : withTrailingNewline(resultText),
+        maxTurnsMessage
+          ? `Error: Reached max turns (${input.maxTurns})\n`
+          : isError
+            ? "Execution error"
+            : withTrailingNewline(resultText),
       );
     }
     return envelope;

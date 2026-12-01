@@ -182,6 +182,13 @@ export interface SkillManagerOptions {
    * 按项目级归类。
    */
   additionalDirectories?: string[];
+  /**
+   * 只保留这些技能（名字取自清单，插件技能带 `plugin:name` 前缀）。
+   * `undefined` = 不限定；`[]` = 一个都不留。过滤作用在读取层
+   * （`getAvailableSkills` / `getSkillMetadata` / `loadSkill`），所以清单、
+   * 「技能不存在」的报错体与真正的调用一起收窄。
+   */
+  skillsAllowlist?: string[];
 }
 
 export interface ParsedSkillFile {
