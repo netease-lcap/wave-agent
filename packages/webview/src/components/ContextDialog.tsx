@@ -6,8 +6,9 @@
  * 那个百分比用量环上的非模态浮层**（点环或运行 `/context` 都能打开，不遮对话、
  * 不挡输入框），内容是分段占用条 + 分类行（色块 + 名称 + tokens + 百分比）+ 可
  * 折叠明细。**分类判据一律用 `category.id` / `category.kind`，绝不用 `name`**
- * ——显示名会变，SDK 的类型注释里对这条写了出处。显示名也在这层映射成中文
- * （`CATEGORY_LABELS`）：SDK 送的 `name` 与 CLI 的报告共用，不能就地翻译。
+ * ——显示名会变，SDK 的类型注释里对这条写了出处。显示名、配色与百分比的取词在
+ * `utils/contextCategories`（对话信息栏的上下文卡读同一份）：SDK 送的 `name` 与
+ * CLI 的报告共用，不能就地翻译。
  *
  * 定位复用 `useAnchoredMenuStyle`（下 → 翻上 → 收到可用高度内部滚动），与侧边栏
  * 会话菜单同一套；关闭走点外部 + Esc（点环本身不算外部，见 `anchorRef`）。
@@ -24,7 +25,13 @@ import React, {
   useState,
 } from "react";
 import type { RefObject } from "react";
-import type { ContextBreakdown, ContextCategory } from "wave-agent-sdk/types";
+import type { ContextBreakdown } from "wave-agent-sdk/types";
+import {
+  categoryColor,
+  categoryLabel,
+  formatTokens,
+  percentLabel,
+} from "../utils/contextCategories";
 import { useAnchoredMenuStyle } from "../utils/anchoredMenu";
 import type { MenuAnchorRect } from "../utils/anchoredMenu";
 import { viewportSize } from "../utils/viewport";
@@ -66,37 +73,6 @@ function fallbackAnchorRect(): MenuAnchorRect {
  */
 let nextRequestId = 0;
 
-/** 分类色块：按 `kind` 分档，`used` 再按 `id` 分色。 */
-const CATEGORY_COLORS: Record<string, string> = {
-  systemPrompt: "#8b7bd8",
-  systemTools: "#5a9bd5",
-  mcpTools: "#4bb3a5",
-  memory: "#d8a657",
-  skills: "#b5838d",
-  agents: "#7a9e7e",
-  messages: "#e07a5f",
-  buffer: "#6b6b6b",
-  free: "#2f2f2f",
-};
-
-/**
- * 分类显示名。SDK 下发的 `name` 是英文，且被 CLI 的 /context 报告共用
- * （`formatContextBreakdown` 的输出和它的测试钉着原文），所以中文化只在这一层
- * 按 `id` 映射 —— 与文件头「判据一律用 `id`，绝不用 `name`」同一条规矩。
- * 遇到未知 id 就退回 SDK 的名字，不会显示空白。
- */
-const CATEGORY_LABELS: Record<string, string> = {
-  systemPrompt: "系统提示词",
-  systemTools: "系统工具",
-  mcpTools: "MCP 工具",
-  memory: "记忆文件",
-  skills: "技能",
-  agents: "自定义代理",
-  messages: "对话消息",
-  buffer: "自动压缩预留",
-  free: "剩余空间",
-};
-
 /** 记忆来源（SDK 给的是 `project` / `user` / `local` / `rules`）。 */
 const MEMORY_TYPE_LABELS: Record<string, string> = {
   project: "项目",
@@ -105,26 +81,9 @@ const MEMORY_TYPE_LABELS: Record<string, string> = {
   rules: "规则",
 };
 
-function categoryLabel(category: ContextCategory): string {
-  return CATEGORY_LABELS[category.id] ?? category.name;
-}
-
-function formatTokens(tokens: number): string {
-  return tokens.toLocaleString("en-US");
-}
-
 /** 某个 tokens 值占窗口的比例，如 `83.5%`（阈值那一行用）。 */
 function windowShareLabel(tokens: number, window: number): string {
   return `${Number(((tokens / window) * 100).toFixed(1))}%`;
-}
-
-function percentLabel(category: ContextCategory, window: number): string {
-  // free / buffer 不占对话可用量，百分比列给 `—`（spec 场景 2）。
-  if (category.kind !== "used") return "—";
-  if (window <= 0) return "—";
-  const percent = (category.tokens / window) * 100;
-  if (percent > 0 && percent < 0.1) return "<0.1%";
-  return `${percent.toFixed(1)}%`;
 }
 
 function formatClock(date: Date): string {
@@ -359,7 +318,7 @@ const ContextDialog: React.FC<
               className={`context-meter-segment context-segment-${category.kind}`}
               style={{
                 flexGrow: Math.max(category.tokens, 0),
-                backgroundColor: CATEGORY_COLORS[category.id] ?? "#555",
+                backgroundColor: categoryColor(category.id),
               }}
               title={`${categoryLabel(category)}: ${formatTokens(category.tokens)} tokens`}
             />
@@ -376,7 +335,7 @@ const ContextDialog: React.FC<
               <span
                 className="context-legend-swatch"
                 style={{
-                  backgroundColor: CATEGORY_COLORS[category.id] ?? "#555",
+                  backgroundColor: categoryColor(category.id),
                 }}
               />
               <span className="context-legend-name">

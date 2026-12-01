@@ -57,7 +57,11 @@ import type { AgentsReadState } from "../utils/agentsReadState";
 import { agentsReadStateFromMessage } from "../utils/agentsReadState";
 import { SessionBoard } from "./SessionBoard";
 import { SessionListPopup } from "./SessionListPopup";
-import type { ContextUsage, SessionMetadata } from "wave-agent-sdk/types";
+import type {
+  ContextBreakdown,
+  ContextUsage,
+  SessionMetadata,
+} from "wave-agent-sdk/types";
 import { PluginMarketPage } from "./PluginMarketPage";
 import { ArtifactsPage } from "./ArtifactsPage";
 import { DesktopWorkdirSelector } from "./DesktopWorkdirSelector";
@@ -960,6 +964,19 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   // 栏的上下文卡都读它 —— 一个对象喂两处，百分比与 tokens 行不可能来自两次取数、
   // 两个分母。Undefined = 还没收到（spec 场景 4: 环不带百分比、卡整张不渲染）。
   const [contextUsage, setContextUsage] = useState<ContextUsage | undefined>();
+  // 上下文卡的构成明细（spec desktop-session-rail.md 场景 75–78）：宿主那份
+  // getContextBreakdown 报告。与上面那份用量快照是**两条链路** —— 用量由宿主推、
+  // 构成按需取。连「这是哪条会话的」一起存：切会话时旧报告一律不显示（渲染期按
+  // 会话过滤，不在消息处理器里清 state —— 那条路与 usageSessionRef 是同一个坑）。
+  const [railContextBreakdown, setRailContextBreakdown] = useState<
+    { sessionId?: string; breakdown: ContextBreakdown } | undefined
+  >();
+  /** 在途的那笔构成请求：回包按 requestId 认领，浮层自己的那笔不接。 */
+  const railContextRequestRef = useRef<{
+    requestId: string;
+    sessionId?: string;
+  } | null>(null);
+  const railContextSeqRef = useRef(0);
   // 对话信息栏的显示偏好（spec desktop-session-rail.md 故事 3）：与聚焦视图同档 ——
   // 存 localStorage、默认收起（偏好先关着跑，成熟后再评估默认值）。入口只有顶栏那颗
   // ⓘ：它属于「当前视图的开关」，与面板收起按钮同族，设置页不挂复本（同一开关两个
@@ -3847,6 +3864,22 @@ export const ChatApp: React.FC<ChatAppProps> = ({
             : undefined,
         );
         break;
+      case "contextBreakdownResponse": {
+        // 上下文卡自己那一笔（浮层有它自己的一条监听，两边各自按 requestId 认领，
+        // 互不串台）。
+        if (!forThisPane(message)) break;
+        const pending = railContextRequestRef.current;
+        if (!pending || pending.requestId !== message.requestId) break;
+        railContextRequestRef.current = null;
+        // 取不到（旧宿主没有这条 RPC / RPC 失败）就退回单色用量条 + tokens 行：
+        // 不报错、不占位、整卡也不消失（spec 场景 77）。
+        setRailContextBreakdown(
+          message.breakdown
+            ? { sessionId: pending.sessionId, breakdown: message.breakdown }
+            : undefined,
+        );
+        break;
+      }
       case "agentsContentResponse":
         // AGENTS.md editor contents (settings 个性化 view). Requested by the
         // settings page (root instance only), so replies are untagged — the
@@ -4099,6 +4132,28 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     isDesktop,
     postToHost,
     paneId,
+  ]);
+
+  // 上下文卡的构成明细（spec desktop-session-rail.md 场景 75–78）：与列里其它卡同
+  // 一条闸 —— 列收起 / 让位 / 还停在新对话页时都不发请求。节奏是「这条会话在屏上取
+  // 一次、这一轮结束再取一次」，与 `/context` 浮层「本轮结束后自动刷新」同一个理由：
+  // 生成中取到的构成必然落后于这一轮。生成中不取，结束后 `railContextIdle` 翻回 true
+  // 就自然再取一次。
+  const railContextSessionId = state.currentSession?.id;
+  const railContextIdle = !state.isStreaming && !state.isCompacting;
+  useEffect(() => {
+    if (!sessionRailDataEnabled || !railContextIdle) return;
+    const requestId = `rail-context-${++railContextSeqRef.current}`;
+    railContextRequestRef.current = {
+      requestId,
+      sessionId: railContextSessionId,
+    };
+    postToHost({ command: "getContextBreakdown", requestId });
+  }, [
+    sessionRailDataEnabled,
+    railContextIdle,
+    railContextSessionId,
+    postToHost,
   ]);
 
   // 「原地守卫」：清空（`/clear`）或原地恢复替换当前会话会把正在跑的这一轮生成、
@@ -4551,6 +4606,16 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     );
     dispatch({ type: "SHOW_DIALOG", payload: { type: "context" } });
   }, []);
+
+  /**
+   * 上下文卡里的「压缩对话」（spec desktop-session-rail.md 场景 79/80）：发的是与
+   * 输入框里敲 `/compact`（不带附加指令）**完全相同**的那条请求 —— 卡不自己改用量
+   * 数字、不自己起进度，压缩过程与结果仍由宿主已有的压缩消息驱动。生成中照常可点：
+   * 判据与 /compact 一致，界面不自己发明禁用条件。
+   */
+  const handleCompactSession = useCallback(() => {
+    postToHost({ command: "compact" });
+  }, [postToHost]);
 
   /**
    * 环的点击：浮层已经开着就收起。点环本身不算「点外部」（`ContextDialog` 的
@@ -8346,7 +8411,16 @@ export const ChatApp: React.FC<ChatAppProps> = ({
       usedPercent={contextUsage?.percent}
       usedTokens={contextUsage?.tokens}
       windowTokens={contextUsage?.window}
+      // 构成明细只认「这份报告是哪条会话的」：切会话时旧的那份不显示 —— 与上面
+      // 那份用量快照同一口径，宁可退回单色条，也不把上一场会话的构成贴到这一场。
+      breakdown={
+        railContextBreakdown &&
+        railContextBreakdown.sessionId === state.currentSession?.id
+          ? railContextBreakdown.breakdown
+          : undefined
+      }
       onOpenPanel={openContextPanel}
+      onCompact={handleCompactSession}
     />,
     <ConnectorsCard
       id="connectors"
