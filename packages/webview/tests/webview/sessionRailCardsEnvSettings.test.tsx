@@ -321,6 +321,28 @@ describe("对话信息栏 · 设置卡", () => {
     expect(screen.getByText("opus")).toBeTruthy();
   });
 
+  it("给了 control 的行渲染控件、值那一列让位，且整行不是按钮", () => {
+    render(
+      <SettingsCard
+        rows={[
+          {
+            label: "模型",
+            value: "sonnet",
+            control: <button type="button">切换模型</button>,
+          },
+        ]}
+      />,
+    );
+
+    const row = screen.getByTestId("settings-row-0");
+    // 行里有控件时不能把整行包成 button：按下去要有意义的是控件本身。
+    expect(row.tagName).toBe("DIV");
+    expect(screen.getByRole("button", { name: "切换模型" })).toBeTruthy();
+    // 值那一列让位给控件，不再重复一份文本（否则同一行里模型名会出现两次）。
+    expect(row.querySelector(".session-rail-setting-value")).toBeNull();
+    expect(row.querySelector(".session-rail-setting-control")).toBeTruthy();
+  });
+
   it("rows 为空时返回 null", () => {
     const { container } = render(<SettingsCard rows={[]} />);
     expect(container.innerHTML).toBe("");

@@ -14,3 +14,47 @@
   color: var(--vscode-descriptionForeground, #999);
   font-variant-numeric: tabular-nums;
 }
+
+/* ── 值那一侧是就地编辑控件（spec desktop-session-rail.md 场景 57–60）────────
+   底栏那两颗按钮搬进 20px 高的行里，所以要收内衬、把字色压到与纯展示的值同一档；
+   右端贴齐行右缘 —— 也就是原来 `.session-rail-setting-value` 所在的位置。 */
+.session-rail-setting-control {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  margin-left: auto;
+  min-width: 0;
+}
+
+/* 模型名与权限模式全称都可能很长：按钮自己撑到 132 才省，比纯展示那列的 50% 宽一点
+   （下拉还带着箭头，太窄会把文字挤成一个词）。 */
+.session-rail-setting-control .model-picker-trigger,
+.session-rail-setting-control .permission-mode-select {
+  max-width: 132px;
+  padding: 0 4px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 20px;
+  color: var(--vscode-descriptionForeground, #999);
+}
+
+.session-rail-setting-control .model-picker-name,
+.session-rail-setting-control .permission-mode-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 下拉在卡里**向下**展开，与底栏那颗正好相反：底栏向上是因为背后只有输入框、视口
+   底部会裁；设置卡贴着列顶，往上展开会顶出列外。右对齐，免得 180/140 宽的菜单越过
+   列的左边界。列自身的 `overflow` 不用为它放开 —— 菜单只在列内展开，实测不会被裁。 */
+.session-rail-setting-control .model-picker-menu,
+.session-rail-setting-control .permission-mode-menu {
+  top: 100%;
+  bottom: auto;
+  left: auto;
+  right: 0;
+  margin-top: 4px;
+  margin-bottom: 0;
+}

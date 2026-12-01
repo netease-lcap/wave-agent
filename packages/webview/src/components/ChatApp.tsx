@@ -8,7 +8,12 @@ import React, {
   useSyncExternalStore,
 } from "react";
 import { MessageList } from "./MessageList";
-import { MessageInput, permissionModeLabel } from "./MessageInput";
+import { MessageInput } from "./MessageInput";
+import { ModelPicker } from "./ModelPicker";
+import {
+  PermissionModePicker,
+  permissionModeLabel,
+} from "./PermissionModePicker";
 import type { MessageInputHandle } from "./MessageInput";
 import { ChatHeader } from "./ChatHeader";
 import { Tooltip } from "./Tooltip";
@@ -103,6 +108,7 @@ import type {
   NotificationSound,
   OpenFileTab,
   PanelTab,
+  PermissionMode,
   PrefillDraftRequest,
   PushNotificationControl,
   ThemeSource,
@@ -5301,6 +5307,16 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     [isRemotePage, postToHost],
   );
 
+  // 对话信息栏「设置」卡里权限模式那一行（spec desktop-session-rail.md 场景 57–60）：
+  // 与底栏那颗是同一个组件、同一条宿主命令。改完两边一起变，因为读的是同一份
+  // `state.permissionMode`（宿主用 `updatePermissionMode` 回推，不在本地各存一份）。
+  const handlePermissionModeChange = useCallback(
+    (mode: PermissionMode) => {
+      vscode.postMessage({ command: "setPermissionMode", mode });
+    },
+    [vscode],
+  );
+
   // 对话信息栏「后台任务」卡行内那颗「停止」：与右侧面板同一个 hook —— 同一条命令、
   // 同一套「停止中...」的置位与解除（spec 场景 53–56）。通道走 `postToHost`（带
   // `paneId`，多窗格时这条会话级别的命令要落到本窗格的那个 agent 上）。
@@ -8210,8 +8226,34 @@ export const ChatApp: React.FC<ChatAppProps> = ({
       key="settings"
       id="settings"
       rows={[
-        { label: "模型", value: currentModel ?? "默认" },
-        { label: "权限模式", value: permissionModeLabel(state.permissionMode) },
+        {
+          label: "模型",
+          // 就地改（spec desktop-session-rail.md 场景 57–60）：控件就是底栏那颗
+          // `ModelPicker` —— 同一份清单、同一份当前值、同一条 `setModel`。清单还没
+          // 回来时它自己不渲染（场景 59），这一行退回显示当前模型名的纯文本。
+          value: currentModel ?? "默认",
+          control:
+            configuredModels.length > 0 ? (
+              <ModelPicker
+                models={configuredModels}
+                currentModel={currentModel}
+                disabled={inputDisabled}
+                onSelect={handleModelSelect}
+              />
+            ) : undefined,
+        },
+        {
+          label: "权限模式",
+          // 同上：与底栏共用 `PermissionModePicker`，改完两边一起变。
+          value: permissionModeLabel(state.permissionMode),
+          control: (
+            <PermissionModePicker
+              permissionMode={state.permissionMode}
+              disabled={inputDisabled}
+              onChange={handlePermissionModeChange}
+            />
+          ),
+        },
       ]}
     />,
     <ProgressCard
