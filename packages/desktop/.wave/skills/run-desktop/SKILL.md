@@ -69,11 +69,22 @@ node .wave/skills/run-desktop/driver.mjs --shots "$S" < "$S/cmds.txt"
 | `fill <selector> <text>` | 往输入框灌文本                                             |
 | `press <key>`            | `Enter` / `Escape` / `Control+a` …                         |
 | `eval <expr>`            | 在页面里求值，拿不到界面上直接能看到的东西时用             |
+| `show` / `hide`          | 把窗口摆回屏幕中央显示 / 再挪回屏幕外（见「静默启动」）    |
 | `url` / `quit`           | 当前 URL / 关掉应用                                        |
 
-进程参数：`--shots <dir>`（截图目录，默认系统 temp）、`--fresh`（先删 dev profile，从零状态开始）。
+进程参数：`--shots <dir>`（截图目录，默认系统 temp）、`--fresh`（先删 dev profile，从零状态开始）、`--show`（窗口正常显示，见「静默启动」）。
 
 有用户数据才看得见会话列表和侧边栏：driver 用的是这个应用自己的 dev profile（`%APPDATA%\wave-desktop-dev`，见「坑」）。它在同一台机器的多次 dev 运行之间共享，所以首屏里可能已经有别的会话。
+
+## 静默启动（默认，不打扰正在用桌面端的人）
+
+`launch` 默认不抢前台：窗口挪到屏幕外、不进任务栏、不可聚焦，启动前那个窗口的前台立刻被还回去。驱动用 PowerShell P/Invoke（`GetForegroundWindow` / `SetForegroundWindow`）做这半件事，日志里能看到 `[driver] foreground hwnd=…` 和 `[driver] foreground restored`。
+
+实测一轮 30 秒驱动（含 launch / 两次截图 / 一次点击 / quit），每 200 ms 采一次前台：143 个样本里只有 **2 个（0.22 秒）** 落在 electron 上，其余全是启动前那个窗口。改之前是整个运行期间都占着前台。
+
+截图和点击不受影响 —— CDP 把窗口自己的 surface 截下来，不需要窗口在屏幕里、也不需要它拥有焦点（实测静默态截图与正常态一致：真渲染、页面脚本继续跑、点击照旧生效）。
+
+需要人眼看、录屏、演示时加 `--show`；运行中也能用 `show` / `hide` 来回切。非 Windows 只有「挪窗口」这半件事（没有全局前台可归还）；PowerShell 被策略挡掉时这两行会是 `[driver] foreground … failed` 告警，窗口照样离屏，不影响验证。
 
 ## Run（human path）
 
@@ -97,6 +108,7 @@ pnpm -F wave-desktop run run
 - **陈旧会话会自己消失**：dev profile 里指向已删 worktree 的条目（例如别的机器上的路径）点一下就报「worktree 目录不存在…已从会话列表移除」并被清掉——这不是新 bug，收截图时别当成缺陷。
 - **这个 driver 用的是真凭证**：窗口里发消息会走本机真实登录态（真模型、真计费）。只验 UI 时不要发送；要跑真模型回合用 `/run-cli` 或 `verifier-cli` 的隔离法。
 - **`--fresh` 连登录态一起清**：清完侧边栏底部账号变成占位、模型选择变空（首屏能看到），要验登录/账户相关 UI 时别加这个开关。
+- **窗口看不见是默认行为，不是没起来**：静默启动把它挪到屏幕外了。要看界面就加 `--show`，或运行中发一行 `show`；确认真起来了用 `ss` 截图或 `text` 看正文。
 - **旧的 dev Electron 会抢单实例锁**：同一 profile 已有实例时新窗口不会出现（焦点跳过去）。`pnpm run run` 的 prerun 会杀，driver 不会——自己先确认没有残留。
 
 ## Troubleshooting

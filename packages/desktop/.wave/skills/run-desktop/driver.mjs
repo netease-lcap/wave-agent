@@ -2,18 +2,25 @@
 /**
  * run-desktop driver — launch the real CodeWave IDE (Electron) and drive it.
  *
- *   node packages/desktop/.wave/skills/run-desktop/driver.mjs [--shots <dir>] [--fresh]
+ *   node packages/desktop/.wave/skills/run-desktop/driver.mjs [--shots <dir>] [--fresh] [--show]
  *
  * One command per line on stdin:
  *   launch | ss [file] | text [selector] | click <selector> | fill <selector> <text>
- *   | press <key> | eval <expr> | url | quit
+ *   | press <key> | eval <expr> | url | show | hide | quit
  *
  * Screenshots land in --shots (default: <tmp>/run-desktop-shots).
+ *
+ * The window launches quiet by default: off-screen, out of the taskbar, not
+ * focusable, and the foreground goes straight back to whatever window the user
+ * was in. Driving it works exactly the same (CDP does not need the window in
+ * front, and screenshots stay valid off-screen) — see SKILL.md "静默启动".
+ * `--show` keeps the old behaviour (window front and centre) for demos.
  */
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
+import { execFileSync, spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
@@ -37,6 +44,114 @@ const reqWebview = createRequire(
 let app = null;
 let page = null;
 let shotN = 0;
+
+// Quiet is the default: whoever is driving the app is usually an agent, and the
+// human on this machine is usually using the *installed* app at the same time.
+// A window in the middle of the screen that keeps the foreground for the whole
+// run turns "verify this fix" into "get interrupted for five minutes".
+// `--show` opts back into the old front-and-centre window (demos, screen shares).
+const quietLaunch = !process.argv.includes("--show");
+
+// Windows 的前台窗口是全局的：Electron 窗口一显示就把它抢走。记下启动前那个
+// 窗口的 HWND，窗口出现后立刻把前台还回去（实测：之后的点击/截图都不再夺回去）。
+// 非 Windows 没有这个全局前台概念，直接跳过。
+//
+// `Add-Type -TypeDefinition '<one line>'` and not a here-string: through
+// -EncodedCommand a here-string gets parsed as script statements (measured:
+// "Missing using directive"), while this quoting works.
+const WIN32_TYPE = `$ProgressPreference = 'SilentlyContinue'; Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class WaveForeground { [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); }'`;
+
+function psEncoded(script) {
+  return Buffer.from(script, "utf16le").toString("base64");
+}
+
+function captureForeground() {
+  if (process.platform !== "win32") return null;
+  try {
+    const hwnd = execFileSync(
+      "powershell",
+      [
+        "-NoProfile",
+        "-NonInteractive",
+        "-EncodedCommand",
+        psEncoded(`${WIN32_TYPE}
+[WaveForeground]::GetForegroundWindow().ToInt64()`),
+      ],
+      { encoding: "utf8", timeout: 20000 },
+    ).trim();
+    if (!/^\d+$/.test(hwnd) || hwnd === "0") {
+      console.warn("[driver] no foreground window to hand back (" + hwnd + ")");
+      return null;
+    }
+    return hwnd;
+  } catch (e) {
+    // Say it out loud: a silent failure here is invisible — the window still
+    // leaves the screen, and only the "foreground goes back" half is missing.
+    console.warn(
+      "[driver] foreground lookup failed, will not hand back: " + e.message,
+    );
+    return null;
+  }
+}
+
+// Spawned, not execFileSync: powershell takes ~0.7 s to start and blocking here
+// would delay moving the window off-screen by the same amount.
+function restoreForeground(hwnd) {
+  if (!hwnd || process.platform !== "win32") return;
+  try {
+    const child = spawn(
+      "powershell",
+      [
+        "-NoProfile",
+        "-NonInteractive",
+        "-EncodedCommand",
+        psEncoded(`${WIN32_TYPE}
+[WaveForeground]::SetForegroundWindow([IntPtr]${hwnd})`),
+      ],
+      { stdio: "ignore" },
+    );
+    child.on("exit", (code) => {
+      console.log(
+        "[driver] foreground restored" +
+          (code === 0 ? "" : " (exit " + code + ")"),
+      );
+    });
+    child.unref();
+  } catch {
+    /* best effort — a failed restore must not fail the run */
+  }
+}
+
+// Park the window off-screen, out of the taskbar and out of the alt-tab ring,
+// and make it unable to take focus. Screenshots stay real: CDP captures the
+// window's own surface, which Chromium keeps compositing while it is visible
+// (measured: normal ~20 KB frames, page script keeps running, clicks land).
+async function makeQuiet() {
+  await app.evaluate(({ BrowserWindow }) => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      win.setSkipTaskbar(true);
+      win.setFocusable(false);
+      win.setPosition(-32000, -32000);
+    }
+  });
+}
+
+async function makeVisible() {
+  await app.evaluate(({ BrowserWindow, screen }) => {
+    const { width, height } = screen.getPrimaryDisplay().workAreaSize;
+    for (const win of BrowserWindow.getAllWindows()) {
+      const [w, h] = win.getSize();
+      win.setSkipTaskbar(false);
+      win.setFocusable(true);
+      win.setPosition(
+        Math.max(0, Math.round((width - w) / 2)),
+        Math.max(0, Math.round((height - h) / 2)),
+      );
+      win.show();
+      win.focus();
+    }
+  });
+}
 
 async function launch() {
   const { _electron } = reqWebview("@playwright/test");
@@ -83,6 +198,10 @@ async function launch() {
     fs.rmSync(devUserData, { recursive: true, force: true });
   }
 
+  // Read before launching: this is the window the human is in right now.
+  const foreground = quietLaunch ? captureForeground() : null;
+  if (foreground) console.log("[driver] foreground hwnd=" + foreground);
+
   app = await _electron.launch({
     executablePath: electronPath,
     args: [".", "--no-sandbox"],
@@ -91,12 +210,28 @@ async function launch() {
     timeout: 60000,
   });
   page = await app.firstWindow();
+  // The window has already taken the foreground (Electron shows and activates
+  // it — nothing the driver can do about the first paint). Give it back first,
+  // then park the window off-screen, so the whole interruption is ~1 s instead
+  // of "until quit".
+  if (quietLaunch) {
+    restoreForeground(foreground);
+    await makeQuiet();
+  }
   page.on("console", (m) => {
     if (m.type() === "error") console.error("[window error] " + m.text());
   });
   await page.waitForLoadState("domcontentloaded");
   await page.setViewportSize?.({ width: 1440, height: 900 }).catch(() => {});
-  console.log("[driver] launched (userData=" + devUserData + ")");
+  console.log(
+    "[driver] launched (" +
+      (quietLaunch
+        ? "quiet: off-screen, taskbar-free, foreground handed back"
+        : "visible") +
+      ", userData=" +
+      devUserData +
+      ")",
+  );
 }
 
 async function shot(file) {
@@ -156,6 +291,14 @@ const hands = {
   },
   async url() {
     console.log(page.url());
+  },
+  async show() {
+    await makeVisible();
+    console.log("[driver] window shown");
+  },
+  async hide() {
+    await makeQuiet();
+    console.log("[driver] window hidden (off-screen)");
   },
   async quit() {
     if (app) {
