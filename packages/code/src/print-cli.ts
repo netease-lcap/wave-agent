@@ -30,6 +30,14 @@ export interface PrintCliOptions extends BaseAppProps {
   mcpServers?: Record<string, import("wave-agent-sdk").McpServerConfig>;
   /** --output-format: "text" (default), "json", or "stream-json" */
   outputFormat?: OutputFormat;
+  /** --max-turns: 主 agent 最多发起的模型请求次数（到限报 `error_max_turns`）。 */
+  maxTurns?: number;
+  /** --include-partial-messages: 工具一冒头就发 `begin`，参数增量发 `delta`。 */
+  includePartialMessages?: boolean;
+  /** --skills: 只保留这些技能（评测用的白名单，插件技能写 `plugin:name`）。 */
+  skillsAllowlist?: string[];
+  /** --no-session-persistence 的取反：false 时这次运行一个字节都不落盘。 */
+  persistSession?: boolean;
 }
 
 /** A diagnostics writer: always stderr — stdout carries the answer alone. */
@@ -73,6 +81,10 @@ export async function startPrintCli(options: PrintCliOptions): Promise<void> {
     model,
     mcpServers,
     outputFormat = "text",
+    maxTurns,
+    includePartialMessages,
+    skillsAllowlist,
+    persistSession = true,
   } = options;
 
   // Piped stdin is extra prompt text, the way `claude -p` treats it — that is
@@ -93,7 +105,10 @@ export async function startPrintCli(options: PrintCliOptions): Promise<void> {
     process.exit(1);
   }
 
-  const output = new PrintOutput({ format: outputFormat });
+  const output = new PrintOutput({
+    format: outputFormat,
+    includePartialMessages,
+  });
   // Structured modes promise stdout carries nothing but JSON, so a stray
   // console.log from anywhere in the process is diverted to stderr instead of
   // tearing the NDJSON stream. Text mode cannot be guarded that way (its answer
@@ -171,6 +186,11 @@ export async function startPrintCli(options: PrintCliOptions): Promise<void> {
       isNewWorktree: worktreeSession?.isNew,
       model,
       mcpServers,
+      // 三个都只在「非默认」时才出现：不传参数的调用与今天逐字段一致，
+      // 默认值（无限回合 / 全量技能 / 落盘）由 SDK 那边补。
+      ...(maxTurns !== undefined ? { maxTurns } : {}),
+      ...(skillsAllowlist !== undefined ? { skillsAllowlist } : {}),
+      ...(persistSession ? {} : { persistSession: false }),
       entrypoint: "cli",
       // 保持流式模式以获得更好的命令行用户体验
     });
@@ -184,6 +204,10 @@ export async function startPrintCli(options: PrintCliOptions): Promise<void> {
         cwd: agent.currentWorkdir,
         permissionMode: agent.getPermissionMode(),
         tools: agent.getAvailableToolNames(),
+        // 生效的技能名单，不是传进来的那份：写错的名字在这里会消失，脚本据此
+        // 自证而不是靠猜（spec automation/headless-eval.md 验收场景 3）。
+        skills: agent.getSkillMetadata().map((skill) => skill.name),
+        persistSession,
       });
     }
 
@@ -226,6 +250,9 @@ export async function startPrintCli(options: PrintCliOptions): Promise<void> {
     // must never turn a completed run into a failure, so it degrades to no
     // usage rather than raising.
     const usages = readUsages(agent);
+    // 也在这里快照：下面 destroy 会把容器里的 manager 一起拆掉，而这条事实决定
+    // 信封是 `error_max_turns` 还是成功。
+    const turnLimitReached = readTurnLimitReached(agent);
     let sessionId = "";
     try {
       sessionId = agent.sessionId;
@@ -292,6 +319,8 @@ export async function startPrintCli(options: PrintCliOptions): Promise<void> {
       sessionId,
       durationMs: Date.now() - startTime.getTime(),
       usages: usages ?? [],
+      turnLimitReached,
+      maxTurns,
     });
     await exitWithFlushedStdout(envelope.is_error ? 1 : 0);
   } catch (error) {
@@ -311,6 +340,7 @@ export async function startPrintCli(options: PrintCliOptions): Promise<void> {
 
     let usages: Usage[] = [];
     let sessionId = "";
+    let turnLimitReached = false;
 
     if (agent!) {
       // A failed run still reports what it spent — the envelope's usage.
@@ -320,6 +350,7 @@ export async function startPrintCli(options: PrintCliOptions): Promise<void> {
       } catch {
         // Silently ignore usage access errors
       }
+      turnLimitReached = readTurnLimitReached(agent);
 
       // Decide whether the worktree is clean enough to remove
       let cleanWorktree = false;
@@ -375,6 +406,8 @@ export async function startPrintCli(options: PrintCliOptions): Promise<void> {
       durationMs: Date.now() - startTime.getTime(),
       usages,
       isError: true,
+      turnLimitReached,
+      maxTurns,
     });
     await exitWithFlushedStdout(envelope.is_error ? 1 : 0);
   }
@@ -389,6 +422,18 @@ function readUsages(agent: Agent): Usage[] | undefined {
     return agent.usages;
   } catch {
     return undefined;
+  }
+}
+
+/**
+ * 回合循环有没有到 `--max-turns` 上限。getter 抛错只能当「没到限」：那是信封的
+ * 一个档位，不值得把一次跑完的运行翻成失败。
+ */
+function readTurnLimitReached(agent: Agent): boolean {
+  try {
+    return agent.turnLimitReached;
+  } catch {
+    return false;
   }
 }
 

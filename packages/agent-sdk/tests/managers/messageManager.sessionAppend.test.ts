@@ -319,6 +319,17 @@ describe("session.append：消息落进转录之前", () => {
     expect(persistedRows().map((row) => row.id)).toEqual(["m1", "m2"]);
   });
 
+  it("PersistSession=false：一次都不落库，连会话文件都不建", async () => {
+    const container = containerWith(async () => undefined);
+    container.register("PersistSession", false);
+    const manager = createManager(container, [textMessage("m1", "只在内存")]);
+
+    await manager.saveSession();
+
+    expect(sessionService.createSession).not.toHaveBeenCalled();
+    expect(sessionService.appendMessages).not.toHaveBeenCalled();
+  });
+
   it("容器里没有 ModManager 时照常落库（纯服务调用 / 测试）", async () => {
     const manager = createManager(new Container(), [
       textMessage("m1", "原始文本"),

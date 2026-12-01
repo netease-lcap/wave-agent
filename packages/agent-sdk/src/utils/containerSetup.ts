@@ -225,6 +225,11 @@ export function setupAgentContainer(
   // Declared surfaces win over the entrypoint's default: `wave` and `wave -p`
   // share `entrypoint: "cli"` but only the interactive TUI draws mod trees.
   container.register("RenderSurfaces", options.renderSurfaces);
+  // 本次运行写不写转录（`-p --no-session-persistence` 的取反）。落成容器 token
+  // 而不是只挂在 MessageManager 的选项上，是因为子代理有自己的 MessageManager，
+  // 而子代理容器沿父链读同一份事实 —— 主转录与子代理转录必须一起收口
+  // （spec automation/headless-eval.md 验收场景 4）。
+  container.register("PersistSession", options.persistSession ?? true);
   // 会话消费者（spec `core/session-consumers.md`）：基础集与上面的渲染面同源，
   // 附加集由持有 relay 的那一层上报。工具声明、推送、面板都读这一份事实。
   container.register(
@@ -423,6 +428,7 @@ export function setupAgentContainer(
     watch: options.watchSkills ?? true,
     skillsSources: options.skillsSources,
     additionalDirectories: options.additionalDirectories,
+    skillsAllowlist: options.skillsAllowlist,
   });
   container.register("SkillManager", skillManager);
 
@@ -671,6 +677,7 @@ export function setupAgentContainer(
     workdir,
     systemPrompt,
     stream,
+    maxTurns: options.maxTurns,
   });
   container.register("AIManager", aiManager);
 

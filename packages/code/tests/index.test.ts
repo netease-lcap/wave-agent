@@ -1,6 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import yargs from "yargs";
-import { main, parseSkillSourcesFlag } from "../src/index.js";
+import {
+  main,
+  parseMaxTurnsFlag,
+  parseSkillSourcesFlag,
+  parseSkillsFlag,
+} from "../src/index.js";
 import * as cli from "../src/cli.js";
 import * as printCli from "../src/print-cli.js";
 import * as sessionSelectorCli from "../src/session-selector-cli.js";
@@ -426,6 +431,189 @@ describe("main", () => {
     });
   });
 
+  describe("无头评测的五个开关", () => {
+    it.each(["0", "-1", "abc", "1.5", ""])(
+      "parseMaxTurnsFlag 拒绝 %j（比 CC 严：它把非法值当成无上限）",
+      (flag) => {
+        expect(() => parseMaxTurnsFlag(flag)).toThrow(
+          /^Invalid --max-turns value: .*\. Expected a positive integer\.$/,
+        );
+      },
+    );
+
+    it("parseMaxTurnsFlag 接受正整数，未给出时是 undefined", () => {
+      expect(parseMaxTurnsFlag("3")).toBe(3);
+      expect(parseMaxTurnsFlag(undefined)).toBeUndefined();
+    });
+
+    it("parseSkillsFlag：未给出不限定，空串一个都不留", () => {
+      expect(parseSkillsFlag(undefined)).toBeUndefined();
+      expect(parseSkillsFlag("")).toEqual([]);
+      expect(parseSkillsFlag("probe, plugin:other")).toEqual([
+        "probe",
+        "plugin:other",
+      ]);
+      // 名单项没有值域，空项只可能是手误，直接丢掉
+      expect(parseSkillsFlag("a,,")).toEqual(["a"]);
+    });
+
+    it("五个开关一路传到 print CLI", async () => {
+      process.argv = [
+        "node",
+        "index.js",
+        "-p",
+        "Hi",
+        "--output-format",
+        "stream-json",
+        "--max-turns",
+        "3",
+        "--include-partial-messages",
+        "--skills",
+        "probe",
+        "--no-session-persistence",
+        // CC 的命令行必带这个参数；wave 接受但什么都不做
+        "--verbose",
+      ];
+      await main();
+      expect(printCli.startPrintCli).toHaveBeenCalledWith(
+        expect.objectContaining({
+          outputFormat: "stream-json",
+          maxTurns: 3,
+          includePartialMessages: true,
+          skillsAllowlist: ["probe"],
+          persistSession: false,
+        }),
+      );
+    });
+
+    it("不带这几个开关时行为与今天一致", async () => {
+      process.argv = ["node", "index.js", "-p", "Hi"];
+      await main();
+      expect(vi.mocked(printCli.startPrintCli).mock.calls.at(-1)?.[0]).toEqual(
+        expect.objectContaining({
+          maxTurns: undefined,
+          includePartialMessages: false,
+          skillsAllowlist: undefined,
+          persistSession: true,
+        }),
+      );
+    });
+
+    it("--max-turns 非法值启动即报错，不发起任何请求", async () => {
+      const consoleErrorSpy = vi
+        .spyOn(console, "error")
+        .mockImplementation(function () {});
+      const exitSpy = vi.spyOn(process, "exit").mockImplementation(function () {
+        throw new Error("process.exit was called");
+      });
+
+      process.argv = ["node", "index.js", "-p", "Hi", "--max-turns", "0"];
+      await expect(main()).rejects.toThrow("process.exit was called");
+
+      expect(consoleErrorSpy).toHaveBeenCalledWith(
+        'Invalid --max-turns value: "0". Expected a positive integer.',
+      );
+      expect(exitSpy).toHaveBeenCalledWith(1);
+      expect(printCli.startPrintCli).not.toHaveBeenCalled();
+
+      consoleErrorSpy.mockRestore();
+      exitSpy.mockRestore();
+    });
+
+    it.each([
+      { flag: "--max-turns", argv: ["--max-turns", "2"] },
+      { flag: "--skills", argv: ["--skills", "probe"] },
+      {
+        flag: "--include-partial-messages",
+        argv: ["--include-partial-messages"],
+      },
+      {
+        flag: "--no-session-persistence",
+        argv: ["--no-session-persistence"],
+      },
+    ])("$flag 只允许在 print 模式里用", async ({ flag, argv }) => {
+      const consoleErrorSpy = vi
+        .spyOn(console, "error")
+        .mockImplementation(function () {});
+      const exitSpy = vi.spyOn(process, "exit").mockImplementation(function () {
+        throw new Error("process.exit was called");
+      });
+
+      process.argv = ["node", "index.js", ...argv];
+      await expect(main()).rejects.toThrow("process.exit was called");
+
+      expect(consoleErrorSpy).toHaveBeenCalledWith(
+        flag + " requires print mode (-p).",
+      );
+      expect(exitSpy).toHaveBeenCalledWith(1);
+      expect(cli.startCli).not.toHaveBeenCalled();
+
+      consoleErrorSpy.mockRestore();
+      exitSpy.mockRestore();
+    });
+
+    it("--include-partial-messages 要配 stream-json，不静默降级", async () => {
+      const consoleErrorSpy = vi
+        .spyOn(console, "error")
+        .mockImplementation(function () {});
+      const exitSpy = vi.spyOn(process, "exit").mockImplementation(function () {
+        throw new Error("process.exit was called");
+      });
+
+      process.argv = [
+        "node",
+        "index.js",
+        "-p",
+        "Hi",
+        "--include-partial-messages",
+      ];
+      await expect(main()).rejects.toThrow("process.exit was called");
+
+      expect(consoleErrorSpy).toHaveBeenCalledWith(
+        "--include-partial-messages requires print mode with --output-format stream-json.",
+      );
+      expect(exitSpy).toHaveBeenCalledWith(1);
+      expect(printCli.startPrintCli).not.toHaveBeenCalled();
+
+      consoleErrorSpy.mockRestore();
+      exitSpy.mockRestore();
+    });
+
+    it("--no-session-persistence 与 --continue 互斥（有意比 CC 严）", async () => {
+      const consoleErrorSpy = vi
+        .spyOn(console, "error")
+        .mockImplementation(function () {});
+      const exitSpy = vi.spyOn(process, "exit").mockImplementation(function () {
+        throw new Error("process.exit was called");
+      });
+
+      process.argv = [
+        "node",
+        "index.js",
+        "-p",
+        "Hi",
+        "-c",
+        "--no-session-persistence",
+      ];
+      await expect(main()).rejects.toThrow("process.exit was called");
+
+      expect(consoleErrorSpy).toHaveBeenCalledWith(
+        "--no-session-persistence cannot be combined with --restore or --continue.",
+      );
+      expect(exitSpy).toHaveBeenCalledWith(1);
+      expect(printCli.startPrintCli).not.toHaveBeenCalled();
+
+      consoleErrorSpy.mockRestore();
+      exitSpy.mockRestore();
+    });
+
+    it("--verbose 在交互模式里也被接受，且不改变任何行为", async () => {
+      process.argv = ["node", "index.js", "--verbose"];
+      await main();
+      expect(cli.startCli).toHaveBeenCalled();
+      expect(printCli.startPrintCli).not.toHaveBeenCalled();
+    });
+  });
   it("启动失败时报错并以 1 退出", async () => {
     const consoleErrorSpy = vi
       .spyOn(console, "error")

@@ -344,4 +344,37 @@ describe("SkillManager skill sources", () => {
 
     expect(readdir).not.toHaveBeenCalled();
   });
+
+  it("--skills 白名单只留列出的技能（名单压过来源）", async () => {
+    const manager = await initialize({
+      skillsAllowlist: ["user-wave", "project-claude"],
+    });
+
+    expect([...names(manager)].sort()).toEqual(["project-claude", "user-wave"]);
+  });
+
+  it("--skills 空名单一个都不留，内置技能也一起收窄", async () => {
+    const manager = await initialize({ skillsAllowlist: [] });
+
+    expect(names(manager)).toEqual([]);
+  });
+
+  it("名单外的技能拿不到内容，报错体里也不出现它", async () => {
+    const manager = await initialize({ skillsAllowlist: ["user-wave"] });
+
+    expect(await manager.loadSkill("project-wave")).toBeNull();
+    expect(manager.getSkillMetadata("project-wave")).toBeUndefined();
+
+    const prepared = await manager.prepareSkill({ skill_name: "project-wave" });
+    expect(prepared.content).toContain('**Skill not found**: "project-wave"');
+    // 报错自带全量 Available skills 段：过滤落在读取层，所以它也不会漏出来
+    expect(prepared.content).not.toContain("project-wave description");
+    expect(prepared.content).toContain("user-wave description");
+  });
+
+  it("名单里写了不存在的名字不报错，启动照常", async () => {
+    const manager = await initialize({ skillsAllowlist: ["no-such-skill"] });
+
+    expect(names(manager)).toEqual([]);
+  });
 });

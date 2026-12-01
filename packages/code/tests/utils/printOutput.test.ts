@@ -369,6 +369,8 @@ test("stream-json：init 之前产生的事件被押后，init 仍是首行", ()
     cwd: "/repo",
     permissionMode: "dontAsk",
     tools: ["Bash"],
+    skills: [],
+    persistSession: true,
   });
 
   expect(
@@ -402,6 +404,8 @@ test("stream-json：init 在首位，事件按发生顺序，末行是 result", 
     cwd: "/repo",
     permissionMode: "default",
     tools: ["Bash", "Read"],
+    skills: ["probe"],
+    persistSession: false,
   });
   output.assistantMessageAdded();
   output.reasoningDelta("msg-1", "想一想");
@@ -426,6 +430,8 @@ test("stream-json：init 在首位，事件按发生顺序，末行是 result", 
   expect(events[0]).toEqual({
     type: "system",
     subtype: "init",
+    skills: ["probe"],
+    persist_session: false,
     session_id: "session-1",
     model: "gpt-4",
     cwd: "/repo",
@@ -460,6 +466,8 @@ test("stream-json 不发 system/init 以外的元信息，json 模式不发任�
     cwd: "/repo",
     permissionMode: "default",
     tools: [],
+    skills: [],
+    persistSession: true,
   });
   jsonOutput.contentDelta("msg-1", "答案");
 
@@ -489,4 +497,187 @@ test("stdout 守卫：非 JSON 行转到 stderr，JSON 行原样放行", () => {
 
   uninstallStdoutGuard();
   stdoutSpy.mockRestore();
+});
+
+test("--include-partial-messages：begin 先出、delta 跟着、start 在参数收齐之后", () => {
+  const out = collector();
+  const output = new PrintOutput({
+    format: "stream-json",
+    write: out.write,
+    includePartialMessages: true,
+  });
+  output.init({
+    sessionId: "s",
+    cwd: "/repo",
+    permissionMode: "default",
+    tools: [],
+    skills: [],
+    persistSession: true,
+  });
+
+  output.toolUpdate(
+    toolParams({
+      id: "call-1",
+      name: "Skill",
+      stage: "start",
+      parameters: undefined,
+    }),
+  );
+  output.toolUpdate(
+    toolParams({
+      id: "call-1",
+      name: "Skill",
+      stage: "streaming",
+      parameters: undefined,
+      parametersChunk: '{"skill_name":',
+    }),
+  );
+  output.toolUpdate(
+    toolParams({
+      id: "call-1",
+      name: "Skill",
+      stage: "streaming",
+      parameters: undefined,
+      parametersChunk: '"probe"}',
+    }),
+  );
+  output.toolUpdate(
+    toolParams({
+      id: "call-1",
+      name: "Skill",
+      stage: "running",
+      parameters: '{"skill_name":"probe"}',
+    }),
+  );
+  output.toolUpdate(toolParams({ id: "call-1", stage: "end", success: true }));
+
+  const tools = out.json().filter((event) => event.type === "tool");
+  expect(tools.map((event) => event.subtype)).toEqual([
+    "begin",
+    "delta",
+    "delta",
+    "start",
+    "end",
+  ]);
+  // begin 只有名字与 id：判定「技能是否被调用」不需要等参数
+  expect(tools[0]).toEqual({
+    type: "tool",
+    subtype: "begin",
+    message_id: "msg-1",
+    tool_use_id: "call-1",
+    name: "Skill",
+  });
+  // delta 按 id 走增量；把 input_delta 拼起来就是完整参数
+  expect(tools.slice(1, 3).map((event) => event.input_delta)).toEqual([
+    '{"skill_name":',
+    '"probe"}',
+  ]);
+  expect(tools[3].input).toEqual({ skill_name: "probe" });
+});
+
+test("没开 --include-partial-messages：start / streaming 不产生任何事件", () => {
+  const out = collector();
+  const output = new PrintOutput({ format: "stream-json", write: out.write });
+  output.init({
+    sessionId: "s",
+    cwd: "/repo",
+    permissionMode: "default",
+    tools: [],
+    skills: [],
+    persistSession: true,
+  });
+
+  output.toolUpdate(
+    toolParams({
+      id: "call-1",
+      name: "Skill",
+      stage: "start",
+      parameters: undefined,
+    }),
+  );
+  output.toolUpdate(
+    toolParams({ id: "call-1", stage: "streaming", parametersChunk: "x" }),
+  );
+  output.toolUpdate(toolParams({ id: "call-1" }));
+  output.toolUpdate(toolParams({ id: "call-1", stage: "end", success: true }));
+
+  const tools = out.json().filter((event) => event.type === "tool");
+  expect(tools.map((event) => event.subtype)).toEqual(["start", "end"]);
+});
+
+test("执行前的那个 end（只带参数、不带 success）不算结束，也不抢 start 的位置", () => {
+  const out = collector();
+  const output = new PrintOutput({ format: "stream-json", write: out.write });
+  output.init({
+    sessionId: "s",
+    cwd: "/repo",
+    permissionMode: "default",
+    tools: [],
+    skills: [],
+    persistSession: true,
+  });
+
+  // Messages 后端在内容块收尾时先发这一帧：参数收齐、还没执行
+  output.toolUpdate(
+    toolParams({ id: "call-1", stage: "end", parameters: '{"command":"ls"}' }),
+  );
+  output.toolUpdate(toolParams({ id: "call-1" }));
+  output.toolUpdate(toolParams({ id: "call-1", stage: "end", success: true }));
+
+  const tools = out.json().filter((event) => event.type === "tool");
+  expect(tools.map((event) => event.subtype)).toEqual(["start", "end"]);
+});
+
+test("--max-turns 到限：error_max_turns + terminal_reason + num_turns 取上限", () => {
+  const out = collector();
+  const output = new PrintOutput({ format: "json", write: out.write });
+  output.assistantMessageAdded();
+
+  const envelope = output.result({
+    sessionId: "s",
+    durationMs: 1,
+    usages: [],
+    turnLimitReached: true,
+    maxTurns: 3,
+  });
+
+  expect(envelope.subtype).toBe("error_max_turns");
+  expect(envelope.is_error).toBe(true);
+  expect(envelope.errors).toEqual(["Reached maximum number of turns (3)"]);
+  expect(envelope.terminal_reason).toBe("max_turns");
+  // 到限路径的 num_turns 是真正发起的请求次数（= 上限），不是 assistant 消息数
+  expect(envelope.num_turns).toBe(3);
+  expect(envelope.result).toBeUndefined();
+});
+
+test("--max-turns 到限（text）：stdout 是 CC 同款 Error: Reached max turns (N)", () => {
+  const out = collector();
+  const output = new PrintOutput({ format: "text", write: out.write });
+
+  output.result({
+    sessionId: "s",
+    durationMs: 1,
+    usages: [],
+    turnLimitReached: true,
+    maxTurns: 2,
+  });
+
+  expect(out.chunks.join("")).toBe("Error: Reached max turns (2)\n");
+});
+
+test("没到限的成功运行不带 terminal_reason", () => {
+  const out = collector();
+  const output = new PrintOutput({ format: "json", write: out.write });
+  output.assistantMessageAdded();
+
+  const envelope = output.result({
+    sessionId: "s",
+    durationMs: 1,
+    usages: [],
+    maxTurns: 3,
+  });
+
+  expect(envelope.subtype).toBe("success");
+  expect("terminal_reason" in envelope).toBe(false);
+  expect(envelope.num_turns).toBe(1);
 });

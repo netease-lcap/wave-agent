@@ -883,6 +883,7 @@ function structuredAgent(
     getModelConfig: () => ({ model: "gpt-4" }),
     getPermissionMode: () => "default",
     getAvailableToolNames: () => ["Bash", "Read"],
+    getSkillMetadata: () => [],
     ...overrides,
   };
 }
@@ -1232,6 +1233,70 @@ test("--output-format stream-json：运行没起来时仍写 error result", asyn
   expect(envelope.is_error).toBe(true);
   expect(envelope.errors?.join("")).toContain("Invalid session ID format");
   expect(mockExit).toHaveBeenCalledWith(1);
+});
+
+test("--max-turns 到限：信封是 error_max_turns，退出码 1", async () => {
+  let callbacks: AgentCallbacks | undefined;
+  const agent = structuredAgent({
+    turnLimitReached: true,
+    sendMessage: vi.fn(async () => {
+      callbacks?.onAssistantMessageAdded?.("msg-1");
+    }),
+  });
+  vi.mocked(Agent.create).mockImplementation(async (options) => {
+    callbacks = options.callbacks;
+    return agent as unknown as Agent;
+  });
+  const stdout = captureStdout();
+
+  try {
+    await startPrintCli({ message: "test", outputFormat: "json", maxTurns: 2 });
+  } finally {
+    stdout.restore();
+  }
+
+  const envelope = JSON.parse(stdout.chunks.join("").trim());
+  expect(envelope.subtype).toBe("error_max_turns");
+  expect(envelope.is_error).toBe(true);
+  expect(envelope.terminal_reason).toBe("max_turns");
+  expect(envelope.errors).toEqual(["Reached maximum number of turns (2)"]);
+  expect(envelope.num_turns).toBe(2);
+  expect(mockExit).toHaveBeenCalledWith(1);
+  expect(vi.mocked(Agent.create)).toHaveBeenCalledWith(
+    expect.objectContaining({ maxTurns: 2 }),
+  );
+});
+
+test("--skills / --no-session-persistence / --include-partial-messages 交给 Agent 并在 init 回显", async () => {
+  const agent = structuredAgent({
+    getSkillMetadata: () => [{ name: "probe" }],
+  });
+  vi.mocked(Agent.create).mockResolvedValue(agent as unknown as Agent);
+  const stdout = captureStdout();
+
+  try {
+    await startPrintCli({
+      message: "test",
+      outputFormat: "stream-json",
+      includePartialMessages: true,
+      skillsAllowlist: ["probe"],
+      persistSession: false,
+    });
+  } finally {
+    stdout.restore();
+  }
+
+  expect(vi.mocked(Agent.create)).toHaveBeenCalledWith(
+    expect.objectContaining({
+      skillsAllowlist: ["probe"],
+      persistSession: false,
+    }),
+  );
+  // 生效名单由 Agent 给出（不是回显传进去的那份），落盘开关同样进首事件
+  const init = JSON.parse(stdout.chunks.join("").split("\n")[0]);
+  expect(init.type).toBe("system");
+  expect(init.skills).toEqual(["probe"]);
+  expect(init.persist_session).toBe(false);
 });
 afterEach(() => {
   vi.clearAllMocks();

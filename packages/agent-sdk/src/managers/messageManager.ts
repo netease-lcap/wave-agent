@@ -217,6 +217,16 @@ export class MessageManager {
    * sessions that exit, compact or get resumed.
    */
   private bytesSinceMetadataReAppend = 0;
+  /**
+   * 本次运行写不写转录（容器 token `PersistSession`，来自
+   * `--no-session-persistence`）。false 时每条落盘路径都在写之前返回：主转录、
+   * 会话文件、EOF 里的标题元信息一样都不写，统计仍来自内存。
+   *
+   * 放在容器里而不是选项里，是为了让子代理那份 MessageManager 沿父链拿到同一
+   * 个值 —— 子代理转录走的是同一个类（spec automation/headless-eval.md
+   * 验收场景 4）。
+   */
+  private persistSession: boolean;
 
   constructor(
     private container: Container,
@@ -231,6 +241,8 @@ export class MessageManager {
     this.savedMessageCount = 0; // Initialize saved message count tracker
     this.sessionType = options.sessionType || "main";
     this.subagentType = options.subagentType;
+
+    this.persistSession = container.get<boolean>("PersistSession") ?? true;
 
     // Compute and cache the transcript path
     this.transcriptPath = this.computeTranscriptPath();
@@ -701,6 +713,9 @@ export class MessageManager {
    * Save current session
    */
   public async saveSession(): Promise<void> {
+    // 不落盘的那一趟：什么都别写，连会话文件都别建（`--no-session-persistence`）。
+    // 内存里的消息、用量与统计一概不动 —— 结果信封本来就只读内存。
+    if (!this.persistSession) return;
     try {
       // Only save messages that haven't been saved yet
       const unsavedMessages = this.messages.slice(this.savedMessageCount);
@@ -827,6 +842,9 @@ export class MessageManager {
    */
   public async reAppendSessionMetadata(): Promise<void> {
     this.bytesSinceMetadataReAppend = 0;
+    // 不落盘的那一趟连标题元信息都不写：这个函数只在**已有**会话文件上追加，
+    // 而那一趟根本没有文件（`--no-session-persistence`）。
+    if (!this.persistSession) return;
     try {
       await reAppendSessionMetadataToFile(
         this.sessionId,
@@ -1220,14 +1238,17 @@ export class MessageManager {
     // `session.append` 不问这一行：它不是对话里的一行，宿主形状里是 `compact`
     // 块，mods 面表达不出来（`toModSessionMessages` 会投影成空 content），而
     // 允许插件把它丢掉会让内存里的折叠与转录分家（恢复会话时摘要就没了）。
-    const { appendMessages } = await import("../services/session.js");
-    await appendMessages(
-      this.sessionId,
-      [compactMessage],
-      this.workdir,
-      this.sessionType,
-      this.foreignTranscriptPath,
-    );
+    // 不落盘的那一趟：压缩块只留在内存里（下面的折叠照做），不碰磁盘。
+    if (this.persistSession) {
+      const { appendMessages } = await import("../services/session.js");
+      await appendMessages(
+        this.sessionId,
+        [compactMessage],
+        this.workdir,
+        this.sessionType,
+        this.foreignTranscriptPath,
+      );
+    }
 
     // Compaction leaves the transcript readable by the next process that
     // lists sessions, so this is a flush point for the metadata entries.

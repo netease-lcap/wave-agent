@@ -115,6 +115,18 @@ export interface AgentOptions {
    * - string[]: Enable only the tools with the specified names.
    */
   tools?: string[];
+  /**
+   * 主 agent 最多发起的模型请求次数（`-p --max-turns`）。到限时回合循环自己停下，
+   * `Agent.turnLimitReached` 变成 true，print 层把这次运行报成 `error_max_turns`。
+   * 只管主 agent 的循环：子代理各自的上限来自它的定义，父值不透传。
+   * undefined = 不限制（默认）。
+   */
+  maxTurns?: number;
+  /**
+   * 是否把会话写进转录（`-p --no-session-persistence` 取反）。false 时主转录、
+   * 子代理转录、会话元信息一个字节都不落盘，统计仍来自内存。默认 true。
+   */
+  persistSession?: boolean;
   /**Optional worktree name */
   worktreeName?: string;
   /**Whether this is a newly created worktree */
@@ -130,6 +142,15 @@ export interface AgentOptions {
    * - []: both off.
    */
   skillsSources?: SkillSource[];
+  /**
+   * 本次会话只保留这些技能（`--skills`，评测用的白名单）：清单、报错体与
+   * `Skill` 调用都只认名单里的名字，插件技能写带前缀的 `plugin:name`。
+   * - undefined：不限定（默认）。
+   * - []：一个都不留。
+   *
+   * 与 `skillsSources` 正交：先按来源发现，再按名单过滤，**名单压过来源**。
+   */
+  skillsAllowlist?: string[];
   /**
    * Optional list of tool names to always allow.
    * These rules follow the standard permission rule syntax: `ToolName` or `ToolName(pattern)`.

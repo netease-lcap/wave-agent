@@ -427,6 +427,14 @@ export class AIManager {
     sections: ModPromptSection[];
   };
   private readonly maxTurns?: number;
+  /**
+   * 上一次回合循环是不是**因为到了 `maxTurns` 上限**停下的。
+   *
+   * 循环本身把「到限」当正常收尾（不抛错，与 CC 一致），所以这条事实必须留在
+   * 实例上，由信封层决定怎么报：print 模式据此报 `error_max_turns`，而不是
+   * 把它混进「模型报错」（spec automation/headless-eval.md 验收场景 2）。
+   */
+  private turnLimitReached = false;
   /** Start turns without project/user memory injection (`omitAgentsMd` subagents) */
   private readonly omitAgentsMd: boolean;
   /** Tracks file mtime/hash at read time for staleness detection on Edit/Write */
@@ -446,6 +454,11 @@ export class AIManager {
   /** Subagent type, or undefined for the main agent (tool-event hook context) */
   getSubagentType(): string | undefined {
     return this.subagentType;
+  }
+
+  /** 上一次回合循环是否撞上 `maxTurns` 上限停下（见字段注释）。 */
+  getTurnLimitReached(): boolean {
+    return this.turnLimitReached;
   }
 
   // Service overrides
@@ -3555,6 +3568,7 @@ ${question}`;
           if (toolCalls.length > 0 || result.finish_reason === "length") {
             // Check maxTurns limit before continuing
             if (this.maxTurns && turnDepth + 1 >= this.maxTurns) {
+              this.turnLimitReached = true;
               logger?.debug(`Max turns (${this.maxTurns}) reached, stopping.`);
             } else {
               // Record committed snapshots to message history

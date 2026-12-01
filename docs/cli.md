@@ -108,12 +108,17 @@ wave -w my-feature
 
 ### 2.5 其他 {#misc-options}
 
-| 选项                    | 简写 | 描述                                                    |
-| ----------------------- | ---- | ------------------------------------------------------- |
-| `--plugin-dir <path>`   |      | 从指定目录加载插件                                      |
-| `--output-format <fmt>` |      | 打印模式输出格式：`text`（默认）、`json`、`stream-json` |
-| `--version`             | `-v` | 显示版本号                                              |
-| `--help`                | `-h` | 显示帮助信息                                            |
+| 选项                         | 简写 | 描述                                                                                 |
+| ---------------------------- | ---- | ------------------------------------------------------------------------------------ |
+| `--plugin-dir <path>`        |      | 从指定目录加载插件                                                                   |
+| `--output-format <fmt>`      |      | 打印模式输出格式：`text`（默认）、`json`、`stream-json`                              |
+| `--max-turns <n>`            |      | 打印模式：主 agent 最多发起的模型请求次数，到限报 `error_max_turns`、退出码 1        |
+| `--include-partial-messages` |      | 打印模式 + `stream-json`：参数流式到达时输出 `tool/begin` / `tool/delta` 事件        |
+| `--skills <names>`           |      | 打印模式：只保留列出的技能（逗号分隔，插件技能写 `plugin:name`），空串表示一个都不留 |
+| `--no-session-persistence`   |      | 打印模式：本次运行不写会话记录（不能与 `-r` / `-c` 同用）                            |
+| `--verbose`                  |      | 接受该参数但什么都不做：从 Claude Code 抄来的命令行不必删参数就能跑                  |
+| `--version`                  | `-v` | 显示版本号                                                                           |
+| `--help`                     | `-h` | 显示帮助信息                                                                         |
 
 ---
 
@@ -494,31 +499,34 @@ jq -e '.subtype == "success"' result.json > /dev/null
 
 **`--output-format json`**：一次运行结束时输出**一条** JSON 对象。
 
-| 字段          | 类型     | 说明                                                                                                                         |
-| ------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `type`        | string   | 固定为 `"result"`                                                                                                            |
-| `subtype`     | string   | `"success"` 或 `"error_during_execution"`                                                                                    |
-| `is_error`    | boolean  | 与 `subtype` 同义，便于布尔判断                                                                                              |
-| `result`      | string   | 最后一条助手消息的纯文本；**运行失败时没有这个字段**                                                                         |
-| `session_id`  | string   | 会话 ID，可直接 `wave -r <session_id>` 恢复                                                                                  |
-| `num_turns`   | number   | 主 agent 的助手消息条数（流式降级的半截消息不计入）                                                                          |
-| `duration_ms` | number   | 本次运行耗时（毫秒）                                                                                                         |
-| `usage`       | object   | `prompt_tokens` / `completion_tokens` / `total_tokens`，有缓存时带 `cache_read_input_tokens` / `cache_creation_input_tokens` |
-| `model_usage` | object   | 按模型分组的同一组计数，外加 `operations.agent_calls` / `operations.compactions`                                             |
-| `tool_calls`  | array    | `{id, name, input, success, error?}`，按调用顺序；**不含工具输出**（完整输出在会话记录里）                                   |
-| `errors`      | string[] | 仅在非空时出现：运行中的错误块（模型请求失败、hook 报错等）                                                                  |
+| 字段              | 类型     | 说明                                                                                                                         |
+| ----------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `type`            | string   | 固定为 `"result"`                                                                                                            |
+| `subtype`         | string   | `"success"`、`"error_during_execution"` 或 `"error_max_turns"`                                                               |
+| `is_error`        | boolean  | 与 `subtype` 同义，便于布尔判断                                                                                              |
+| `result`          | string   | 最后一条助手消息的纯文本；**运行失败时没有这个字段**                                                                         |
+| `session_id`      | string   | 会话 ID，可直接 `wave -r <session_id>` 恢复                                                                                  |
+| `num_turns`       | number   | 主 agent 的助手消息条数（流式降级的半截消息不计入）                                                                          |
+| `duration_ms`     | number   | 本次运行耗时（毫秒）                                                                                                         |
+| `usage`           | object   | `prompt_tokens` / `completion_tokens` / `total_tokens`，有缓存时带 `cache_read_input_tokens` / `cache_creation_input_tokens` |
+| `model_usage`     | object   | 按模型分组的同一组计数，外加 `operations.agent_calls` / `operations.compactions`                                             |
+| `tool_calls`      | array    | `{id, name, input, success, error?}`，按调用顺序；**不含工具输出**（完整输出在会话记录里）                                   |
+| `errors`          | string[] | 仅在非空时出现：运行中的错误块（模型请求失败、hook 报错等）                                                                  |
+| `terminal_reason` | string   | 仅在非空时出现：目前只有 `"max_turns"`（`--max-turns` 到限停下）                                                             |
 
 **`--output-format stream-json`**：每行一个 JSON 事件。首行是 `system/init`（建 agent 阶段就产生的事件会被押后到它之后；若建 agent 直接失败则没有 init，流从 `error` 到 `result`），末行是与上面结构相同的 `result`，中间按发生顺序是：
 
-| `type` / `subtype`              | 主要字段                                                 |
-| ------------------------------- | -------------------------------------------------------- |
-| `system` / `init`               | `session_id`、`model`、`cwd`、`permission_mode`、`tools` |
-| `assistant` / `reasoning_delta` | `message_id`、`delta`                                    |
-| `assistant` / `content_delta`   | `message_id`、`delta`                                    |
-| `tool` / `start`                | `message_id`、`tool_use_id`、`name`、`input`             |
-| `tool` / `end`                  | `message_id`、`tool_use_id`、`name`、`success`、`error`  |
-| `error`                         | `message`                                                |
-| `result`                        | 同 `json` 格式的 result 对象                             |
+| `type` / `subtype`              | 主要字段                                                                                |
+| ------------------------------- | --------------------------------------------------------------------------------------- |
+| `system` / `init`               | `session_id`、`model`、`cwd`、`permission_mode`、`tools`、`skills`、`persist_session`   |
+| `assistant` / `reasoning_delta` | `message_id`、`delta`                                                                   |
+| `assistant` / `content_delta`   | `message_id`、`delta`                                                                   |
+| `tool` / `begin`                | 仅 `--include-partial-messages`：`message_id`、`tool_use_id`、`name`（无 `input`）      |
+| `tool` / `delta`                | 仅 `--include-partial-messages`：`message_id`、`tool_use_id`、`input_delta`（参数增量） |
+| `tool` / `start`                | `message_id`、`tool_use_id`、`name`、`input`                                            |
+| `tool` / `end`                  | `message_id`、`tool_use_id`、`name`、`success`、`error`                                 |
+| `error`                         | `message`                                                                               |
+| `result`                        | 同 `json` 格式的 result 对象                                                            |
 
 `assistant` 事件的 `delta` 是**增量**片段，拼接起来才是完整文本。
 
@@ -528,6 +536,14 @@ jq -e '.subtype == "success"' result.json > /dev/null
 - **stdout 只有 JSON**：worktree 提示等诊断信息都写到 stderr，stdout 保持纯净。万一有非 JSON 内容漏到 stdout，会被改写到 stderr 并加上 `[stdout-guard]` 前缀，不打断管道。
 - **只对打印模式生效**：不带 `-p` 给非 `text` 的 `--output-format` 会报错退出（交互模式的 stdout 是终端 UI）。
 - **`usage` 是 OpenAI 口径**：`prompt_tokens` **已包含**缓存读取的 token（与 Anthropic 的 `input_tokens` 口径不同），也不输出费用字段。
+
+**无头评测的四个开关**（都只对打印模式生效）：
+
+- `--max-turns <n>`：`n` 是**最多发起的模型请求次数**（不是工具轮数），只约束主 agent，不向子代理继承。到限不抛错、按与 Claude Code 相同的口径收尾：`subtype: "error_max_turns"`、`is_error: true`、`errors: ["Reached maximum number of turns (n)"]`、`terminal_reason: "max_turns"`、退出码 1；`text` 模式下 stdout 就是 `Error: Reached max turns (n)`。`0`、负数、非数字启动即报错退出（Claude Code 会静默当成无上限，这里有意收紧）。
+- `--include-partial-messages`：只在 `stream-json` 下可用（否则报错退出）。打开后 `tool` 事件多出 `begin`（工具出现，无 `input`）与 `delta`（`input_delta`，参数增量），`start` 的含义不变——仍是「参数已收齐、即将执行」。
+- `--skills <names>`：把本次运行可见的技能收窄到名单里（Wave 扩展，Claude Code 没有这个参数）。名单压过技能来源配置，插件技能写 `plugin:name`，空串表示一个都不留；生效名单在 `system/init` 的 `skills` 里回显，名字写错会直接看不到而不是静默忽略。
+- `--no-session-persistence`：本次运行一个字节都不落盘（主转录、子代理转录、会话元信息都不写），`system/init` 的 `persist_session` 为 `false`，用量与耗时仍在 `result` 里。不能与 `-r` / `-c` 同用（恢复了却不落盘是半截语义，启动即报错）。
+- `--verbose`：接受但什么都不做，唯一目的是让从 Claude Code 抄来的命令行（`claude -p --output-format stream-json --verbose`）不用删参数就能跑。
 
 ---
 

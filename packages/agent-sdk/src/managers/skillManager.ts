@@ -96,6 +96,8 @@ export class SkillManager extends EventEmitter {
   private skillsSources: SkillSource[] | undefined;
   /** `--add-dir` 的额外目录，project 档开启时一并扫描。 */
   private additionalDirectories: string[];
+  /** 只保留这些技能（`--skills`）；undefined = 不限定，[] = 一个都不留。 */
+  private skillsAllowlist: string[] | undefined;
 
   private skillMetadata = new Map<string, SkillMetadata>();
   private skillContent = new Map<string, Skill>();
@@ -140,6 +142,20 @@ export class SkillManager extends EventEmitter {
     this.watchEnabled = options.watch ?? false;
     this.skillsSources = options.skillsSources;
     this.additionalDirectories = options.additionalDirectories || [];
+    this.skillsAllowlist = options.skillsAllowlist;
+  }
+
+  /**
+   * 这个技能在不在 `--skills` 白名单里。
+   *
+   * 名单**压过**来源：`skillsSources` 决定「从哪发现」，名单决定「留哪些」，两者
+   * 不求交集。过滤必须落在读取层，不能只收窄清单渲染 —— 「技能不存在」的报错体
+   * 自带全量 `Available skills:` 段（`prepareSkill` 里那份），只收窄清单会让被
+   * 排除的技能从报错里漏出去（spec automation/headless-eval.md 验收场景 6）。
+   */
+  private isSkillAllowed(name: string): boolean {
+    if (this.skillsAllowlist === undefined) return true;
+    return this.skillsAllowlist.includes(name);
   }
 
   /**
@@ -513,7 +529,9 @@ export class SkillManager extends EventEmitter {
       throw new Error("SkillManager not initialized. Call initialize() first.");
     }
 
-    return Array.from(this.skillMetadata.values());
+    return Array.from(this.skillMetadata.values()).filter((skill) =>
+      this.isSkillAllowed(skill.name),
+    );
   }
 
   /**
@@ -524,6 +542,7 @@ export class SkillManager extends EventEmitter {
       throw new Error("SkillManager not initialized. Call initialize() first.");
     }
 
+    if (!this.isSkillAllowed(name)) return undefined;
     return this.skillMetadata.get(name);
   }
 
@@ -534,6 +553,13 @@ export class SkillManager extends EventEmitter {
   async loadSkill(skillName: string): Promise<Skill | null> {
     if (!this.initialized) {
       throw new Error("SkillManager not initialized. Call initialize() first.");
+    }
+
+    // 名单外的技能一律当「不存在」：调用点（`prepareSkill`）据此回
+    // `Skill not found`，报错体也只会列出名单内的技能。
+    if (!this.isSkillAllowed(skillName)) {
+      logger?.debug(`Skill '${skillName}' is outside the --skills allowlist`);
+      return null;
     }
 
     // Return skill content that was loaded during initialization
