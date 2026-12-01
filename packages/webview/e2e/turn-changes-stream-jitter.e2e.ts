@@ -1,5 +1,6 @@
 import { test, expect } from "./utils/desktopTestHarness.js";
 import { MessageInjector } from "./utils/messageInjector.js";
+import { waitForLayoutStable } from "./utils/settle.js";
 import type { Message } from "wave-agent-sdk";
 
 /**
@@ -145,7 +146,7 @@ test.describe("流式中改动条抖动", () => {
 
     const history = historyMessages(12);
     await injector.updateMessages(history);
-    await webviewPage.waitForTimeout(1500);
+    await waitForLayoutStable(webviewPage, { minWaitMs: 400 });
     await injector.startStreaming();
 
     await webviewPage.evaluate(() => {

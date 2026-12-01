@@ -1,5 +1,6 @@
 import { expect, test } from "./utils/webviewTestHarness.js";
 import { MessageInjector } from "./utils/messageInjector.js";
+import { waitForLayoutStable } from "./utils/settle.js";
 import type { Message } from "wave-agent-sdk";
 
 /**
@@ -136,11 +137,11 @@ test.describe("折叠卡收起不抖动", () => {
     const history = buildTurns(30);
     await injector.updateMessages(history);
     await injector.endStreaming();
-    await webviewPage.waitForTimeout(2000);
+    await waitForLayoutStable(webviewPage, { minWaitMs: 400 });
     await webviewPage.getByTestId("more-btn").click();
-    await webviewPage.waitForTimeout(150);
+    // 菜单项出现即可点：Playwright 的 actionability 自己会等它稳定。
     await webviewPage.getByTestId("more-menu-focus-view-on").click();
-    await webviewPage.waitForTimeout(1200);
+    await waitForLayoutStable(webviewPage, { minWaitMs: 400 });
 
     // 进入流式：先长出一截尾巴（列表全程钉底跟着长），再**停下追加**。采样的
     // 那一秒里内容必须静止 —— 还在长的话钉底每帧都会把上面的行推走，那是跟随、
@@ -215,7 +216,7 @@ test.describe("折叠卡收起不抖动", () => {
 
     const card = await lastCardKey();
     expect(card).not.toBeNull();
-    await webviewPage.waitForTimeout(400);
+    await waitForLayoutStable(webviewPage, { minWaitMs: 150, quietFrames: 2 });
 
     await webviewPage.evaluate((headKey) => {
       const c = document.getElementById("messagesContainer")!;
