@@ -197,6 +197,7 @@ export const MessageList = forwardRef<
     onOpenPreview,
     onOpenFile,
     onOpenFileExternal,
+    onSendMessage,
     hasEarlier,
     isLoadingEarlier,
     earlierTruncated,
@@ -798,6 +799,7 @@ export const MessageList = forwardRef<
         onOpenPreview={onOpenPreview}
         onOpenFile={onOpenFile}
         onOpenFileExternal={onOpenFileExternal}
+        onSendMessage={onSendMessage}
         modNotices={modNotices}
       />
     ),
@@ -811,6 +813,7 @@ export const MessageList = forwardRef<
       onOpenPreview,
       onOpenFile,
       onOpenFileExternal,
+      onSendMessage,
       modNotices,
     ],
   );

@@ -1,0 +1,234 @@
+/* 代码审查清单卡（spec ui/findings-card.md）。
+   形态对齐 SendUserFile 的交付卡片：它也是「一份结果」而不是一次工具调用，所以
+   卡本身有描边与底色，读起来是一块可扫的目录。一条发现一行，细节在展开后才出现
+   —— 一份 30 条的清单一屏扫完，而不是 30 段正文。 */
+.findings-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--vscode-commandCenter-border, rgba(128, 128, 128, 0.4));
+  border-radius: 8px;
+  background: var(--vscode-textCodeBlock-background, rgba(128, 128, 128, 0.08));
+}
+
+.findings-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.findings-card-title {
+  flex-shrink: 0;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--vscode-foreground);
+}
+
+.findings-card-summary {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  line-height: 20px;
+  color: var(--vscode-descriptionForeground);
+}
+
+.findings-card-spacer {
+  flex: 1;
+}
+
+.findings-card-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 4px;
+}
+
+/* 两个动作都是文本按钮：卡头这一行要同时装下标题、结论与动作，给它描边会抢
+   走结论的分量（与工具行行尾那颗「后台任务」入口同一档）。 */
+.findings-card-action {
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--vscode-textLink-foreground, #3794ff);
+  cursor: pointer;
+}
+
+.findings-card-action:hover {
+  background: var(--vscode-list-hoverBackground, rgba(128, 128, 128, 0.18));
+}
+
+/* 手机的点击目标按 40px 给（与远控页的交付卡片同一档）。 */
+[data-remote-page] .findings-card-action {
+  min-height: 40px;
+}
+
+.findings-card-empty {
+  font-size: 12px;
+  line-height: 20px;
+  color: var(--vscode-descriptionForeground);
+}
+
+.findings-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.findings-group-file {
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-family: Menlo, monospace;
+  font-size: 12px;
+  line-height: 20px;
+  text-align: left;
+  color: var(--vscode-descriptionForeground);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+button.findings-group-file {
+  cursor: pointer;
+}
+
+button.findings-group-file:hover {
+  color: var(--vscode-textLink-foreground, #3794ff);
+  text-decoration: underline;
+}
+
+.finding-row {
+  display: flex;
+  flex-direction: column;
+}
+
+.finding-row-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 3px 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  color: var(--vscode-foreground);
+  cursor: pointer;
+}
+
+.finding-row-head:hover {
+  background: var(--vscode-list-hoverBackground, rgba(128, 128, 128, 0.12));
+}
+
+[data-remote-page] .finding-row-head {
+  min-height: 40px;
+}
+
+/* 状态徽章：四档语气各一支颜色，只换前景与描边、不填实色 —— 一屏 30 枚实色
+   徽章会把清单压成一排色块。 */
+.finding-badge {
+  flex-shrink: 0;
+  max-width: 7rem;
+  padding: 0 6px;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 16px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0.9;
+}
+
+.finding-badge-danger {
+  color: var(--vscode-errorForeground, #f48771);
+}
+
+.finding-badge-warning {
+  color: var(--vscode-editorWarning-foreground, #cca700);
+}
+
+.finding-badge-success {
+  color: var(--vscode-testing-iconPassed, #73c991);
+}
+
+.finding-badge-muted {
+  color: var(--vscode-descriptionForeground);
+}
+
+.finding-row-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--vscode-descriptionForeground);
+}
+
+/* 与 .reasoning-chevron / .focus-fold-chevron 同一套规则：16px 盒、本体朝右，
+   展开 rotate(90deg) 朝下。颜色跟行文字走。 */
+.finding-row-chevron {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  color: var(--vscode-descriptionForeground);
+  transition: transform 0.15s ease;
+}
+
+.finding-row-chevron.expanded {
+  transform: rotate(90deg);
+}
+
+.finding-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 2px 0 8px 8px;
+}
+
+.finding-detail-summary {
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--vscode-foreground);
+  overflow-wrap: anywhere;
+}
+
+.finding-detail-scenario {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--vscode-descriptionForeground);
+  overflow-wrap: anywhere;
+}
+
+.finding-detail-location {
+  align-self: flex-start;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-family: Menlo, monospace;
+  font-size: 12px;
+  line-height: 20px;
+  color: var(--vscode-textLink-foreground, #3794ff);
+  text-align: left;
+}
+
+button.finding-detail-location {
+  cursor: pointer;
+}
+
+button.finding-detail-location:hover {
+  text-decoration: underline;
+}
