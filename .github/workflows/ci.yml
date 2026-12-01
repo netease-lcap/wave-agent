@@ -511,4 +511,7 @@ jobs:
 
       - name: Real-browser e2e tests (shard ${{ matrix.shard }}/2)
         if: steps.filter.outputs.code == 'true'
-        run: pnpm -F wave-webview run test:e2e -- --shard=${{ matrix.shard }}/2
+        # 不加 `--`：pnpm 会把它原样转给脚本，playwright 见到 `--` 就停止解析选项，
+        # `--shard` 退化成文件名过滤、整个套件照跑（2026-12-01 在 CI 上踩过：两个
+        # shard 各跑 177 条）。
+        run: pnpm -F wave-webview run test:e2e --shard=${{ matrix.shard }}/2
