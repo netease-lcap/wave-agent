@@ -176,6 +176,14 @@
    尾部按钮组无条件贴右缘：撑开剩余空间的 `.session-rail-card-summary` 是可选
    prop（`summary?`），没有它时卡头里就没有别的 flex 项能吸收剩余空间，两颗
    按钮就会贴着标题。 */
+/* 这两颗图标按钮现在各自套在 `Tooltip` 的包裹层里（图标按钮必须带气泡提示，
+   见 `common-components.md`：图标按钮 = 可及名 + 共享 Tooltip），所以卡头的
+   flex 项是 `.tooltip-container` 而不是按钮本身。贴右缘的 `margin-left: auto`
+   只能挂在包裹层上 —— 按钮在定宽包裹层里已没有自由空间可吸。 */
+.session-rail-card-open-tip {
+  margin-left: auto;
+}
+
 .session-rail-card-open {
   display: flex;
   align-items: center;
@@ -183,7 +191,6 @@
   flex-shrink: 0;
   width: 22px;
   height: 22px;
-  margin-left: auto;
   padding: 0;
   border: none;
   border-radius: 8px;
@@ -305,13 +312,13 @@
 .session-rail-card-menu-wrap {
   position: relative;
   flex-shrink: 0;
-  /* 与 `.session-rail-card-open` 同一条规则：尾部按钮组自己贴右缘，不靠摘要
+  /* 与 `.session-rail-card-open-tip` 同一条规则：尾部按钮组自己贴右缘，不靠摘要
      撑开。两颗并排时只有前一颗吸收剩余空间 —— 两条 `margin-left: auto` 会平分
      自由空间，把「打开面板」推到行中间。 */
   margin-left: auto;
 }
 
-.session-rail-card-open + .session-rail-card-menu-wrap {
+.session-rail-card-open-tip + .session-rail-card-menu-wrap {
   margin-left: 0;
 }
 

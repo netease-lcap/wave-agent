@@ -1,6 +1,7 @@
 import React from "react";
 import { SessionRailCard, type SessionRailCardSlots } from "../SessionRailCard";
 import { CopyPathIcon } from "../FilePaneToolbarIcons";
+import { Tooltip } from "../Tooltip";
 import "../../styles/sessionRailCards/environment.css";
 
 /**
@@ -130,16 +131,21 @@ export const EnvironmentCard: React.FC<EnvironmentCardProps> = ({
             {lastPathSegment(path)}
           </span>
           {onCopyPath && (
-            <button
-              type="button"
-              className="session-rail-env-copy"
-              aria-label="复制路径"
-              title="复制路径"
-              data-testid="environment-copy-path"
-              onClick={onCopyPath}
+            <Tooltip
+              text="复制路径"
+              position="bottom"
+              className="session-rail-env-copy-tip"
             >
-              <CopyPathIcon className="session-rail-env-copy-icon" />
-            </button>
+              <button
+                type="button"
+                className="session-rail-env-copy"
+                aria-label="复制路径"
+                data-testid="environment-copy-path"
+                onClick={onCopyPath}
+              >
+                <CopyPathIcon className="session-rail-env-copy-icon" />
+              </button>
+            </Tooltip>
           )}
         </div>
       )}
@@ -153,16 +159,21 @@ export const EnvironmentCard: React.FC<EnvironmentCardProps> = ({
             {lastPathSegment(worktreePath)}
           </span>
           {onCopyWorktreePath && (
-            <button
-              type="button"
-              className="session-rail-env-copy"
-              aria-label="复制工作树路径"
-              title="复制工作树路径"
-              data-testid="environment-copy-worktree"
-              onClick={onCopyWorktreePath}
+            <Tooltip
+              text="复制工作树路径"
+              position="bottom"
+              className="session-rail-env-copy-tip"
             >
-              <CopyPathIcon className="session-rail-env-copy-icon" />
-            </button>
+              <button
+                type="button"
+                className="session-rail-env-copy"
+                aria-label="复制工作树路径"
+                data-testid="environment-copy-worktree"
+                onClick={onCopyWorktreePath}
+              >
+                <CopyPathIcon className="session-rail-env-copy-icon" />
+              </button>
+            </Tooltip>
           )}
         </div>
       )}

@@ -9,6 +9,19 @@
    `--vscode-icon-foreground`（#606060 / #CCCCCC）——整个信息栏 22 个 svg 里唯一
    一个异色点。 */
 
+/* Tooltip 的包裹层。两件事必须挂在这一层，不能留在按钮上：
+   ① 22px 热区比行盒的 20px 内容高 2px，原样放进来会把行撑到 26px（同卡其余行 24px）
+      ⇒ 纵向各收 1px 外边距，行高不外扩；
+   ② 气泡按包裹层的矩形定位（`position="bottom"` 取它的 bottom + 4px）。包裹层若被
+      外边距压成 20px 高，气泡就会比按钮提前 1px 起算、实测间距 3px 而不是契约的 4px
+      ⇒ 包裹层自己撑回 22px（外边距不进 rect），按钮放在里面居中。 */
+.session-rail-env-copy-tip {
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  margin: -1px 0;
+}
+
 .session-rail-env-copy {
   display: flex;
   align-items: center;
@@ -16,9 +29,8 @@
   flex-shrink: 0;
   width: 22px;
   height: 22px;
-  /* 22px 热区比行盒的 20px 内容高度高 2px：原样放进来会把这一行撑到 26px（同卡
-     其余行都是 24px）。纵向各收 1px 外边距，热区尺寸不变，行高也不再外扩。 */
-  margin: -1px 0;
+  /* 那条「纵向各收 1px 外边距」的负外边距挪到了包裹层
+     `.session-rail-env-copy-tip` 上（原因见那段注释）：这里留着会和外层叠成 −2px。 */
   padding: 0;
   border: none;
   border-radius: 8px;

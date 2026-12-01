@@ -10,6 +10,7 @@ import React, {
 } from "react";
 import { ChevronIcon } from "./ChevronIcon";
 import { MoreIcon } from "./HeaderIcons";
+import { Tooltip } from "./Tooltip";
 import { useClickOutside } from "../utils/useClickOutside";
 import "../styles/SessionRailCard.css";
 
@@ -194,31 +195,37 @@ export const SessionRailCard: React.FC<SessionRailCardProps> = ({
           <span className="session-rail-card-summary">{summary}</span>
         )}
         {onOpenPane && (
-          <button
-            type="button"
-            className="session-rail-card-open"
-            aria-label={openPaneLabel}
-            title={openPaneLabel}
-            onClick={onOpenPane}
+          <Tooltip
+            text={openPaneLabel}
+            position="bottom"
+            className="session-rail-card-open-tip"
           >
-            <ChevronIcon expanded={false} size={14} />
-          </button>
+            <button
+              type="button"
+              className="session-rail-card-open"
+              aria-label={openPaneLabel}
+              onClick={onOpenPane}
+            >
+              <ChevronIcon expanded={false} size={14} />
+            </button>
+          </Tooltip>
         )}
         {hasActions && (
           <div className="session-rail-card-menu-wrap">
-            <button
-              type="button"
-              ref={moreButtonRef}
-              className="session-rail-card-more"
-              aria-label="卡片操作"
-              title="卡片操作"
-              aria-haspopup="menu"
-              aria-expanded={menuOpen}
-              data-testid={`session-rail-card-${id}-more`}
-              onClick={() => setMenuOpen((open) => !open)}
-            >
-              <MoreIcon className="session-rail-card-more-icon" />
-            </button>
+            <Tooltip text="卡片操作" position="bottom" disabled={menuOpen}>
+              <button
+                type="button"
+                ref={moreButtonRef}
+                className="session-rail-card-more"
+                aria-label="卡片操作"
+                aria-haspopup="menu"
+                aria-expanded={menuOpen}
+                data-testid={`session-rail-card-${id}-more`}
+                onClick={() => setMenuOpen((open) => !open)}
+              >
+                <MoreIcon className="session-rail-card-more-icon" />
+              </button>
+            </Tooltip>
             {menuOpen && (
               <div
                 ref={menuRef}
@@ -277,21 +284,22 @@ export const SessionRailCard: React.FC<SessionRailCardProps> = ({
         data-compact="true"
         data-testid={`session-rail-card-${id}`}
       >
-        <button
-          type="button"
-          ref={stripButtonRef}
-          className="session-rail-strip-button"
-          data-testid={`session-rail-strip-${id}`}
-          aria-label={stripLabel}
-          aria-expanded={stripOpen}
-          aria-controls={stripFlyoutId}
-          title={stripLabel}
-          onClick={() => setStripOpen((open) => !open)}
-        >
-          <span className="session-rail-strip-glyph" aria-hidden="true">
-            {stripGlyph}
-          </span>
-        </button>
+        <Tooltip text={stripLabel} position="bottom">
+          <button
+            type="button"
+            ref={stripButtonRef}
+            className="session-rail-strip-button"
+            data-testid={`session-rail-strip-${id}`}
+            aria-label={stripLabel}
+            aria-expanded={stripOpen}
+            aria-controls={stripFlyoutId}
+            onClick={() => setStripOpen((open) => !open)}
+          >
+            <span className="session-rail-strip-glyph" aria-hidden="true">
+              {stripGlyph}
+            </span>
+          </button>
+        </Tooltip>
         {stripOpen && (
           <div
             ref={flyoutRef}
