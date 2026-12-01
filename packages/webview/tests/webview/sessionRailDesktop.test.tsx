@@ -21,17 +21,14 @@ import {
   resetPanelState,
   twoFrames,
 } from "./desktopHarness";
-import {
-  SESSION_RAIL_COMPACT_WIDTH,
-  SESSION_RAIL_WIDTH,
-} from "../../src/components/SessionRail";
+import { SESSION_RAIL_WIDTH } from "../../src/components/SessionRail";
 
 /**
  * 对话信息栏在真桌面端布局里的落位（spec desktop-session-rail.md 场景 1/5/11）。
  *
  * 判据一律按**实测行宽**走：本套件跑在真 Chromium 里，行宽是真的（侧栏、分屏、
  * 面板都占位），所以这里能钉住「列贴在行右缘、宽 280、和右侧面板并存」这三件事；
- * 阈值边界（640 / 842）由 sessionRail.test.tsx 的函数级用例穷举。
+ * 两条阈值（640 / 900）由 sessionRail.test.tsx 的函数级用例穷举。
  */
 const RAIL = '[data-testid="session-rail"]';
 const PANEL = '[data-testid="desktop-panel-slot"]';
@@ -116,10 +113,11 @@ describe("对话信息栏 · 桌面端落位", () => {
   });
 
   it("打开右侧面板后两列并存，面板在列的左边", async () => {
-    // 面板优先：面板按自己占的宽度算（自动铺宽时是行宽的 60%），列要的是扣掉
-    // 面板之后剩下的 640 —— 行宽 1539 时面板 923，只剩 616，列会收起。所以这里
-    // 把窗口拉到「0.4 × 行宽 ≥ 640」以上：2100 的窗口行宽约 1839、面板约 1103。
-    await page.viewport(2100, 900);
+    // 两态口径：面板开着时剩余行宽要 ≥ 900（正文舒适宽 620 + 列 280）。自动铺宽
+    // 是 40/60 分栏（面板占行宽六成），剩余就只等于行宽的四成 —— 只有行宽 ≥ 2250
+    // 才并存：2800 的窗口行宽约 2539、面板约 1523，剩约 1016。1920 屏上默认分栏
+    // 必然让位，那一档由下面「整列让位」那条用例钉。
+    await page.viewport(2800, 900);
     renderDesktopApp();
     bootDesktopInSession({});
     // 列里目前唯一一块内容（上下文用量）是列本身存在的条件：没有它，整列按
@@ -171,8 +169,12 @@ describe("对话信息栏 · 桌面端落位", () => {
       window.localStorage.getItem("wave.chat.sessionRailShown"),
     ).toBeNull();
 
-    // 手动收起改的是偏好：关掉面板也不会自己弹回来（场景 5）
-    fireEvent.click(screen.getByTestId("panel-toggle-btn"));
+    // 手动收起改的是偏好：面板关掉也不会自己弹回来（场景 5）
+    // 关掉最后一个标签 —— 面板槽才会真的消失。只点面板那颗开关是「折叠」：标签
+    // 还留着，面板仍按自己的宽度占位，剩余行宽一点没变。
+    fireEvent.click(
+      document.querySelector('[data-testid^="panel-tab-close-"]') as Element,
+    );
     await twoFrames();
     expect(document.querySelector(RAIL)).toBeNull();
 
@@ -772,49 +774,48 @@ describe("对话流本轮的改动条 · 点一行打开差异面板", () => {
 });
 
 /**
- * 图标条档在真桌面布局里的接线（spec desktop-session-rail.md 场景 45/46）。
+ * 面板占宽之后列的去留（spec desktop-session-rail.md 场景 46/47）。
  *
- * 阈值本身由 sessionRail.test.tsx 的函数级用例穷举、标识条的下钻行为由
- * sessionRailCompact.test.tsx 钉；这里只钉一件事：**ChatApp 把算好的档位真的传给了
- * 列**（行宽落到 640–900 时列自己变成 61，而不是还画一张 280 的完整卡）。
+ * 阈值本身由 sessionRail.test.tsx 的函数级用例穷举；这里在真布局里钉一件事：
+ * 面板占宽使剩余行宽掉到 900 以下时**整列不渲染**（不是缩成一条窄栏），面板自己
+ * 该多宽还是多宽；关掉面板后列自己回来。
  */
-describe("对话信息栏 · 行宽落到 640–900 时降成图标条", () => {
-  it("列宽 61、栏标题让位，点标识摊开这张卡自己的浮层", async () => {
-    // 1000 的窗口：默认展开的侧栏（240）之后行宽约 760 —— 放得下图标条，
-    // 但离完整卡要的 900 还差一截。
+describe("对话信息栏 · 面板占宽到剩余不足 900 时整列让位", () => {
+  it("列不渲染、面板保持自己的宽度，关掉面板后列自动回来", async () => {
+    // 1000 的窗口：默认展开的侧栏（240）之后行宽约 760，列本来在屏上。
     await page.viewport(1000, 900);
     renderDesktopApp();
     bootDesktopInSession({});
     act(() => sendCommand("contextUsage", { percent: 42 }));
     await twoFrames();
+    expect(document.querySelector(RAIL)).toBeTruthy();
 
+    await openFilePanel();
     const row = document.querySelector(".chat-container") as Element;
-    const rail = document.querySelector(RAIL) as Element;
-    const room = Math.round(row.getBoundingClientRect().width);
-    // 先钉住这个窗口真的落在图标条那一档：否则下面「宽 61」是拿「没降级」换来的。
-    expect(room).toBeGreaterThanOrEqual(640);
+    const panel = document.querySelector(PANEL) as Element;
+    const room =
+      Math.round(row.getBoundingClientRect().width) -
+      Math.round(panel.getBoundingClientRect().width);
+    // 先钉住这一屏真的落在「扣掉面板之后不到 900」：否则下面「没有了」是白拿的。
+    expect(room).toBeGreaterThanOrEqual(0);
     expect(room).toBeLessThan(900);
 
-    expect(rail).toBeTruthy();
-    expect(rail.getAttribute("data-compact")).toBe("true");
-    expect(Math.round(rail.getBoundingClientRect().width)).toBe(
-      SESSION_RAIL_COMPACT_WIDTH,
+    expect(document.querySelector(RAIL)).toBeNull();
+    // 面板不被列压窄：它仍按行宽派生的宽度占位（下限 202）。
+    expect(
+      Math.round(panel.getBoundingClientRect().width),
+    ).toBeGreaterThanOrEqual(202);
+
+    // 关掉最后一个标签 —— 面板槽才会真的消失。只点面板那颗开关是「折叠」：标签
+    // 还留着，面板仍按自己的宽度占位，剩余行宽一点没变。
+    fireEvent.click(
+      document.querySelector('[data-testid^="panel-tab-close-"]') as Element,
     );
-    // 61px 里放不下「对话信息」，这一行整个不渲染（不是画出来再裁）。
-    expect(screen.queryByText("对话信息")).toBeNull();
-
-    // 每张卡收成一枚首字标识；点它摊开这张卡自己的浮层（正文在里面）。
-    const strip = screen.getByTestId("session-rail-strip-context");
-    expect(strip.getAttribute("aria-label")).toBeTruthy();
-    fireEvent.click(strip);
-    expect(
-      screen.getByTestId("session-rail-strip-flyout-context"),
-    ).toBeTruthy();
-
-    // 列仍贴行右缘：降级只改宽度，不改落位。
-    const railRect = rail.getBoundingClientRect();
-    expect(
-      Math.abs(railRect.right - row.getBoundingClientRect().right),
-    ).toBeLessThanOrEqual(1);
+    await twoFrames();
+    const rail = document.querySelector(RAIL) as Element;
+    expect(rail).toBeTruthy();
+    expect(Math.round(rail.getBoundingClientRect().width)).toBe(
+      SESSION_RAIL_WIDTH,
+    );
   });
 });

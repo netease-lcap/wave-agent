@@ -1,13 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { render, screen } from "./test-utils";
 import {
-  SESSION_RAIL_COMPACT_WIDTH,
+  SESSION_RAIL_ALONE_MIN_WIDTH,
   SESSION_RAIL_FULL_MIN_WIDTH,
   SessionRail,
   SessionRailSection,
   isSessionRailVisible,
   sessionRailPlacement,
-  sessionRailWidthMode,
 } from "../../src/components/SessionRail";
 import {
   readSessionRailPreference,
@@ -20,8 +19,8 @@ const RAIL_KEY = "wave.chat.sessionRailShown";
 /**
  * 对话信息栏（spec desktop-session-rail.md）。
  *
- * 这里只钉三件事：形态判据的三个档（行宽 × 面板开合）、偏好默认值与两条同步
- * 通道、以及「列里没有任何一块内容时整列不出现」。真实布局下的宽度换算
+ * 这里只钉三件事：形态判据（行宽 × 面板开合）只有「显示 / 让位」两态、偏好默认值
+ * 与两条同步通道、以及「列里没有任何一块内容时整列不出现」。真实布局下的宽度换算
  * （行宽怎么随分屏/窗口变）属于 e2e，不在这一层。
  */
 describe("对话信息栏", () => {
@@ -42,18 +41,18 @@ describe("对话信息栏", () => {
       expect(place(639, false)).toBe("none");
     });
 
-    it("面板开着：扣掉面板之后仍剩 640 才并存（面板最小 202 时即行宽 842）", () => {
-      expect(place(842, true, 202)).toBe("beside-panel");
-      expect(place(841, true, 202)).toBe("none");
-      // 同一个 841：面板关掉就是够的（列不因宽度不足改偏好，见下面「自动收起」）
-      expect(place(841, false)).toBe("alone");
+    it("面板开着：扣掉面板之后仍剩 900 才并存（面板最小 202 时即行宽 1102）", () => {
+      expect(place(1102, true, 202)).toBe("beside-panel");
+      expect(place(1101, true, 202)).toBe("none");
+      // 同一个 1101：面板关掉就是够的（列不因宽度不足改偏好，见下面「自动收起」）
+      expect(place(1101, false)).toBe("alone");
     });
 
     it("面板是用户拖出来的宽度，列不把它压窄（宁可列自己收起）", () => {
       // 行宽 1020、面板 660：剩下的 360 只够正文，放不下列 —— 列收起，面板不动。
       expect(place(1020, true, 660)).toBe("none");
-      // 同一块面板，窗口拉宽到 1300 就并存。
-      expect(place(1300, true, 660)).toBe("beside-panel");
+      // 同一块面板，窗口拉宽到 1560（剩 900）就并存。
+      expect(place(1560, true, 660)).toBe("beside-panel");
     });
 
     it("行宽还没量到时先按放得下处理，避免开屏闪一下", () => {
@@ -75,67 +74,31 @@ describe("对话信息栏", () => {
   });
 
   /**
-   * 宽度档（spec desktop-session-rail.md「窄态三档降级」场景 44–47）。
-   *
-   * 与上面那组「站哪儿」正交：placement 决定 beside-panel / alone / none，
-   * 这一组决定同一块位置里画成完整卡（280）、图标条（61）还是干脆不画。
+   * 只有「显示 / 让位」两态（spec desktop-session-rail.md「窄态只保留……」场景 44–50）：
+   * 列宽恒定 280，没有中间档 —— 面板旁剩不到 900 就整列让位，不缩成一条窄栏。
    */
-  describe("宽度档", () => {
-    /** 面板关着时没有面板宽度可言，panelWidth 传 0。 */
-    const mode = (rowWidth: number | null, panelOpen = false, panelWidth = 0) =>
-      sessionRailWidthMode({ rowWidth, panelOpen, panelWidth });
-
-    it("两档的分界线就是 900：完整卡要的是「正文 620 + 列 280」", () => {
+  describe("两态：完整卡或整列让位", () => {
+    it("两条门槛：面板关着 640（正文 360 + 列 280）、面板开着 900（正文 620 + 列 280）", () => {
+      expect(SESSION_RAIL_ALONE_MIN_WIDTH).toBe(640);
       expect(SESSION_RAIL_FULL_MIN_WIDTH).toBe(900);
-      expect(SESSION_RAIL_COMPACT_WIDTH).toBe(61);
-      expect(mode(900)).toBe("full");
-      expect(mode(899)).toBe("compact");
     });
 
-    it("640 是图标条与「整列让位」的分界：差 1px 就整个不画", () => {
-      expect(mode(640)).toBe("compact");
-      expect(mode(639)).toBe("hidden");
-      // 同一个数与 placement 的「放得下」门槛同源：640 起两列都有位置。
+    it("面板关着时 640–900 仍是完整卡：列不会因为偏窄就换形态", () => {
       expect(place(640, false)).toBe("alone");
-      expect(place(639, false)).toBe("none");
+      expect(place(899, false)).toBe("alone");
+      expect(place(900, false)).toBe("alone");
     });
 
-    it("扣掉面板之后只剩 640–900 时也是图标条，不是完整卡", () => {
-      // 行宽 1000、面板 202：剩下 798 —— 放得下，但离完整卡还差一截。
-      expect(mode(1000, true, 202)).toBe("compact");
-      // 剩下 900 才回到完整卡（行宽 1102 - 202）。
-      expect(mode(1102, true, 202)).toBe("full");
-      expect(mode(1101, true, 202)).toBe("compact");
-      // 剩下不够 640：整列让位（面板不因为列在屏上就被压窄）。
-      expect(mode(841, true, 202)).toBe("hidden");
+    it("面板开着、扣掉面板不到 900 就整列让位（1920 屏默认分栏的实测几何）", () => {
+      // 行宽 1657、面板 994（默认 60% 分栏）：只剩 663 —— 列收起，面板保持 994。
+      expect(place(1657, true, 994)).toBe("none");
+      // 同一块行宽，面板拖窄到 757（剩 900）就并存，再宽 1px 又让位。
+      expect(place(1657, true, 757)).toBe("beside-panel");
+      expect(place(1657, true, 758)).toBe("none");
     });
 
-    it("行宽还没量到时按完整档画，避免开屏闪一下", () => {
-      expect(mode(null)).toBe("full");
-      expect(mode(null, true, 660)).toBe("full");
-    });
-
-    it("图标条档仍然算「显示」：只有 hidden 才让位", () => {
-      const visible = (rowWidth: number) =>
-        isSessionRailVisible({
-          enabled: true,
-          rowWidth,
-          panelOpen: false,
-          panelWidth: 0,
-        });
-      expect(visible(1280)).toBe(true);
-      expect(visible(700)).toBe(true);
-      expect(visible(640)).toBe(true);
-      expect(visible(639)).toBe(false);
-      // 偏好关掉时无论多宽都不显示（手动收起优先于任何档位）。
-      expect(
-        isSessionRailVisible({
-          enabled: false,
-          rowWidth: 1280,
-          panelOpen: false,
-          panelWidth: 0,
-        }),
-      ).toBe(false);
+    it("行宽还没量到时先按放得下处理，避免开屏闪一下", () => {
+      expect(place(null, true, 660)).toBe("alone");
     });
   });
 
