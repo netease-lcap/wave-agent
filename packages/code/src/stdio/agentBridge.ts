@@ -100,7 +100,7 @@ import {
   type ModPaneLayout,
   type ModPaneViewPayload,
   type ModSurfaceMetrics,
-  execFileSyncHidden,
+  execFileAsyncHidden,
 } from "wave-agent-sdk";
 import {
   type ClientNotificationMethod,
@@ -1939,15 +1939,23 @@ export class AgentBridge {
     };
   }
 
-  private listGitBranches(workdir?: string): {
+  private async listGitBranches(workdir?: string): Promise<{
     branches: string[];
     current: string | null;
-  } {
+  }> {
     if (!workdir) {
       throw new RpcError(PROTOCOL_INTERNAL_ERROR, "workdir is required");
     }
-    // `windowsHide` is forced by `execFileSyncHidden`; `stdio[0] = "ignore"`
+    // `windowsHide` is forced by `execFileAsyncHidden`; `stdio[0] = "ignore"`
     // stays here because it is this call site's choice (no one writes stdin).
+    //
+    // Async on purpose — same rule as `utils/workspaceDiff.ts`: never
+    // execFileSync in this process. It is the shared `wave --stdio` server for
+    // every session on this host, so one synchronous `git` holds the event loop
+    // and every RPC behind it. Measured here: the query itself 363ms, and a
+    // `getMessages` issued alongside it went from ~10ms to ~400ms — a rail card
+    // asking for the branch must not delay the transcript (desktop-session-rail
+    // loads after the first screen, not in front of it).
     const gitOpts = {
       cwd: workdir,
       encoding: "utf8" as const,
@@ -1955,11 +1963,13 @@ export class AgentBridge {
     };
     let branchesRaw: string;
     try {
-      branchesRaw = execFileSyncHidden(
-        "git",
-        ["for-each-ref", "--format=%(refname:short)", "refs/heads"],
-        gitOpts,
-      ).trim();
+      branchesRaw = (
+        await execFileAsyncHidden(
+          "git",
+          ["for-each-ref", "--format=%(refname:short)", "refs/heads"],
+          gitOpts,
+        )
+      ).stdout.trim();
     } catch {
       throw new RpcError(
         PROTOCOL_INTERNAL_ERROR,
@@ -1974,11 +1984,13 @@ export class AgentBridge {
       : [];
     let current: string | null = null;
     try {
-      const head = execFileSyncHidden(
-        "git",
-        ["rev-parse", "--abbrev-ref", "HEAD"],
-        gitOpts,
-      ).trim();
+      const head = (
+        await execFileAsyncHidden(
+          "git",
+          ["rev-parse", "--abbrev-ref", "HEAD"],
+          gitOpts,
+        )
+      ).stdout.trim();
       // Detached HEAD prints "HEAD" — treat as no current branch.
       current = head && head !== "HEAD" ? head : null;
     } catch {
