@@ -1842,6 +1842,7 @@ export const MessageList = forwardRef<
                           changes={item.changes}
                           onOpenFile={onOpenTurnChangesFile ?? onOpenFile}
                           onUndo={onUndoTurnChanges}
+                          roots={turnChangesRoots}
                         />
                       </div>
                     ) : item?.kind === "fold" ? (
