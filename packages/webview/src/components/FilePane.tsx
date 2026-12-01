@@ -54,6 +54,7 @@ import { LineCommentBox } from "./LineCommentBox";
 import { PanelKindIcon } from "./PanelKindIcon";
 import { PanePlaceholder, PaneShell } from "./PaneShell";
 import { Tooltip } from "./Tooltip";
+import { ZoomPanViewer } from "./ZoomPanViewer";
 import {
   clampTreeWidth,
   draggedTooNarrow,
@@ -541,6 +542,18 @@ export const FilePane: React.FC<FilePaneProps> = ({
     [files, activeFileId],
   );
   const fileView: FileViewState | null = activeFile?.fileView ?? null;
+  const activePath = activeFile?.path;
+
+  // 图片大图（场景 27）：点内联图片打开的缩放查看器。存下 src / alt 与所属文件
+  // 的快照——查看器盖住面板期间文件可能被自动刷新，重新渲染不该把图换掉。
+  // 记下 path 是为了在渲染期就能判断「这张图还属于当前文件吗」：换了文件派生值
+  // 直接变空，不用在 effect 里 setState 再补一次渲染。
+  const [imageZoom, setImageZoom] = useState<{
+    src: string;
+    alt: string;
+    path?: string;
+  } | null>(null);
+  const activeZoom = imageZoom?.path === activePath ? imageZoom : null;
 
   // 复制路径（spec desktop-file-panel.md 场景 8）：原来只吞掉 clipboard 的
   // Promise、成功失败都不说话（设计师 1028 评论：「点击复制路径后现在是否有
@@ -879,6 +892,18 @@ export const FilePane: React.FC<FilePaneProps> = ({
   );
   const isLocal = fileView?.host === "local";
   const markdown = fileView?.content ? isMarkdownPath(fileView.path) : false;
+
+  // 点内联图片打开大图（场景 27）。图片的放大入口只有这一个：工具条不加缩放
+  // 按钮，内联保持「按面板宽等比缩放」，像素级查看交给全屏查看器。
+  const handleImageClick = useCallback(() => {
+    const src = fileView?.imageBase64;
+    if (!src) return;
+    setImageZoom({
+      src,
+      alt: relativePath || fileView?.path || "图片",
+      path: fileView?.path,
+    });
+  }, [fileView?.imageBase64, fileView?.path, relativePath]);
 
   // ---- 查找：配对与命中（spec「文件面板内查找与跳行」）----------------------
   // 命中按「行 + 行内起始位置」记录，作用在纯文本上（`contentLines[].text`）；
@@ -1925,6 +1950,8 @@ export const FilePane: React.FC<FilePaneProps> = ({
                     className="file-pane-image"
                     src={fileView.imageBase64}
                     alt={relativePath || fileView.path}
+                    title="点击查看大图"
+                    onClick={handleImageClick}
                   />
                 )}
                 {/* 编辑态：正文换成 CodeMirror（markdown 也是源文本编辑，保存后回
@@ -2091,6 +2118,22 @@ export const FilePane: React.FC<FilePaneProps> = ({
           文件较大，末尾内容可能缺失
         </div>
       )}
+      {/* 图片大图（场景 27）：覆盖整个窗口的缩放查看器，与 Mermaid 图全屏共用
+          同一套手势与控件。走 portal 挂到 body —— 面板本身是右侧的裁剪容器
+          （滚动与尺寸约束都在 PaneShell 上），全屏层留在里面会被这些约束和祖先
+          的 transform 包含块吃掉。 */}
+      {activeZoom &&
+        createPortal(
+          <ZoomPanViewer isOpen onClose={() => setImageZoom(null)} label="图片">
+            <img
+              className="fullscreen-image"
+              data-testid="zoom-viewer-image"
+              src={activeZoom.src}
+              alt={activeZoom.alt}
+            />
+          </ZoomPanViewer>,
+          document.body,
+        )}
     </PaneShell>
   );
 };
