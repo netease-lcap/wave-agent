@@ -32,10 +32,10 @@ function foldMeta(item: FocusFoldItem): string | null {
 }
 
 /**
- * Focus 视图里「一轮」折叠成的那一行。
+ * Focus 视图里「一段过程」折叠成的那一行。
  *
- * 只有卡头。展开后这一轮的活动由虚拟列表各自成行（`FocusMessageItem.foldKey`），
- * 卡本身不渲染任何消息 —— 把整轮塞进一行会把上百条活动一次性挂到 DOM 上，正好
+ * 只有卡头。展开后这段过程由虚拟列表各自成行（`FocusMessageItem.foldKey`），
+ * 卡本身不渲染任何消息 —— 把整段塞进一行会把上百条活动一次性挂到 DOM 上，正好
  * 抵消虚拟列表的窗口化（对齐 CC 桌面端：它的行粒度是 step，展开就是把收起的
  * step 放回列表，见 `utils/focusItems` 顶部的说明）。
  */

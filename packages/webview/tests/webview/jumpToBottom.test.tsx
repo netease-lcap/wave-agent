@@ -35,6 +35,21 @@ const assistantMsg = (content: string, id: string) => ({
   blocks: [{ type: "text", content }],
 });
 
+/** 一条只带工具调用的助手消息：展开折叠卡后是 N 行活动。 */
+const toolsMsg = (count: number, id: string) => ({
+  id,
+  role: "assistant" as const,
+  timestamp: "2025-01-01T00:00:00.000Z",
+  blocks: Array.from({ length: count }, (_, index) => ({
+    type: "tool",
+    id: "t" + index,
+    name: "Read",
+    stage: "end",
+    parameters: "{}",
+    result: "文件内容",
+  })),
+});
+
 /** 视口高度（`.messages-container` 在真布局里由外层聊天区给，测试里由我们给）。 */
 const VIEWPORT = 400;
 /** 300px 的差距不够：下面「距底 600 / 100」两条要留出不碰 200px 阈值的余量。 */
@@ -180,13 +195,9 @@ describe("回到最新入口", () => {
         sendCommand("updateMessages", {
           messages: [
             MockDataGenerator.createUserMessage("问题", "u1"),
-            MockDataGenerator.createAssistantMessage(tallText(40), "a1"),
-            MockDataGenerator.createAssistantMessageWithTool(
-              "",
-              "Read",
-              "{}",
-              "文件内容",
-            ),
+            // 这一轮的高个子内容全在过程块里（40 次工具调用），收起折叠卡才
+            // 真的把内容压回一屏内 —— 按文本块切分后，卡外的正文是收不起来的。
+            toolsMsg(40, "a2"),
             MockDataGenerator.createAssistantMessage("答复", "a3"),
           ],
         });

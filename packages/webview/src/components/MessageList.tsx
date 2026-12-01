@@ -31,7 +31,11 @@ import {
   FIND_HIT_CURRENT_CLASS,
   wrapTextRange,
 } from "../utils/transcriptFind";
-import { buildFocusItems, type FocusItem } from "../utils/focusItems";
+import {
+  buildFocusItems,
+  type FocusFoldItem,
+  type FocusItem,
+} from "../utils/focusItems";
 import { FocusFoldRow } from "./FocusFoldRow";
 import { TurnChanges, estimateTurnChangesHeight } from "./TurnChanges";
 import {
@@ -380,8 +384,10 @@ export const MessageList = forwardRef<
     for (const entry of entries) {
       // 当前轮的条在列表末尾自成一行，其余按轮尾消息的虚拟行号入表。
       if (entry === tail) continue;
-      const rowIndex = focusLayout.rowIndexByMessageIndex[entry.messageIndex];
-      if (rowIndex === undefined) continue;
+      // 这一轮最后一条消息的**最后一行**：折叠后一条消息可能被切成多段，
+      // 改动条属于这一轮结果的收尾，要挂在轮末而不是某一段的中间。
+      const rowIndex = focusLayout.lastRowByMessageIndex[entry.messageIndex];
+      if (rowIndex === undefined || rowIndex < 0) continue;
       byRow.set(rowIndex, { key: entry.key, changes: entry.changes });
     }
     return {
@@ -411,12 +417,6 @@ export const MessageList = forwardRef<
     focusLayout.rowIndexByMessageIndex,
   );
   rowIndexByMessageIndexRef.current = focusLayout.rowIndexByMessageIndex;
-  // 「一条消息横跨两行」时它的过程半在哪张卡里（见 focusItems 的
-  // processRowByMessageIndex）：reveal 只按上面那份坐标展开会让思考仍收着。
-  const processRowByMessageIndexRef = useRef<number[]>(
-    focusLayout.processRowByMessageIndex,
-  );
-  processRowByMessageIndexRef.current = focusLayout.processRowByMessageIndex;
 
   const keys = useMemo(() => items.map((item) => item.key), [items]);
 
@@ -715,15 +715,18 @@ export const MessageList = forwardRef<
   const revealMessageRow = useCallback(
     (messageIndex: number) => {
       const rowIndex = rowIndexByMessageIndexRef.current[messageIndex];
-      if (rowIndex === undefined) return;
-      const foldKeys: string[] = [];
-      const item = itemsRef.current[rowIndex];
-      if (item?.kind === "fold") foldKeys.push(item.key);
-      const processRow = processRowByMessageIndexRef.current[messageIndex];
-      if (processRow !== undefined && processRow >= 0) {
-        const process = itemsRef.current[processRow];
-        if (process?.kind === "fold") foldKeys.push(process.key);
-      }
+      if (rowIndex === undefined || rowIndex < 0) return;
+      // 命中的消息可能有几段过程被收在**不同的**卡里（文本把过程段隔开）：
+      // 覆盖它的卡全展开，否则「跳过去只看到卡头、目标仍然收着」。
+      const foldKeys = itemsRef.current
+        .filter(
+          (item): item is FocusFoldItem =>
+            item.kind === "fold" &&
+            item.coveredMessageIndexes.includes(messageIndex),
+        )
+        .map((item) => item.key);
+      const rowItem = itemsRef.current[rowIndex];
+      if (rowItem?.kind === "fold") foldKeys.push(rowItem.key);
       if (foldKeys.length > 0) {
         pendingRevealRef.current = messageIndex;
         setExpandedFolds((prev) => {
@@ -750,7 +753,10 @@ export const MessageList = forwardRef<
       pendingRevealRef.current = null;
       return;
     }
-    if (itemsRef.current[rowIndex]?.kind !== "message") return;
+    // 展开后目标的坐标应当已指向卡内片段行；仍指向卡头（目标就在它下一行）
+    // 也算有效落点。
+    const target = itemsRef.current[rowIndex];
+    if (target?.kind !== "message" && target?.kind !== "fold") return;
     pendingRevealRef.current = null;
     scrollToIndex(rowIndex, "center", "auto");
   }, [items, scrollToIndex]);
@@ -1888,10 +1894,10 @@ export const MessageList = forwardRef<
                         onToggle={() => toggleFold(item.key)}
                       />
                     ) : item?.kind === "message" ? (
-                      renderMessageNode(
-                        item.message,
-                        item.messageIndex === visibleMessages.length - 1,
-                      )
+                      // 折叠把一条消息切成多段后，「转后台」这类消息级操作只挂在
+                      // 消息尾那段上（focusItems 的 messageTail），否则同一条消息
+                      // 会出现几颗同样的按钮。
+                      renderMessageNode(item.message, item.messageTail === true)
                     ) : null}
                     {/* 本轮的改动条：挂在最后一条助手消息下面（收起态的折叠卡
                         则挂在整张卡末尾），随这一行走、跟着滚，不是吸在输入框
