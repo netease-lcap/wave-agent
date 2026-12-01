@@ -10,7 +10,27 @@ import React from "react";
 import { DesktopApp } from "../../src/components/DesktopApp";
 import { createMockVscode, sendCommand } from "./test-utils";
 
-function renderReady() {
+/** 已登录企业账号的账户快照（宿主 webview-ready 时就推这一份）。 */
+const signedInAccount = {
+  isAuthenticated: true,
+  credential: { kind: "sso" },
+  user: { id: "user-1", email: "alice@example.com" },
+};
+
+/** 只配了自定义网关、没登录企业账号（创作集入口同样不出现，场景 14）。 */
+const gatewayOnlyAccount = {
+  isAuthenticated: false,
+  credential: { kind: "gateway", gateway: { host: "api.example.com" } },
+  user: null,
+};
+
+/**
+ * 启动到桌面壳就绪。`account === null` 表示宿主还没推账户快照——那是握手前
+ * 的一瞬，创作集入口同样不出现（场景 14）。
+ */
+function renderReady(
+  account: Record<string, unknown> | null = signedInAccount,
+) {
   const vscode = createMockVscode();
   render(<DesktopApp vscode={vscode} />);
   sendCommand("desktopWorkdirState", {
@@ -18,6 +38,7 @@ function renderReady() {
     recentWorkdirs: ["/work/a"],
   });
   sendCommand("setInitialState", { messages: [] });
+  if (account) sendCommand("desktopAccountInfo", account);
   sendCommand("desktopSessionTree", {
     groups: [
       {
@@ -135,5 +156,68 @@ describe("创作集整页（侧边栏入口）", () => {
     // 选完模板回到会话视图；提示词由宿主预填进当前会话的输入框（不新开会话）。
     expect(screen.queryByTestId("artifacts-page")).not.toBeInTheDocument();
     expect(screen.getByTestId("chat-container")).toBeInTheDocument();
+  });
+});
+
+describe("创作集入口跟随登录态（场景 14）", () => {
+  it("未登录企业账号时侧栏没有入口，其它入口与会话列表照旧", () => {
+    renderReady({
+      isAuthenticated: false,
+      credential: { kind: "none" },
+      user: null,
+    });
+    expect(screen.queryByTestId("desktop-artifacts")).not.toBeInTheDocument();
+    // 少的是那一个入口，不是整行：插件市场与会话行照旧在。
+    expect(screen.getByTestId("desktop-plugin-market")).toBeInTheDocument();
+    expect(screen.getByTestId("desktop-session-item-s1")).toBeInTheDocument();
+  });
+
+  it("只配了自定义网关、没登录企业账号时同样没有入口", () => {
+    renderReady(gatewayOnlyAccount);
+    expect(screen.queryByTestId("desktop-artifacts")).not.toBeInTheDocument();
+  });
+
+  it("宿主还没推账户快照时不出现（不闪一个点不开的入口）", () => {
+    renderReady(null);
+    expect(screen.queryByTestId("desktop-artifacts")).not.toBeInTheDocument();
+  });
+
+  it("登录后出现；退出登录后立刻消失，正开着的整页回到会话视图", async () => {
+    renderReady({
+      isAuthenticated: false,
+      credential: { kind: "none" },
+      user: null,
+    });
+    expect(screen.queryByTestId("desktop-artifacts")).not.toBeInTheDocument();
+
+    await act(async () => {
+      sendCommand("desktopAccountInfo", signedInAccount);
+    });
+    fireEvent.click(screen.getByTestId("desktop-artifacts"));
+    expect(screen.getByTestId("artifacts-page")).toBeInTheDocument();
+
+    // 退出登录的确定性信号：入口与整页在同一帧收回，不等宿主随后推的账户快照。
+    await act(async () => {
+      sendCommand("logoutResponse", { success: true });
+    });
+    expect(screen.queryByTestId("artifacts-page")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("desktop-artifacts")).not.toBeInTheDocument();
+    expect(screen.getByTestId("chat-container")).toBeInTheDocument();
+  });
+
+  it("账户快照改判为未登录（token 失效 / 换账号）也收回整页", async () => {
+    renderReady();
+    fireEvent.click(screen.getByTestId("desktop-artifacts"));
+    expect(screen.getByTestId("artifacts-page")).toBeInTheDocument();
+
+    await act(async () => {
+      sendCommand("desktopAccountInfo", {
+        isAuthenticated: false,
+        credential: { kind: "none" },
+        user: null,
+      });
+    });
+    expect(screen.queryByTestId("artifacts-page")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("desktop-artifacts")).not.toBeInTheDocument();
   });
 });

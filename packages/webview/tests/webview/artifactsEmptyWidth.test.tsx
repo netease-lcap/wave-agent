@@ -45,6 +45,12 @@ async function openArtifacts(width: number) {
     isAuthenticated: true,
     permissionMode: "default",
   });
+  // 创作集入口只在已登录企业账号时出现（spec desktop-artifacts.md 场景 14），
+  // 真实宿主在 webview ready 时就会推这份账户快照。
+  sendCommand("desktopAccountInfo", {
+    isAuthenticated: true,
+    user: { id: "user-1", email: "alice@example.com" },
+  });
   (
     document.querySelector('[data-testid="desktop-artifacts"]') as HTMLElement
   ).click();
