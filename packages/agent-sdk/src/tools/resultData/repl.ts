@@ -100,6 +100,33 @@ const NO_OUTPUT_TEXT =
 export const REPL_FAILURE_TEXT = "The REPL script failed.";
 
 /**
+ * 一次嵌套调用碰到的文件。
+ *
+ * 只服务读路径（宿主侧的「本会话的文件」「本轮改动条」「文件面板自动刷新」），
+ * 渲染器不读它，正文与缓存前缀一个字节都不变。
+ *
+ * 为什么运行时要把这件事记下来：核心工具收进 REPL（`enableReplCoreTools`）之后，
+ * `Write` / `Edit` 只以 `await tools.Write(...)` 的形式出现在脚本里，顶层块只有
+ * `REPL` 一个。原先按顶层块读 `filePath` / `linesAdded` 的那几处（本轮改动条、
+ * 产出卡、本对话文件列表、文件面板自动刷新）于是全部拿到空集 —— 见
+ * `docs/specs/desktop/desktop-session-rail.md` 与 `specs/ui/message-rendering-system.md`
+ * 的「加载路径」一节。数据由运行时在嵌套调用返回后收集，路径与增删量都取工具自己
+ * 报的那一份，再由宿主在同一处展开，判据便只有一份。
+ */
+export interface ReplFileOpData {
+  /** `read` 只带路径；`write` 另带工具报的增删行数。 */
+  kind: "read" | "write";
+  /** 工具报的路径（原样，不在这里补成绝对路径 —— 打开文件另有统一口径）。 */
+  path: string;
+  /** 实际执行的工具名（`Read` / `Write` / `Edit` / MCP 写工具）：宿主用它判「覆盖」语义。 */
+  tool: string;
+  /** 仅 `write`：这次调用加的行数（工具自己报的增量）。 */
+  additions?: number;
+  /** 仅 `write`：这次调用删的行数。 */
+  deletions?: number;
+}
+
+/**
  * 渲染需要的那些运行结果字段（`ReplRunResult` 的子集）。
  *
  * 故意在这里另写一份、而不是 `import type { ReplRunResult } from
@@ -124,6 +151,8 @@ export interface ReplRunShape {
   toolsUsed?: string[];
   /** 被权限规则、hook 或调用上限拒绝的调用。 */
   refusedCalls?: string[];
+  /** 脚本读/写过的文件，按发生顺序（见 {@link ReplFileOpData}）。 */
+  fileOps?: ReplFileOpData[];
   /** 有值 = 这次调用只回了回执（脚本在后台跑，或没启动就被拒了）。 */
   asyncDispatched?: true;
   /** 上下文被判定中毒丢弃，`error` 里写了原因。 */
@@ -169,6 +198,15 @@ export interface ReplResultData {
   /** CC 同名：被拒绝的调用名，正文里是一个 `<refused>` 元素。 */
   refusedCalls?: string[];
   /**
+   * 我方扩展（CC 无此字段）：脚本里读/写过的文件。给宿主侧派生用 —— 本轮改动条、
+   * 产出卡、本对话文件列表、文件面板自动刷新都从这里读，不再只认顶层
+   * `Write` / `Edit` 块（核心工具收进 REPL 后顶层只剩 `REPL`）。
+   *
+   * 渲染器刻意不读它：它不是模型要读的结论，写进正文只会让同一条信息在
+   * `<tools>` 之外再出现一次。
+   */
+  fileOps?: ReplFileOpData[];
+  /**
    * CC 同名（`asyncDispatched`）：这份结果没有执行输出，只是一张回执 —— 脚本已在
    * 后台跑（`evalId` 在时正文写 `(dispatched #N)`），或这次调用被拒绝了根本没启动
    * （`evalId` 不在，正文只有 `error`）。CC 用同一个字段同时盖住这两档
@@ -213,6 +251,9 @@ export function replResultDataOf(
     ...(toolsUsed !== undefined ? { toolsUsed } : {}),
     ...(run.refusedCalls !== undefined
       ? { refusedCalls: [...run.refusedCalls] }
+      : {}),
+    ...(run.fileOps !== undefined && run.fileOps.length > 0
+      ? { fileOps: run.fileOps.map((op) => ({ ...op })) }
       : {}),
     ...(run.asyncDispatched === true ? { asyncDispatched: true } : {}),
     ...(run.contextReset === true ? { contextReset: true } : {}),

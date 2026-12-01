@@ -44,6 +44,26 @@ const write = (
   data: { filePath, linesAdded, linesRemoved, type: "update" },
 });
 
+/**
+ * 一个 `REPL` 块：核心工具收进 REPL 之后，写文件只以 `await tools.Write(...)` 的
+ * 形式发生在脚本里，结果全在 `data.fileOps`（见 `utils/toolFileOps.ts`）。
+ */
+const repl = (
+  fileOps: Array<{
+    kind: "read" | "write";
+    path: string;
+    tool: string;
+    additions?: number;
+    deletions?: number;
+  }>,
+): ToolBlock => ({
+  type: "tool",
+  name: "REPL",
+  stage: "end",
+  success: true,
+  data: { ok: true, stdout: [], fileOps },
+});
+
 const assistant = (...blocks: MessageBlock[]): Message => {
   seq += 1;
   return {
@@ -78,6 +98,67 @@ describe("collectTurnChanges", () => {
     expect(
       collectTurnChanges([user(), assistant(edit("src/main.ts", 12, 3))]),
     ).toEqual([{ path: "src/main.ts", additions: 12, deletions: 3 }]);
+  });
+
+  it("核心工具收进 REPL：脚本里的嵌套写照样进改动条", () => {
+    const changes = collectTurnChanges([
+      user(),
+      assistant(
+        repl([
+          { kind: "read", path: "/w/src/a.ts", tool: "Read" },
+          {
+            kind: "write",
+            path: "/w/src/a.ts",
+            tool: "Edit",
+            additions: 6,
+            deletions: 2,
+          },
+          {
+            kind: "write",
+            path: "/w/src/b.ts",
+            tool: "Write",
+            additions: 12,
+            deletions: 0,
+          },
+        ]),
+      ),
+    ]);
+    expect(changes).toEqual([
+      { path: "/w/src/a.ts", additions: 6, deletions: 2 },
+      { path: "/w/src/b.ts", additions: 12, deletions: 0 },
+    ]);
+  });
+
+  it("REPL 内同路径的 Edit 累加、Write 覆盖", () => {
+    const changes = collectTurnChanges([
+      user(),
+      assistant(
+        repl([
+          {
+            kind: "write",
+            path: "/w/a.ts",
+            tool: "Edit",
+            additions: 2,
+            deletions: 1,
+          },
+          {
+            kind: "write",
+            path: "/w/a.ts",
+            tool: "Edit",
+            additions: 3,
+            deletions: 0,
+          },
+          {
+            kind: "write",
+            path: "/w/a.ts",
+            tool: "Write",
+            additions: 9,
+            deletions: 9,
+          },
+        ]),
+      ),
+    ]);
+    expect(changes).toEqual([{ path: "/w/a.ts", additions: 9, deletions: 9 }]);
   });
 
   it("多个文件各一行，顺序按首次出现", () => {

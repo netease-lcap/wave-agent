@@ -61,6 +61,44 @@ describe("collectConversationFiles", () => {
     ]);
   });
 
+  // 核心工具收进 REPL（`enableReplCoreTools`）之后，读/写都只发生在脚本里，顶层
+  // 只有一个 `REPL` 块。列表（以及吃它的产出卡）必须从 `data.fileOps` 展开，
+  // 否则整个列表恒为空、产出卡整卡不出现。
+  it("lists files touched by a REPL script's nested calls", () => {
+    const files = collectConversationFiles(
+      [
+        message(toolBlock("Read", "src/old.ts")),
+        message({
+          type: "tool",
+          name: "REPL",
+          stage: "end",
+          success: true,
+          data: {
+            ok: true,
+            stdout: [],
+            fileOps: [
+              { kind: "read", path: "/work/project/src/a.ts", tool: "Read" },
+              {
+                kind: "write",
+                path: "/work/project/src/b.ts",
+                tool: "Edit",
+                additions: 3,
+                deletions: 1,
+              },
+            ],
+          },
+        }),
+      ],
+      WORKDIR,
+    );
+
+    expect(files.map((f) => f.path)).toEqual([
+      "/work/project/src/b.ts",
+      "/work/project/src/a.ts",
+      "src/old.ts",
+    ]);
+  });
+
   it("keeps one entry per file and moves a re-touched file to the front", () => {
     const files = collectConversationFiles(
       [

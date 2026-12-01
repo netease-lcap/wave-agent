@@ -12,20 +12,19 @@
  * RPC. Pure and unit-tested on purpose — the ordering and dedupe rules are the
  * whole contract.
  *
+ * 判据不在这个文件里：「哪些调用算碰过文件」由 `toolFileOps.ts` 统一展开 —— 顶层
+ * `Read` / `Write` / `Edit` 与 `REPL` 块里的嵌套调用都走它。核心工具收进 REPL
+ * 之后顶层只剩 `REPL`，按顶层块名判会得到一个恒为空的列表（产出卡随之消失）。
+ *
  * Artifacts are deliberately absent: an artifact is a URL, not a file with a
  * folder, so it has no place in a file list (the panel offers no reveal/open
  * -with actions for it). A published `.html` still shows up here as the plain
  * file the agent wrote.
  */
 
-import {
-  EDIT_TOOL_NAME,
-  READ_TOOL_NAME,
-  WRITE_TOOL_NAME,
-} from "wave-agent-sdk/constants";
 import type { Message } from "../types";
-import { extractToolTargetPath } from "./fileAutoRefresh";
 import { toAbsoluteFilePath, toRelativePath } from "./messageUtils";
+import { collectFileOpList } from "./toolFileOps";
 
 /** One file this conversation touched. */
 export interface ConversationFileEntry {
@@ -44,13 +43,6 @@ export interface ConversationFileEntry {
   /** Workdir-relative display path (falls back to the absolute path). */
   displayPath: string;
 }
-
-/** The tools whose target file belongs in "this conversation's files". */
-const FILE_TOOLS: ReadonlySet<string> = new Set([
-  READ_TOOL_NAME,
-  WRITE_TOOL_NAME,
-  EDIT_TOOL_NAME,
-]);
 
 const basename = (p: string): string => {
   const parts = p.split(/[\\/]+/).filter(Boolean);
@@ -73,24 +65,21 @@ export const collectConversationFiles = (
   // the last hit last, so the final reverse() reads "newest first".
   const byPath = new Map<string, ConversationFileEntry>();
 
-  for (const message of messages) {
-    for (const block of message.blocks) {
-      if (block.type !== "tool") continue;
-      if (!block.name || !FILE_TOOLS.has(block.name)) continue;
-      if (block.stage !== "end" || block.success === false) continue;
-      const path = extractToolTargetPath(block);
-      if (!path) continue;
-      // Without a workdir a relative path cannot be resolved; it is then its
-      // own key and its own display path (same fallback as the click path).
-      const absolutePath = toAbsoluteFilePath(path, workdir) ?? path;
-      byPath.delete(absolutePath);
-      byPath.set(absolutePath, {
-        absolutePath,
-        path,
-        name: basename(path),
-        displayPath: toRelativePath(absolutePath, workdir),
-      });
-    }
+  // 读/写都算「碰过这个文件」：判据与展开都在 `toolFileOps.ts` —— 顶层
+  // `Read` / `Write` / `Edit` 一块一条，`REPL` 块按它 `data.fileOps` 里的嵌套调用展开。
+  // 少了这一层，核心工具收进 REPL 之后这个列表恒为空（产出卡随之整卡不出现）。
+  for (const op of collectFileOpList(messages)) {
+    const path = op.path;
+    // Without a workdir a relative path cannot be resolved; it is then its
+    // own key and its own display path (same fallback as the click path).
+    const absolutePath = toAbsoluteFilePath(path, workdir) ?? path;
+    byPath.delete(absolutePath);
+    byPath.set(absolutePath, {
+      absolutePath,
+      path,
+      name: basename(path),
+      displayPath: toRelativePath(absolutePath, workdir),
+    });
   }
 
   const files = Array.from(byPath.values()).reverse();
