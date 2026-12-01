@@ -82,9 +82,14 @@
 }
 
 /* 「+」留在行尾（CC 的 `trailing` 槽）：用 auto 外边距吃掉剩余空间，不靠主文案
-   撑开 —— 目录名很短时「+」也仍贴着右缘。 */
+   撑开 —— 目录名很短时「+」也仍贴着右缘。
+   它没包 Tooltip，所以那条「纵向各收 1px」的负外边距得自己带（复制键的挪到了
+   `.session-rail-env-copy-tip` 上）：不带的话 22px 热区把文件夹行撑到 26px，
+   比同卡其余行（24px）高一档。 */
 .session-rail-env-trailing {
   margin-left: auto;
+  margin-top: -1px;
+  margin-bottom: -1px;
 }
 
 /* 每行左端的小字 label（主机 / 文件夹 / 工作树 / 分支）。照 CC 的 Session info 卡

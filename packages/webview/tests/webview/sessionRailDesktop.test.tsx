@@ -479,10 +479,16 @@ describe("对话信息栏 · 工作树会话的环境卡", () => {
   const REPO = "/Users/dev/projects/wave-agent";
   const WORKTREE = "/Users/dev/projects/wave-agent/.wave/worktrees/feat-rail";
 
-  const primaryOf = (testid: string) =>
-    document
-      .querySelector(`[data-testid="${testid}"] .session-rail-row-primary`)
-      ?.textContent?.trim();
+  // 名字那一段：复制键包着 Tooltip，气泡文案（「复制路径」）常驻 DOM，直接读整格
+  // textContent 会连它一起读进来。没有复制键的行（分支）就退回整格。
+  const primaryOf = (testid: string) => {
+    const primary = document.querySelector(
+      `[data-testid="${testid}"] .session-rail-row-primary`,
+    );
+    return (
+      primary?.querySelector(".session-rail-env-row-text") ?? primary
+    )?.textContent?.trim();
+  };
 
   it("文件夹给主仓、工作树另占一行、分支按工作树查", async () => {
     const { vscode } = renderDesktopApp();
@@ -931,10 +937,16 @@ describe("对话信息栏 · 面板占宽到剩余不足 900 时整列让位", (
  * 以及别的会话推来的列表不会被画到当前会话上。
  */
 describe("对话信息栏 · 附加目录的接线", () => {
-  const primaryOf = (testid: string) =>
-    document
-      .querySelector(`[data-testid="${testid}"] .session-rail-row-primary`)
-      ?.textContent?.trim();
+  // 名字那一段：复制键包着 Tooltip，气泡文案（「复制路径」）常驻 DOM，直接读整格
+  // textContent 会连它一起读进来。没有复制键的行（分支）就退回整格。
+  const primaryOf = (testid: string) => {
+    const primary = document.querySelector(
+      `[data-testid="${testid}"] .session-rail-row-primary`,
+    );
+    return (
+      primary?.querySelector(".session-rail-env-row-text") ?? primary
+    )?.textContent?.trim();
+  };
 
   /** 把分屏绑到一条会话上（`boundSessionId` 是「+」与列表归属的唯一依据）。 */
   const bindPane = (sessionId: string) => {

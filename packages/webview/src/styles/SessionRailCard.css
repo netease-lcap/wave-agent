@@ -102,13 +102,23 @@
   flex-shrink: 0;
   width: 22px;
   height: 22px;
-  margin-left: auto;
   padding: 0;
   border: none;
   border-radius: 8px;
   background: transparent;
   color: var(--cc-composer-icon, #565a60);
   cursor: pointer;
+}
+
+/* 「打开面板」包在 Tooltip 里之后，卡头的 flex 项是包裹层而不是按钮，贴右缘的
+   `margin-left: auto` 得落在包裹层上（留在按钮里是行内 auto，没有自由空间可吃）。 */
+.session-rail-card-open-tip {
+  margin-left: auto;
+}
+
+/* 紧邻「⋯」时这一颗归零：两条 auto 会平分自由空间，把「打开面板」推到行中间。 */
+.session-rail-card-open-tip + .session-rail-card-menu-wrap {
+  margin-left: 0;
 }
 
 /* 卡头的两颗图标按钮（外链 / ⋯）整套状态对齐 `.preview-pane-button`
@@ -253,14 +263,10 @@
 .session-rail-card-menu-wrap {
   position: relative;
   flex-shrink: 0;
-  /* 与 `.session-rail-card-open` 同一条规则：尾部按钮组自己贴右缘，不靠摘要
-     撑开。两颗并排时只有前一颗吸收剩余空间 —— 两条 `margin-left: auto` 会平分
-     自由空间，把「打开面板」推到行中间。 */
+  /* 与 `.session-rail-card-open-tip`（「打开面板」的 Tooltip 包裹层）同一条规则：
+     尾部按钮组自己贴右缘，不靠摘要撑开。两颗并排时只有前一颗吸收剩余空间 ——
+     两条 `margin-left: auto` 会平分自由空间，把「打开面板」推到行中间。 */
   margin-left: auto;
-}
-
-.session-rail-card-open + .session-rail-card-menu-wrap {
-  margin-left: 0;
 }
 
 .session-rail-card-more {
