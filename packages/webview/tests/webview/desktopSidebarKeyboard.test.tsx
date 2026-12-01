@@ -105,6 +105,10 @@ describe("Desktop sidebar keyboard navigation", () => {
       ],
     });
     sendCommand("setInitialState", initialState);
+    sendCommand("desktopAccountInfo", {
+      isAuthenticated: true,
+      user: { id: "user-1", email: "alice@example.com" },
+    });
 
     await expect
       .poll(() => isVisible('[data-testid="desktop-sidebar"]'))

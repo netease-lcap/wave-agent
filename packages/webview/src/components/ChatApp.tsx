@@ -39,6 +39,7 @@ import {
   credentialAfterLogin,
   credentialAfterLogout,
   hasUsableCredential,
+  resolveCredentialKind,
 } from "../utils/credential";
 import { useSessionRename } from "../utils/useSessionRename";
 import { DesktopHostSelector } from "./DesktopHostSelector";
@@ -3576,6 +3577,18 @@ export const ChatApp: React.FC<ChatAppProps> = ({
         // Sidebar account card — window-global like showToast (the sidebar
         // renders on the root instance only), so pane instances ignore it.
         if (myPane !== undefined) break;
+        // 创作集入口只对已登录企业账号的侧栏出现（spec desktop/desktop-artifacts.md
+        // 场景 14）：快照落到「没有企业账号」时（退出登录 / 换到网关凭据 / token
+        // 失效），正开着的整页要一起关掉 —— 入口随即消失，停在「请先登录」会让
+        // 返回路径和侧栏对不上。判据读这条快照本身，不等 setAccountInfo 之后的值。
+        if (
+          resolveCredentialKind(
+            message.credential,
+            message.isAuthenticated === true,
+          ) !== "sso"
+        ) {
+          setArtifactsOpen(false);
+        }
         setAccountInfo({
           isAuthenticated: message.isAuthenticated === true,
           credential: message.credential,
@@ -3884,6 +3897,10 @@ export const ChatApp: React.FC<ChatAppProps> = ({
           // 名字」的空壳（spec「认证方式」场景 4：不经过无凭据中间态）。
           const nextCredential = credentialAfterLogout(state.credential);
           dispatch({ type: "SET_CREDENTIAL", payload: nextCredential });
+          // 创作集入口随登录态消失（spec desktop/desktop-artifacts.md 场景 14）：
+          // 退出登录那一刻就把整页收回会话视图，不等宿主推送的账户快照 —— 否则
+          // 中间那几帧会出现「入口已消失、页面还停在创作集」的错位。
+          setArtifactsOpen(false);
           // 登出即清空用量 —— host 随后会推 desktopAccountInfo 全量快照。
           setAccountInfo({
             isAuthenticated: false,
