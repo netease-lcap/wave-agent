@@ -1048,6 +1048,37 @@ export class StdioAgent {
     return { activity: result?.activity ?? "" };
   }
 
+  // ── Additional directories (CLI `/add-dir`) ──────────────────
+
+  /**
+   * Directories this session may read/write outside its workdir — the config
+   * list plus the ones added with `/add-dir`, deduplicated. Exactly what the
+   * system prompt lists and what the Safe Zone check uses.
+   */
+  async getAdditionalDirectories(): Promise<string[]> {
+    const result = (await this.client.request(
+      "getAdditionalDirectories",
+      undefined,
+      this.sessionId,
+    )) as { directories: string[] };
+    return result.directories;
+  }
+
+  /**
+   * Add a directory to this session's Safe Zone and system prompt (session
+   * level, in memory — the CLI's `/add-dir` without `--remember`). Resolves
+   * with the full list after the add so the caller does not need a second
+   * round trip.
+   */
+  async addAdditionalDirectory(directory: string): Promise<string[]> {
+    const result = (await this.client.request(
+      "addAdditionalDirectory",
+      { directory },
+      this.sessionId,
+    )) as { directories: string[] };
+    return result.directories;
+  }
+
   // ── MCP ───────────────────────────────────────────────────────
 
   async getMcpServers(): Promise<McpServerStatus[]> {

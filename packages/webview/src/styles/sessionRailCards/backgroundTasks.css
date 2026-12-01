@@ -1,15 +1,8 @@
 /* 对话信息栏「后台任务」卡（spec desktop-session-rail.md）。行借卡片壳的
-   .session-rail-row--static，这里只补运行中的静态圆点。颜色只取 vscode 主题变量。 */
+   .session-rail-row--static，这里只补状态色与行尾停止槽。颜色只取 vscode 主题变量。 */
 
-/* 运行中的行首圆点：**静态**，没有任何 animation —— 卡随任务快照重绘，动的东西在
-   这么窄的一列里读起来像卡顿。6px 与行内 6px 间距对齐。 */
-.session-rail-background-task-dot {
-  flex-shrink: 0;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--vscode-progressBar-background, #0e70c0);
-}
+/* 行首不放任何标记（圆点 / 图标）：这类标记只有部分行有，会把任务名整体推右，
+   同一张卡里就对不齐了。运行与否由下面的文字色 + 行右状态字表达。 */
 
 /* 非运行中的行把描述压成次要色：一行里「已完成 / 失败 / 已停止」是结果，任务名是
    回顾，不该跟运行中的任务抢同一档亮度。 */
@@ -20,4 +13,88 @@
 .session-rail-background-task-row[data-status="killed"]
   .session-rail-row-primary {
   color: var(--vscode-descriptionForeground, #999);
+}
+
+/* 行尾的操作槽（spec desktop-session-rail.md 场景 53–56）。它是对齐的**唯一**来源：
+   槽宽先写死成 20px、且每一行都渲染（不能停的行留空），状态字的右端因此恒等于
+   槽左缘减去行内 6px 间距 —— 运行中与已完成逐行重合，不随按钮文案长短变。 */
+.session-rail-task-slot {
+  flex: 0 0 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+}
+
+/* 停止按钮＝纯图标钮（图标 10px、按钮 20px），与右侧面板的 `.background-task-stop`
+   是同一件事、同一条宿主命令：那列只有 280 宽，装不下「停止」两个字，也装不下
+   「停止中...」，文字一换宽度就抖。 */
+.session-rail-task-stop {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--vscode-descriptionForeground, #999);
+  cursor: pointer;
+}
+
+.session-rail-task-icon {
+  width: 10px;
+  height: 10px;
+}
+
+.session-rail-task-stop:not(:disabled):hover {
+  background: var(--cc-fill-hover, rgba(128, 128, 128, 0.14));
+  color: var(--cc-text-primary, inherit);
+}
+
+.session-rail-task-stop:not(:disabled):active {
+  background: var(--cc-fill-pressed, rgba(128, 128, 128, 0.2));
+}
+
+/* 带槽的行里状态字优先保住：它是这一行的状态判据，被压成「运...」就失去意义。
+   空间不够时让左侧任务名先让位 —— 任务名还有 title 全文与省略号，状态字没有
+   第二条表达途径（圆点只在运行中行有）。 */
+.session-rail-background-task-row:has(.session-rail-task-slot)
+  .session-rail-row-secondary {
+  flex-shrink: 0;
+}
+
+/* 禁用态＝命令已发出、等宿主回执：图标换成转圈（原地、尺寸不变），可点性一眼可见。
+   转圈只出现在点击之后这几百毫秒里，与「常驻圆点不许动」那条不是一回事。 */
+.session-rail-task-stop:disabled {
+  cursor: default;
+  opacity: 0.7;
+}
+
+.session-rail-task-spinner {
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid currentColor;
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: session-rail-task-spin 0.8s linear infinite;
+}
+
+@keyframes session-rail-task-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .session-rail-task-spinner {
+    animation: none;
+  }
+}
+
+.session-rail-task-stop:focus-visible {
+  outline: 2px solid var(--cc-border-focus, #a0a5a8);
+  outline-offset: 1px;
 }

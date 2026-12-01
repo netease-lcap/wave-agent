@@ -621,6 +621,11 @@ vi.mock("wave-agent-sdk/host", async (importOriginal) => ({
     stopBackgroundTask = vi.fn(async () => true);
     getWorkflowRuns = vi.fn(async () => []);
     getMcpServers = vi.fn(async () => []);
+    // 会话的附加目录（CLI `/add-dir` 那一条）：环境卡上的「+」走这两个方法。
+    // 加目录是**幂等**的（SDK 那边去重），所以重复添加时长度不变 —— 宿主就是
+    // 靠前后长度差判断「这次真加进去了没有」。
+    getAdditionalDirectories = vi.fn(async () => [] as string[]);
+    addAdditionalDirectory = vi.fn(async (directory: string) => [directory]);
     connectMcpServer = vi.fn(async () => true);
     disconnectMcpServer = vi.fn(async () => true);
     // 弹窗那批命令由服务端组装：SDK 那一半 + 本入口（`surface: "desktop"`）的
@@ -1114,6 +1119,8 @@ type MockAgent = {
   stopBackgroundTask: ReturnType<typeof vi.fn>;
   getWorkflowRuns: ReturnType<typeof vi.fn>;
   getMcpServers: ReturnType<typeof vi.fn>;
+  getAdditionalDirectories: ReturnType<typeof vi.fn>;
+  addAdditionalDirectory: ReturnType<typeof vi.fn>;
   connectMcpServer: ReturnType<typeof vi.fn>;
   disconnectMcpServer: ReturnType<typeof vi.fn>;
   removeMcpServer: ReturnType<typeof vi.fn>;
@@ -18351,5 +18358,117 @@ describe("desktopExportSessionTranscript", () => {
 
     expect(dialog.showSaveDialog).not.toHaveBeenCalled();
     expect(sent("showToast").at(-1)?.toast.message).toBe("没有可导出的会话");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 环境卡上的「+ 添加目录」
+// ---------------------------------------------------------------------------
+
+/**
+ * spec desktop/desktop-session-rail.md「环境卡的各行」场景 66–72。
+ *
+ * 语义照 CLI 的 `/add-dir`：加进来即进本会话的安全区与系统提示词，会话级生效、
+ * 不落配置文件。宿主这一侧的职责只有三件 —— 弹系统目录选择器、把路径交给 agent、
+ * 把**新的**列表推回界面（行由那份列表画，宿主和前端都不乐观造行）。「这次到底
+ * 加进去了没有」也交给 agent（它幂等），宿主只看前后长度。
+ */
+describe("环境卡「+ 添加目录」", () => {
+  const PICKED = path.resolve("/work/shared");
+  type OpenResult = Awaited<ReturnType<typeof dialog.showOpenDialog>>;
+
+  /** 让系统目录选择器答一次「用户选了 picked」。 */
+  function pickDirectory(picked: string): void {
+    vi.mocked(dialog.showOpenDialog).mockImplementationOnce(
+      async () =>
+        ({ canceled: false, filePaths: [picked] }) as unknown as OpenResult,
+    );
+  }
+
+  it("选中目录就加进这个会话，并把新列表推回界面", async () => {
+    const { host, sent } = await readyHost();
+    const agent = lastAgent();
+    // 第一次读 = 加之前（一条）；加完之后宿主会再读一次推给界面（两条）。
+    agent.getAdditionalDirectories
+      .mockResolvedValueOnce(["/work/a-shared"])
+      .mockResolvedValue(["/work/a-shared", PICKED]);
+    agent.addAdditionalDirectory.mockResolvedValue(["/work/a-shared", PICKED]);
+    pickDirectory(PICKED);
+
+    await host.handleWebviewMessage({
+      command: "desktopAddAdditionalDirectory",
+    });
+
+    // 弹的是系统目录选择器（只能选目录），选完把绝对路径交给 SDK —— 判定与去重
+    // 都在那边，宿主不另写一套。
+    expect(dialog.showOpenDialog).toHaveBeenCalledTimes(1);
+    // 与 `messageBoxMessage` 同一个坑：electron 的类型只把单参数重载留给
+    // `mock.calls`，第二个实参在类型上不存在。
+    const openCall = vi.mocked(dialog.showOpenDialog).mock
+      .calls[0] as unknown as [unknown, { properties?: string[] }];
+    expect(openCall[1].properties).toEqual(["openDirectory"]);
+    expect(agent.addAdditionalDirectory).toHaveBeenCalledWith(PICKED);
+
+    // 界面那一行只认推过去的列表：加完必须带着新列表再推一次。
+    await vi.waitFor(() => {
+      expect(sent("desktopAdditionalDirectories").at(-1)?.directories).toEqual([
+        "/work/a-shared",
+        PICKED,
+      ]);
+    });
+    expect(sent("showToast").at(-1)?.toast.message).toBe(
+      `已把 ${path.basename(PICKED)} 加进本会话的安全区`,
+    );
+  });
+
+  it("用户取消选择器：什么都不加、不推、不弹提示", async () => {
+    const { host, sent } = await readyHost();
+    const agent = lastAgent();
+    // 开机时压过了几份列表（挂载 / 推会话状态各一次），只比「这次点完有没有新的」。
+    const pushes = sent("desktopAdditionalDirectories").length;
+
+    await host.handleWebviewMessage({
+      command: "desktopAddAdditionalDirectory",
+    });
+
+    // 默认 mock 就是 canceled —— 取消是他自己关掉了弹窗，不需要再解释一遍。
+    expect(agent.addAdditionalDirectory).not.toHaveBeenCalled();
+    expect(sent("desktopAdditionalDirectories")).toHaveLength(pushes);
+    expect(sent("showToast")).toHaveLength(0);
+  });
+
+  it("目录本来就在会话里：照样推列表，提示改成「已经能用」", async () => {
+    const { host, sent } = await readyHost();
+    const agent = lastAgent();
+    // 幂等：加完还是这一份，长度没变。
+    agent.getAdditionalDirectories.mockResolvedValue([PICKED]);
+    agent.addAdditionalDirectory.mockResolvedValue([PICKED]);
+    pickDirectory(PICKED);
+
+    await host.handleWebviewMessage({
+      command: "desktopAddAdditionalDirectory",
+    });
+
+    await vi.waitFor(() => {
+      expect(sent("desktopAdditionalDirectories").at(-1)?.directories).toEqual([
+        PICKED,
+      ]);
+    });
+    expect(sent("showToast").at(-1)?.toast.message).toBe(
+      `这个会话已经能用 ${PICKED} 了`,
+    );
+  });
+
+  it("这个分屏还没有会话：说明先发一条消息，不弹选择器", async () => {
+    const { host, sent } = createHost();
+
+    await host.handleWebviewMessage({
+      command: "desktopAddAdditionalDirectory",
+    });
+
+    expect(dialog.showOpenDialog).not.toHaveBeenCalled();
+    expect(sent("showToast").at(-1)?.toast.message).toBe(
+      "这个分屏还没有会话，先发一条消息再添加目录",
+    );
   });
 });

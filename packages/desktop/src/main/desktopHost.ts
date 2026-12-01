@@ -5056,6 +5056,10 @@ export class DesktopHost {
     if (agent) {
       void this.refreshWorkflowRuns(paneId);
     }
+    // 环境卡的附加目录同样是「这条会话的事实」，与工作流运行一起在换会话时补一次。
+    // 它自带 sessionId 归属键，晚到的旧列表会被渲染端丢掉，所以不必等它、也不占
+    // 首屏那一次推送（spec desktop-session-rail.md「环境卡的各行」）。
+    void this.refreshAdditionalDirectories(paneId);
     // 现取首屏那一页（spec ui/message-rendering-system.md「首屏一页，上翻按需
     // 取更早」）——回包直接进快照，宿主不留引用。更早的历史由用户上翻时按游标
     // 再来要（`loadEarlierMessages`）。
@@ -6399,6 +6403,41 @@ export class DesktopHost {
     this.postMessage({ command: "updateWorkflowRuns", paneId, runs });
   }
 
+  /**
+   * 回推一个分屏会话的附加目录（环境卡「附加目录」那些行）。
+   *
+   * 单独一条推送、不塞进 `setInitialState`：用户点「+」加完目录时，界面要当场多一
+   * 行，为这个还得把整份会话快照再发一遍才夸张。归属键带 `sessionId` —— 加目录 /
+   * 拉列表途中分屏可能换了会话，晚到的旧列表按会话号在渲染期被丢掉，不会被画到
+   * 新会话上（与 `desktopGitBranches` 按 workdir 过滤同一条做法）。
+   *
+   * 失败就什么都不推：留着上一次的列表比推一份空列表诚实（空列表会被读成「这个
+   * 会话没有附加目录」）。
+   */
+  private async refreshAdditionalDirectories(paneId: string): Promise<void> {
+    const agent = this.agentForPane(paneId);
+    const sessionId = agent?.sessionId;
+    if (!agent || !sessionId) return;
+    let directories: string[];
+    try {
+      directories = await agent.getAdditionalDirectories();
+    } catch (error) {
+      // 与 `refreshWorkflowRuns` 同理：两个调用点都是不 await 地发出去的，
+      // 这里不吞掉就会变成未处理的 Promise 拒绝。
+      console.warn("[DesktopHost] 获取附加目录失败:", error);
+      return;
+    }
+    // 分屏可能在 RPC 途中换绑（切会话 / 恢复落地）：按会话号再核一次，
+    // 旧会话的列表不许落到新会话上。
+    if (this.agentForPane(paneId)?.sessionId !== sessionId) return;
+    this.postMessage({
+      command: "desktopAdditionalDirectories",
+      paneId,
+      sessionId,
+      directories,
+    });
+  }
+
   // ------------------------------------------------------------------
   // Webview message handling
   // ------------------------------------------------------------------
@@ -6525,6 +6564,13 @@ export class DesktopHost {
 
       case "desktopSelectWorkdir":
         await this.handleSelectWorkdir();
+        break;
+
+      // 环境卡「附加目录」那一行尾的「+」：弹系统目录选择器，把选中的目录加进
+      // 这个分屏的会话（spec desktop/desktop-session-rail.md「环境卡的各行」）。
+      // 结果一律以宿主回推的 `desktopAdditionalDirectories` 为准，前端不自己攒。
+      case "desktopAddAdditionalDirectory":
+        await this.handleAddAdditionalDirectory(pid);
         break;
 
       case "desktopSelectHost":
@@ -8642,6 +8688,77 @@ export class DesktopHost {
         error: error instanceof Error ? error.message : String(error),
       });
     }
+  }
+
+  /**
+   * 环境卡「附加目录」行的「+」：弹系统目录选择器，把选中的目录加进这个分屏的
+   * 会话（spec desktop/desktop-session-rail.md「环境卡的各行」）——语义与 CLI 的
+   * `/add-dir` 完全相同：加进来即进本会话的安全区与系统提示词，会话级生效、
+   * 不写 `.wave/settings.local.json`。
+   *
+   * 加成功后回推整份新列表（`desktopAdditionalDirectories`）；拿不到目录清单、
+   * 目录已在会话里、远端会话都走全局 toast —— 用户点了「+」不能什么都没发生。
+   * 只有用户自己取消选择器时是静默的：那是他把弹窗关掉了，不需要再解释一遍
+   * （与 `handleSelectWorkdir` 同一口径）。
+   */
+  private async handleAddAdditionalDirectory(paneId: string): Promise<void> {
+    const agent = this.agentForPane(paneId);
+    if (!agent) {
+      this.showToast({
+        message: "这个分屏还没有会话，先发一条消息再添加目录",
+        type: "error",
+      });
+      return;
+    }
+    // 系统目录选择器只能选本机目录。远端会话（SSH / WSL）的安全区在远端，得用
+    // 远端那套目录浏览器 —— 这一版没接，明说而不是让用户选完一个本机路径后
+    // 在远端找不到它。
+    if (this.hostForAgent(agent) !== LOCAL_HOST) {
+      this.showToast({
+        message: "远端会话的附加目录暂不支持在环境卡里添加",
+        type: "error",
+      });
+      return;
+    }
+    if (!this.mainWindow) return;
+    const result = await dialog.showOpenDialog(this.mainWindow, {
+      title: "添加目录到本会话",
+      properties: ["openDirectory"],
+    });
+    if (result.canceled || result.filePaths.length === 0) return;
+    const directory = result.filePaths[0];
+    // 弹窗是模态的，但会话仍可能在它开着的时候被换掉（侧栏点另一条会话）。加目录
+    // 只认**这一刻**绑在这个分屏上的 agent，加错了会话比多加一次更难收场。
+    const target = this.agentForPane(paneId);
+    if (!target) {
+      this.showToast({
+        message: "这个分屏还没有会话，先发一条消息再添加目录",
+        type: "error",
+      });
+      return;
+    }
+    // 去重交给 SDK 自己（`addInstanceAdditionalDirectory` 是幂等的），这里只比
+    // 前后列表的长度判断「这次是真加进去了还是本来就有」—— 不另写一套路径判定。
+    let before: string[];
+    let after: string[];
+    try {
+      before = await target.getAdditionalDirectories();
+      after = await target.addAdditionalDirectory(directory);
+    } catch (error) {
+      this.showToast({
+        message: `添加目录失败：${error instanceof Error ? error.message : String(error)}`,
+        type: "error",
+      });
+      return;
+    }
+    void this.refreshAdditionalDirectories(paneId);
+    this.showToast({
+      message:
+        after.length > before.length
+          ? `已把 ${path.basename(directory) || directory} 加进本会话的安全区`
+          : `这个会话已经能用 ${directory} 了`,
+      type: "info",
+    });
   }
 
   private async handleSelectWorkdir(): Promise<void> {

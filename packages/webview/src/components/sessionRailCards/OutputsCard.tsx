@@ -1,25 +1,31 @@
 import React from "react";
 import { SessionRailCard, type SessionRailCardSlots } from "../SessionRailCard";
+import { baseNameOf } from "../../utils/fileTreePaths";
+import type { FileLines } from "../../utils/conversationFiles";
+import { normalizeFilePath } from "../../utils/messageUtils";
 import "../../styles/sessionRailCards/outputs.css";
 
 /**
- * 对话信息栏的「产出」卡（spec desktop-session-rail.md「列里首批承载的卡片」里的
- * 「产出（本会话写出的文件）」）。
+ * 对话信息栏的「产出」卡（spec desktop-session-rail.md「产出卡只列本会话写出的
+ * 文件」）。
  *
- * 纯展示：卡只画调用方给的一份文件列表，数据从哪来不归它管（本会话写出的文件可
- * 从消息流派生，见 `utils/conversationFiles.ts` 与 `Message` 里的 artifact 卡片）。
- * 标题行、折叠、右端「打开面板」的箭头都由 `SessionRailCard` 兜住。
+ * 纯展示：卡只画调用方给的一份文件列表，数据从哪来不归它管（本会话写出的文件从
+ * 消息流派生，见 `utils/conversationFiles.ts`）。标题行、折叠、右端「打开面板」
+ * 的箭头都由 `SessionRailCard` 兜住。
  *
  * 三件事定在这里：
  * - 行文案取末段文件名（列只有 280 宽，完整路径放 `title`）；
- * - `kind` 给不同的小前缀，让「改的」「新建的 / 发布成 artifact 的」一眼分开；
- * - 超过 `maxRows` 的折成「还有 N 个」—— 列里不该被一张卡占满。
+ * - 行的右端给 `+N −M`：这份文件被写出时增删了多少行（与对话流改动条同一份
+ *   判据、同一组增删配色）；
+ * - 超过 `maxRows`（默认 5，对齐 CC 的 Outputs 卡）的折成「还有 N 个」—— 列里
+ *   不该被一张卡占满。
  */
 export interface OutputsCardProps extends SessionRailCardSlots {
   items: Array<{
     path: string;
     label?: string;
-    kind?: "file" | "diff" | "artifact";
+    /** 写出这个文件的增删行数；没有就不画 `+N −M`（缺 = 不知道，不是 0 行）。 */
+    lines?: FileLines;
   }>;
   onOpen?: (path: string) => void;
   maxRows?: number; // 默认 5
@@ -27,35 +33,6 @@ export interface OutputsCardProps extends SessionRailCardSlots {
 
 /** 正文默认显示多少行，其余折成「还有 N 个」。 */
 const DEFAULT_MAX_ROWS = 5;
-
-/**
- * `kind` 的小前缀：diff 用增删号（这一份是改动），artifact 用「作」字（发布到
- * 创作集）。纯 file 不给前缀 —— 大多数行都是它，加前缀只会变成噪音。
- */
-const kindPrefix = (kind: "file" | "diff" | "artifact" | undefined): string => {
-  switch (kind) {
-    case "diff":
-      return "+/−";
-    case "artifact":
-      return "作";
-    default:
-      return "";
-  }
-};
-
-/**
- * 路径分隔符：POSIX 的斜杠与 Windows 的反斜杠。反斜杠按码点判（92），源码里
- * 不出现转义序列，也就不会被层层转义吃掉。
- */
-const isSeparator = (ch: string): boolean =>
-  ch === "/" || ch.charCodeAt(0) === 92;
-
-/** 行文案：路径末段（`a/b/c.ts` → `c.ts`），拆不出末段时退回原串。 */
-const fileName = (path: string): string => {
-  const normalized = Array.from(path, (ch) => (isSeparator(ch) ? "/" : ch));
-  const parts = normalized.join("").split("/").filter(Boolean);
-  return parts.length > 0 ? parts[parts.length - 1] : path;
-};
 
 /**
  * 行右端的次要信息：只在「能区分两行」时出现。
@@ -66,7 +43,7 @@ const fileName = (path: string): string => {
  * 就逐级往上带一级，直到这一行与同组其它行读起来不同。左侧是文件名、右侧是它在
  * 哪个目录，一眼能分开同名文件。
  *
- * `label` 不含路径分隔符时（调用方给的是展示名，比如创作集的「运营活动原型」），
+ * `label` 不含路径分隔符时（调用方给的是展示名而非路径），
  * 整条原样当作次要信息：`label` 的公开语义就是「行右端的次要信息」，它不一定是
  * 路径，也就没有目录可往上带。
  */
@@ -75,11 +52,11 @@ const folderLabels = (
 ): Array<string | undefined> => {
   // 每行的 label 拆段；`null` = 这行不给次要信息（没 label，或 label 就是文件名本身）。
   const segments = rows.map((row) => {
-    if (!row.label || row.label === fileName(row.path)) return null;
-    return Array.from(row.label, (ch) => (isSeparator(ch) ? "/" : ch))
-      .join("")
-      .split("/")
+    if (!row.label || row.label === baseNameOf(row.path)) return null;
+    const parts = normalizeFilePath(row.label)
+      .split(/[\\/]+/)
       .filter(Boolean);
+    return parts.length > 0 ? parts : null;
   });
 
   const labels: Array<string | undefined> = rows.map(() => undefined);
@@ -155,21 +132,25 @@ export const OutputsCard: React.FC<OutputsCardProps> = ({
       onMoveDown={onMoveDown}
     >
       {shown.map((item, index) => {
-        const prefix = kindPrefix(item.kind);
-        const name = fileName(item.path);
+        const name = baseNameOf(item.path);
         const secondary = secondaryLabels[index];
         const content = (
           <>
-            {prefix && (
-              <span className="session-rail-output-prefix" aria-hidden="true">
-                {prefix}
-              </span>
-            )}
             <span className="session-rail-row-primary session-rail-output-name">
               {name}
             </span>
             {secondary && (
               <span className="session-rail-row-secondary">{secondary}</span>
+            )}
+            {item.lines && (
+              <span className="session-rail-output-counts">
+                <span className="session-rail-output-add">
+                  +{item.lines.additions}
+                </span>
+                <span className="session-rail-output-del">
+                  −{item.lines.deletions}
+                </span>
+              </span>
             )}
           </>
         );

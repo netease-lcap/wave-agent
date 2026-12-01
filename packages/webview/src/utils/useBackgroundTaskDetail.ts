@@ -16,6 +16,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { BackgroundTaskSummary, SerializableWorkflowRun } from "../types";
+import { useBackgroundTaskStop } from "./useBackgroundTaskStop";
 import { useHostMessage } from "./useHostMessage";
 
 export interface BackgroundTaskOutput {
@@ -97,7 +98,12 @@ export function useBackgroundTaskDetail({
     status: string;
     output: BackgroundTaskOutput | null;
   } | null>(null);
-  const [stoppingId, setStoppingId] = useState<string | null>(null);
+  // 「停止」与「停止中…」的置位/解除是两侧共用的一份（对话信息栏那张卡也要这
+  // 一套），见 `useBackgroundTaskStop`。
+  const { stoppingId, handleStop } = useBackgroundTaskStop({
+    tasks,
+    post: (message) => vscode.postMessage(message),
+  });
   // The (taskId, status) we last requested output for. The refetch below is
   // keyed on this rather than on `output === null`: the host always answers
   // with an output object (stdout may be an empty string), so a task first
@@ -214,19 +220,8 @@ export function useBackgroundTaskDetail({
           });
         }
         break;
-      case "backgroundTaskStopped":
-        setStoppingId(null);
-        break;
     }
   });
-
-  const handleStop = useCallback(
-    (taskId: string) => {
-      setStoppingId(taskId);
-      vscode.postMessage({ command: "stopBackgroundTask", taskId });
-    },
-    [vscode],
-  );
 
   const selectTask = useCallback((taskId: string) => {
     setSelection((prev) => ({ id: taskId, from: prev.from }));
