@@ -648,4 +648,20 @@
   [data-remote-page] .desktop-remote-browser-item {
     min-height: 28px;
   }
+
+  /* ── 吸顶用户消息卡收回消息行的左右内衬（桌面端「第二十三轮」的同一条反馈）──
+     base（MessageList.css 的 `.sticky-user-wrapper`）用 `margin-left/right: -10px`
+     抵消 `.messages-column` 的 10px padding，让吸顶条横贯整列、两端不留白——那是
+     按插件端设计稿做的。可这 10px 正是消息行（`.virtual-row` 的 left/right: 10px）
+     与输入区的内衬，一抵消就变成「卡片贴到屏幕左右边缘、跟正文差 10px」。桌面端
+     0924 已按用户反馈把它归零（host-desktop.css 第二十三轮那组），远控页此前没有
+     这一条，于是把插件端的拉满口径带到了整页只有一列的手机上（390 宽实测：卡片
+     x=0 / 宽 390，普通消息行 x=10）。
+
+     `.sticky-user-cap` 与 `.sticky-user-scrim` 是 wrapper 的子元素，跟着收到同一
+     宽度；两侧那 10px 里本来就没有内容可露（行已内缩），不影响遮罩。 */
+  [data-remote-page] .sticky-user-wrapper {
+    margin-left: 0;
+    margin-right: 0;
+  }
 }
