@@ -20,7 +20,7 @@
  * （`data-host="desktop"` + host-desktop.css），viewport 用真机 e2e 的原尺寸。
  */
 
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, beforeEach } from "vitest";
 import { cdp, page } from "vitest/browser";
 import { MockDataGenerator } from "../fixtures/mockData";
 import { sendCommand } from "./test-utils";
@@ -42,7 +42,14 @@ const initialState = {
   permissionMode: "default",
 };
 
+beforeEach(() => {
+  // 这里量的是「对话列自己的宽度规范」（768 / 792 那套），对话信息栏默认已经显示、
+  // 会占走 280 把 pane 挤窄，所以先把它关掉；带列时的对齐由 sessionRailDesktop 守。
+  window.localStorage.setItem("wave.chat.sessionRailShown", "0");
+});
+
 afterEach(() => {
+  window.localStorage.clear();
   resetHostTier();
   resetPanelState();
 });

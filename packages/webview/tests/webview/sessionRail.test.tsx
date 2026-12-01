@@ -103,18 +103,18 @@ describe("对话信息栏", () => {
   });
 
   describe("偏好", () => {
-    it("默认收起：本地没有这颗键时列不显示", () => {
-      expect(readSessionRailPreference()).toBe(false);
+    it("默认显示：本地没有这颗键时列显示", () => {
+      expect(readSessionRailPreference()).toBe(true);
       expect(window.localStorage.getItem(RAIL_KEY)).toBeNull();
     });
 
-    it("打开后落 1；写回默认值（收起）就清键", () => {
-      writeSessionRailPreference(true);
-      expect(window.localStorage.getItem(RAIL_KEY)).toBe("1");
-      expect(readSessionRailPreference()).toBe(true);
+    it("收起后落 0；写回默认值（显示）就清键", () => {
       writeSessionRailPreference(false);
-      expect(window.localStorage.getItem(RAIL_KEY)).toBeNull();
+      expect(window.localStorage.getItem(RAIL_KEY)).toBe("0");
       expect(readSessionRailPreference()).toBe(false);
+      writeSessionRailPreference(true);
+      expect(window.localStorage.getItem(RAIL_KEY)).toBeNull();
+      expect(readSessionRailPreference()).toBe(true);
     });
 
     it("同页写入与跨窗口 storage 事件都能通知到订阅方", () => {

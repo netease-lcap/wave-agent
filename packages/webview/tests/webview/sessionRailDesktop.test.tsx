@@ -36,10 +36,9 @@ const RAIL = '[data-testid="session-rail"]';
 const PANEL = '[data-testid="desktop-panel-slot"]';
 
 beforeEach(() => {
+  // 偏好默认显示（spec 场景 18）：不写这颗键，下面几条正好顺带钉住「没动过偏好
+  // 时列就是显示的」，同时它们量的是列本身的落位。
   window.localStorage.clear();
-  // 偏好默认收起（spec 场景 18：这批卡片先关着跑，成熟后再评估默认值），这几条
-  // 钉的是列本身的落位，所以先把它打开。
-  window.localStorage.setItem("wave.chat.sessionRailShown", "1");
 });
 
 afterEach(() => {
@@ -189,10 +188,8 @@ describe("对话信息栏 · 桌面端落位", () => {
     expect(document.querySelector(RAIL)).toBeNull();
     expect(isVisible(PANEL)).toBe(true);
     expect(screen.getByLabelText("显示对话信息栏")).toBeTruthy();
-    // 关 = 回到默认态，键被清掉而不是留一个 "0"
-    expect(
-      window.localStorage.getItem("wave.chat.sessionRailShown"),
-    ).toBeNull();
+    // 关 = 偏离默认态（默认是显示），所以键落 "0"
+    expect(window.localStorage.getItem("wave.chat.sessionRailShown")).toBe("0");
 
     // 手动收起改的是偏好：面板关掉也不会自己弹回来（场景 5）
     // 关掉最后一个标签 —— 面板槽才会真的消失。只点面板那颗开关是「折叠」：标签
@@ -203,10 +200,12 @@ describe("对话信息栏 · 桌面端落位", () => {
     await twoFrames();
     expect(document.querySelector(RAIL)).toBeNull();
 
-    // 再点同一颗就回来了：偏好写回 "1"，列重新出现（这一刻放得下）
+    // 再点同一颗就回来了：偏好写回默认值（显示）所以键被清掉，列重新出现（这一刻放得下）
     fireEvent.click(screen.getByTestId("rail-toggle-btn"));
     await twoFrames();
-    expect(window.localStorage.getItem("wave.chat.sessionRailShown")).toBe("1");
+    expect(
+      window.localStorage.getItem("wave.chat.sessionRailShown"),
+    ).toBeNull();
     expect(document.querySelector(RAIL)).toBeTruthy();
   });
 });
@@ -444,15 +443,15 @@ describe("对话信息栏 · 八张卡在真桌面布局里", () => {
     expect(restored.hasAttribute("disabled")).toBe(false);
   });
 
-  it("偏好默认关闭：数据齐全也不出列、也不为它取数", async () => {
-    window.localStorage.clear();
+  it("偏好关掉后：数据齐全也不出列、也不为它取数", async () => {
+    window.localStorage.setItem("wave.chat.sessionRailShown", "0");
     const { vscode } = renderDesktopApp();
     bootDesktopInSession({ workdir: "/Users/dev/projects/wave-agent" });
     act(() => sendCommand("contextUsage", { percent: 42 }));
     await twoFrames();
 
     expect(document.querySelector(RAIL)).toBeNull();
-    // 列收起时不该有 RPC 往返（spec 场景 18：默认关着，跑成熟再改默认值）
+    // 列收起时不该有 RPC 往返（spec 场景 9：整列不渲染，不为它取数）
     expect(lastSent(vscode, "desktopGetSessionUsage")).toBeUndefined();
   });
 

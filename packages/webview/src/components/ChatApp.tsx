@@ -975,7 +975,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   } | null>(null);
   const railContextSeqRef = useRef(0);
   // 对话信息栏的显示偏好（spec desktop-session-rail.md 故事 3）：与聚焦视图同档 ——
-  // 存 localStorage、默认收起（偏好先关着跑，成熟后再评估默认值）。入口只有顶栏那颗
+  // 存 localStorage、默认显示。入口只有顶栏那颗
   // ⓘ：它属于「当前视图的开关」，与面板收起按钮同族，设置页不挂复本（同一开关两个
   // 入口，用户先得问一句「这两颗什么关系」）。双通道照旧（同页 listeners + storage）。
   const [sessionRailEnabled, setSessionRailEnabled] = useState(
