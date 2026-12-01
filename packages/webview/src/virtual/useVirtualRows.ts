@@ -22,6 +22,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { flushSync } from "react-dom";
 import {
   anchorAt,
   buildRowMetrics,
@@ -110,6 +111,11 @@ export interface UseVirtualRowsOptions {
    */
   originOffsetPx?: number;
   /**
+   * 列底部的 padding。内容底要把它算进去：不算的话贴底会少滚这一截 —— 末行
+   * 紧贴视口下沿，那圈留白永远露不出来（实测差 10px，`gap` 恒 10 不抖但也不对）。
+   */
+  bottomOffsetPx?: number;
+  /**
    * 行所在的定位容器（`.virtual-canvas`，`position: absolute; inset: 0` 铺满列的
    * padding box，行坐标因此与直接挂在列上完全一致）。给出它，手势期就能把补偿量
    * 写成 `translateY` 而不是 `scrollTop` —— 触控设备上在手势中途写 `scrollTop`
@@ -156,6 +162,7 @@ export function useVirtualRows(options: UseVirtualRowsOptions): VirtualRows {
     nearTailScreens = DEFAULT_NEAR_TAIL_SCREENS,
     initialWindowBottomPx = DEFAULT_INITIAL_WINDOW_PX,
     originOffsetPx = 0,
+    bottomOffsetPx = 0,
     canvasRef,
   } = options;
 
@@ -210,6 +217,10 @@ export function useVirtualRows(options: UseVirtualRowsOptions): VirtualRows {
   initialPhaseRef.current = initialPhase;
 
   const [range, setRange] = useState<RowRange>(EMPTY_RANGE);
+
+  /** 最新一批行 key（contentBottom 要拿它认末行，但不想为它换新回调）。 */
+  const keysRef = useRef<readonly string[]>(keys);
+  keysRef.current = keys;
 
   const metricsRef = useRef<RowMetrics>(metrics);
   /** 与 `metricsRef` 成对的「量过的行」快照，随账本一起在布局效应里换。 */
@@ -404,9 +415,40 @@ export function useVirtualRows(options: UseVirtualRowsOptions): VirtualRows {
     const container = containerRef.current;
     if (!container) return 0;
     const viewport = viewportHeight(container);
-    const fromMetrics = metricsRef.current.total + originOffsetPx;
-    return Math.max(container.scrollHeight, fromMetrics) - viewport;
-  }, [originOffsetPx]);
+    const fromMetrics =
+      Math.max(
+        container.scrollHeight,
+        metricsRef.current.total + originOffsetPx,
+      ) - viewport;
+    // 已挂载行的真实底边才是内容底，账本里的估算不参与定位。
+    //
+    // 账本里没量过的行只有估算（estimateRowHeight 的常量粗估），估高了 spacer
+    // 就比真实内容高：钉底滚到那个虚高的 max 上，内容整体上移一截，等
+    // ResizeObserver 把实测写进账本、spacer 收回来，浏览器夹 scrollTop，内容
+    // 再落回原位 —— 一轮进行中每追加一条消息（每多一条「本轮改动条」）都这么
+    // 抖一下，实测 34px，且中间那一帧会画出来（rAF 之后同一帧的微任务里复查过）。
+    //
+    // CC 的转录区是同一个口径（settleFromLayout 拿 rows 元素的 offsetTop +
+    // offsetHeight 算落点，sizer 的估算被抵掉），见 shared-4-CF5qF0Y3.js。
+    //
+    // 但只有「末行挂着」时才能这么算：没挂载就说明这次窗口没铺到末尾（首屏
+    // 还在按账本估算跳窗、或用户翻在上面），此时窗口内最大底边只是内容中间
+    // 的某个位置，拿它当落点会把首屏钉到列表上半截（实测把 300 条的首屏钉在
+    // 中段）。没末行就退回账本，跟原来一样。
+    //
+    // 只往「估算更大」的方向收紧：估矮时保持原行为（浏览器本来就会把落点夹到
+    // 真实 max 上），免得波及靠估高才滚得到底的场景。
+    const keysNow = keysRef.current;
+    const tailKey = keysNow[keysNow.length - 1];
+    const tailNode =
+      tailKey === undefined ? undefined : nodesRef.current.get(tailKey);
+    if (!tailNode) return fromMetrics;
+    const rowsBottom = tailNode.offsetTop + tailNode.offsetHeight;
+    return Math.min(
+      fromMetrics,
+      rowsBottom + originOffsetPx + bottomOffsetPx - viewport,
+    );
+  }, [bottomOffsetPx, originOffsetPx]);
 
   const pinToTrueBottom = useCallback(() => {
     writeScroll(contentBottom(), "auto");
@@ -698,15 +740,83 @@ export function useVirtualRows(options: UseVirtualRowsOptions): VirtualRows {
     return () => cancelAnimationFrame(handle);
   }, [initialPhase]);
 
+  /**
+   * 刚量到新高度就按真实布局把落点补上 —— 不等账本重算的那一帧。
+   *
+   * 流式中内容逐帧长高，量测发生在 ResizeObserver 回调里（paint 之前）。账本要
+   * 等到下一次渲染才带上新高度，布局效应也才轮得到贴底 —— 中间那一帧浏览器
+   * 已经按旧位置画出来，用户看到的就是内容先欠一截、下一帧再补。这里在 RO 回调
+   * 里直接按已挂载行的真实底写一次 scrollTop，那一帧就是对的（与 CC transcript
+   * 的 settleFromLayout 同一手法：都在 ResizeObserver 回调里从真实布局算落点）。
+   *
+   * 一批 entries 只写一次：首屏 / 翻页会几十行同时量，逐行贴底既没意义又白写
+   * 滚动。手势期不写 scrollTop（会打断惯性），交给账本的补偿逻辑。
+   */
+  const settleFromLayout = useCallback(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    if (!pinnedRef.current) return;
+    if (touchingRef.current || touchPendingRef.current) return;
+    const target = contentBottom();
+    if (Math.abs(target - container.scrollTop) < 1) return;
+    writeScroll(target, "auto");
+  }, [contentBottom, writeScroll]);
+
+  /**
+   * 写进行高账本（只换 ref，state 的时机交给调用方）；返回是否真的变了。
+   *
+   * 换 state 的时机不是细节：spacer 的 inline 高度由账本渲染而来，账本晚一帧，
+   * 滚动容器的 scrollHeight 就晚一帧才装得下新的内容底 —— 于是内容先长出来、
+   * 贴底却滚不动，看起来就是卡片往下窜一下再弹回去（实测 ±10px/次）。
+   */
   const applyHeight = useCallback((key: string, height: number) => {
-    if (!(height > 0)) return;
+    if (!(height > 0)) return false;
     const previous = sizesRef.current.get(key);
-    if (previous !== undefined && Math.abs(previous - height) < 0.5) return;
-    const next = new Map(sizesRef.current).set(key, height);
-    // ref 先换（同步读用它），state 再换（账本用它重算）。
-    sizesRef.current = next;
-    setSizes(next);
+    if (previous !== undefined && Math.abs(previous - height) < 0.5) {
+      return false;
+    }
+    // ref 先换（量测里同步读用它），state 由调用方决定什么时候换。
+    sizesRef.current = new Map(sizesRef.current).set(key, height);
+    return true;
   }, []);
+
+  /**
+   * RO 回调里量完一批：同步提交账本，spacer 在这一帧的布局里就是对的。
+   *
+   * 走 flushSync 而不是等 React 自己调度：测量发生在 ResizeObserver 回调里，
+   * 离这一帧的 paint 只剩一步，异步渲染会整帧错过（CC 的做法是让 sizer 完全
+   * 由命令式写入，这里保留 React 单一数据源，只把这一次提交提前）。
+   */
+  const commitHeightsSync = useCallback(() => {
+    flushSync(() => {
+      setSizes(sizesRef.current);
+    });
+  }, []);
+
+  /**
+   * 每次提交后，在 paint 之前按真实布局同步一遍账本。
+   *
+   * ResizeObserver 只保证「尺寸变了会回调」，但回调落不落得进**这一帧**不由我们
+   * 定：流式里行内容在提交阶段就长高了，偶尔 RO 的下一拍才把实测交上来，中间那
+   * 一帧 spacer 还是旧高 —— 滚动区比真实内容底矮，浏览器把 scrollTop 夹住，内容
+   * 整体上移一截、下一帧再补回来（实测每帧 ±20px，肉眼就是「抖一下」）。
+   * 提交阶段自己量一遍，账本在同一帧就是对的，不再依赖 RO 的时机；RO 仍然负责
+   * 那些不是我们提交引起的变化（图片、字体、内嵌滚动区）。
+   *
+   * 只量已挂载的行（十几行），高度没变就不换 state，不会自激。
+   */
+  const syncHeightsFromLayout = useCallback(() => {
+    let changed = false;
+    for (const [key, node] of nodesRef.current) {
+      const next =
+        Math.round(node.offsetHeight) - (padByKeyRef.current?.get(key) ?? 0);
+      if (applyHeight(key, next)) changed = true;
+    }
+    if (!changed) return;
+    setSizes(sizesRef.current);
+  }, [applyHeight]);
+
+  useLayoutEffect(syncHeightsFromLayout);
 
   const measureRow = useCallback(
     (node: HTMLDivElement | null) => {
@@ -716,18 +826,23 @@ export function useVirtualRows(options: UseVirtualRowsOptions): VirtualRows {
       nodesRef.current.set(key, node);
       if (!observerRef.current) {
         observerRef.current = new ResizeObserver((entries) => {
+          let changed = false;
           for (const entry of entries) {
             const element = entry.target as HTMLElement;
             const entryKey = element.dataset.virtualKey;
             if (!entryKey) continue;
             // 减掉行间距：账本只记内容高度，间距由 `pads` 单独记账（见钩子选项）。
-            applyHeight(
-              entryKey,
+            const next =
               Math.round(
                 entry.borderBoxSize?.[0]?.blockSize ?? element.offsetHeight,
-              ) - (padByKeyRef.current?.get(entryKey) ?? 0),
-            );
+              ) - (padByKeyRef.current?.get(entryKey) ?? 0);
+            if (applyHeight(entryKey, next)) changed = true;
           }
+          // 一批量完：先同步提交账本（spacer 立刻装得下新的内容底），再补落点。
+          // 同一帧里可能几十行一起变，所以整批只做一次。
+          if (!changed) return;
+          commitHeightsSync();
+          settleFromLayout();
         });
       }
       // 观测 **border box**，而且必须写在 observe() 的参数里 —— 这是行高账本
@@ -742,12 +857,17 @@ export function useVirtualRows(options: UseVirtualRowsOptions): VirtualRows {
       // **构造参数里的 box 被 Chromium 忽略**（只有初次回调，改 padding 后不回调），
       // 而 `observe(node, { box })` 的按调用参数才生效。
       observerRef.current.observe(node, { box: "border-box" });
-      applyHeight(
+      const changed = applyHeight(
         key,
         Math.round(node.offsetHeight) - (padByKeyRef.current?.get(key) ?? 0),
       );
+      // 新挂载的行（追加消息、卡片搬行）量完就地贴底，不等 RO 的初次回调。
+      // 这里在 React 的 commit 里（ref 回调），不能 flushSync，state 正常交出去；
+      // 落点直接用 DOM 真实高度，不依赖账本。
+      if (changed) setSizes(sizesRef.current);
+      settleFromLayout();
     },
-    [applyHeight],
+    [applyHeight, commitHeightsSync, settleFromLayout],
   );
 
   // 卸载的行要停止观察，否则被 RO 攥着不放。

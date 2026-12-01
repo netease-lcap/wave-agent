@@ -48,7 +48,14 @@ const BLOCK_GAP = 6;
 /** 折叠态块的固定高度：推理块、压缩摘要、工具头。 */
 const REASONING_HEIGHT = 34;
 const COMPACT_HEIGHT = 44;
-const TOOL_HEIGHT = 64;
+/**
+ * 折叠态工具头。**按真机实测定的 29**，不是拍脑袋的 64：桌面列宽下
+ * `Edit` 那类文件工具头就是一行字（29px，量自 e2e 桌面 1280 宽的真机布局）。
+ * 原来那个 64 是工具块还带结果预览时的身材，工具头收扁之后没跟着改 ——
+ * 每出现一个工具块，未测量的行就多算 35px：钉底滚到虚高的 max 上、下一帧
+ * 实测收回来，一轮进行中每次追加消息都上下抖一下。
+ */
+const TOOL_HEIGHT = 29;
 const ERROR_HEIGHT = 60;
 const IMAGE_HEIGHT = 220;
 const TASK_NOTIFICATION_HEIGHT = 40;
