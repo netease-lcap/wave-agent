@@ -162,7 +162,10 @@ export interface ChatContextType {
   compactionStream: string;
   // Message display state
   isExpanded: boolean;
-  /** Focus view (`--focus`): the transcript folds down to questions and answers. */
+  /**
+   * Focus view (`--focus`): every paragraph of the answer stays on screen and
+   * the process between them folds into one line each.
+   */
   focus: boolean;
   isTaskListVisible: boolean;
   setIsTaskListVisible: (visible: boolean) => void;

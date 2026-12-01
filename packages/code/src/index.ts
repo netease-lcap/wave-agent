@@ -132,7 +132,7 @@ export async function main() {
       })
       .option("focus", {
         description:
-          "Focus view: only your prompts and the answers, with progress folded away",
+          "Focus view: keep every paragraph of the answer, folding the process between them into one line each",
         type: "boolean",
         default: false,
         global: false,

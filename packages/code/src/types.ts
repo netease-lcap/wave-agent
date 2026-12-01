@@ -25,8 +25,8 @@ export interface BaseAppProps {
   /** Optional MCP server configs to pass to Agent.create() */
   mcpServers?: Record<string, McpServerConfig>;
   /**
-   * Focus view (`--focus`): show only the prompts and the answers, folding each
-   * round's process behind a count line.
+   * Focus view (`--focus`): every paragraph of the answer stays on screen and
+   * the process between them folds into one count line each.
    */
   focus?: boolean;
   /**
