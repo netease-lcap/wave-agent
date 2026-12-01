@@ -1346,6 +1346,9 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
               <DiffViewer
                 toolName={confirmation.toolName}
                 parameters={confirmation.toolInput}
+                // Write 覆盖已有文件时带上原文：这张卡是用户决定要不要覆盖的地方，
+                // 只显示成整份新增等于没让他看。
+                oldContent={confirmation.oldContent}
               />
             </div>
           )}

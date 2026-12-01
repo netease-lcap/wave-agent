@@ -1925,6 +1925,7 @@ class MessageHandler(
                     if (pc.planContent != null) put("planContent", pc.planContent)
                     if (pc.permissionMode != null) put("permissionMode", pc.permissionMode)
                     if (pc.outsideSafeZoneDirectory != null) put("outsideSafeZoneDirectory", pc.outsideSafeZoneDirectory)
+                    if (pc.oldContent != null) put("oldContent", pc.oldContent)
                 }
             }
             put("pendingConfirmations", JsonArray(confirmations))

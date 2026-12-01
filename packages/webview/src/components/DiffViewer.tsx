@@ -15,6 +15,11 @@ interface DiffViewerProps {
   toolBlock?: ToolBlock;
   toolName?: string;
   parameters?: unknown;
+  /**
+   * `Write` 覆盖已有文件时的原文 —— 只有确认卡带得下来。工具还没执行，结果里的
+   * `structuredPatch` 不存在，宿主又不碰文件系统，所以由 SDK 在弹卡前读一次盘。
+   */
+  oldContent?: string;
 }
 
 /**
@@ -25,6 +30,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
   toolBlock,
   toolName,
   parameters,
+  oldContent,
 }) => {
   // Diff detection and transformation
   const changes = useMemo(() => {
@@ -36,14 +42,14 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
         }
         return transformToolBlockToChanges(toolBlock);
       } else if (toolName && parameters) {
-        return transformParametersToChanges(toolName, parameters);
+        return transformParametersToChanges(toolName, parameters, oldContent);
       }
       return [];
     } catch (error) {
       console.warn("Error transforming tool block to changes:", error);
       return [];
     }
-  }, [toolBlock, toolName, parameters]);
+  }, [toolBlock, toolName, parameters, oldContent]);
 
   // The tool result carries the hunks the SDK computed from the whole file
   // before vs after. It is the only honest source for an overwrite (the

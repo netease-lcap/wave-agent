@@ -630,6 +630,54 @@ describe("Confirmation Dialog", () => {
     );
   });
 
+  it("should show the real diff when a Write overwrites an existing file", async () => {
+    renderChatApp();
+
+    await act(async () => {
+      sendCommand("showConfirmation", {
+        confirmationId: "test_write_old_content",
+        toolName: WRITE_TOOL_NAME,
+        confirmationType: "代码修改待确认",
+        toolInput: {
+          file_path: "src/utils/helper.ts",
+          content: "export const x = 2;",
+        },
+        // SDK 在弹卡前读了被覆盖文件的原文：这张卡按真实差异渲染，不是整份新增。
+        oldContent: "export const x = 1;",
+      });
+    });
+
+    const removed = document.querySelector(".diff-line-removed");
+    expect(removed).toBeInTheDocument();
+    expect(removed).toHaveTextContent("export const x = 1;");
+    expect(document.querySelector(".diff-line-added")).toHaveTextContent(
+      "export const x = 2;",
+    );
+  });
+
+  it("should fall back to an all-added diff when a Write has no oldContent", async () => {
+    renderChatApp();
+
+    await act(async () => {
+      sendCommand("showConfirmation", {
+        confirmationId: "test_write_new_file",
+        toolName: WRITE_TOOL_NAME,
+        confirmationType: "代码修改待确认",
+        toolInput: {
+          file_path: "src/utils/new.ts",
+          content: "export const y = 1;",
+        },
+      });
+    });
+
+    expect(
+      document.querySelector(".diff-line-removed"),
+    ).not.toBeInTheDocument();
+    expect(document.querySelector(".diff-line-added")).toHaveTextContent(
+      "export const y = 1;",
+    );
+  });
+
   it("should show bypass button for Bash tool and send bypassPermissions decision", async () => {
     const { vscode } = renderChatApp();
     vscode.postMessage.mockClear();

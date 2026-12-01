@@ -868,6 +868,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
         warning: context.warning,
         permissionMode: context.permissionMode,
         outsideSafeZoneDirectory: context.outsideSafeZoneDirectory,
+        oldContent: context.oldContent,
       });
 
       // ExitPlanMode: the full plan renders in a dedicated plan-preview panel opened beside the
@@ -900,6 +901,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
           warning: context.warning,
           permissionMode: context.permissionMode,
           outsideSafeZoneDirectory: context.outsideSafeZoneDirectory,
+          oldContent: context.oldContent,
         },
         viewType,
         windowId,

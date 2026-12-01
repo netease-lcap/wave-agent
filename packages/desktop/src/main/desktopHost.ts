@@ -224,6 +224,8 @@ interface PendingConfirmation {
   permissionMode?: PermissionMode;
   warning?: string;
   outsideSafeZoneDirectory?: string;
+  /** Write 覆盖已有文件时的原文，用来在确认卡里渲染真实差异。 */
+  oldContent?: string;
 }
 
 interface WorktreeInfo {
@@ -4695,6 +4697,7 @@ export class DesktopHost {
       permissionMode: context.permissionMode,
       warning: context.warning,
       outsideSafeZoneDirectory: context.outsideSafeZoneDirectory,
+      oldContent: context.oldContent,
     });
     this.refreshSessionTree();
 
@@ -4763,6 +4766,7 @@ export class DesktopHost {
         permissionMode: context.permissionMode,
         warning: context.warning,
         outsideSafeZoneDirectory: context.outsideSafeZoneDirectory,
+        oldContent: context.oldContent,
       });
     }
   }
@@ -5125,6 +5129,7 @@ export class DesktopHost {
         suggestedPrefix: p.suggestedPrefix,
         permissionMode: p.permissionMode,
         outsideSafeZoneDirectory: p.outsideSafeZoneDirectory,
+        oldContent: p.oldContent,
       }));
 
     const credential = this.accountCache.get(this.currentHost)?.credential;
@@ -10282,6 +10287,7 @@ export class DesktopHost {
         permissionMode: p.permissionMode,
         warning: p.warning,
         outsideSafeZoneDirectory: p.outsideSafeZoneDirectory,
+        oldContent: p.oldContent,
       });
     }
   }
