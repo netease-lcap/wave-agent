@@ -48,6 +48,17 @@ async function typeEditBody(text: string) {
   await fireInput(input, { inputType: "insertText" });
 }
 
+/**
+ * 在输入框现有内容之后追加文字（等价于用户把光标放到末尾继续打字）。
+ * 与 `typeEditBody` 不同，它不依赖 chip 是否存在——编辑态被自动退出之后，
+ * 用户就是接着往框里打字的。
+ */
+async function appendToInput(text: string) {
+  const input = screen.getByTestId("message-input");
+  input.appendChild(document.createTextNode(text));
+  await fireInput(input, { inputType: "insertText" });
+}
+
 function itemText(id: string): string {
   const item = screen.getByTestId(`queued-item-${id}`);
   return item.querySelector(".queued-item-text")?.textContent ?? "";
@@ -290,6 +301,135 @@ describe("Message Queue Features", () => {
     expect(
       screen.queryByText("q1", { selector: ".queued-item.editing" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("should exit editing when a queue update no longer contains the edited message", async () => {
+    renderChatApp();
+    sendCommand("startStreaming");
+    sendCommand("updateQueue", { queue: [{ id: "q1", content: "Old text" }] });
+
+    const input = screen.getByTestId("message-input");
+    fireEvent.click(screen.getByTestId("queued-edit-q1"));
+    await waitFor(() =>
+      expect(input.querySelector(".queued-edit-chip")).not.toBeNull(),
+    );
+    expect(screen.getByTestId("queued-item-q1").className).toMatch(/editing/);
+
+    // 队列消息被 SDK 自己派发出去（本轮结束 → 宿主推一份不含它的队列）。
+    sendCommand("updateQueue", { queue: [] });
+
+    // 编辑态自愈：id 已不在队列里，chip 随之消失，输入框回到普通发送态。
+    await waitFor(() =>
+      expect(input.querySelector(".queued-edit-chip")).toBeNull(),
+    );
+    // 原文已经随那条队列消息发走了，输入框不保留重复副本。
+    expect(input.textContent).toBe("");
+  });
+
+  it("should send a new message (never updateQueuedMessage) after the edited queue message is dispatched", async () => {
+    const { vscode } = renderChatApp();
+    sendCommand("startStreaming");
+    sendCommand("updateQueue", { queue: [{ id: "q1", content: "Old text" }] });
+
+    const input = screen.getByTestId("message-input");
+    fireEvent.click(screen.getByTestId("queued-edit-q1"));
+    await waitFor(() =>
+      expect(input.querySelector(".queued-edit-chip")).not.toBeNull(),
+    );
+
+    // 编辑中途那条队列消息自己派发出去了。
+    sendCommand("updateQueue", { queue: [] });
+    await waitFor(() =>
+      expect(input.querySelector(".queued-edit-chip")).toBeNull(),
+    );
+
+    // 用户接着在输入框里写新内容，然后回车。
+    await appendToInput("接着写的新内容");
+
+    vscode.postMessage.mockClear();
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    const sentMessages = vscode.postMessage.mock.calls.map((c) => c[0]);
+    // 幽灵编辑态会让回车走 updateQueuedMessage（发不出去还清空输入框）。
+    expect(
+      sentMessages.find(
+        (m: Record<string, unknown>) => m.command === "updateQueuedMessage",
+      ),
+    ).toBeUndefined();
+
+    const sendMsg = sentMessages.find(
+      (m: Record<string, unknown>) => m.command === "sendMessage",
+    );
+    expect(sendMsg).toBeDefined();
+    expect(sendMsg.text).toBe("接着写的新内容");
+  });
+
+  it("should keep the whole body when the user rewrote it before the queue drained", async () => {
+    const { vscode } = renderChatApp();
+    sendCommand("startStreaming");
+    sendCommand("updateQueue", { queue: [{ id: "q1", content: "Old text" }] });
+
+    const input = screen.getByTestId("message-input");
+    fireEvent.click(screen.getByTestId("queued-edit-q1"));
+    await waitFor(() =>
+      expect(input.querySelector(".queued-edit-chip")).not.toBeNull(),
+    );
+
+    // 用户把原文整段改掉，随后队列消息被派发出去。
+    await typeEditBody("Rewritten body");
+    sendCommand("updateQueue", { queue: [] });
+    await waitFor(() =>
+      expect(input.querySelector(".queued-edit-chip")).toBeNull(),
+    );
+
+    // 改过的正文不是原文的前缀：整份留着（宁可重复也不丢字）。
+    expect(input.textContent).toBe(" Rewritten body");
+
+    vscode.postMessage.mockClear();
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    const sendMsg = vscode.postMessage.mock.calls
+      .map((c) => c[0])
+      .find((m: Record<string, unknown>) => m.command === "sendMessage");
+    expect(sendMsg).toBeDefined();
+    expect(sendMsg.text).toBe("Rewritten body");
+  });
+
+  it("should keep the text typed before the queue drained instead of swallowing it", async () => {
+    const { vscode } = renderChatApp();
+    sendCommand("startStreaming");
+    sendCommand("updateQueue", { queue: [{ id: "q1", content: "Old text" }] });
+
+    const input = screen.getByTestId("message-input");
+    fireEvent.click(screen.getByTestId("queued-edit-q1"));
+    await waitFor(() =>
+      expect(input.querySelector(".queued-edit-chip")).not.toBeNull(),
+    );
+
+    // 用户在编辑框里续写，随后队列消息被派发出去。
+    await appendToInput(" plus more");
+    sendCommand("updateQueue", { queue: [] });
+    await waitFor(() =>
+      expect(input.querySelector(".queued-edit-chip")).toBeNull(),
+    );
+
+    // 续写的字还在，已经发走的原文不再重复出现。
+    expect(input.textContent).toBe(" plus more");
+
+    vscode.postMessage.mockClear();
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    const sentMessages = vscode.postMessage.mock.calls.map((c) => c[0]);
+    const sendMsg = sentMessages.find(
+      (m: Record<string, unknown>) => m.command === "sendMessage",
+    );
+    expect(sendMsg).toBeDefined();
+    expect(sendMsg.text).toBe("plus more");
+    expect(
+      sentMessages.find(
+        (m: Record<string, unknown>) => m.command === "updateQueuedMessage",
+      ),
+    ).toBeUndefined();
   });
 
   it("abort should NOT clear the queue", () => {
