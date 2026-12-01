@@ -33,8 +33,25 @@ export interface TurnChange {
 export interface TurnChangesAtTail {
   /** 这一轮**最后一条**助手消息在消息数组里的下标（改动条挂在它的虚拟行里）。 */
   messageIndex: number;
+  /**
+   * 这一轮的稳定标识：轮首那条非 meta 用户消息的 id（转录被截断、整段没有
+   * 用户消息的首屏段用 {@link HEAD_TURN_KEY}）。
+   *
+   * 改动条的展开态按它记：条挂在虚拟行里，行随时会被卸载重建（新消息插进来、
+   * 滚出视口再回来），所以「展开着」不能存在组件内部；而这一轮的**末条**助手
+   * 消息每来一条新消息就变，也当不了标识。
+   */
+  key: string;
+  /**
+   * 是不是当前（最后）一轮：它的条渲染成列表末尾的独立一行，历史轮挂在各自
+   * 轮尾那一行里（见 MessageList 的 turnChangesByRow）。
+   */
+  current: boolean;
   changes: TurnChange[];
 }
+
+/** 没有用户消息的首屏段（转录被截断时）用的轮标识。 */
+export const HEAD_TURN_KEY = "head";
 
 /**
  * 一段消息里的写操作 → 按路径聚合（首次出现的位置即顺序，同路径累加）。
@@ -72,25 +89,16 @@ const aggregate = (messages: Message[]): TurnChange[] => {
 };
 
 /**
- * 「本轮」= 最后一条非 meta 用户消息**之后**的全部消息；整段里没有用户消息
- * （转录被截断、首屏从助手消息起）时就是全部消息。
+ * 最后这一轮的改动（聚合后，按文件首次出现的顺序）。
  *
- * `isMeta` 的用户消息是宿主塞进来的上下文（不是人说的话），它不构成轮的边界
- * ——把它们当边界，会把当前这一轮从中间劈开、只剩后半截的改动。
+ * 走 {@link collectTurnChangesByTail} 的同一条判据：「当前轮」只有一个来源，
+ * 两处各自扫一遍迟早分叉。
  */
-const currentTurnMessages = (messages: Message[]): Message[] => {
-  for (let index = messages.length - 1; index >= 0; index--) {
-    const message = messages[index];
-    if (message.role === "user" && !message.isMeta) {
-      return messages.slice(index + 1);
-    }
-  }
-  return messages;
-};
-
-/** 最后这一轮的改动（聚合后，按文件首次出现的顺序）。 */
 export function collectTurnChanges(messages: Message[]): TurnChange[] {
-  return aggregate(currentTurnMessages(messages));
+  return (
+    collectTurnChangesByTail(messages).find((entry) => entry.current)
+      ?.changes ?? []
+  );
 }
 
 /**
@@ -98,31 +106,45 @@ export function collectTurnChanges(messages: Message[]): TurnChange[] {
  *
  * 历史轮次也要各自的条（随消息一起滚，不是只跟当前轮动的吸底条），所以一次
  * 扫完整份流、按轮的边界切段，而不是只算最后一轮。
+ *
+ * 轮的边界是**非 meta 用户消息**：`isMeta` 的用户消息是宿主塞进来的上下文
+ * （不是人说的话），把它当边界会把当前这一轮从中间劈开、只剩后半截的改动。
+ * 整段流里一条用户消息都没有（转录被截断、首屏从助手消息起）时就是一个
+ * 首屏段，标识用 {@link HEAD_TURN_KEY}。
  */
 export function collectTurnChangesByTail(
   messages: Message[],
 ): TurnChangesAtTail[] {
-  const result: TurnChangesAtTail[] = [];
+  // 先按轮的边界切成段（含没有改动的段）：「当前轮」是**最后一段**，只有全部
+  // 切完才知道；空段先留着，否则最后一轮没改文件时，上一轮会被误标成当前轮。
+  const segments: Array<Omit<TurnChangesAtTail, "current">> = [];
   let turn: Message[] = [];
   let tail = -1;
+  let key = HEAD_TURN_KEY;
   const flush = () => {
     if (tail >= 0) {
-      const changes = aggregate(turn);
-      if (changes.length > 0) result.push({ messageIndex: tail, changes });
+      segments.push({ messageIndex: tail, key, changes: aggregate(turn) });
     }
     turn = [];
     tail = -1;
   };
   messages.forEach((message, index) => {
     if (message.role === "user") {
-      if (!message.isMeta) flush();
+      if (message.isMeta) return;
+      flush();
+      key = message.id ?? `turn-${index}`;
       return;
     }
     turn.push(message);
     tail = index;
   });
   flush();
-  return result;
+  return segments
+    .map((segment, index) => ({
+      ...segment,
+      current: index === segments.length - 1,
+    }))
+    .filter((segment) => segment.changes.length > 0);
 }
 
 /**

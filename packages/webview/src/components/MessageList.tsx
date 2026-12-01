@@ -35,7 +35,6 @@ import { buildFocusItems, type FocusItem } from "../utils/focusItems";
 import { FocusFoldRow } from "./FocusFoldRow";
 import { TurnChanges, estimateTurnChangesHeight } from "./TurnChanges";
 import {
-  collectTurnChanges,
   collectTurnChangesByTail,
   type TurnChange,
 } from "../utils/turnChanges";
@@ -139,6 +138,18 @@ function timelineDotCount(message: MessageType): number {
 
 /** 一轮结束后到下一轮之间的留白（见 `timelineRuns` 的墨迹口径说明）。 */
 const AFTER_TURN_GAP = 29;
+
+/**
+ * 一条改动条在对话流里的落点。
+ *
+ * `key` 是**这一轮**的标识（轮首用户消息 id），不是虚拟行的 key：虚拟行只有
+ * 一行（当前轮末尾那条），行会随新消息重建、也会滚出视口被卸载，展开态必须
+ * 按轮记在列表上；行的 key 见 `items` 里那个固定的 `turn-changes`。
+ */
+interface TurnChangesBar {
+  key: string;
+  changes: TurnChange[];
+}
 
 export const MessageList = forwardRef<
   {
@@ -285,6 +296,28 @@ export const MessageList = forwardRef<
   }, [focusView]);
 
   /**
+   * 哪些改动条当前展开着，key = 这一轮的标识（`collectTurnChangesByTail` 的
+   * `key`）。与上面的 `expandedFolds` 同一套生命周期：只活在页面里，刷新、
+   * 切会话回到收起。
+   *
+   * 它不能放在 `TurnChanges` 组件里：条挂在虚拟行内，行随时会被卸载重建（新的
+   * 助手消息插进来、滚出视口再回来），存在组件里的 state 会在用户什么都没做的
+   * 时候被清掉 —— 表现就是「手动展开之后，新的消息一进来它又自动合并了」。
+   */
+  const [expandedTurnChanges, setExpandedTurnChanges] = useState<
+    ReadonlySet<string>
+  >(() => new Set());
+  const setTurnChangesExpanded = useCallback((key: string, next: boolean) => {
+    setExpandedTurnChanges((prev) => {
+      if (prev.has(key) === next) return prev;
+      const updated = new Set(prev);
+      if (next) updated.add(key);
+      else updated.delete(key);
+      return updated;
+    });
+  }, []);
+
+  /**
    * 聚焦视图：可见消息先过一层布局项（spec ui/focus-view.md）。折叠只改这里 ——
    * 虚拟列表的行、行高、时间线都跟着 items 走，消息本身一个字都不动。
    */
@@ -323,35 +356,54 @@ export const MessageList = forwardRef<
     ],
   );
   /**
-   * 本轮（最后一条非 meta 用户消息之后）的改动条，固定渲染在列表**最后一行**
-   * （spec desktop/desktop-session-rail.md 场景 34）。挂在轮尾正文那一行里时，
-   * 卡片占住的那段高度不属于任何 `.timeline-row`、没有时间线竖线；本轮后面再
-   * 出现一行（「正在压缩对话」的临时块、落地的摘要块）就会被它顶到卡片下方，
-   * 竖线在卡片那一截断开。作为独立的一行排在末尾，线从轮尾机身一路接到压缩块，
-   * 卡片退到整条时间线的最下面。
+   * 改动条的两处落点（spec desktop/desktop-session-rail.md「对话流本轮的改动条」）：
    *
-   * 历史轮次的条仍挂在自己那一轮的行内（见下面的 turnChangesByRow）。
+   * - **当前轮**固定渲染在列表最后一行（场景 34）。挂在轮尾正文那一行里时，
+   *   卡片占住的那段高度不属于任何 `.timeline-row`、没有时间线竖线；本轮后面再
+   *   出现一行（「正在压缩对话」的临时块、落地的摘要块）就会被它顶到卡片下方，
+   *   竖线在卡片那一截断开。作为独立的一行排在末尾，线从轮尾机身一路接到压缩块，
+   *   卡片退到整条时间线的最下面。
+   * - **历史轮**挂在自己那一轮最后一条助手消息的虚拟行里（场景 33，见下面的
+   *   `turnChangesByRow`），跟着那一轮一起滚。
+   *
+   * 两拨从**同一次扫描**里分出来：`current` 由 `collectTurnChangesByTail` 判，
+   * 各扫一遍的话「哪一轮是当前轮」会变成两份判据、迟早分叉。
    */
-  const tailTurnChanges = useMemo(() => {
-    // 与 turnChangesByRow 同一道宿主闸门：插件端与远控页整条不渲染。
-    if (!showTurnChanges) return undefined;
-    const changes = collectTurnChanges(visibleMessages);
-    return changes.length > 0 ? changes : undefined;
-  }, [visibleMessages, showTurnChanges]);
+  const turnChangesBars = useMemo(() => {
+    const byRow = new Map<number, TurnChangesBar>();
+    // 改动条只在桌面端存在（spec「仅桌面端」）：插件端 IDE 自带 diff 视图、远控页
+    // 看不到 diff，这两端整条不渲染。交一张空表就同时管住渲染、估高与实测行高
+    // —— 三处读的都是这张表，不必各自再套一次宿主判断。
+    if (!showTurnChanges) return { tail: undefined, byRow };
+    const entries = collectTurnChangesByTail(visibleMessages);
+    const tail = entries.find((entry) => entry.current);
+    for (const entry of entries) {
+      // 当前轮的条在列表末尾自成一行，其余按轮尾消息的虚拟行号入表。
+      if (entry === tail) continue;
+      const rowIndex = focusLayout.rowIndexByMessageIndex[entry.messageIndex];
+      if (rowIndex === undefined) continue;
+      byRow.set(rowIndex, { key: entry.key, changes: entry.changes });
+    }
+    return {
+      tail: tail && { key: tail.key, changes: tail.changes },
+      byRow,
+    };
+  }, [visibleMessages, focusLayout, showTurnChanges]);
 
   const items = useMemo<FocusItem[]>(
     () =>
-      tailTurnChanges === undefined
+      turnChangesBars.tail === undefined
         ? focusLayout.items
         : [
             ...focusLayout.items,
             {
               kind: "turn-changes" as const,
               key: "turn-changes",
-              changes: tailTurnChanges,
+              expandKey: turnChangesBars.tail.key,
+              changes: turnChangesBars.tail.changes,
             },
           ],
-    [focusLayout, tailTurnChanges],
+    [focusLayout, turnChangesBars.tail],
   );
   const itemsRef = useRef<FocusItem[]>(items);
   itemsRef.current = items;
@@ -369,32 +421,12 @@ export const MessageList = forwardRef<
   const keys = useMemo(() => items.map((item) => item.key), [items]);
 
   /**
-   * **历史轮次**的改动条，按行号索引（spec desktop/desktop-session-rail.md
-   * 「对话流本轮的改动条」场景 33）。这些条挂在那一轮最后一条助手消息所在的
-   * 虚拟行里：行内挂件跟着那一行走、行高由 measureRow 一起量。本轮（最后一条
-   * 非 meta 用户消息之后那一段）的条不在这张表里 —— 它渲染成列表末尾独立的
-   * 一行（见上面的 tailTurnChanges），这样后面的行不会被它顶下去、竖线不断。
-   *
-   * 收起态的折叠卡把整轮收成一行：那时这一轮所有消息的行坐标都指向卡头/卡外
-   * 答复那一行，改动条自然落在整张卡的末尾。
+   * **历史轮次**的改动条，按行号索引：挂在那一轮最后一条助手消息所在的虚拟行里，
+   * 行内挂件跟着那一行走、行高由 measureRow 一起量。收起态的折叠卡把整轮收成
+   * 一行：那时这一轮所有消息的行坐标都指向卡头/卡外答复那一行，改动条自然落在
+   * 整张卡的末尾。
    */
-  const turnChangesByRow = useMemo(() => {
-    const byRow = new Map<number, TurnChange[]>();
-    // 改动条只在桌面端存在（spec「仅桌面端」）：插件端 IDE 自带 diff 视图、远控页
-    // 看不到 diff，这两端整条不渲染。交一张空表就同时管住渲染、估高与实测行高
-    // —— 三处读的都是这张表，不必各自再套一次宿主判断。
-    if (!showTurnChanges) return byRow;
-    const entries = collectTurnChangesByTail(visibleMessages);
-    // 末尾那条属于本轮 ⟺ tailTurnChanges 有值（同一份 visibleMessages、同一条
-    // 轮边界判据）：两者必须一起去重，否则同一轮的条会出现两条。
-    const history = tailTurnChanges ? entries.slice(0, -1) : entries;
-    for (const entry of history) {
-      const rowIndex = focusLayout.rowIndexByMessageIndex[entry.messageIndex];
-      if (rowIndex === undefined) continue;
-      byRow.set(rowIndex, entry.changes);
-    }
-    return byRow;
-  }, [visibleMessages, focusLayout, showTurnChanges, tailTurnChanges]);
+  const turnChangesByRow = turnChangesBars.byRow;
 
   /**
    * 正文列的实际宽度。估算必须按它折行——同一个「62 字/行」的常量在手机列上会
@@ -585,9 +617,9 @@ export const MessageList = forwardRef<
       // 里加回来的那一份重复。
       // 这一行里还挂着本轮改动条时，它的高度也算进来（实测仍由 measureRow
       // 校正，这里只是让未挂载的行估得准一点）。
-      const changes = turnChangesByRow.get(index);
+      const bar = turnChangesByRow.get(index);
       const changesHeight =
-        changes === undefined ? 0 : estimateTurnChangesHeight(changes.length);
+        bar === undefined ? 0 : estimateTurnChangesHeight(bar.changes.length);
       if (item.kind === "message") {
         return estimateRowHeight(item.message, { textWidth }) + changesHeight;
       }
@@ -1840,6 +1872,10 @@ export const MessageList = forwardRef<
                       >
                         <TurnChanges
                           changes={item.changes}
+                          expanded={expandedTurnChanges.has(item.expandKey)}
+                          onToggleExpanded={(next) =>
+                            setTurnChangesExpanded(item.expandKey, next)
+                          }
                           onOpenFile={onOpenTurnChangesFile ?? onOpenFile}
                           onUndo={onUndoTurnChanges}
                           roots={turnChangesRoots}
@@ -1862,7 +1898,11 @@ export const MessageList = forwardRef<
                         上方的常驻条。 */}
                     {rowChanges && (
                       <TurnChanges
-                        changes={rowChanges}
+                        changes={rowChanges.changes}
+                        expanded={expandedTurnChanges.has(rowChanges.key)}
+                        onToggleExpanded={(next) =>
+                          setTurnChangesExpanded(rowChanges.key, next)
+                        }
                         // 桌面端打开差异面板并聚焦这个文件，其余宿主打开文件
                         //（spec desktop/desktop-session-rail.md 场景 30）。
                         onOpenFile={onOpenTurnChangesFile ?? onOpenFile}

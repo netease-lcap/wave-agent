@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Message, MessageBlock, ToolBlock } from "../../src/types";
 import {
+  HEAD_TURN_KEY,
   collectTurnChanges,
   collectTurnChangesByTail,
   isInsideSessionFolders,
@@ -296,13 +297,40 @@ describe("collectTurnChangesByTail", () => {
     expect(collectTurnChangesByTail(messages)).toEqual([
       {
         messageIndex: 2,
+        // 轮的标识取轮首那条用户消息：这一轮的**末条**助手消息每来一条新消息
+        // 就变，当不了展开态的 key。
+        key: first.id,
+        current: false,
         changes: [{ path: "src/a.ts", additions: 1, deletions: 1 }],
       },
       {
         messageIndex: 4,
+        key: second.id,
+        current: true,
         changes: [{ path: "src/b.ts", additions: 4, deletions: 0 }],
       },
     ]);
+  });
+
+  it("最后一轮没改文件时，上一轮不算当前轮", () => {
+    const first = user();
+    const messages = [
+      first,
+      assistant(edit("src/a.ts", 1, 0)),
+      user(),
+      reply(),
+    ];
+    // 当前轮（最后一段）没有写操作：它的条不渲染在列表末尾，上一轮的历史条
+    // 也不能被当成当前轮的那一条。
+    expect(collectTurnChangesByTail(messages)).toEqual([
+      {
+        messageIndex: 1,
+        key: first.id,
+        current: false,
+        changes: [{ path: "src/a.ts", additions: 1, deletions: 0 }],
+      },
+    ]);
+    expect(collectTurnChanges(messages)).toEqual([]);
   });
 
   it("没改文件的那一轮不出现", () => {
@@ -321,9 +349,28 @@ describe("collectTurnChangesByTail", () => {
     expect(collectTurnChangesByTail(messages)).toEqual([
       {
         messageIndex: 1,
+        key: HEAD_TURN_KEY,
+        current: true,
         changes: [{ path: "src/a.ts", additions: 1, deletions: 0 }],
       },
     ]);
+  });
+
+  it("用户消息没有 id 时用下标兜底，同一个轮段内始终是同一个标识", () => {
+    // 宿主推来的老转录里可能没有 id：类型上它必填，运行时兜住即可。
+    const messages = [
+      {
+        role: "user",
+        blocks: [{ type: "text", content: "问题" }],
+        timestamp: "2026-12-01T00:00:00.000Z",
+      } as unknown as Message,
+      assistant(edit("src/a.ts", 1, 0)),
+      assistant(edit("src/b.ts", 2, 0)),
+    ];
+    const entries = collectTurnChangesByTail(messages);
+    expect(entries).toHaveLength(1);
+    expect(entries[0].key).toBe("turn-0");
+    expect(entries[0].current).toBe(true);
   });
 });
 

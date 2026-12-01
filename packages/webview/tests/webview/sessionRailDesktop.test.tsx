@@ -48,6 +48,29 @@ afterEach(() => {
   resetPanelState();
 });
 
+/**
+ * 一轮改了 5 个文件的消息：改动条会出「还有 2 个文件」的展开入口。用于钉
+ * 「展开是用户对**这一轮**做的选择」—— 行重建、搬家（当前轮 → 历史轮）都不该
+ * 把它收回去。
+ */
+const firstTurnWithWrites: NonNullable<
+  Parameters<typeof bootDesktopInSession>[0]
+>["messages"] = [
+  { id: "u1", role: "user", blocks: [{ type: "text", content: "改一下" }] },
+  {
+    id: "a1",
+    role: "assistant",
+    blocks: Array.from({ length: 5 }, (_, index) => ({
+      type: "tool",
+      id: `t${index}`,
+      name: "Edit",
+      stage: "end",
+      success: true,
+      data: { filePath: `src/file${index}.ts`, linesAdded: 1, linesRemoved: 0 },
+    })),
+  },
+];
+
 /** 打开一个空的文件面板：面板槽随之展开并占宽。 */
 async function openFilePanel() {
   fireEvent.click(screen.getByTestId("panel-toggle-btn"));
@@ -954,6 +977,72 @@ describe("对话流本轮的改动条 · 点一行打开差异面板", () => {
     );
     expect(bars[0]).toHaveTextContent("old.ts");
     expect(bars[1]).toHaveTextContent("new.ts");
+  });
+
+  it("展开之后新的助手消息进来，改动条不会自己收起", async () => {
+    await page.viewport(1280, 900);
+    renderDesktopApp();
+    bootDesktopInSession({ workdir: "/work/a", messages: firstTurnWithWrites });
+    await twoFrames();
+
+    const more = () => screen.getByTestId("turn-changes-more");
+    fireEvent.click(more());
+    expect(more()).toHaveAttribute("aria-expanded", "true");
+
+    // 这一轮里接着来一条助手消息。改动条那一行会被重建（虚拟行不保证复用），但
+    // 「展开」是用户对**这一轮**做的选择，不能跟着那一行 DOM 一起丢 —— 用户报的
+    // 就是「手动展开之后，新的助手消息一进来它又自动合并了」。
+    sendCommand("appendMessage", {
+      message: {
+        id: "a2",
+        role: "assistant",
+        blocks: [{ type: "text", content: "继续" }],
+      },
+    });
+    await twoFrames();
+
+    expect(more()).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getAllByTestId("turn-changes-row")).toHaveLength(5);
+    // 仍然是列表末尾那条「本轮的条」，没有多出一条。
+    expect(
+      document.querySelectorAll('[data-testid="turn-changes"]'),
+    ).toHaveLength(1);
+  });
+
+  it("进入下一轮后，上一轮的条还是展开着的", async () => {
+    await page.viewport(1280, 900);
+    renderDesktopApp();
+    bootDesktopInSession({ workdir: "/work/a", messages: firstTurnWithWrites });
+    await twoFrames();
+    fireEvent.click(screen.getByTestId("turn-changes-more"));
+
+    // 新一轮开始：上一轮的条从「列表末尾那一行」挪进上一轮轮尾消息的行里，换了
+    // 挂载位置。展开态按**轮**记（轮首用户消息 id），挪位置不该把它收回去。
+    sendCommand("appendMessage", {
+      message: {
+        id: "u2",
+        role: "user",
+        blocks: [{ type: "text", content: "再改" }],
+      },
+    });
+    sendCommand("appendMessage", {
+      message: {
+        id: "a2",
+        role: "assistant",
+        blocks: [{ type: "text", content: "好的" }],
+      },
+    });
+    await twoFrames();
+
+    const bar = screen.getByTestId("turn-changes");
+    expect(
+      bar.closest(".virtual-row")?.getAttribute("data-measured-message-id"),
+    ).toBe("a1");
+    expect(within(bar).getByTestId("turn-changes-more")).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    expect(within(bar).getAllByTestId("turn-changes-row")).toHaveLength(5);
   });
 
   it("聚焦视图收起态：本轮的条自成列表最后一行（不并进折叠卡）", async () => {
