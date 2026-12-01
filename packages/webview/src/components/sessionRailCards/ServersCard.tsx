@@ -1,5 +1,10 @@
 import React from "react";
-import { SessionRailCard, type SessionRailCardSlots } from "../SessionRailCard";
+import {
+  SessionRailCard,
+  SessionRailExpander,
+  useRailExpansion,
+  type SessionRailCardSlots,
+} from "../SessionRailCard";
 import type { DevServerEntry, DevServerStatus } from "../../types";
 import "../../styles/sessionRailCards/servers.css";
 
@@ -27,7 +32,10 @@ export interface ServersCardProps extends SessionRailCardSlots {
   maxRows?: number; // 默认 4
 }
 
-/** 正文默认显示多少行（规格场景 1：最多 4 行，超出折成「还有 N 个」）。 */
+/**
+ * 正文默认显示多少行（规格场景 1：最多 4 行，超出折成「还有 N 个」；那一行是
+ * 按钮，点一次全展开、再点收起）。
+ */
 const DEFAULT_MAX_ROWS = 4;
 
 /**
@@ -129,6 +137,14 @@ export const ServersCard: React.FC<ServersCardProps> = ({
   onMoveUp,
   onMoveDown,
 }) => {
+  const sorted = sortByStartedAt(servers);
+  const limit = Math.max(1, Math.floor(maxRows));
+  // 折起来的条数按限额算而不是按本次渲染了几行：展开态这一行变成「收起」，收起
+  // 之后回到同一个 N。
+  const hiddenCount = sorted.length - Math.min(sorted.length, limit);
+  // 折行是卡内的临时状态（与产出卡同一口径）：换会话时卡片重挂，回到默认收起。
+  const [expanded, toggleExpanded] = useRailExpansion(hiddenCount);
+
   // 空卡不渲染：`data-rail-section` 是整列「有没有内容」的判据，空壳会让列白占一格
   // （规格场景 3：没有配置时信息栏里不占位）。
   if (servers.length === 0) return null;
@@ -136,9 +152,7 @@ export const ServersCard: React.FC<ServersCardProps> = ({
   const runningCount = servers.filter(
     (entry) => entry.status === "running",
   ).length;
-  const sorted = sortByStartedAt(servers);
-  const visible = sorted.slice(0, Math.max(1, Math.floor(maxRows)));
-  const hiddenCount = sorted.length - visible.length;
+  const visible = expanded ? sorted : sorted.slice(0, limit);
 
   return (
     <SessionRailCard
@@ -206,9 +220,12 @@ export const ServersCard: React.FC<ServersCardProps> = ({
         );
       })}
       {hiddenCount > 0 && (
-        <div className="session-rail-empty" data-testid="servers-more">
-          还有 {hiddenCount} 个
-        </div>
+        <SessionRailExpander
+          expanded={expanded}
+          hiddenCount={hiddenCount}
+          onToggle={toggleExpanded}
+          testId="servers-more"
+        />
       )}
       {/* 一条坏配置不该让整张卡消失（场景 4）：能用的照常列出，坏的只在这里报个
           数 —— 用户去 launch.json 里找那条，而不是怀疑「我的服务怎么不见了」。 */}

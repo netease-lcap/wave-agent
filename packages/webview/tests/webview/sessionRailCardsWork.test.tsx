@@ -78,7 +78,6 @@ describe("对话信息栏 · 进度卡", () => {
       "session-rail-progress-row--in_progress",
     );
     expect(rows[4].className).toContain("session-rail-progress-row--pending");
-    expect(within(card).queryByTestId("session-rail-progress-more")).toBeNull();
   });
 
   it("待办为空时返回 null，整卡不占位", () => {
@@ -86,7 +85,9 @@ describe("对话信息栏 · 进度卡", () => {
     expect(container.innerHTML).toBe("");
   });
 
-  it("默认最多 6 行，多出来的报「还有 N 项」", () => {
+  it("待办再多也全部列出，不折行", () => {
+    // 参考 Claude Code 桌面端：进度卡是把 steps 全列，没有条数上限，
+    // 也就没有「还有 N 项」这类折叠出口。
     const todos = Array.from({ length: 8 }, (_, index) => ({
       content: `第 ${index + 1} 条待办`,
       status: index < 2 ? ("completed" as const) : ("pending" as const),
@@ -97,28 +98,9 @@ describe("对话信息栏 · 进度卡", () => {
     expect(within(card).getByText("2/8")).toBeTruthy();
     expect(
       within(card).getAllByTestId("session-rail-progress-row"),
-    ).toHaveLength(6);
-    expect(within(card).getByText("第 6 条待办")).toBeTruthy();
-    expect(within(card).queryByText("第 7 条待办")).toBeNull();
-    expect(
-      within(card).getByTestId("session-rail-progress-more").textContent,
-    ).toBe("还有 2 项");
-  });
-
-  it("给了 maxRows 就按它截断", () => {
-    const todos = Array.from({ length: 5 }, (_, index) => ({
-      content: `第 ${index + 1} 条待办`,
-      status: "pending" as const,
-    }));
-    render(<ProgressCard todos={todos} maxRows={2} />);
-
-    const card = screen.getByTestId("session-rail-card-progress");
-    expect(
-      within(card).getAllByTestId("session-rail-progress-row"),
-    ).toHaveLength(2);
-    expect(
-      within(card).getByTestId("session-rail-progress-more").textContent,
-    ).toBe("还有 3 项");
+    ).toHaveLength(8);
+    expect(within(card).getByText("第 8 条待办")).toBeTruthy();
+    expect(within(card).queryByTestId("session-rail-progress-more")).toBeNull();
   });
 });
 
@@ -176,6 +158,21 @@ describe("对话信息栏 · 后台任务卡", () => {
     expect(
       within(card).getByTestId("session-rail-background-task-more").textContent,
     ).toBe("还有 2 个");
+
+    // 折起来的任务得有出路：那一行是按钮，点一次全展开、再点收起。
+    const more = within(card).getByTestId("session-rail-background-task-more");
+    expect(more.tagName).toBe("BUTTON");
+    fireEvent.click(more);
+    expect(
+      within(card).getAllByTestId("session-rail-background-task-row"),
+    ).toHaveLength(6);
+    expect(within(card).getByText("sleep 6")).toBeTruthy();
+    expect(more).toHaveTextContent("收起");
+    fireEvent.click(more);
+    expect(
+      within(card).getAllByTestId("session-rail-background-task-row"),
+    ).toHaveLength(4);
+    expect(within(card).queryByText("sleep 5")).toBeNull();
   });
 
   it("运行中的行有「停止」，点击走 onStop，stoppingId 命中的那条转圈并禁用", () => {

@@ -181,6 +181,15 @@ describe("对话信息栏「服务」卡", () => {
 
     expect(rows()).toHaveLength(4);
     expect(screen.getByText("还有 2 个")).toBeInTheDocument();
+
+    // 折起来的行得有出路：那一行是按钮，点一次全展开、再点收起。
+    const more = screen.getByTestId("servers-more");
+    expect(more.tagName).toBe("BUTTON");
+    fireEvent.click(more);
+    expect(rows()).toHaveLength(6);
+    expect(more).toHaveTextContent("收起");
+    fireEvent.click(more);
+    expect(rows()).toHaveLength(4);
     unmount();
 
     // maxRows 由调用方给时按它折；刚好放得下就不显示「还有」。

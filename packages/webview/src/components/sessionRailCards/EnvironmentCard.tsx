@@ -52,7 +52,8 @@ export interface EnvironmentCardProps extends SessionRailCardSlots {
   onCopyWorktreePath?: () => void;
   /**
    * 本会话的附加目录（CLI 的 `/add-dir`、桌面环境卡上的「+」加进来的那些）。
-   * 每个目录一行，紧跟在文件夹行后面，最多显示 `maxRows` 行。
+   * 每个目录一行，紧跟在文件夹行后面，**有多少列多少**——Claude Code 的附加目录
+   * 也是全列，没有上限。
    */
   additionalDirectories?: string[];
   /**
@@ -61,8 +62,6 @@ export interface EnvironmentCardProps extends SessionRailCardSlots {
    * `additionalDirectories` 为准。
    */
   onAddDirectory?: () => void;
-  /** 附加目录最多画几行，其余折成「还有 N 个」。默认 5（与产出卡同一上限）。 */
-  maxRows?: number;
 }
 
 /**
@@ -87,9 +86,6 @@ function placeText(
   return "本地";
 }
 
-/** 附加目录默认画几行，其余折成「还有 N 个」（与产出卡同一上限）。 */
-const DEFAULT_MAX_ROWS = 5;
-
 export const EnvironmentCard: React.FC<EnvironmentCardProps> = ({
   id = "environment",
   workdir,
@@ -101,7 +97,6 @@ export const EnvironmentCard: React.FC<EnvironmentCardProps> = ({
   onCopyWorktreePath,
   additionalDirectories,
   onAddDirectory,
-  maxRows = DEFAULT_MAX_ROWS,
   onHide,
   onMoveUp,
   onMoveDown,
@@ -117,10 +112,6 @@ export const EnvironmentCard: React.FC<EnvironmentCardProps> = ({
   const extraFolders = (additionalDirectories ?? [])
     .map((dir) => dir.trim())
     .filter((dir) => dir.length > 0);
-  const limit = Math.max(1, Math.floor(maxRows));
-  const shownExtraFolders = extraFolders.slice(0, limit);
-  const restExtraFolders = extraFolders.length - shownExtraFolders.length;
-
   const hasDirectory = path.length > 0;
   const hasWorktree = worktreePath !== undefined;
   const hasBranch = branchName !== undefined;
@@ -200,7 +191,7 @@ export const EnvironmentCard: React.FC<EnvironmentCardProps> = ({
       )}
       {/* 附加目录：一个目录一行，紧跟在文件夹行后面。与文件夹 / 工作树行同一档位，
           只是不占 label（空 label 位保住左侧对齐）。末段名做文案、完整路径进 title。 */}
-      {shownExtraFolders.map((directory, index) => (
+      {extraFolders.map((directory, index) => (
         <div
           key={directory}
           className="session-rail-row session-rail-row--static"
@@ -212,14 +203,6 @@ export const EnvironmentCard: React.FC<EnvironmentCardProps> = ({
           </span>
         </div>
       ))}
-      {restExtraFolders > 0 && (
-        <div
-          className="session-rail-empty"
-          data-testid="environment-extra-folders-more"
-        >
-          还有 {restExtraFolders} 个
-        </div>
-      )}
       {worktreePath !== undefined && (
         <div
           className="session-rail-row session-rail-row--static"

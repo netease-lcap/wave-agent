@@ -403,7 +403,7 @@ describe("对话信息栏 · 环境卡的附加目录", () => {
     ]).toEqual([24, 24, 24]);
   });
 
-  it("超过 5 个折叠成「还有 N 个」，第 6 个起不渲染", () => {
+  it("附加目录不论多少个都全部列出，不折行", () => {
     const dirs = Array.from({ length: 8 }, (_, i) => `/home/dev/dir-${i}`);
     render(
       <EnvironmentCard
@@ -412,11 +412,15 @@ describe("对话信息栏 · 环境卡的附加目录", () => {
       />,
     );
 
-    expect(primaryOf("environment-row-extra-folder-4").text).toBe("dir-4");
-    expect(screen.queryByTestId("environment-row-extra-folder-5")).toBeNull();
-    expect(
-      screen.getByTestId("environment-extra-folders-more").textContent,
-    ).toBe("还有 3 个");
+    // 参考 Claude Code 桌面端：附加目录是 r.map 全列，没有上限，也就没有
+    // 「还有 N 个」这类折叠出口。
+    for (let i = 0; i < dirs.length; i++) {
+      expect(primaryOf(`environment-row-extra-folder-${i}`).text).toBe(
+        `dir-${i}`,
+      );
+    }
+    expect(primaryOf("environment-row-extra-folder-7").text).toBe("dir-7");
+    expect(screen.queryByTestId("environment-extra-folders-more")).toBeNull();
   });
 
   it("没有附加目录就整段不出现（也不留「0 个」这种占位）", () => {

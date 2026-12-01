@@ -7,18 +7,16 @@ import "../../styles/sessionRailCards/progress.css";
  *
  * 数据是当前会话最后一份待办清单：标题行右边是「已完成/总数」，正文一行一条，状态
  * 用行首字形区分 —— 已完成（勾、删除线、次要色）、进行中（实心点、主题 accent）、
- * 待办（空心圈、次要色）。列只有 280 宽，所以每行单行省略，超出 `maxRows` 的部分
- * 只报一个数量（「还有 N 项」），完整清单在主对话流的清单块里。
+ * 待办（空心圈、次要色）。列只有 280 宽，所以每行单行省略；条数**不设上限**——
+ * Claude Code 的进度卡也是把 steps 全列、不折行，理由是整个清单本来就是这张卡要
+ * 说的事，折起来反而看不到还剩什么。
  */
 export interface ProgressCardProps extends SessionRailCardSlots {
   todos: Array<{
     content: string;
     status: "pending" | "in_progress" | "completed";
   }>;
-  maxRows?: number;
 }
-
-const DEFAULT_MAX_ROWS = 6;
 
 /** 行首字形与主对话流清单块同一套，不另画矢量图标。 */
 const STATUS_GLYPH: Record<"pending" | "in_progress" | "completed", string> = {
@@ -30,7 +28,6 @@ const STATUS_GLYPH: Record<"pending" | "in_progress" | "completed", string> = {
 export const ProgressCard: React.FC<ProgressCardProps> = ({
   id = "progress",
   todos,
-  maxRows = DEFAULT_MAX_ROWS,
   onHide,
   onMoveUp,
   onMoveDown,
@@ -41,9 +38,6 @@ export const ProgressCard: React.FC<ProgressCardProps> = ({
   const completedCount = todos.filter(
     (item) => item.status === "completed",
   ).length;
-  const visible = todos.slice(0, Math.max(0, maxRows));
-  const hiddenCount = todos.length - visible.length;
-
   return (
     <SessionRailCard
       id={id}
@@ -53,7 +47,7 @@ export const ProgressCard: React.FC<ProgressCardProps> = ({
       title="进度"
       summary={`${completedCount}/${todos.length}`}
     >
-      {visible.map((item, index) => (
+      {todos.map((item, index) => (
         <div
           key={index}
           // 复用卡片壳的行样式（静态行版），省得自己再定一套间距与省略规则。
@@ -67,14 +61,6 @@ export const ProgressCard: React.FC<ProgressCardProps> = ({
           <span className="session-rail-row-primary">{item.content}</span>
         </div>
       ))}
-      {hiddenCount > 0 && (
-        <div
-          className="session-rail-empty"
-          data-testid="session-rail-progress-more"
-        >
-          还有 {hiddenCount} 项
-        </div>
-      )}
     </SessionRailCard>
   );
 };

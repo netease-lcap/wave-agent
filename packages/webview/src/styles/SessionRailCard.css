@@ -217,6 +217,35 @@
   color: var(--vscode-descriptionForeground, #999);
 }
 
+/* 「还有 N 个」/「收起」那一行：它不只是提示，是折起来的行唯一的入口。
+   几何与 .session-rail-empty 逐值相同（同一内衬与负外边距，字落在标题那条线
+   上），只多出可点的样子：悬停底色 + 焦点环。 */
+.session-rail-expander {
+  box-sizing: content-box;
+  width: 100%;
+  margin: 0 -4px;
+  padding: 2px 4px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--vscode-descriptionForeground, #999);
+  font: inherit;
+  font-size: 12px;
+  line-height: 20px;
+  text-align: left;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+
+.session-rail-expander:hover {
+  background: var(--vscode-list-hoverBackground, rgba(128, 128, 128, 0.14));
+}
+
+.session-rail-expander:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder, #1676d2);
+  outline-offset: -1px;
+}
+
 /* ── 卡片「⋯」浮层与列底部「已隐藏 N 张 · 恢复」 ──────────────────────────
    「卡片的顺序与隐藏」这条能力的样式统一落在本文件（SessionRail.css 只放列的
    骨架几何，不再往里混卡片级视觉）。 */
