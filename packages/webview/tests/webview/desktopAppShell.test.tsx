@@ -14,6 +14,7 @@ import { screen } from "@testing-library/react";
 import { MockDataGenerator } from "../fixtures/mockData";
 import { renderChatApp, sendCommand } from "./test-utils";
 import {
+  FIRST_USER_MESSAGE,
   isVisible,
   lastSent,
   renderDesktopApp,
@@ -382,6 +383,9 @@ describe("顶栏 / 品牌行图标组的间距", () => {
         recentWorkdirs: [DIR_A],
       });
       sendCommand("setInitialState", initialState);
+      // 顶栏那颗 ⓘ 只跟着「会话已经开始了」挂（spec desktop-session-rail.md
+      // 场景 51），这里要量它和面板那颗的间距，所以先让会话开始。
+      sendCommand("updateMessages", { messages: [FIRST_USER_MESSAGE] });
       await expect
         .poll(() => isVisible('[data-testid="chat-header"]'))
         .toBe(true);
