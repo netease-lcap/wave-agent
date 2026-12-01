@@ -377,6 +377,15 @@ jobs:
     # migration cut the suite from 254 cases / 5 min to 155 / ~1.5 min.
     # Unlike the other jobs, e2e test file changes must trigger this job, so
     # webview/e2e is not excluded from the paths filter.
+    #
+    # Sharded in two via `--shard` (2026-12-01): at 177 cases the test step was
+    # 94-144s and this job was the longest leg of every PR run (184-233s, whole
+    # gate 3-4 min), while the ~83s of fixed cost around it (20s container pull,
+    # ~40s pnpm-store cache save, setup/install) is paid no matter what. Two
+    # shards halve the test step: 177 cases take 72s in one run and 20s / 26s
+    # split (4 workers, dev box), and a CI runner is ~2x slower, so the job
+    # lands ~135-150s. Three would not help: `check-webview` (142-187s) becomes
+    # the ceiling there, and it pays the same fixed cost.
     if: github.event_name != 'push'
     #
     # Runs inside the Playwright image for the same reason as `check-webview`:
@@ -389,8 +398,9 @@ jobs:
       image: mcr.microsoft.com/playwright:v1.61.1-noble
 
     strategy:
+      fail-fast: false
       matrix:
-        node-version: [22]
+        shard: [1, 2]
 
     steps:
       - name: Checkout code
@@ -451,7 +461,7 @@ jobs:
         if: steps.filter.outputs.code == 'true'
         uses: actions/setup-node@v6
         with:
-          node-version: ${{ matrix.node-version }}
+          node-version: 22
           cache: "pnpm"
 
       - name: Install dependencies
@@ -499,6 +509,9 @@ jobs:
           fi
           echo "playwright $installed will run $location, straight from the image"
 
-      - name: Real-browser e2e tests
+      - name: Real-browser e2e tests (shard ${{ matrix.shard }}/2)
         if: steps.filter.outputs.code == 'true'
-        run: pnpm -F wave-webview run test:e2e
+        # 不加 `--`：pnpm 会把它原样转给脚本，playwright 见到 `--` 就停止解析选项，
+        # `--shard` 退化成文件名过滤、整个套件照跑（2026-12-01 在 CI 上踩过：两个
+        # shard 各跑 177 条）。
+        run: pnpm -F wave-webview run test:e2e --shard=${{ matrix.shard }}/2
