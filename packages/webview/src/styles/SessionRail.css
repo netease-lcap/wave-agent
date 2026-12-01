@@ -39,9 +39,16 @@
    一层裁掉就只剩一条 61px 的窄缝。放心交给外层 `.desktop-chat-body`（它本来就是
    overflow:hidden）：浮层只在行内展开，不会盖到窗口外面。 */
 .session-rail--compact {
-  /* 浮层要盖在对话列之上：列是这一行的最后一个子元素，一个 z-index 就够。 */
+  /* 浮层要盖在对话列之上：列是这一行的最后一个子元素，一个 z-index 就够。
+     取 3 而不是 1：右边的面板槽位里有一层 `.preview-guest-layer`（浏览器预览的
+     常驻 webview，`position:absolute; inset:0; z-index:2`，见 DesktopApp.css），
+     它铺满整个 `.desktop-chat-body`、盖到这一列头上。列压在 1 时，列自己的
+     摊开卡（z-index 30）和 hover 气泡（z-index 10000）都被锁在这一列里，
+     整体只能排在 2 之下 —— 预览 / 差异面板一起开着时气泡被预览页盖住、连轨道条
+     都点不到。抬到 3 = 压过预览常驻层，同时仍低于分屏拖拽浮层（5/6/7）、
+     欢迎页浮层顶栏（5）与面板左缘拖拽把手（10），那些照旧盖在这一列上面。 */
   position: relative;
-  z-index: 1;
+  z-index: 3;
   overflow: visible;
 }
 
