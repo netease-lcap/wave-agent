@@ -130,6 +130,13 @@ export async function main() {
         type: "string",
         global: false,
       })
+      .option("focus", {
+        description:
+          "Focus view: only your prompts and the answers, with progress folded away",
+        type: "boolean",
+        default: false,
+        global: false,
+      })
       .option("dangerously-skip-permissions", {
         description: "Skip all permission checks (dangerous)",
         type: "boolean",
@@ -930,6 +937,7 @@ export async function main() {
         version,
         model: argv.model as string | undefined,
         mcpServers,
+        focus: argv.focus as boolean,
       });
     }
 
@@ -1027,6 +1035,7 @@ export async function main() {
       version,
       model: argv.model as string | undefined,
       mcpServers,
+      focus: argv.focus as boolean,
     });
   } catch (error) {
     console.error("Failed to start WAVE Code:", error);

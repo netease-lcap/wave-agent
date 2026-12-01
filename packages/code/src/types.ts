@@ -25,6 +25,11 @@ export interface BaseAppProps {
   /** Optional MCP server configs to pass to Agent.create() */
   mcpServers?: Record<string, McpServerConfig>;
   /**
+   * Focus view (`--focus`): show only the prompts and the answers, folding each
+   * round's process behind a count line.
+   */
+  focus?: boolean;
+  /**
    * Erases what ink has drawn without touching the terminal scrollback (ink's
    * `instance.clear()`, injected by the CLI entry where the ink instance lives).
    * Actions that must leave the previous conversation scrollable above — `/clear`

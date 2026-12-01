@@ -162,6 +162,12 @@ export interface AgentOptions {
    */
   disallowedTools?: string[];
   /**
+   * CLI 聚焦视图（spec `ui/focus-view-cli.md`）：屏幕只留用户自己的消息与模型经
+   * `SendUserMessage` 交付的答复正文。只有开启时这个工具才会注册给模型 —— 普通
+   * 会话不该多出一条信道，所以它不进 `tools` 白名单，也不读 settings。
+   */
+  focusView?: boolean;
+  /**
    * Optional list of additional directories to include in the Safe Zone
    * for this agent session. These directories are listed in the system
    * prompt and treated as safe for file operations (e.g. in acceptEdits mode).

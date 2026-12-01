@@ -162,6 +162,8 @@ export interface ChatContextType {
   compactionStream: string;
   // Message display state
   isExpanded: boolean;
+  /** Focus view (`--focus`): the transcript folds down to questions and answers. */
+  focus: boolean;
   isTaskListVisible: boolean;
   setIsTaskListVisible: (visible: boolean) => void;
   // True while the /btw side-question overlay is on display
@@ -617,6 +619,7 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({
   version,
   model,
   mcpServers,
+  focus = false,
   onClearOutput,
 }) => {
   const { restoreSessionId, continueLastSession } = useAppConfig();
@@ -1148,6 +1151,9 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({
         };
 
         const agent = await Agent.create({
+          // The renderer folds the transcript for this; the SDK needs it too, to
+          // expose `SendUserMessage` and add the matching prompt section.
+          focusView: focus,
           callbacks,
           restoreSessionId: effectiveRestoreSessionId,
           continueLastSession,
@@ -1272,6 +1278,7 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({
       model,
       initialPermissionMode,
       mcpServers,
+      focus,
       refreshMessages,
     ],
   );
@@ -2148,6 +2155,7 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({
     isLoading,
     isCommandRunning,
     isExpanded,
+    focus,
     isTaskListVisible,
     setIsTaskListVisible,
     isBtwActive,

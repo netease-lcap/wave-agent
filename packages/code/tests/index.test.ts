@@ -135,6 +135,11 @@ describe("main", () => {
       argv: ["--tools", "Bash,Read"],
       flags: { tools: ["Bash", "Read"] },
     },
+    {
+      name: "--focus",
+      argv: ["--focus"],
+      flags: { focus: true },
+    },
   ])("$name 进入交互 CLI", async ({ argv, flags }) => {
     process.argv = ["node", "index.js", ...argv];
     await main();
@@ -167,6 +172,15 @@ describe("main", () => {
       }),
     );
     expect(cli.startCli).not.toHaveBeenCalled();
+  });
+
+  it("--focus 只作用于交互界面，print 模式不携带", async () => {
+    process.argv = ["node", "index.js", "-p", "Review", "--focus"];
+    await main();
+    // Print output has no display to fold: the flag must not travel past argv.
+    expect(
+      vi.mocked(printCli.startPrintCli).mock.calls.at(-1)?.[0],
+    ).not.toHaveProperty("focus");
   });
 
   it("拒绝 print 模式之外的 --output-format", async () => {

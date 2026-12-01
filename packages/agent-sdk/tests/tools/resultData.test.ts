@@ -358,6 +358,7 @@ describe("data → 文本渲染器 golden", () => {
         "REPL",
         "ReportFindings",
         "SendUserFile",
+        "SendUserMessage",
         "Skill",
         "TaskCreate",
         "TaskGet",
