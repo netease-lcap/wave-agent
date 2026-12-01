@@ -1,8 +1,18 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { createPortal } from "react-dom";
 import type { DesktopPanelKind, PanelTab } from "../types";
+import { fileOf, fileTabLabels } from "../utils/fileTabs";
+import type { FileTabLabel } from "../utils/fileTabs";
 import { PANEL_LABELS } from "./ChatApp";
 import { MaximizeIcon, UnmaximizeIcon } from "./HeaderIcons";
 import { CloseTabIcon } from "./CloseTabIcon";
+import { FileTypeIcon } from "./FileTypeIcon";
 import { PanelKindIcon } from "./PanelKindIcon";
 import { PanelToggleMenu } from "./PanelToggleMenu";
 import { Tooltip } from "./Tooltip";
@@ -17,13 +27,45 @@ export interface DesktopPanelTabsProps {
   disabled: DesktopPanelKind[];
   onActivate: (tabId: string) => void;
   onClose: (tabId: string) => void;
-  /** "＋" menu item click: add a fresh preview tab (the only multi-instance
-   *  kind) or open the single-instance tab when the kind isn't open yet (the
-   *  menu does not list open kinds). Returns false when space is refused and
-   *  nothing was opened. */
+  /** Right-click menu on a tab (browser-tab semantics): close every other tab,
+   *  the tabs to its right, or the whole bar. The file panel's open files are
+   *  first-level tabs now, so their 关闭其他 / 关闭右侧 / 全部关闭 live here
+   *  (spec desktop-file-panel.md「文件以一级 Tab 排列」场景 11). */
+  onCloseOthers: (tabId: string) => void;
+  onCloseRight: (tabId: string) => void;
+  onCloseAll: () => void;
+  /** "＋" menu item click: add a fresh preview tab or activate the file **list**
+   *  tab; single-instance kinds open-or-activate (the menu does not list open
+   *  kinds). Returns false when space is refused and nothing was opened. */
   onAdd: (kind: DesktopPanelKind) => boolean;
+  /** Session workdir: file tab labels take their same-name suffix and hover
+   *  title (relative path) from it. */
+  workdir?: string;
   fullscreen: boolean;
   onToggleFullscreen: () => void;
+}
+
+/** 右键菜单在视口边上的最小留白。 */
+const MENU_VIEWPORT_MARGIN = 8;
+
+/**
+ * 把点出来的菜单塞进视口：默认落在指针右下方，右侧/下方放不下就翻到指针
+ * 另一侧，最后再夹一次边保证不出界（窗口比菜单还窄时优先保住左上留白）。
+ */
+function clampMenuPosition(
+  point: { x: number; y: number },
+  size: { width: number; height: number },
+): { left: number; top: number } {
+  const maxLeft = window.innerWidth - size.width - MENU_VIEWPORT_MARGIN;
+  const maxTop = window.innerHeight - size.height - MENU_VIEWPORT_MARGIN;
+  let left = point.x;
+  let top = point.y;
+  if (left > maxLeft) left = point.x - size.width;
+  if (top > maxTop) top = point.y - size.height;
+  return {
+    left: Math.max(MENU_VIEWPORT_MARGIN, Math.min(left, maxLeft)),
+    top: Math.max(MENU_VIEWPORT_MARGIN, Math.min(top, maxTop)),
+  };
 }
 
 /** 面板类型图标统一走 PanelKindIcon（Figma Component 12 · 13561:39702）。 */
@@ -39,15 +81,18 @@ const AddTabGlyph: React.FC = () => (
   </svg>
 );
 
-/** 「×」字形已提到 `CloseTabIcon`（1029 评论第五批：文件标签带的关闭图标要与
- *  这里保持一致 ⇒ 同一份官方矢量两处共用，本处渲染结果逐像素不变）。 */
+/** 「×」字形已提到 `CloseTabIcon`（1029 评论第五批要求各处关闭图标的字形一致
+ *  ⇒ 同一份官方矢量共用，本处渲染结果逐像素不变）。 */
 
 /** Short per-instance tab label: the guest page title for preview (regular
  *  browser semantics — the tab shows what the page is called, not its URL),
- *  falling back to host+path / "新预览"; file tabs keep the plain "文件" panel
- *  name — the concrete file name is shown in the pane's secondary toolbar
- *  (FilePane), never leaked into the tab strip. */
-function tabLabel(tab: PanelTab): string {
+ *  the **file name** for a file tab (plus the shortest directory suffix when
+ *  two open files share a name), 「文件」 for the one file **list** tab, the
+ *  mod's own title for mod panes, and the panel name for the rest. */
+function tabLabel(
+  tab: PanelTab,
+  fileLabels: Map<string, FileTabLabel>,
+): string {
   if (tab.kind === "preview") {
     if (tab.previewTitle) return tab.previewTitle;
     if (!tab.previewUrl) return "新预览";
@@ -62,6 +107,13 @@ function tabLabel(tab: PanelTab): string {
   // mod 面板与预览同理是 per-instance 的：tab 显示插件自己起的标题
   // （`$.ui.open({ title })`），拿不到才退回类名。
   if (tab.kind === "mod") return tab.modTitle || PANEL_LABELS.mod;
+  if (tab.kind === "file") {
+    const file = fileOf(tab);
+    if (!file) return PANEL_LABELS.file;
+    const label = fileLabels.get(file.path);
+    const name = label?.name ?? file.path;
+    return label?.suffix ? `${name} ${label.suffix}` : name;
+  }
   return PANEL_LABELS[tab.kind];
 }
 
@@ -79,11 +131,52 @@ export const DesktopPanelTabs: React.FC<DesktopPanelTabsProps> = ({
   disabled,
   onActivate,
   onClose,
+  onCloseOthers,
+  onCloseRight,
+  onCloseAll,
   onAdd,
+  workdir,
   fullscreen,
   onToggleFullscreen,
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
+  // 标签右键菜单（浏览器语义）。坐标与「更多」菜单同一套：portal + fixed，
+  // 指针贴视口右缘/下缘放不下时先翻转再夹边，任何情况下不出视口。
+  const [ctxMenu, setCtxMenu] = useState<{
+    tabId: string;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [ctxMenuPos, setCtxMenuPos] = useState<{
+    left: number;
+    top: number;
+  } | null>(null);
+  const ctxMenuRef = useRef<HTMLDivElement>(null);
+  // 标签文案：文件名 + 同名后缀（spec 场景 4）。整个 tab 栏的路径一起算 ——
+  // 后缀只跟「别的同名文件」比较，单看一个 tab 算不出来。
+  const fileLabels = useMemo(
+    () =>
+      fileTabLabels(
+        tabs.flatMap((t) => {
+          const file = fileOf(t);
+          return file ? [file.path] : [];
+        }),
+        workdir,
+      ),
+    [tabs, workdir],
+  );
+  // 先按点击点渲染，量到真实尺寸后在 paint 之前翻转/夹边 —— 不会看到「先弹错
+  // 位置再跳过去」。
+  useLayoutEffect(() => {
+    if (!ctxMenu || !ctxMenuRef.current) return;
+    const rect = ctxMenuRef.current.getBoundingClientRect();
+    setCtxMenuPos(
+      clampMenuPosition(
+        { x: ctxMenu.x, y: ctxMenu.y },
+        { width: rect.width, height: rect.height },
+      ),
+    );
+  }, [ctxMenu]);
   // Menu anchor: the "＋" button trails the last tab while they fit, and is
   // pinned OUTSIDE the scrollable strip (right of it) once the tabs overflow
   // (pinned=true). The menu is left-aligned to whichever button is live and
@@ -197,7 +290,11 @@ export const DesktopPanelTabs: React.FC<DesktopPanelTabsProps> = ({
         {tabs.map((tab) => {
           const { id, kind } = tab;
           const isActive = activeTabId === id;
-          const label = tabLabel(tab);
+          const label = tabLabel(tab, fileLabels);
+          // 文件 tab：图标与名字都按文件来（清单 tab 的 file 是空的，仍走面板
+          // 类型图标 + 面板名）。
+          const file = fileOf(tab);
+          const fileLabel = file ? fileLabels.get(file.path) : undefined;
           return (
             <div
               key={id}
@@ -206,18 +303,48 @@ export const DesktopPanelTabs: React.FC<DesktopPanelTabsProps> = ({
               aria-selected={isActive}
               aria-label={label}
               data-kind={kind}
+              data-file-path={file?.path}
               data-testid={`panel-tab-${id}`}
-              className={`desktop-panel-tab${isActive ? " active" : ""}`}
+              className={`desktop-panel-tab${isActive ? " active" : ""}${
+                file?.deleted ? " desktop-panel-tab--deleted" : ""
+              }`}
               tabIndex={isActive ? 0 : -1}
               onClick={() => onActivate(id)}
-              title={label}
+              onContextMenu={(event) => {
+                event.preventDefault();
+                setCtxMenu({ tabId: id, x: event.clientX, y: event.clientY });
+                setCtxMenuPos({ left: event.clientX, top: event.clientY });
+              }}
+              title={fileLabel?.relativePath ?? label}
             >
-              <PanelKindIcon
-                kind={kind}
-                size={16}
-                className="desktop-panel-tab-icon"
-              />
-              <span className="desktop-panel-tab-label">{label}</span>
+              {file ? (
+                // 文件 tab 用按扩展名解析的类型图标（与面板目录树同一颗）。
+                <FileTypeIcon
+                  fileName={fileLabel?.name ?? file.path}
+                  size={16}
+                  className="desktop-panel-tab-icon"
+                />
+              ) : (
+                <PanelKindIcon
+                  kind={kind}
+                  size={16}
+                  className="desktop-panel-tab-icon"
+                />
+              )}
+              <span className="desktop-panel-tab-label">
+                <span className="desktop-panel-tab-name">
+                  {fileLabel?.name ?? label}
+                </span>
+                {fileLabel?.suffix && (
+                  <span className="file-tab-name-suffix">
+                    <span className="file-tab-name-sep">, </span>
+                    {fileLabel.suffix}
+                  </span>
+                )}
+              </span>
+              {file?.deleted && (
+                <span className="file-tab-deleted-tag">已删除</span>
+              )}
               <button
                 className="preview-tab-close"
                 title={`关闭${label}`}
@@ -308,7 +435,11 @@ export const DesktopPanelTabs: React.FC<DesktopPanelTabsProps> = ({
           checklist={false}
           showChecked={false}
           checked={Array.from(
-            new Set(tabs.map((t) => t.kind).filter((k) => k !== "preview")),
+            new Set(
+              tabs
+                .map((t) => t.kind)
+                .filter((k) => k !== "preview" && k !== "file"),
+            ),
           )}
           onToggle={onAdd}
           disabled={disabled}
@@ -319,6 +450,49 @@ export const DesktopPanelTabs: React.FC<DesktopPanelTabsProps> = ({
           style={{ left: menuLeft }}
         />
       )}
+      {ctxMenu &&
+        ctxMenuPos &&
+        createPortal(
+          // 坐标基准必须与坐标系一致：clientX/clientY 是视口坐标，菜单挂到
+          // body 上用 position: fixed（标签条会裁掉子元素，见「更多」菜单的同一
+          // 套注释）。
+          <div
+            ref={ctxMenuRef}
+            className="file-tab-menu"
+            data-testid="panel-tab-menu"
+            role="menu"
+            style={{
+              position: "fixed",
+              left: ctxMenuPos.left,
+              top: ctxMenuPos.top,
+            }}
+          >
+            {(
+              [
+                ["关闭", onClose],
+                ["关闭其他", onCloseOthers],
+                ["关闭右侧", onCloseRight],
+                ["全部关闭", onCloseAll],
+              ] as Array<[string, (tabId: string) => void]>
+            ).map(([itemLabel, action]) => (
+              <button
+                key={itemLabel}
+                type="button"
+                role="menuitem"
+                className="file-tab-menu-item"
+                data-testid="panel-tab-menu-item"
+                onClick={() => {
+                  const tabId = ctxMenu.tabId;
+                  setCtxMenu(null);
+                  action(tabId);
+                }}
+              >
+                {itemLabel}
+              </button>
+            ))}
+          </div>,
+          document.body,
+        )}
     </div>
   );
 };

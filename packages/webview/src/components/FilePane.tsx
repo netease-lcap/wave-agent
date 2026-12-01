@@ -18,7 +18,6 @@ import type {
 } from "../types";
 import { copyTextToClipboard } from "../utils/clipboard";
 import { commentLocationLabel, formatCodeComment } from "../utils/codeComment";
-import type { ConversationFileEntry } from "../utils/conversationFiles";
 import { toRelativePath } from "../utils/messageUtils";
 import { isMarkdownPath } from "../utils/filePathLinks";
 import { resolveMarkdownLinkTarget } from "../utils/markdownLinkTarget";
@@ -28,7 +27,6 @@ import { ancestorsWithin, isUnder } from "../utils/fileTreePaths";
 import { isDesktopHost } from "../utils/platform";
 import { CodeCommentEntry } from "./CodeCommentEntry";
 import { CommentChipIcon } from "./CommentChipIcon";
-import { ConversationFileList } from "./ConversationFileList";
 import { FileEditor } from "./fileEditor/FileEditor";
 import { loadEditorLib } from "./fileEditor/editorLoader";
 import {
@@ -42,14 +40,8 @@ import {
   RevealInTreeIcon,
   TreeToggleIcon,
 } from "./FilePaneToolbarIcons";
-import { FileTabStrip } from "./FileTabStrip";
 import { FileTree, type DirEntryState } from "./FileTree";
-import {
-  OpenBrowserIcon,
-  QueueEditIcon,
-  SearchIcon,
-  SettingsBackIcon,
-} from "./HeaderIcons";
+import { OpenBrowserIcon, QueueEditIcon, SearchIcon } from "./HeaderIcons";
 import { LineCommentBox } from "./LineCommentBox";
 import { PanelKindIcon } from "./PanelKindIcon";
 import { PanePlaceholder, PaneShell } from "./PaneShell";
@@ -364,10 +356,9 @@ const EMPTY_FIND: FindState = {
 };
 
 export interface FilePaneProps {
-  /** The panel's own open-file tabs, in strip order. Empty → list/placeholder. */
-  files: OpenFileTab[];
-  /** Which of them is showing; undefined with files present = 「未选择文件」. */
-  activeFileId?: string;
+  /** The file this tab shows (spec「文件以一级 Tab 排列」: one file per tab).
+   *  Undefined ⇒ this is the conversation file **list** tab. */
+  file?: OpenFileTab;
   width: number;
   /** Local sessions only: open the file in the OS default app. */
   onOpenExternal?: (path: string) => void;
@@ -380,27 +371,19 @@ export interface FilePaneProps {
   /** Open a file in the panel (same flow as clicking a message file path). */
   onOpenFileInPanel?: (path: string) => void;
   /**
-   * The files this conversation read or wrote, newest first. Shown as the
-   * panel's list view while no file is open; empty → the empty placeholder.
+   * 对话里有没有可点的文件路径（消息里的 read/edit/write 路径）。空面板的引导
+   * 句按它改口：有 → 连「消息里的文件路径」一起提；没有 → 只提目录树。
+   * 见 spec desktop-file-panel.md「文件面板的引导空态」场景 1。
    */
-  conversationFiles?: ConversationFileEntry[];
-  /** Leave the open file and go back to the conversation file list. */
-  onBackToList?: () => void;
-  /** The tab is currently showing the list even though it has a file loaded. */
-  listMode?: boolean;
+  hasConversationFilePaths?: boolean;
   /**
    * Receives a formatted line comment; appended to the chat input. Absent →
    * the code view renders no comment buttons at all.
    */
   onAddComment?: (text: string) => void;
 
-  // ---- 面板内文件标签（spec「文件面板已打开文件的标签」）----------------------
-  onActivateFile?: (fileId: string) => void;
-  onCloseFile?: (fileId: string) => void;
-  onCloseOtherFiles?: (fileId: string) => void;
-  onCloseFilesRight?: (fileId: string) => void;
-  onCloseAllFiles?: () => void;
-  onReorderFile?: (fileId: string, delta: number) => void;
+  /** 关掉这个 tab（「文件已不存在」时的关闭动作）。 */
+  onCloseTab?: () => void;
 
   // ---- 目录树（spec「文件面板工作区目录树」）--------------------------------
   /** Workspace root = the session's working tree (moves on EnterWorktree, not on
@@ -480,33 +463,26 @@ const MdBlockCommentButton: React.FC<{
 };
 
 /**
- * Desktop file panel: the session's directory tree on the left, the open file's
- * own tab strip on top of the content column, and a read-only viewer that jumps
- * to a requested line.
+ * Desktop file panel: the session's directory tree on the left and a read-only
+ * viewer that jumps to a requested line. The open files themselves are the
+ * panel's first-level tabs (spec「文件以一级 Tab 排列」), so this component holds
+ * exactly one file — `file` — or none (the list tab).
  *
- * All of the panel's file state lives in `files` + `activeFileId` (the first
- * level file tab owns it); this component only holds view-local state — the
- * tree's expansions and listings, the filter box, and the find bar.
+ * The file's own state lives on that tab's `file`; this component only holds
+ * view-local state — the tree's expansions and listings, the filter box, and the
+ * find bar.
  */
 export const FilePane: React.FC<FilePaneProps> = ({
-  files,
-  activeFileId,
+  file,
   width,
   onOpenExternal,
   workdir,
   vscode,
   paneId,
   onOpenFileInPanel,
-  conversationFiles,
-  onBackToList,
-  listMode,
+  hasConversationFilePaths,
   onAddComment,
-  onActivateFile,
-  onCloseFile,
-  onCloseOtherFiles,
-  onCloseFilesRight,
-  onCloseAllFiles,
-  onReorderFile,
+  onCloseTab,
   treeRoot,
   treeVisible = true,
   onTreeVisibleChange,
@@ -537,10 +513,8 @@ export const FilePane: React.FC<FilePaneProps> = ({
   const toolbarRef = useRef<HTMLDivElement>(null);
   const findInputRef = useRef<HTMLInputElement>(null);
 
-  const activeFile = useMemo(
-    () => files.find((f) => f.id === activeFileId),
-    [files, activeFileId],
-  );
+  // 一个 tab 只承载一个文件（清单 tab 没有 file），所以「当前文件」就是 prop。
+  const activeFile = file;
   const fileView: FileViewState | null = activeFile?.fileView ?? null;
   const activePath = activeFile?.path;
 
@@ -1028,13 +1002,10 @@ export const FilePane: React.FC<FilePaneProps> = ({
     setFind((prev) => ({ ...prev, open: true }));
   }, [contentLines, gotoValue, scrollToLine]);
 
-  // 列表态只在这一种情况出现：还没打开过任何文件（列表既是进门页也是空对话
-  // 的落地页），或者用户按了「返回文件列表」。有标签但没激活走「未选择文件」
-  // 空态，而不是列表——两者是不同的处境（场景 14）。
-  const hasConversationFiles = (conversationFiles?.length ?? 0) > 0;
-  const showList =
-    listMode === true || (files.length === 0 && hasConversationFiles);
-  const showFile = !!activeFile && !showList;
+  // 没有绑定文件的 tab 就是这个面板的「空面板」：正文是目录树 ＋ 引导空态。
+  // 绑定文件的 tab 永远显示那个文件，不会退回空面板——回空面板就是点 tab 栏上
+  // 那个标签为「文件」的 tab（spec「文件面板的引导空态」）。
+  const showFile = !!activeFile;
 
   // ---- 面板内编辑（spec「文件面板内编辑与保存」）------------------------------
   // 编辑入口只认宿主给的 `fileView.editable`：里面已经包含了「本地会话 + 路径在
@@ -1406,11 +1377,18 @@ export const FilePane: React.FC<FilePaneProps> = ({
     treeLayout.wantsTree === false &&
     treeFits(bodyWidth) &&
     !!onTreeVisibleChange;
-
-  // Two empty states (spec tab story scenario 14): nothing open at all, versus
-  // tabs open but none active (「返回文件列表」, or a list view over open files).
-  const nothingOpen = files.length === 0;
-  const noActiveFile = files.length > 0 && !activeFile;
+  // 空面板的引导句（spec「文件面板的引导空态」场景 1）：只说此刻真能点的那条路。
+  // 三个轴：这个宿主有没有树列 → 树现在在不在屏上 → 对话里有没有可点的文件路径。
+  // 没有树列的宿主（只给消息里的路径是唯一入口）不能叫用户去按树开关。
+  const emptyHint = !treeLayout.hasTree
+    ? "点击消息里的文件路径"
+    : showTree
+      ? hasConversationFilePaths
+        ? "点击目录树中的文件，或点击消息里的文件路径"
+        : "点击目录树中的文件"
+      : hasConversationFilePaths
+        ? "点击消息里的文件路径，或用工具条的树开关展开文件树"
+        : "用工具条的树开关展开文件树，再点其中的文件";
 
   return (
     <PaneShell
@@ -1420,18 +1398,6 @@ export const FilePane: React.FC<FilePaneProps> = ({
       toolbarRef={toolbarRef}
       toolbar={
         <>
-          {showFile && hasConversationFiles && onBackToList && (
-            <Tooltip text="返回文件列表" position="bottom">
-              <button
-                className="preview-pane-button"
-                aria-label="返回文件列表"
-                data-testid="file-pane-back-to-list"
-                onClick={onBackToList}
-              >
-                <SettingsBackIcon className="preview-pane-icon" />
-              </button>
-            </Tooltip>
-          )}
           {showFile && activeFile ? (
             <>
               <span className="file-pane-host">
@@ -1728,19 +1694,6 @@ export const FilePane: React.FC<FilePaneProps> = ({
           />
         )}
         <div className="file-pane-content-col">
-          {files.length > 0 && (
-            <FileTabStrip
-              files={files}
-              activeFileId={activeFileId}
-              workdir={workdir}
-              onActivate={(fileId) => onActivateFile?.(fileId)}
-              onClose={(fileId) => onCloseFile?.(fileId)}
-              onCloseOthers={(fileId) => onCloseOtherFiles?.(fileId)}
-              onCloseRight={(fileId) => onCloseFilesRight?.(fileId)}
-              onCloseAll={() => onCloseAllFiles?.()}
-              onReorder={(fileId, delta) => onReorderFile?.(fileId, delta)}
-            />
-          )}
           {find.open && contentLines && !editing && (
             <div className="file-pane-find" data-testid="file-pane-find">
               <div className="file-pane-find-row">
@@ -1866,48 +1819,27 @@ export const FilePane: React.FC<FilePaneProps> = ({
             </div>
           )}
           <div className="file-pane-scroll">
-            {showList && (
-              <ConversationFileList
-                files={conversationFiles ?? []}
-                onOpenFile={(path) => onOpenFileInPanel?.(path)}
-              />
-            )}
-            {!showList && nothingOpen && (
+            {!activeFile && (
               <PanePlaceholder className="file-pane-placeholder-empty">
-                {/* 空态一：一个文件都没打开（场景 14）。 */}
+                {/* 空态：一个文件都没打开（场景 14 /「文件面板的引导空态」）。
+                    只剩一句引导（评论 1030：原来那行「打开的文件会显示在这里」与它
+                    重复，设计师要求拿掉）；这句按树显隐 × 有没有对话文件改口，
+                    `data-testid` 留在引导句上供断言定位。本组件两个宿主共用。 */}
                 <PanelKindIcon
                   kind="file"
                   size={24}
                   className="file-pane-placeholder-icon"
                 />
-                {/* 评论 1030：原来这里还有一行「打开的文件会显示在这里」，与下面
-                    这句引导重复，设计师要求拿掉（只留引导句）。`data-testid` 迁到
-                    引导句上 —— 场景 14「一个文件都没打开」的断言靠它定位，语义不变。
-                    注：本组件两个宿主共用，插件端的同一空态也会少这一行。 */}
                 <span
                   className="file-pane-placeholder-hint"
                   data-testid="file-pane-empty-none"
                 >
-                  点击目录树中的文件，或点击消息里的文件路径
-                </span>
-              </PanePlaceholder>
-            )}
-            {!showList && noActiveFile && (
-              <PanePlaceholder className="file-pane-placeholder-empty">
-                {/* 空态二：有标签但都没有激活（场景 14）。 */}
-                <PanelKindIcon
-                  kind="file"
-                  size={24}
-                  className="file-pane-placeholder-icon"
-                />
-                <span data-testid="file-pane-empty-no-active">未选择文件</span>
-                <span className="file-pane-placeholder-hint">
-                  点击上方的文件标签，或点击消息里的文件路径
+                  {emptyHint}
                 </span>
               </PanePlaceholder>
             )}
             {/* 「已删除」的标签：内容区给出提示与关标签动作（场景 13）。 */}
-            {!showList && activeFile?.deleted && (
+            {activeFile?.deleted && (
               <div
                 className="file-pane-status file-pane-status--deleted"
                 data-testid="file-pane-deleted"
@@ -1918,16 +1850,15 @@ export const FilePane: React.FC<FilePaneProps> = ({
                   type="button"
                   className="file-pane-banner-action"
                   data-testid="file-pane-deleted-close"
-                  onClick={() => onCloseFile?.(activeFile.id)}
+                  onClick={() => onCloseTab?.()}
                 >
                   关闭标签
                 </button>
               </div>
             )}
-            {/* 文件正文整组在列表态下不渲染：状态、图片、Markdown、代码行各自都靠
-                `fileView` 判空，列表态却是「有 fileView 但在看列表」（见 showList
-                注释）。 */}
-            {!showList && !activeFile?.deleted && (
+            {/* 文件正文整组只在「有文件、且没被删掉」时渲染：状态、图片、Markdown、
+                代码行各自都靠 `fileView` 判空。 */}
+            {!activeFile?.deleted && (
               <>
                 {fileView?.error && (
                   // 1030 第三轮：同族口径（见 host-desktop.css 的 1030 块）。

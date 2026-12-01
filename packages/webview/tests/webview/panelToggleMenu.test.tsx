@@ -26,15 +26,14 @@ function renderMenu(overrides?: {
 }
 
 describe("PanelToggleMenu", () => {
-  it("renders the six panel items with labels and shortcuts (plan/file/tasks have none)", () => {
+  it("renders the six panel items with labels and shortcuts (plan/tasks have none)", () => {
     renderMenu();
     expect(screen.getByTestId("panel-toggle-item-preview")).toHaveTextContent(
       "预览",
     );
     const planItem = screen.getByTestId("panel-toggle-item-plan");
     expect(planItem).toHaveTextContent("计划");
-    // 计划/文件面板无快捷键（计划对齐 VSCE claudePlanPreview 自动打开；文件
-    // 对齐 Claude Code Desktop，Ctrl+Shift+F 与 Windows 输入法简繁切换冲突）。
+    // 计划面板无快捷键（对齐 VSCE claudePlanPreview 自动打开）。
     expect(planItem.querySelector(".panel-toggle-menu-shortcut")).toBeNull();
     expect(screen.getByTestId("panel-toggle-item-diff")).toHaveTextContent(
       "差异",
@@ -42,9 +41,13 @@ describe("PanelToggleMenu", () => {
     expect(screen.getByTestId("panel-toggle-item-terminal")).toHaveTextContent(
       "终端",
     );
+    // 文件面板跟 Claude Code Desktop 的「Toggle Files」同键。
     const fileItem = screen.getByTestId("panel-toggle-item-file");
     expect(fileItem).toHaveTextContent("文件");
-    expect(fileItem.querySelector(".panel-toggle-menu-shortcut")).toBeNull();
+    // jsdom 的 navigator.platform 不含 "mac" ⇒ 走非 mac 那一档文案。
+    expect(
+      fileItem.querySelector(".panel-toggle-menu-shortcut"),
+    ).toHaveTextContent("Ctrl+Shift+F");
     const tasksItem = screen.getByTestId("panel-toggle-item-tasks");
     expect(tasksItem).toHaveTextContent("后台任务");
     expect(tasksItem.querySelector(".panel-toggle-menu-shortcut")).toBeNull();

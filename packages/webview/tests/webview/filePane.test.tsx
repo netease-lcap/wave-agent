@@ -149,9 +149,12 @@ describe("FilePane", () => {
   it("shows the placeholder when no file is open", () => {
     renderPane({ fileView: null });
     // 1030 评论：空态只留引导句（原先上面那行「打开的文件会显示在这里」已拿掉），
-    // `file-pane-empty-none` 这个 testid 迁到了引导句上。
+    // `file-pane-empty-none` 这个 testid 迁到了引导句上。这句按「树在不在屏上 ×
+    // 对话里有没有文件路径」分支（spec「文件面板的引导空态」场景 1）；这个夹具没有
+    // vscode ⇒ 宿主没有树列，那一档只提消息里的文件路径。各档的分支断言在
+    // filePaneTabs.test.tsx。
     expect(screen.getByTestId("file-pane-empty-none")).toHaveTextContent(
-      "点击目录树中的文件，或点击消息里的文件路径",
+      "点击消息里的文件路径",
     );
     expect(screen.queryByTestId("file-open-external")).not.toBeInTheDocument();
   });

@@ -42,19 +42,15 @@ const renderPane = (
   const path = fileView.path ?? "/work/a/src/app.ts";
   const view = render(
     <FilePane
-      files={[
-        {
-          id: "f1",
+      file={{
+        path,
+        fileView: {
           path,
-          fileView: {
-            path,
-            host: "local",
-            content: "alpha\nbeta\n",
-            ...fileView,
-          },
+          host: "local",
+          content: "alpha\nbeta\n",
+          ...fileView,
         },
-      ]}
-      activeFileId="f1"
+      }}
       width={480}
       workdir="/work/a"
       onToast={onToast}

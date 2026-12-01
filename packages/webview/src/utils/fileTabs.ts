@@ -3,57 +3,40 @@ import { baseNameOf } from "./fileTreePaths";
 import { toRelativePath } from "./messageUtils";
 
 /**
- * The file panel's own tab strip (spec desktop-file-panel.md「文件面板已打开文件
- * 的标签」). All of a panel's file state lives in `openFiles` + `activeFileId` on
- * the first-level file tab; there is deliberately no second "current file" field,
- * so "the open list" and "the one being shown" cannot drift apart.
+ * File tabs (spec desktop-file-panel.md「文件以一级 Tab 排列」). A file tab is an
+ * ordinary first-level panel tab (`kind: "file"`) carrying exactly one `file`;
+ * the file tab with no `file` is the conversation file **list** (at most one).
+ * There is deliberately no inner tab strip and no inner file id — the tab id is
+ * the identity, so "which files are open" and "what the tab bar shows" are the
+ * same list and cannot drift apart.
  */
 
-/** The file currently shown by a file panel tab (undefined = none active). */
-export const activeFileOf = (
-  tab: PanelTab | undefined,
-): OpenFileTab | undefined =>
-  tab && tab.kind === "file"
-    ? tab.openFiles?.find((f) => f.id === tab.activeFileId)
-    : undefined;
+/** The file a tab shows (undefined for non-file tabs and the list tab). */
+export const fileOf = (tab: PanelTab | undefined): OpenFileTab | undefined =>
+  tab && tab.kind === "file" ? tab.file : undefined;
 
-/** The panel's open files in strip order (empty for non-file tabs). */
-export const openFilesOf = (tab: PanelTab | undefined): OpenFileTab[] =>
-  tab && tab.kind === "file" ? (tab.openFiles ?? []) : [];
-
-/** Patch one open file entry by id, leaving the rest of the tab alone. */
-export const patchOpenFile = (
-  tab: PanelTab,
-  fileId: string,
-  patch: (file: OpenFileTab) => OpenFileTab,
-): PanelTab => {
-  if (tab.kind !== "file" || !tab.openFiles) return tab;
-  let changed = false;
-  const openFiles = tab.openFiles.map((f) => {
-    if (f.id !== fileId) return f;
-    const next = patch(f);
-    if (next !== f) changed = true;
-    return next;
+/** Every open file across the conversation's file tabs. */
+export const allOpenFiles = (tabs: PanelTab[]): OpenFileTab[] =>
+  tabs.flatMap((t) => {
+    const file = fileOf(t);
+    return file ? [file] : [];
   });
-  return changed ? { ...tab, openFiles } : tab;
-};
 
-/** Patch one open file entry by path (the identity the host replies carry). */
-export const patchOpenFileByPath = (
-  tab: PanelTab,
+/** Patch one open file by path (the identity every host reply carries). */
+export const patchFileByPath = (
+  tabs: PanelTab[],
   path: string,
   patch: (file: OpenFileTab) => OpenFileTab,
-): PanelTab => {
-  const file = openFilesOf(tab).find((f) => f.path === path);
-  return file ? patchOpenFile(tab, file.id, patch) : tab;
-};
-
-/** Every open file across every file panel tab in the conversation. */
-export const allOpenFiles = (tabs: PanelTab[]): OpenFileTab[] =>
-  tabs.flatMap((t) => openFilesOf(t));
+): PanelTab[] =>
+  tabs.map((tab) => {
+    const file = fileOf(tab);
+    if (!file || file.path !== path) return tab;
+    const next = patch(file);
+    return next === file ? tab : { ...tab, file: next };
+  });
 
 /**
- * What one strip tab shows (spec desktop-file-panel.md 场景 4).
+ * What one file tab shows (spec desktop-file-panel.md 场景 4).
  *
  * 口径对齐 Claude 桌面端 Code 的文件标签条：正文永远是裸文件名，重名时才在名字
  * 后面追加一段灰色小字 —— 该名字下「能把彼此区分开的最短目录尾巴」，而不是整条
@@ -66,7 +49,7 @@ export interface FileTabLabel {
   name: string;
   /** 重名时才有的区分后缀（最短唯一目录尾巴）；区分不出来时为 undefined。 */
   suffix?: string;
-  /** 悬浮/「更多文件」第二行用的目录，相对 workdir；文件在工作目录根时 undefined。 */
+  /** 悬浮提示用的目录，相对 workdir；文件在工作目录根时 undefined。 */
   dir?: string;
   /** 整条相对路径，标签悬浮提示用（工作目录之外回落绝对路径）。 */
   relativePath: string;

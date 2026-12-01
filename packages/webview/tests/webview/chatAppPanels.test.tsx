@@ -19,6 +19,7 @@ import {
   renderChatApp,
   fireInput,
   setInputText,
+  activePanel,
 } from "./test-utils";
 import { fixtures } from "wave-webview-fixtures";
 import type { DesktopPaneInfo } from "wave-webview-fixtures";
@@ -81,6 +82,16 @@ const activePane = (testId: string) =>
         .display !== "none"
     );
   });
+
+/** 一级 tab 栏上的文件 tab（含清单 tab：它同样是 kind=file，只是没有 file）。 */
+const fileTabs = () =>
+  Array.from(
+    document.querySelectorAll<HTMLElement>(
+      '[data-panel-tab][data-kind="file"]',
+    ),
+  );
+const activeFileTab = () =>
+  fileTabs().find((tab) => tab.getAttribute("aria-selected") === "true");
 
 /** 点开消息里的本地路径链接（.html 会开 preview tab 并向宿主请求 URL）。 */
 function clickPathLink(path: string) {
@@ -232,9 +243,7 @@ describe("ChatApp desktop panel framework", () => {
       screen.queryByTestId("panel-toggle-item-tasks"),
     ).not.toBeInTheDocument();
     expect(screen.getByTestId("panel-toggle-item-diff")).toBeInTheDocument();
-    expect(
-      screen.getByTestId("panel-toggle-item-preview"),
-    ).toBeInTheDocument();
+    expect(screen.getByTestId("panel-toggle-item-preview")).toBeInTheDocument();
   });
 
   it("a preview tab shows the guest page title once the page reports one", () => {
@@ -607,7 +616,7 @@ describe("ChatApp desktop panel framework", () => {
       const { vscode } = renderDesktop({ workdir: "/work/a" });
       fireEvent.click(screen.getByTestId("panel-toggle-btn"));
       fireEvent.click(screen.getByTestId("panel-empty-item-file"));
-      expect(screen.getByTestId("file-pane")).toBeInTheDocument();
+      expect(activePanel().getByTestId("file-pane")).toBeInTheDocument();
 
       fireEvent.click(screen.getByTestId("panel-tabs-add"));
       fireEvent.click(screen.getByTestId("panel-toggle-item-terminal"));
@@ -615,9 +624,15 @@ describe("ChatApp desktop panel framework", () => {
       // Both tabs open; terminal is active, file stays mounted but hidden.
       expect(screen.getByTestId("panel-tab-file-1")).toBeInTheDocument();
       expect(screen.getByTestId("panel-tab-terminal-1")).toBeInTheDocument();
-      expect(screen.getByTestId("file-pane").parentElement).toHaveStyle({
-        display: "none",
-      });
+      // 同一 testid 每格正文各一份：找那格属于「藏起来的 stack」的。
+      const hiddenFilePane = screen
+        .getAllByTestId("file-pane")
+        .find(
+          (pane) =>
+            (pane.closest(".desktop-panel-stack") as HTMLElement | null)?.style
+              .display === "none",
+        );
+      expect(hiddenFilePane).toBeDefined();
       expect(screen.getByTestId("terminal-pane").parentElement).not.toHaveStyle(
         { display: "none" },
       );
@@ -690,10 +705,10 @@ describe("ChatApp desktop panel framework", () => {
       const { vscode } = renderDesktop({ workdir: "/work/a" });
       fireEvent.click(screen.getByTestId("panel-toggle-btn"));
       fireEvent.click(screen.getByTestId("panel-empty-item-file"));
-      expect(screen.getByTestId("file-pane")).toBeInTheDocument();
+      expect(activePanel().getByTestId("file-pane")).toBeInTheDocument();
       // 700px: the 40% conversation share (280) sits below the 360 floor →
       // conversation 360, panel 340 (≥ the 202px minimum) → opens.
-      expect(screen.getByTestId("file-pane").style.width).toBe("340px");
+      expect(activePanel().getByTestId("file-pane").style.width).toBe("340px");
 
       // 561px: 561 - 202 = 359 < the 360px conversation minimum → the new
       // panel is refused and the existing tab is untouched. 562 would be the
@@ -702,7 +717,7 @@ describe("ChatApp desktop panel framework", () => {
       fireEvent.click(screen.getByTestId("panel-tabs-add"));
       fireEvent.click(screen.getByTestId("panel-toggle-item-terminal"));
       expect(screen.queryByTestId("terminal-pane")).not.toBeInTheDocument();
-      expect(screen.getByTestId("file-pane")).toBeInTheDocument();
+      expect(activePanel().getByTestId("file-pane")).toBeInTheDocument();
       expect(vscode.postMessage).toHaveBeenCalledWith(
         expect.objectContaining({
           command: "desktopShowHint",
@@ -742,13 +757,13 @@ describe("ChatApp desktop panel framework", () => {
       const path = document.querySelector(".write-tool-path") as HTMLElement;
       expect(path).toBeInTheDocument();
 
-      // The file panel is single-instance: clicking the path reuses the one
-      // file tab (no second tab) and activates it with a loading stub.
+      // 文件是一级 tab：点路径新增一个文件 tab 并激活它，清单 tab 原样留着
+      // （spec desktop-file-panel.md「文件以一级 Tab 排列」场景 1/14）。
       width = 1100;
       fireEvent.click(path);
       expect(activePane("file-pane")).toBeDefined();
-      expect(screen.getByTestId("panel-tab-file-1")).toBeInTheDocument();
-      expect(screen.queryByTestId("panel-tab-file-2")).not.toBeInTheDocument();
+      expect(fileTabs()).toHaveLength(2);
+      expect(activeFileTab()).toHaveAttribute("title", "src/target.ts");
       expect(screen.getByTestId("terminal-pane").parentElement).toHaveStyle({
         display: "none",
       });
@@ -762,11 +777,10 @@ describe("ChatApp desktop panel framework", () => {
     }
   });
 
-  it("clicking different file paths reuses the single file tab (spec 场景 6 单实例)", () => {
+  it("clicking different file paths opens a second file tab (spec 场景 1)", () => {
     window.waveHostType = "desktop";
     // 1000px fits the 420px file panel beside the 360px conversation
-    // minimum. The file panel is single-instance: a second path switches the
-    // one tab's content instead of opening a parallel tab.
+    // minimum. 每个文件一个一级 tab：第二个路径新增一格，前一格的内容留着。
     const rectSpy = vi
       .spyOn(Element.prototype, "getBoundingClientRect")
       .mockReturnValue({ width: 1000, right: 1000 } as DOMRect);
@@ -795,8 +809,8 @@ describe("ChatApp desktop panel framework", () => {
         "desktop-panel-slot",
       );
 
-      // A different file link reuses the SAME file tab — still one tab, the
-      // fileView switches to the new path (loading until the host replies).
+      // A different file link opens its own tab; the first one keeps its
+      // content (the tab order is open order).
       sendCommand("updateMessages", {
         messages: [readMessage("/work/a/src/second.ts")],
       });
@@ -804,13 +818,16 @@ describe("ChatApp desktop panel framework", () => {
         document.querySelector(".write-tool-path") as HTMLElement,
       );
 
-      expect(screen.getAllByTestId("file-pane")).toHaveLength(1);
-      expect(screen.getByTestId("panel-tab-file-1")).toBeInTheDocument();
-      expect(screen.queryByTestId("panel-tab-file-2")).not.toBeInTheDocument();
+      expect(fileTabs()).toHaveLength(2);
+      expect(fileTabs().map((tab) => tab.getAttribute("title"))).toEqual([
+        "src/first.ts",
+        "src/second.ts",
+      ]);
+      expect(activeFileTab()).toHaveAttribute("title", "src/second.ts");
       expect(
         activePane("file-pane")?.closest(".desktop-panel-slot"),
       ).toHaveClass("desktop-panel-slot");
-      // The tab is a loading stub pointing at the second path.
+      // The active tab is a loading stub pointing at the second path.
       expect(activePane("file-pane")).toHaveTextContent("second.ts");
       expect(
         screen.queryByTestId("desktop-panel-row-separator"),

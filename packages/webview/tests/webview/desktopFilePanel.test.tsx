@@ -16,7 +16,7 @@ import { page, userEvent } from "vitest/browser";
 import { fireEvent, screen } from "@testing-library/react";
 import { READ_TOOL_NAME } from "wave-agent-sdk/constants";
 import { MockDataGenerator } from "../fixtures/mockData";
-import { openFileInDesktopPanel, sendCommand } from "./test-utils";
+import { openFileInDesktopPanel, sendCommand, activePanel } from "./test-utils";
 import {
   bootDesktop,
   copiedText,
@@ -438,7 +438,7 @@ describe("Desktop file panel", () => {
       .poll(() => isVisible(`[data-tree-path="${DIR_A}/src/components"]`))
       .toBe(true);
 
-    const searchInput = screen.getByTestId(
+    const searchInput = activePanel().getByTestId(
       "file-tree-filter",
     ) as HTMLInputElement;
     await userEvent.fill(searchInput, "ChatApp");
@@ -513,15 +513,27 @@ describe("Desktop file panel", () => {
     expect(openMsg.path).toBe(targetPath);
     // 选中即清空筛选：结果列表退场，目录树回来、src 仍是展开的（场景 3）。
     await expect.poll(() => searchInput.value).toBe("");
+    // 新开的这格成为可见的那一格（旧的那格还挂载着、只是 display:none），
+    // 所以树的断言要限定在可见的格子里。
+    const ACTIVE = '.desktop-panel-stack:not([style*="none"])';
     await expect
-      .poll(() => isVisible('[data-testid="file-tree-rows"]'))
+      .poll(() => isVisible(`${ACTIVE} [data-testid="file-tree-rows"]`))
       .toBe(true);
+    // 目录树的展开状态是**每格一份**（一个文件一个 tab，各自一棵树）：新开的
+    // 这格从根展开起，不会继承旧那格手点的 src。这里只钉"树回来了"。
     await expect
-      .poll(() => isVisible(`[data-tree-path="${DIR_A}/src/components"]`))
+      .poll(() => isVisible(`${ACTIVE} [data-testid="file-tree-rows"]`))
       .toBe(true);
     // 工具条里现在是刚查出来的这个文件。
+    // 查出来的这个文件是**新开的那个 tab**：面板正文每格一份，取可见的那格
+    // （querySelector 会先撞上后面那个隐藏的图片 tab）。
     await expect
-      .poll(() => document.querySelector(".file-pane-path")?.textContent)
+      .poll(
+        () =>
+          document
+            .querySelector('.desktop-panel-stack:not([style*="none"])')
+            ?.querySelector(".file-pane-path")?.textContent,
+      )
       .toBe("src/components/ChatApp.tsx");
 
     sendCommand("desktopFileContent", {
@@ -533,7 +545,14 @@ describe("Desktop file panel", () => {
           "import React from 'react';\n\nexport function ChatApp() {\n  return <div>chat</div>;\n}\n",
       },
     });
-    await expect.poll(() => isVisible(".file-pane-code")).toBe(true);
+    await expect
+      .poll(
+        () =>
+          document
+            .querySelector('.desktop-panel-stack:not([style*="none"])')
+            ?.querySelector(".file-pane-code") !== null,
+      )
+      .toBe(true);
   });
 
   // spec desktop-file-panel.md「文件面板工作区目录树」场景 8：工具栏那颗「在文件树上
@@ -573,7 +592,9 @@ describe("Desktop file panel", () => {
     fireEvent.click(srcRow);
     await expect.poll(() => treeRow(filePath)).toBeNull();
 
-    await userEvent.click(screen.getByTestId("file-pane-reveal-in-tree"));
+    await userEvent.click(
+      activePanel().getByTestId("file-pane-reveal-in-tree"),
+    );
     await expect
       .poll(
         () =>
@@ -632,7 +653,7 @@ describe("Desktop file panel", () => {
     });
     await expect.poll(() => isVisible(".file-pane-code")).toBe(true);
 
-    await userEvent.click(screen.getByTestId("file-pane-edit"));
+    await userEvent.click(activePanel().getByTestId("file-pane-edit"));
 
     // 真 CodeMirror：内容区 + 行号 gutter，且草稿就是文件内容。
     await expect
@@ -779,14 +800,18 @@ describe("Desktop file panel", () => {
       });
       await expect
         .poll(
-          () => document.querySelectorAll('[data-testid="file-tab"]').length,
+          () =>
+            document.querySelectorAll('[data-panel-tab][data-kind="file"]')
+              .length,
         )
         .toBe(index + 1);
     }
 
     const tabs = () =>
       Array.from(
-        document.querySelectorAll<HTMLElement>('[data-testid="file-tab"]'),
+        document.querySelectorAll<HTMLElement>(
+          '[data-panel-tab][data-kind="file"]',
+        ),
       );
     // 读屏念作「index.ts, src」：名字 + 灰色小字后缀，同行。
     expect(tabs()[0].textContent).toContain("index.ts, src");
@@ -830,17 +855,21 @@ describe("Desktop file panel", () => {
       });
       await expect
         .poll(
-          () => document.querySelectorAll('[data-testid="file-tab"]').length,
+          () =>
+            document.querySelectorAll('[data-panel-tab][data-kind="file"]')
+              .length,
         )
         .toBe(index + 1);
     }
 
     const tabs = () =>
       Array.from(
-        document.querySelectorAll<HTMLElement>('[data-testid="file-tab"]'),
+        document.querySelectorAll<HTMLElement>(
+          '[data-panel-tab][data-kind="file"]',
+        ),
       );
     const menu = () =>
-      document.querySelector<HTMLElement>('[data-testid="file-tab-menu"]');
+      document.querySelector<HTMLElement>('[data-testid="panel-tab-menu"]');
 
     // 一次：真实右键落在第二格标签上 → 菜单左上角就落在指针处。
     const tabBox = tabs()[1].getBoundingClientRect();
@@ -854,7 +883,7 @@ describe("Desktop file panel", () => {
     };
     await userEvent.click(tabs()[1], rightClick);
     await expect
-      .poll(() => isVisible('[data-testid="file-tab-menu"]'))
+      .poll(() => isVisible('[data-testid="panel-tab-menu"]'))
       .toBe(true);
     const atPointer = menu()!.getBoundingClientRect();
     expect(Math.abs(atPointer.x - clickX)).toBeLessThanOrEqual(1);
@@ -873,7 +902,7 @@ describe("Desktop file panel", () => {
       clientY: corner.y,
     });
     await expect
-      .poll(() => isVisible('[data-testid="file-tab-menu"]'))
+      .poll(() => isVisible('[data-testid="panel-tab-menu"]'))
       .toBe(true);
     const flipped = menu()!.getBoundingClientRect();
     expect(flipped.right).toBeLessThanOrEqual(window.innerWidth);
@@ -886,13 +915,14 @@ describe("Desktop file panel", () => {
     // 被别的层压住就会失败），点完即收起。
     const item = Array.from(
       document.querySelectorAll<HTMLElement>(
-        '[data-testid="file-tab-menu-item"]',
+        '[data-testid="panel-tab-menu-item"]',
       ),
     ).find((el) => (el.textContent ?? "").trim() === "关闭其他")!;
     await userEvent.click(item);
     await expect
       .poll(
-        () => document.querySelectorAll('[data-testid="file-tab-menu"]').length,
+        () =>
+          document.querySelectorAll('[data-testid="panel-tab-menu"]').length,
       )
       .toBe(0);
   });
