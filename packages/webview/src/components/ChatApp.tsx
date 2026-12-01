@@ -3464,7 +3464,13 @@ export const ChatApp: React.FC<ChatAppProps> = ({
         // 走 configurationData 快照，只有远控页靠这条 —— 那一页没有设置页的
         // 数据源，值是 shim 在 pullSnapshot 里单独问宿主要的。不放在快照的
         // `session` 里：它是**机器级偏好**，换会话不该把它算成「会话变了」。
-        setRemoteViewMode(message.viewMode);
+        // 没带这条字段只说明「这一份快照没带上」——老机器没有 `getViewMode`
+        // （回 `-32601`，shim 那边吞成 undefined），换会话那份乐观快照也未必带。
+        // 无条件写入就等于把「不知道」当成「用户切回了普通模式」，手机上一换会话
+        // 聚焦视图就静默没了。台面上的真相仍由撑得起的那份快照说。
+        if (message.viewMode !== undefined) {
+          setRemoteViewMode(message.viewMode);
+        }
         // The context-usage percentage is conversation-scoped (spec「上下文用量
         // 指示器」场景 6 + session isolation), and desktop panes key ChatApp by
         // paneId, so a session switch must drop the previous session's number

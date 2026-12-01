@@ -253,6 +253,47 @@ describe("MessageList focus view", () => {
     }
   });
 
+  it("does not replay the tail of a paragraph that reopens twice", async () => {
+    // 正文块可以重开不止一次：第一次重开补出来的那一截已经在块结束时作为续行
+    // 打印出去了，第二次重开必须从**累计已打印的长度**往后切 —— 从首次落行的
+    // 长度切会把那一截在动态区再流式渲染一遍。
+    const round = (content: string, stage?: "streaming" | "end") => [
+      prompt("问一句"),
+      assistant("a1", [text(content, stage)]),
+    ];
+
+    const view = render(
+      <MessageList messages={round("甲甲", "end")} focusView />,
+    );
+    await view.settle();
+    view.rerender(
+      <MessageList
+        messages={round("甲甲乙乙", "streaming")}
+        focusView
+        isStreaming
+      />,
+    );
+    await view.settle();
+    view.rerender(
+      <MessageList messages={round("甲甲乙乙", "end")} focusView />,
+    );
+    await view.settle();
+    // 续行已经落到历史里了。
+    expect(view.lastFrame()).toContain("乙乙");
+
+    view.rerender(
+      <MessageList
+        messages={round("甲甲乙乙丙丙", "streaming")}
+        focusView
+        isStreaming
+      />,
+    );
+    await view.settle();
+    const frame = view.lastFrame() ?? "";
+    expect(frame).toContain("丙丙");
+    expect(countOccurrences(frame, "乙乙")).toBe(1);
+  });
+
   it("adds no explanatory line of its own", async () => {
     const messages = answeredRound(1);
 

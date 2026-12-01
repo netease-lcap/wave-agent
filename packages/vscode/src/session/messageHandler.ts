@@ -1116,6 +1116,16 @@ export class MessageHandler {
         command: "configurationResponse",
         configurationData: config,
       });
+      // 已打开的聊天 webview 也要跟着变（spec ui/focus-view.md 场景 1：改完
+      // 「不需要刷新」）。聚焦视图的持久默认 `viewMode` 由 configurationData
+      // 承载，而设置页是**独立的 settings tab**——只回发它的话，聊天视图要等
+      // 下一次快照才换档。与 chat 路由的 handleUpdateConfiguration 同口径：把
+      // 刚读到的整份配置广播给聊天面板（webview 的 reducer 整份替换，只发单项
+      // 会把其余偏好一起抹掉）。
+      this.context.postMessage({
+        command: "configurationResponse",
+        configurationData: config,
+      });
     } catch (error) {
       console.error("Failed to save settings configuration:", error);
       const message = error instanceof Error ? error.message : String(error);

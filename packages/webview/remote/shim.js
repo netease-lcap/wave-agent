@@ -369,6 +369,15 @@
    */
   var streaming = false;
   /**
+   * 这台机器的默认视图档位（`settings.json` 顶层 `viewMode`）**最近一次读到或
+   * 写成功**的值；`undefined` = 还没问过，或这台机器没有这个方法（`-32601`）。
+   *
+   * 单独留一份是因为 `switchSession` 那份「切换那一瞬」的乐观快照不是从
+   * `getViewMode` 的回包里拼的（它只带标题、忙闲、目录），而漏掉这一条字段会被
+   * 页面当成「没设过」—— 手机上每切一次会话，聚焦视图就静默退回普通模式。
+   */
+  var viewMode;
+  /**
    * 会话列表两类标记的原始事实：**有待确认请求**的会话 id、**注册表里
    * `isLoading`** 的会话 id（两个集合都含当前这条，标不标当前那条由列表自己定）。
    *
@@ -2138,7 +2147,8 @@
   function readViewMode() {
     return request("getViewMode", {}).then(
       function (value) {
-        return value === "focus" ? "focus" : "default";
+        viewMode = value === "focus" ? "focus" : "default";
+        return viewMode;
       },
       function () {
         return undefined;
@@ -3056,6 +3066,9 @@
       // 忙闲取自注册表（`listDaemonSessions` 的 isLoading），不假设空闲：切到
       // 一条正在生成的会话时，停止入口必须当场在位（场景 14）。
       isStreaming: isBusy(target),
+      // 机器级偏好照旧带上（见 `viewMode`）：这份载荷不带它，页面就会把「没带」
+      // 当成 `"default"`，换会话顺手把聚焦视图关了。还不知道就照旧不设字段。
+      viewMode: viewMode,
       workdir: workdirOf(target.id) || undefined,
       isAuthenticated: true,
     });
@@ -3544,11 +3557,15 @@
         // ui/focus-view.md 场景 1）：「更多」菜单那一行点一下就发。成功不回执 ——
         // 页面已经乐观改过本地值，下一次 `setInitialState` 会带着真值回来（与
         // `setModel` 同一条做法）。失败只挂状态条：写盘没成，开关的真相仍是老值。
-        request("setViewMode", { viewMode: msg.viewMode }).catch(
-          function (err) {
+        request("setViewMode", { viewMode: msg.viewMode })
+          .then(function () {
+            // 写成功才更新缓存（失败时真相仍是老值）：之后换会话那份乐观快照
+            // 带的必须是这一笔写进去的值。
+            viewMode = msg.viewMode === "focus" ? "focus" : "default";
+          })
+          .catch(function (err) {
             showStatus(failureText("切换聚焦视图", err));
-          },
-        );
+          });
         return;
 
       case "setModel":

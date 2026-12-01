@@ -3565,6 +3565,25 @@ describe("remote page shim — 聚焦视图的默认档位", () => {
     expect(snapshot?.viewMode).toBeUndefined();
   });
 
+  // 换会话时先发出去的那份快照是 shim 自己拼的（不是 `getViewMode` 的回包，见
+  // `switchSession`）。它漏掉 `viewMode` 时页面只能把「没带」当成 `"default"` ——
+  // 手机上切一次会话，聚焦视图就静默退回普通模式。
+  test("换会话那份乐观快照沿用已经读到的档位", async () => {
+    const page = await openUpToTheViewModeRead();
+    await page.answer("getViewMode", "focus");
+    expect(lastOf(page, "setInitialState")).toMatchObject({
+      viewMode: "focus",
+    });
+
+    page.api.postMessage({ command: "restoreSession", sessionId: "s-old" });
+    await flush();
+
+    expect(lastOf(page, "setInitialState")).toMatchObject({
+      isRestoring: true,
+      viewMode: "focus",
+    });
+  });
+
   // 「更多」菜单那一行写的是持久默认（`remote-web.md` 场景 25）：它是宿主命令，
   // 落在这台机器的 `settings.json` 上；这一页的临时覆盖走 `/focus`。
   test("「更多」菜单那一行把新档位写给机器，不是只改这一页", async () => {

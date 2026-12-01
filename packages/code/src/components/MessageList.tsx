@@ -86,18 +86,22 @@ const FocusLiveView = ({ text, status }: { text: string; status?: string }) => {
  * A text block can reopen (`stage "end"` → `"streaming"`) after its row was
  * handed to `<Static>`, which never rewrites a printed row: the frozen prefix
  * stays in the terminal output. The live zone must therefore render only what
- * came after it, or the first words appear twice (the same reopen the normal
- * view handles with `frozenContentRef`).
+ * came after **everything already printed**, or the first words appear twice
+ * (the same reopen the normal view handles with `frozenContentRef`).
+ *
+ * The baseline is the accumulated printed length rather than the first row's
+ * length: a block that reopens a second time already had its tail printed as a
+ * `#n` row, so slicing from the first row would replay that middle tail.
  */
 const liveTail = (
   live: FocusLive | undefined,
-  committed: Map<string, FocusRow>,
+  printedLength: Map<string, number>,
 ): string => {
   if (!live?.text) return "";
-  const frozen = committed.get(live.text.key);
-  return frozen?.kind === "text"
-    ? live.text.content.slice(frozen.content.length)
-    : live.text.content;
+  const printed = printedLength.get(live.text.key);
+  return printed === undefined
+    ? live.text.content
+    : live.text.content.slice(printed);
 };
 
 export const MessageList = React.memo(
@@ -372,7 +376,10 @@ export const MessageList = React.memo(
             last card shows), the full view its running blocks. */}
         {focusProjection ? (
           <FocusLiveView
-            text={liveTail(focusProjection.live, committedFocusRowsRef.current)}
+            text={liveTail(
+              focusProjection.live,
+              committedTextLengthRef.current,
+            )}
             status={focusProjection.live.status}
           />
         ) : (

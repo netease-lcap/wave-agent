@@ -3325,6 +3325,45 @@ describe("ChatProvider", () => {
       });
     });
 
+    it("切换档位时整屏重印，重复设成同一档则不清屏", async () => {
+      const ctx = await withProvider();
+      const before = ctx.get().remountKey;
+
+      // 全量与折叠两份列表长度不同，Ink 的 <Static> 游标套过去只会重印/漏印，
+      // 所以切档要整屏重来（与 Ctrl+O 同一条路）。
+      ctx.get().toggleFocusView("on");
+      await vi.waitFor(() => {
+        expect(ctx.get().focusView).toBe(true);
+      });
+      expect(ctx.get().remountKey).toBe(before + 1);
+
+      // 已经是这一档：状态没变，屏幕也不该被清掉。
+      ctx.get().toggleFocusView("on");
+      await vi.waitFor(() => {
+        expect(ctx.get().hint).toBe("聚焦视图：开");
+      });
+      expect(ctx.get().remountKey).toBe(before + 1);
+    });
+
+    it("换到另一条会话（/resume）后回到持久默认", async () => {
+      const ctx = await withProvider();
+      ctx.get().toggleFocusView("on");
+      await vi.waitFor(() => {
+        expect(ctx.get().focusView).toBe(true);
+      });
+
+      vi.mocked(mockAgent.restoreSession).mockImplementation(async () => {
+        mockAgent.sessionId = "target-session";
+      });
+      await ctx.get().resumeSession("target-session");
+
+      await vi.waitFor(() => {
+        expect(ctx.get().sessionId).toBe("target-session");
+        // 覆盖只对当时那条会话有效（spec focus-view 边界「恢复与跨端」）。
+        expect(ctx.get().focusView).toBe(false);
+      });
+    });
+
     it("参数不认识时只提示用法，不动当前状态", async () => {
       const ctx = await withProvider();
 

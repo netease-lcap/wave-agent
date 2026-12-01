@@ -301,6 +301,25 @@ describe("More Menu — 远控页的聚焦视图开关", () => {
     );
   });
 
+  // 快照没带 `viewMode` 不等于「用户切回了普通模式」：老机器没有 `getViewMode`
+  // （回 `-32601`，shim 吞成 undefined），换会话那份乐观快照也可能不带。把
+  // `undefined` 当 `"default"` 写下去，手机上换一次会话聚焦视图就静默没了。
+  it("快照没带 viewMode 时保留已开的聚焦档", () => {
+    window.waveRemotePage = true;
+    renderChatApp();
+    act(() => {
+      sendCommand("setInitialState", { messages: [], viewMode: "focus" });
+    });
+    act(() => {
+      sendCommand("setInitialState", { messages: [] });
+    });
+
+    openMoreMenu();
+    expect(screen.getByTestId("more-menu-focus-view-off")).toHaveTextContent(
+      "关闭聚焦视图",
+    );
+  });
+
   it("四个本地宿主不出现这一行（它们的入口是设置页）", () => {
     renderChatApp();
 

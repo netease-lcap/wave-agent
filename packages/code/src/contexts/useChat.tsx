@@ -1331,9 +1331,10 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({
    * 视图，不落盘。裸 `/focus` 取反；`/focus on` / `/focus off` 显式设定；别的参数
    * 不猜，回一句用法。
    *
-   * 切档只影响**之后的渲染**：Ink 的 `<Static>` 区是 append-only，已经打印出去的
-   * 行改不了（终端载体与 webview 的差别，写进规格的边界情况），所以切换那一刻
-   * 之前的内容保持原样，等下一轮重新折叠。
+   * 切换要整屏重印（与 Ctrl+O 同一条路）：Ink 的 `<Static>` 游标记的是「这一份
+   * 列表已经打印了几项」，而全量与折叠两份列表长度不同，把游标套到另一份上只会
+   * 重印（关掉聚焦视图时把整段历史再打一遍）或漏印（刚打开时新的折叠行要等游标
+   * 追上来才出现）。已打印的行改不了，只能清屏重来。
    */
   const toggleFocusView = useCallback(
     (args?: string) => {
@@ -1343,10 +1344,14 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({
         return;
       }
       const next = arg === "on" ? true : arg === "off" ? false : !focusView;
-      setFocusView(next);
+      if (next !== focusView) {
+        setFocusView(next);
+        // Redundant `/focus on` (already on) must not wipe the screen.
+        forceRemount();
+      }
       showHint(next ? "聚焦视图：开" : "聚焦视图：关");
     },
-    [focusView, showHint],
+    [focusView, forceRemount, showHint],
   );
 
   // ── 插件 MODS 的 surface 接口（spec「终端形态」）──
@@ -1854,6 +1859,9 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({
       setSessionId(agent.sessionId);
       setWorkingDirectory(agent.currentWorkdir);
       setIsLoading(agent.isLoading);
+      // `/focus` 只覆盖**那条会话**（spec ui/focus-view 边界「恢复与跨端」）：
+      // 换成另一条会话时回到持久默认，别把上一条的开关带进来。
+      setFocusView(readUserPreferenceView().values.viewMode === "focus");
       refreshMessages();
       forceRemount();
     },

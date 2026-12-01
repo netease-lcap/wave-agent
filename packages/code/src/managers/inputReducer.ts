@@ -141,7 +141,7 @@ export interface InputManagerCallbacks {
   onPlanCommand?: (args?: string) => Promise<void> | void;
   /**
    * `/focus [on|off]`：只切当前会话的聚焦视图覆盖，不写 settings.json
-   * （持久默认值是 `viewMode`）。spec `ui/focus-view-cli.md`。
+   * （持久默认值是 `viewMode`）。spec `ui/focus-view.md`。
    */
   onToggleFocusView?: (args?: string) => void;
   /**
