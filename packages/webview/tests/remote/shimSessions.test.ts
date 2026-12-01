@@ -3583,16 +3583,4 @@ describe("remote page shim — 聚焦视图的默认档位", () => {
       viewMode: "focus",
     });
   });
-
-  // 「更多」菜单那一行写的是持久默认（`remote-web.md` 场景 25）：它是宿主命令，
-  // 落在这台机器的 `settings.json` 上；这一页的临时覆盖走 `/focus`。
-  test("「更多」菜单那一行把新档位写给机器，不是只改这一页", async () => {
-    const { page } = await openPage();
-    page.api.postMessage({ command: "setViewMode", viewMode: "focus" });
-    await flush();
-
-    const frames = page.socket.framesFor("setViewMode");
-    expect(frames[frames.length - 1]?.params).toEqual({ viewMode: "focus" });
-    await page.answer("setViewMode", "focus");
-  });
 });

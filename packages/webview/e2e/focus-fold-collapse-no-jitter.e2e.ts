@@ -133,14 +133,11 @@ test.describe("折叠卡收起不抖动", () => {
       isStreaming: false,
       sessions: [],
       permissionMode: "default",
+      viewMode: "focus",
     });
     const history = buildTurns(30);
     await injector.updateMessages(history);
     await injector.endStreaming();
-    await waitForLayoutStable(webviewPage, { minWaitMs: 400 });
-    await webviewPage.getByTestId("more-btn").click();
-    // 菜单项出现即可点：Playwright 的 actionability 自己会等它稳定。
-    await webviewPage.getByTestId("more-menu-focus-view-on").click();
     await waitForLayoutStable(webviewPage, { minWaitMs: 400 });
 
     // 进入流式：先长出一截尾巴（列表全程钉底跟着长），再**停下追加**。采样的

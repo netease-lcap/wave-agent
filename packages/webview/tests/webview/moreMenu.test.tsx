@@ -249,78 +249,19 @@ describe("More Menu — 远控页的「切换电脑」", () => {
 });
 
 /**
- * 远控页没有设置页，聚焦视图这条显示偏好的入口就落在「更多」菜单里
- * （spec ui/focus-view.md 场景 1、remote/remote-web.md 场景 25）。它读写的是
- * 那台机器上的 settings.json（`viewMode`）：状态随 `setInitialState` 下来，
- * 点击发 `setViewMode` 回去 —— 单一事实来源，手机改完桌面端也是同一个值。
+ * 聚焦视图在这一页只有 `/focus` 一条入口（2026-12-01 拍板去掉「更多」里那一行，
+ * spec ui/focus-view.md 场景 1）：同一件事两个入口就得给出「谁写得过谁」的规则，
+ * 而命令本来就四端都拦、不依赖宿主界面，也不用为托管配置单独做置灰。
+ * 「快照漏带 viewMode 不能把档位打回普通」那条守卫仍在 ChatApp 里，它要靠真的
+ * 折叠才看得见，所以用例放在 focusView.test.tsx。
  */
-describe("More Menu — 远控页的聚焦视图开关", () => {
+describe("More Menu — 没有聚焦视图那一行", () => {
   afterEach(() => {
     delete window.waveRemotePage;
   });
 
-  it("默认是「开启聚焦视图」，点一下发 setViewMode 并收起菜单", () => {
+  it("远控页与四个本地宿主都不出现（入口是 /focus 与设置页）", () => {
     window.waveRemotePage = true;
-    const { vscode } = renderChatApp();
-
-    openMoreMenu();
-    expect(screen.getByTestId("more-menu-focus-view-on")).toHaveTextContent(
-      "开启聚焦视图",
-    );
-
-    vscode.postMessage.mockClear();
-    act(() => {
-      fireEvent.click(screen.getByTestId("more-menu-focus-view-on"));
-    });
-
-    expect(vscode.postMessage).toHaveBeenCalledWith(
-      expect.objectContaining({ command: "setViewMode", viewMode: "focus" }),
-    );
-    expect(screen.queryByTestId("more-menu")).toBeNull();
-  });
-
-  it("已开启时那一行是「关闭聚焦视图」，点一下写回 default", () => {
-    window.waveRemotePage = true;
-    const { vscode } = renderChatApp();
-    act(() => {
-      sendCommand("setInitialState", { messages: [], viewMode: "focus" });
-    });
-
-    openMoreMenu();
-    expect(screen.getByTestId("more-menu-focus-view-off")).toHaveTextContent(
-      "关闭聚焦视图",
-    );
-
-    vscode.postMessage.mockClear();
-    act(() => {
-      fireEvent.click(screen.getByTestId("more-menu-focus-view-off"));
-    });
-
-    expect(vscode.postMessage).toHaveBeenCalledWith(
-      expect.objectContaining({ command: "setViewMode", viewMode: "default" }),
-    );
-  });
-
-  // 快照没带 `viewMode` 不等于「用户切回了普通模式」：老机器没有 `getViewMode`
-  // （回 `-32601`，shim 吞成 undefined），换会话那份乐观快照也可能不带。把
-  // `undefined` 当 `"default"` 写下去，手机上换一次会话聚焦视图就静默没了。
-  it("快照没带 viewMode 时保留已开的聚焦档", () => {
-    window.waveRemotePage = true;
-    renderChatApp();
-    act(() => {
-      sendCommand("setInitialState", { messages: [], viewMode: "focus" });
-    });
-    act(() => {
-      sendCommand("setInitialState", { messages: [] });
-    });
-
-    openMoreMenu();
-    expect(screen.getByTestId("more-menu-focus-view-off")).toHaveTextContent(
-      "关闭聚焦视图",
-    );
-  });
-
-  it("四个本地宿主不出现这一行（它们的入口是设置页）", () => {
     renderChatApp();
 
     openMoreMenu();

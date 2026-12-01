@@ -125,7 +125,7 @@ test("远控页那 10 条对应的远端方法都在白名单里", () => {
     // （**新建**一条会话从那份历史恢复），`restoreSession` 仍在白名单外。
     resume: ["listAllSessions", "initialize"],
     // 纯渲染状态：拦在页面自己手里（`handleSendMessage` 里那条 `/focus` 分支），
-    // 一个远端方法都不需要 —— 持久默认才走 `setViewMode`。
+    // 一个远端方法都不需要 —— 它不读也不写持久默认 `viewMode`。
     focus: [],
   };
 

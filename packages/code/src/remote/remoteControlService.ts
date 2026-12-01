@@ -230,8 +230,9 @@ export const REMOTE_ALLOWED_METHODS: ReadonlySet<string> = new Set([
   // 不收任何路径或参数，也不改任何状态 —— 与 `/status` 同一条「只读观测」判据。
   "getContextBreakdown",
   // ── 第九批：聚焦视图的持久默认（spec ui/focus-view.md 场景 1）──
+  // 只读：远控页换档只走 `/focus`（会话级、不落盘，拦在页面自己手里），
+  // 没有任何写这个键的远端方法。
   "getViewMode",
-  "setViewMode",
 ]);
 
 /**

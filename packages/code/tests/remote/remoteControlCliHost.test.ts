@@ -439,7 +439,7 @@ test("getSlashCommands narrows the SDK command to what the page renders", async 
     "btw",
     // 聚焦视图是纯渲染层的折叠（spec ui/focus-view.md 场景 1），远控页也有这条
     // 入口 —— 它改的是当前会话的覆盖，不落盘，所以不占远端写白名单里的新方法
-    // （写持久默认的是「更多」菜单那一行，走 `setViewMode`）。
+    // （持久默认归桌面端/插件端设置页，「更多」菜单里没有这一行了）。
     "focus",
   ]);
   // 表给的是「远控页」这个入口的上限，这个宿主再按自己的实现面收窄：它只有一条

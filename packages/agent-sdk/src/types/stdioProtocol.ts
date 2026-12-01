@@ -56,11 +56,11 @@ export type RequestMethod =
   | "exportTranscript"
   | "setPermissionMode"
   | "getPermissionMode"
-  // 消息区的默认视图（settings.json 顶层 `viewMode`）。远控页没有设置页，它的
-  // 更多菜单直接读写这台机器上的这一颗键（spec remote/remote-web.md 场景 25）；
-  // 窄方法而不是 `getUserSettings`/`updateUserSettings`，与白名单口径一致。
+  // 消息区的默认视图（settings.json 顶层 `viewMode`）。远控页**只读**这一颗键
+  // （换档靠 `/focus`，会话级、不落盘；改持久默认要回桌面端/插件端设置页），
+  // 窄方法而不是 `getUserSettings`，与白名单口径一致（spec remote/remote-web.md
+  // 场景 25）。
   | "getViewMode"
-  | "setViewMode"
   | "getPlanFile"
   // On-demand image fetch for the remote-control page: read one file **on this
   // machine**, prove it really is an image (by content, not by extension) and

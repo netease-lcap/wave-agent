@@ -494,13 +494,12 @@ export class AgentBridge {
         return this.updateUserSettings(p as UserPreferenceSettings);
 
       // ── 视图档位（remote-control Web 页专用）──
-      // 远控页没有设置页，它的「更多」菜单要读写**持久默认** `viewMode`。刻意不
-      // 给那一页开放 `getUserSettings` / `updateUserSettings`：后者是整个用户偏好
-      // 的写面，手机端只需要这一个键（同 `removeWorktree` 不进白名单的道理）。
+      // 远控页没有设置页，但要读到**持久默认** `viewMode` 才知道首屏该不该折叠。
+      // 刻意不给那一页开放 `getUserSettings` / `updateUserSettings`：后者是整个用户
+      // 偏好的写面，手机端只需要这一个键（同 `removeWorktree` 不进白名单的道理）；
+      // 而**写**这一端根本不提供——远控页换档只走 `/focus`（会话级、不落盘）。
       case "getViewMode":
         return this.getViewMode();
-      case "setViewMode":
-        return this.setViewMode(p.viewMode as string);
 
       // ── Messages ──
       case "sendMessage":
@@ -2451,24 +2450,6 @@ export class AgentBridge {
     return readUserPreferenceView().values.viewMode === "focus"
       ? "focus"
       : "default";
-  }
-
-  /**
-   * 远控页写持久默认档位。写盘走 `updateUserSettings`，因此与本机设置页同一个
-   * 落点、同样的串行队列与实时重载 —— 手机上关掉，桌面端下一轮就是关的。
-   *
-   * 只接受两个可写值：`verbose` 是**读兼容**档，不提供写入路径（否则页面就能给
-   * 本机写下一个我们自己不渲染的档位）。
-   */
-  private async setViewMode(viewMode: string): Promise<"focus" | "default"> {
-    if (viewMode !== "focus" && viewMode !== "default") {
-      throw new RpcError(
-        PROTOCOL_INVALID_PARAMS,
-        `Invalid viewMode: ${viewMode}`,
-      );
-    }
-    await this.updateUserSettings({ viewMode });
-    return viewMode;
   }
 
   // ── Messages ──────────────────────────────────────────────────

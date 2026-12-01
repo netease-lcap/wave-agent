@@ -13,7 +13,6 @@ import {
   MoreMenuHelpDocsIcon,
   MoreMenuLogOutIcon,
   MoreMenuSettingsIcon,
-  QueueChevronIcon,
 } from "./HeaderIcons";
 import type { PushNotificationControl } from "../types";
 import type { AccountCredential } from "wave-webview-fixtures";
@@ -83,15 +82,6 @@ interface MoreMenuProps {
    * three icons are the high-frequency ones.
    */
   onSwitchMachine?: () => void;
-  /**
-   * Remote Web page only: the current 聚焦视图 state, and the switch that writes
-   * it. The value is the **persistent default** (settings.json `viewMode`), not
-   * the `/focus` session overlay — this page has no settings page, so this line
-   * is its settings entry, and it must land in the same file the other four
-   * ends read (spec ui/focus-view.md 场景 1).
-   */
-  focusView?: boolean;
-  onSetFocusView?: (next: boolean) => void;
 }
 
 /**
@@ -169,8 +159,6 @@ export const MoreMenu: React.FC<MoreMenuProps> = ({
   anchorRect,
   pushNotifications,
   onSwitchMachine,
-  focusView,
-  onSetFocusView,
 }) => {
   const menuRef = useRef<HTMLDivElement>(null);
   // 锚定定位的取景尺寸：扣掉经典滚动条的视口宽高（见 `viewportSize`）——贴卡片
@@ -235,26 +223,9 @@ export const MoreMenu: React.FC<MoreMenuProps> = ({
         ]
       : []),
     ...(push?.entry ? [push.entry] : []),
-    // 聚焦视图（spec ui/focus-view.md 场景 1）：这一页没有设置页，所以这条偏好的
-    // 入口落在菜单里，与「切换电脑」「通知」同档。写的是**持久默认**
-    // `viewMode`（走 `setViewMode` 交给承接进程落盘，四端共用一份），不是 `/focus`
-    // 那种会话级覆盖 —— 手机上关掉，回到桌面端打开设置页时那一行也得是关的。
-    ...(remotePage && onSetFocusView
-      ? [
-          {
-            id: focusView
-              ? "more-menu-focus-view-off"
-              : "more-menu-focus-view-on",
-            run: () => onSetFocusView(!focusView),
-            content: (
-              <>
-                <QueueChevronIcon className="more-menu-item-icon" />
-                <span>{focusView ? "关闭聚焦视图" : "开启聚焦视图"}</span>
-              </>
-            ),
-          },
-        ]
-      : []),
+    // 聚焦视图在这一页只有 `/focus` 一条入口（2026-12-01 拍板去掉菜单里那一行：
+    // 同一件事两个入口就得给出「谁写得过谁」的规则，而命令四端都拦、不依赖宿主
+    // 界面，也不用为托管配置单独做置灰）。见 spec ui/focus-view.md 场景 1。
     ...(remotePage
       ? []
       : [

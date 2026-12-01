@@ -620,6 +620,33 @@ describe("聚焦视图", () => {
     );
   });
 
+  it("远控页的快照漏带 viewMode 时，已开的聚焦档不被冲掉", async () => {
+    // 老机器的 `getViewMode` 回 -32601（shim 吞成 undefined），shim 换会话时自己
+    // 拼的那份乐观快照也可能不带这个字段。把「没带」当成 `"default"` 写下去，
+    // 手机上换一次会话聚焦视图就静默没了。判据落在渲染上：两帧快照之后仍然折叠。
+    window.waveRemotePage = true;
+    try {
+      await renderWith(conversation());
+      act(() => {
+        sendCommand("setInitialState", {
+          messages: conversation(),
+          viewMode: "focus",
+        });
+      });
+      await waitFor(() =>
+        expect(screen.getAllByTestId("focus-fold")).toHaveLength(1),
+      );
+
+      act(() => {
+        sendCommand("setInitialState", { messages: conversation() });
+      });
+
+      expect(screen.getAllByTestId("focus-fold")).toHaveLength(1);
+    } finally {
+      delete window.waveRemotePage;
+    }
+  });
+
   it("这一轮以失败提示收尾时，提示留在卡外原样可见", async () => {
     enableFocusView();
     await renderWith([

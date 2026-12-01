@@ -3552,22 +3552,6 @@
           });
         return;
 
-      case "setViewMode":
-        // 聚焦视图的**持久默认**（settings.json 顶层 `viewMode`，spec
-        // ui/focus-view.md 场景 1）：「更多」菜单那一行点一下就发。成功不回执 ——
-        // 页面已经乐观改过本地值，下一次 `setInitialState` 会带着真值回来（与
-        // `setModel` 同一条做法）。失败只挂状态条：写盘没成，开关的真相仍是老值。
-        request("setViewMode", { viewMode: msg.viewMode })
-          .then(function () {
-            // 写成功才更新缓存（失败时真相仍是老值）：之后换会话那份乐观快照
-            // 带的必须是这一笔写进去的值。
-            viewMode = msg.viewMode === "focus" ? "focus" : "default";
-          })
-          .catch(function (err) {
-            showStatus(failureText("切换聚焦视图", err));
-          });
-        return;
-
       case "setModel":
         // 写的是**用户级** `~/.wave/settings.json` 的 `model` 键——这台机器上
         // 所有会话（以及此后新开的）都跟着换，所以页面先确认一次再发。成功不回

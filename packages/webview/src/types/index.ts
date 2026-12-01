@@ -1216,14 +1216,6 @@ export interface ChatHeaderProps {
    * for the others to switch.
    */
   pushNotifications?: PushNotificationControl;
-  /**
-   * Remote Web page (the fifth host) only: the current 聚焦视图 state and its
-   * switch, forwarded to the more menu's entry (spec ui/focus-view.md 场景 1).
-   * The value is the **persistent default** — that page has no settings page, so
-   * the menu entry writes the same `viewMode` key the other four ends read.
-   */
-  focusView?: boolean;
-  onSetFocusView?: (next: boolean) => void;
   // Desktop host: the more button + menu live in DesktopSidebar instead.
   hideMoreButton?: boolean;
   /** Open the history popup without the header button — `/resume` routes

@@ -35,8 +35,6 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
   onOpenSessionPage,
   onSwitchMachine,
   pushNotifications,
-  focusView,
-  onSetFocusView,
   hideMoreButton = false,
   sessionListOpen = false,
   onSessionListClose,
@@ -339,8 +337,6 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
           credential={credential}
           pushNotifications={pushNotifications}
           onSwitchMachine={onSwitchMachine}
-          focusView={focusView}
-          onSetFocusView={onSetFocusView}
           onClose={() => setShowMoreMenu(false)}
           triggerRef={moreBtnRef}
         />

@@ -56,15 +56,9 @@ test.describe("聚焦视图：压缩进行中的临时块", () => {
       isStreaming: false,
       sessions: [],
       permissionMode: "default",
+      viewMode: "focus",
     });
     await injector.updateMessages(conversation());
-    await webviewPage.waitForTimeout(800);
-
-    // 打开聚焦视图（这一端唯一的入口在「更多」菜单里）。
-    await webviewPage.getByTestId("more-btn").click();
-    await webviewPage.waitForTimeout(150);
-    await webviewPage.getByTestId("more-menu-focus-view-on").click();
-    await webviewPage.waitForTimeout(600);
     await expect(webviewPage.getByTestId("focus-fold")).toHaveCount(1);
 
     // 这一轮还在跑（宿主推的真信号），压缩在两次请求之间开始。

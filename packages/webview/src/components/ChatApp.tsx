@@ -4658,24 +4658,6 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   }, [postToHost]);
 
   /**
-   * 远控页「更多」菜单里的聚焦视图那一行：那一页没有设置页，所以这一行就是它的
-   * 设置入口，改的是**持久默认** `viewMode`（settings.json 顶层键，四端共用一份
-   * 用户级文件）——与桌面端/插件端设置页里那颗开关是同一个值，不是 `/focus`
-   * 那种会话级覆盖。先乐观落本地再发命令：远控页的值只能靠 `setInitialState`
-   * 回灌，等一趟往返的话开关会跳一下。
-   */
-  const handleSetFocusView = useCallback(
-    (next: boolean) => {
-      setRemoteViewMode(next ? "focus" : "default");
-      postToHost({
-        command: "setViewMode",
-        viewMode: next ? "focus" : "default",
-      });
-    },
-    [postToHost],
-  );
-
-  /**
    * 环的点击：浮层已经开着就收起。点环本身不算「点外部」（`ContextDialog` 的
    * `anchorRef` 豁免），所以收起只能靠这里 —— 否则用户点了环想收起来，得去点
    * 别处。`/context` 命令仍走 `openContextPanel`，重复执行不会把已开的浮层关掉。
@@ -8411,12 +8393,6 @@ export const ChatApp: React.FC<ChatAppProps> = ({
         // 状态还没回来时给 undefined —— 菜单不渲染入口，而不是先画一个会自打脸的
         // 「开启通知」。
         pushNotifications={pushNotifications}
-        // 远控页专属：聚焦视图那一行（那一页没有设置页，菜单就是它的设置入口）。
-        // 值是**持久默认** `viewMode`，不是 `/focus` 的会话级覆盖 —— 见
-        // handleSetFocusView。其余四端不传：它们有设置页，多一个入口就是两处
-        // 状态要同步。
-        focusView={isRemotePage ? focusViewDefault : undefined}
-        onSetFocusView={isRemotePage ? handleSetFocusView : undefined}
         hideMoreButton={isDesktop}
         panelToggle={
           isDesktop
