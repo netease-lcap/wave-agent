@@ -122,11 +122,18 @@ function growRowAbove(container: HTMLElement) {
   growRowTo(container, "k1", ROW_HEIGHT + GROWTH);
 }
 
-/** 让某一行被量到指定高度（`data-virtual-key` 对应账本下标 + 1）。 */
+/**
+ * 让某一行被量到指定高度（`data-virtual-key` 对应账本下标 + 1）。
+ *
+ * 盒子要**真的**跟着变高：内核每次提交后都会按 DOM 真实高度重测已挂载的行
+ * （RO 落不进这一帧时账本会矮一帧，贴底就被浏览器夹住），所以只把新高度喂给
+ * RO 回调、DOM 不动的话，下一帧就被量测写回旧值。真实的行变高两件事都会发生。
+ */
 function growRowTo(container: HTMLElement, key: string, blockSize: number) {
   const target = container.querySelector(`[data-virtual-key="${key}"]`);
   expect(target).not.toBeNull();
   act(() => {
+    (target as HTMLElement).style.height = `${blockSize}px`;
     resizeCallback?.([
       { target: target as Element, borderBoxSize: [{ blockSize }] },
     ]);
