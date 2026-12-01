@@ -7,6 +7,7 @@ import {
   sendCommand,
   sendHostMessage,
   waitFor,
+  within,
 } from "./test-utils";
 import { fixtures } from "wave-webview-fixtures";
 import {
@@ -315,6 +316,50 @@ describe("对话信息栏 · 八张卡在真桌面布局里", () => {
       .map((testid) => testid.replace("session-rail-card-", ""))
       .filter((id) => !id.includes("-"));
     expect(drawn).toEqual(CARD_IDS);
+  });
+
+  it("后台任务就地停：走的是与右侧面板同一条宿主命令（场景 53–56）", async () => {
+    const { vscode } = renderDesktopApp();
+    bootDesktopInSession({ workdir: "/Users/dev/projects/wave-agent" });
+    act(() =>
+      sendCommand("updateBackgroundTasks", {
+        tasks: [
+          {
+            id: "b1",
+            type: "bash",
+            status: "running",
+            startTime: Date.now(),
+            command: "pnpm test",
+          },
+        ],
+      }),
+    );
+    await twoFrames();
+
+    // 后台任务卡：运行中的行右侧那颗「停止」。
+    const tasksCard = screen.getByTestId("session-rail-card-backgroundTasks");
+    const stop = within(tasksCard).getByTestId(
+      "session-rail-background-task-stop",
+    );
+    fireEvent.click(stop);
+    expect(lastSent(vscode, "stopBackgroundTask")).toMatchObject({
+      command: "stopBackgroundTask",
+      taskId: "b1",
+    });
+    // 命令已发出、回执未到：图标换转圈并禁用，同一时刻只有这一条（场景 54/56）。
+    expect(stop.getAttribute("data-stopping")).toBe("true");
+    expect(stop.getAttribute("aria-label")).toBe("正在停止任务");
+    expect(stop.hasAttribute("disabled")).toBe(true);
+
+    // 宿主回执到了就恢复可点的「停止」—— 状态以宿主为准，不在本地自己猜（场景 55）。
+    act(() => sendCommand("backgroundTaskStopped", { taskId: "b1" }));
+    await twoFrames();
+    const restored = within(tasksCard).getByTestId(
+      "session-rail-background-task-stop",
+    );
+    expect(restored.getAttribute("data-stopping")).toBeNull();
+    expect(restored.getAttribute("aria-label")).toBe("停止任务");
+    expect(restored.hasAttribute("disabled")).toBe(false);
   });
 
   it("偏好默认关闭：数据齐全也不出列、也不为它取数", async () => {

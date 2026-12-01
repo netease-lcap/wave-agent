@@ -33,6 +33,7 @@ import QuickStartTemplates from "./QuickStartTemplates";
 import LoadingLogo from "./LoadingLogo";
 import { SidebarExpandIcon, CloseIcon } from "./HeaderIcons";
 import { useDesktopChrome } from "./DesktopChromeContext";
+import { useBackgroundTaskStop } from "../utils/useBackgroundTaskStop";
 import { useHostMessage } from "../utils/useHostMessage";
 import type { MenuAnchorRect } from "../utils/anchoredMenu";
 import {
@@ -5300,6 +5301,12 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     [isRemotePage, postToHost],
   );
 
+  // 对话信息栏「后台任务」卡行内那颗「停止」：与右侧面板同一个 hook —— 同一条命令、
+  // 同一套「停止中...」的置位与解除（spec 场景 53–56）。通道走 `postToHost`（带
+  // `paneId`，多窗格时这条会话级别的命令要落到本窗格的那个 agent 上）。
+  const { stoppingId: stoppingTaskId, handleStop: handleStopBackgroundTask } =
+    useBackgroundTaskStop({ tasks: state.backgroundTasks, post: postToHost });
+
   // 关闭（关闭按钮 / Esc）= 丢弃这一段侧聊（spec「侧聊分段与上下文冻结」场景 6）：
   // 轮次清空、宿主侧释放冻结的父对话前缀并中止在途的那一轮。此后迟到的回包按
   // requestId 查不到归属，自然丢弃。再打开（裸 `/btw`）是新的一段。
@@ -8204,10 +8211,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
       id="settings"
       rows={[
         { label: "模型", value: currentModel ?? "默认" },
-        {
-          label: "权限模式",
-          value: permissionModeLabel(state.permissionMode),
-        },
+        { label: "权限模式", value: permissionModeLabel(state.permissionMode) },
       ]}
     />,
     <ProgressCard
@@ -8220,6 +8224,8 @@ export const ChatApp: React.FC<ChatAppProps> = ({
       key="backgroundTasks"
       tasks={state.backgroundTasks}
       onOpen={() => openTasksSurface()}
+      onStop={handleStopBackgroundTask}
+      stoppingId={stoppingTaskId}
     />,
     <ServersCard
       id="servers"
