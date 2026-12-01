@@ -1,5 +1,10 @@
 import React from "react";
-import { SessionRailCard, type SessionRailCardSlots } from "../SessionRailCard";
+import {
+  SessionRailCard,
+  SessionRailExpander,
+  useRailExpansion,
+  type SessionRailCardSlots,
+} from "../SessionRailCard";
 import type { BackgroundTaskSummary } from "../../types";
 import "../../styles/sessionRailCards/backgroundTasks.css";
 
@@ -67,12 +72,19 @@ export const BackgroundTasksCard: React.FC<BackgroundTasksCardProps> = ({
   onMoveUp,
   onMoveDown,
 }) => {
+  const limit = Math.max(0, maxRows);
+  // 折起来的条数按限额算而不是按本次渲染了几行：展开态这一行变成「收起」，收起
+  // 之后回到同一个 N。
+  const hiddenCount = tasks.length - Math.min(tasks.length, limit);
+  // 折行是卡内的临时状态（与产出卡 / 服务卡同一口径）：换会话时卡片重挂，回到
+  // 默认收起。
+  const [expanded, toggleExpanded] = useRailExpansion(hiddenCount);
+
   // 没有任务就不占位（卡片壳会跟着从列里消失）。
   if (tasks.length === 0) return null;
 
   const runningCount = tasks.filter((task) => task.status === "running").length;
-  const visible = tasks.slice(0, Math.max(0, maxRows));
-  const hiddenCount = tasks.length - visible.length;
+  const visible = expanded ? tasks : tasks.slice(0, limit);
 
   return (
     <SessionRailCard
@@ -131,12 +143,12 @@ export const BackgroundTasksCard: React.FC<BackgroundTasksCardProps> = ({
         </div>
       ))}
       {hiddenCount > 0 && (
-        <div
-          className="session-rail-empty"
-          data-testid="session-rail-background-task-more"
-        >
-          还有 {hiddenCount} 个
-        </div>
+        <SessionRailExpander
+          expanded={expanded}
+          hiddenCount={hiddenCount}
+          onToggle={toggleExpanded}
+          testId="session-rail-background-task-more"
+        />
       )}
     </SessionRailCard>
   );

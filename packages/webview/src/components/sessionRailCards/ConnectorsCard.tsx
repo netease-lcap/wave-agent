@@ -1,5 +1,10 @@
 import React from "react";
-import { SessionRailCard, type SessionRailCardSlots } from "../SessionRailCard";
+import {
+  SessionRailCard,
+  SessionRailExpander,
+  useRailExpansion,
+  type SessionRailCardSlots,
+} from "../SessionRailCard";
 import "../../styles/sessionRailCards/connectors.css";
 
 /**
@@ -12,6 +17,9 @@ import "../../styles/sessionRailCards/connectors.css";
  *
  * `servers` 为空返回 `null`：空壳会让整列白占一格（`data-rail-section` 是「有没有
  * 内容」的判据）。
+ *
+ * 超过 `maxRows`（默认 3，与 Claude Code 连接器卡的 `limit: 3` 同一上限）就折成
+ * 一行「还有 N 个」，点它全展开、再点收起。
  */
 export interface ConnectorsCardProps extends SessionRailCardSlots {
   servers: Array<{
@@ -20,7 +28,12 @@ export interface ConnectorsCardProps extends SessionRailCardSlots {
     toolCount?: number;
   }>;
   onOpenSettings?: () => void;
+  /** 最多画几行，其余折成「还有 N 个」。默认 3。 */
+  maxRows?: number;
 }
+
+/** 默认画几行，其余折成「还有 N 个」（Claude Code 连接器卡 limit: 3）。 */
+const DEFAULT_MAX_ROWS = 3;
 
 /** 状态字：四个状态各一句话，不再按宿主自己的英文状态名展示。 */
 const STATUS_LABEL: Record<
@@ -37,13 +50,21 @@ export const ConnectorsCard: React.FC<ConnectorsCardProps> = ({
   id = "connectors",
   servers,
   onOpenSettings,
+  maxRows = DEFAULT_MAX_ROWS,
   onHide,
   onMoveUp,
   onMoveDown,
 }) => {
+  const limit = Math.max(1, Math.floor(maxRows));
+  // 折行是卡内的临时状态（与产出卡 / 服务卡同一口径）。放在早退之前 —— 早退之后
+  // 就不能再调 hook 了。
+  const hiddenCount = servers.length - Math.min(servers.length, limit);
+  const [expanded, toggleExpanded] = useRailExpansion(hiddenCount);
+
   if (servers.length === 0) return null;
 
   const connected = servers.filter((s) => s.status === "connected").length;
+  const shown = expanded ? servers : servers.slice(0, limit);
 
   return (
     <SessionRailCard
@@ -56,7 +77,7 @@ export const ConnectorsCard: React.FC<ConnectorsCardProps> = ({
       onOpenPane={onOpenSettings}
       openPaneLabel="管理连接器"
     >
-      {servers.map((server, index) => (
+      {shown.map((server, index) => (
         <div
           key={`${server.name}-${index}`}
           className="session-rail-row session-rail-row--static"
@@ -76,6 +97,14 @@ export const ConnectorsCard: React.FC<ConnectorsCardProps> = ({
           </span>
         </div>
       ))}
+      {hiddenCount > 0 && (
+        <SessionRailExpander
+          expanded={expanded}
+          hiddenCount={hiddenCount}
+          onToggle={toggleExpanded}
+          testId="connectors-more"
+        />
+      )}
     </SessionRailCard>
   );
 };

@@ -172,6 +172,69 @@ describe("对话信息栏「产出」卡", () => {
     expect(screen.getByText("还有 1 个")).toBeInTheDocument();
   });
 
+  it("「还有 N 个」是按钮：点一次全展开，再点「收起」收回", () => {
+    // 折起来的行不该是死信息 —— 折进「还有 N 个」的那几条在列里没有别的入口，
+    // 这一行不可点就等于看不到（对标 CC rail 的 Show more / Show less）。
+    const six = Array.from({ length: 6 }, (_, i) => ({
+      path: `/repo/f${i}.ts`,
+    }));
+    render(<OutputsCard items={six} />);
+
+    const more = screen.getByTestId("outputs-more");
+    expect(more.tagName).toBe("BUTTON");
+    expect(more).toHaveAttribute("aria-expanded", "false");
+
+    fireEvent.click(more);
+    expect(screen.getAllByTestId(/^outputs-row-/)).toHaveLength(6);
+    expect(more).toHaveTextContent("收起");
+    expect(more).toHaveAttribute("aria-expanded", "true");
+
+    fireEvent.click(more);
+    expect(screen.getAllByTestId(/^outputs-row-/)).toHaveLength(5);
+    expect(more).toHaveTextContent("还有 1 个");
+    expect(more).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("折起来的项没了就自动收回，再涨回上限以上仍是收起态", () => {
+    // 对齐 CC rail 折叠列表的重置口径（`u > 0 && !p && d(0)`）：不收回的话，卡会
+    // 一直保持展开，下次文件数涨过 5 就直接顶满整列。
+    const six = Array.from({ length: 6 }, (_, i) => ({
+      path: `/repo/f${i}.ts`,
+    }));
+    const three = six.slice(0, 3);
+    const { rerender } = render(<OutputsCard items={six} />);
+
+    fireEvent.click(screen.getByTestId("outputs-more"));
+    expect(screen.getAllByTestId(/^outputs-row-/)).toHaveLength(6);
+
+    // 列表缩到放得下：折叠行消失，展开态跟着归零。
+    rerender(<OutputsCard items={three} />);
+    expect(screen.queryByTestId("outputs-more")).toBeNull();
+
+    // 再涨回去：回到默认的 5 行 + 「还有 N 个」，不会直接全展开。
+    rerender(<OutputsCard items={six} />);
+    expect(screen.getAllByTestId(/^outputs-row-/)).toHaveLength(5);
+    expect(screen.getByTestId("outputs-more")).toHaveTextContent("还有 1 个");
+  });
+
+  it("展开态下文件又多了几个：保持展开，只有折项归零才收回", () => {
+    // CC 的重置只看「还有没有折项」（`!p`），列表涨长不算：用户点开的是「全部」，
+    // agent 再写几个文件也不该把它收回去。
+    const six = Array.from({ length: 6 }, (_, i) => ({
+      path: `/repo/f${i}.ts`,
+    }));
+    const eight = Array.from({ length: 8 }, (_, i) => ({
+      path: `/repo/f${i}.ts`,
+    }));
+    const { rerender } = render(<OutputsCard items={six} />);
+
+    fireEvent.click(screen.getByTestId("outputs-more"));
+    rerender(<OutputsCard items={eight} />);
+
+    expect(screen.getAllByTestId(/^outputs-row-/)).toHaveLength(8);
+    expect(screen.getByTestId("outputs-more")).toHaveTextContent("收起");
+  });
+
   it("maxRows 由调用方给时按它折，且刚好放得下时不显示「还有」", () => {
     const three = Array.from({ length: 3 }, (_, i) => ({
       path: `/repo/f${i}.ts`,
@@ -280,5 +343,37 @@ describe("对话信息栏「连接器」卡", () => {
 
     render(<ConnectorsCard servers={SERVERS} />);
     expect(screen.queryByRole("button", { name: "管理连接器" })).toBeNull();
+  });
+
+  it("超过 3 个折成「还有 N 个」，点它展开、再点收起", () => {
+    // 参考 Claude Code 桌面端：连接器卡 limit: 3。
+    const many = Array.from({ length: 5 }, (_, i) => ({
+      name: `server-${i}`,
+      status: "connected" as const,
+    }));
+    render(<ConnectorsCard servers={many} />);
+
+    expect(screen.getAllByTestId(/^connectors-row-/)).toHaveLength(3);
+    expect(screen.queryByTestId("connectors-row-3")).toBeNull();
+
+    const more = screen.getByTestId("connectors-more");
+    expect(more.tagName).toBe("BUTTON");
+    expect(more).toHaveTextContent("还有 2 个");
+    expect(more).toHaveAttribute("aria-expanded", "false");
+
+    fireEvent.click(more);
+    expect(screen.getAllByTestId(/^connectors-row-/)).toHaveLength(5);
+    expect(screen.getByTestId("connectors-row-4")).toBeTruthy();
+    expect(more).toHaveAttribute("aria-expanded", "true");
+    expect(more).toHaveTextContent("收起");
+
+    fireEvent.click(more);
+    expect(screen.getAllByTestId(/^connectors-row-/)).toHaveLength(3);
+    expect(more).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("正好 3 个时不出现折叠行", () => {
+    render(<ConnectorsCard servers={SERVERS} />);
+    expect(screen.queryByTestId("connectors-more")).toBeNull();
   });
 });

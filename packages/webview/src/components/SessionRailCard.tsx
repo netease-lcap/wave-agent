@@ -231,3 +231,62 @@ export const SessionRailCard: React.FC<SessionRailCardProps> = ({
     </section>
   );
 };
+
+/**
+ * 「还有 N 个」那一行背后的展开状态与开合动作：卡不用各写一份 useState。
+ *
+ * 折起来的项没了（列表变短、换会话带来另一份数据）就自动回到收起 —— 与 CC rail
+ * 那个 `nc` 组件同一口径（`u > 0 && !p && d(0)`）。不收回的话，下次列表再涨过
+ * 上限时卡会保持展开、直接把整列顶满，「卡不该被一张列表占满」这条就失效了。
+ */
+export function useRailExpansion(hiddenCount: number): [boolean, () => void] {
+  const [expanded, setExpanded] = useState(false);
+  // 入参变了就在渲染期把状态调回来（React 官方「adjusting state when a prop
+  // changes」那条路）。不塞进 effect：effect 里同步 setState 会多跑一轮渲染，
+  // lint 的 `react(set-state-in-effect)` 也挡。
+  const [lastHiddenCount, setLastHiddenCount] = useState(hiddenCount);
+  if (lastHiddenCount !== hiddenCount) {
+    setLastHiddenCount(hiddenCount);
+    if (hiddenCount === 0 && expanded) setExpanded(false);
+  }
+
+  const toggle = useCallback(() => setExpanded((prev) => !prev), []);
+  return [expanded, toggle];
+}
+
+export interface SessionRailExpanderProps {
+  /** 当前是否已展开：文案与 `aria-expanded` 都看它。 */
+  expanded: boolean;
+  /** 折起来的条数（收起态文案里的数字）；展开态不再用它。 */
+  hiddenCount: number;
+  /** 计数单位：卡里的东西按「个」还是按「项」数。 */
+  unit?: string;
+  onToggle: () => void;
+  testId?: string;
+}
+
+/**
+ * 卡正文末尾那行「还有 N 个」/「收起」。
+ *
+ * 这一行必须是按钮：折起来的行在列里没有第二个入口（列只有 280px，也没有悬停
+ * 浮层），做成纯文字就等于那几条永远看不到。点一次把折起来的全展开，再点收回
+ * —— 与对话流改动条（`turn-changes-more`）同一套口径与文案，界面上说中文，
+ * 不搬 CC 的 `Show more / Show less`。
+ */
+export const SessionRailExpander: React.FC<SessionRailExpanderProps> = ({
+  expanded,
+  hiddenCount,
+  unit = "个",
+  onToggle,
+  testId,
+}) => (
+  <button
+    type="button"
+    className="session-rail-expander"
+    aria-expanded={expanded}
+    data-testid={testId}
+    onClick={onToggle}
+  >
+    {expanded ? "收起" : `还有 ${hiddenCount} ${unit}`}
+  </button>
+);

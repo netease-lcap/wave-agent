@@ -1,5 +1,10 @@
 import React from "react";
-import { SessionRailCard, type SessionRailCardSlots } from "../SessionRailCard";
+import {
+  SessionRailCard,
+  SessionRailExpander,
+  useRailExpansion,
+  type SessionRailCardSlots,
+} from "../SessionRailCard";
 import { baseNameOf } from "../../utils/fileTreePaths";
 import type { FileLines } from "../../utils/conversationFiles";
 import { normalizeFilePath } from "../../utils/messageUtils";
@@ -17,8 +22,9 @@ import "../../styles/sessionRailCards/outputs.css";
  * - 行文案取末段文件名（列只有 280 宽，完整路径放 `title`）；
  * - 行的右端给 `+N −M`：这份文件被写出时增删了多少行（与对话流改动条同一份
  *   判据、同一组增删配色）；
- * - 超过 `maxRows`（默认 5，对齐 CC 的 Outputs 卡）的折成「还有 N 个」—— 列里
- *   不该被一张卡占满。
+ * - 超过 `maxRows`（默认 5，对齐 CC 的 Outputs 卡）的折成「还有 N 个」，那一行
+ *   是按钮：点一次全展开、再点收起 —— 列里不该被一张卡占满，折起来的也不能是死
+ *   信息（列里没有第二个入口能看到它们）。
  */
 export interface OutputsCardProps extends SessionRailCardSlots {
   items: Array<{
@@ -114,12 +120,20 @@ export const OutputsCard: React.FC<OutputsCardProps> = ({
   onMoveUp,
   onMoveDown,
 }) => {
+  const limit = Math.max(1, Math.floor(maxRows));
+  // 折起来的条数按「限额」算而不是按「本次渲染了几行」：展开态那一行还要显示
+  // 「收起」，N 不变，用户收起后看到的数字与展开前一致。
+  const rest = items.length - Math.min(items.length, limit);
+  // 折行是卡内的临时状态（不跨会话、不进偏好）：换会话时卡片按 key 重挂，
+  // 用户重新看到的是默认收起的卡；折起来的项没了也会自动收回（见 useRailExpansion）。
+  const [expanded, toggleExpanded] = useRailExpansion(rest);
+
   // 空卡不渲染：`data-rail-section` 是整列「有没有内容」的判据，空壳会让列白占一格。
   if (items.length === 0) return null;
 
-  const limit = Math.max(1, Math.floor(maxRows));
-  const shown = items.slice(0, limit);
-  const rest = items.length - shown.length;
+  const shown = expanded ? items : items.slice(0, limit);
+  // 次要信息（同名文件的父目录）按**这次真画出来的行**消歧：展开后多出同名的几行，
+  // 收起时定下来的短标签可能撞名，得跟着重算。
   const secondaryLabels = folderLabels(shown);
 
   return (
@@ -180,9 +194,12 @@ export const OutputsCard: React.FC<OutputsCardProps> = ({
         );
       })}
       {rest > 0 && (
-        <div className="session-rail-empty" data-testid="outputs-more">
-          还有 {rest} 个
-        </div>
+        <SessionRailExpander
+          expanded={expanded}
+          hiddenCount={rest}
+          onToggle={toggleExpanded}
+          testId="outputs-more"
+        />
       )}
     </SessionRailCard>
   );
