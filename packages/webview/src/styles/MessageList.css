@@ -84,6 +84,16 @@
   z-index: 20;
 }
 
+/* 气泡包裹层（`<Tooltip>` 的 `tooltip-container`，样式在 Tooltip.css）。
+   这一条必须自己撑着，不能省：包裹层默认 `display: inline-flex; flex-shrink: 0`
+   —— 这张吸顶卡本身靠 `.sticky-user-wrapper { align-self: stretch }` 通栏铺满
+   消息列，一旦变成「行内级、按内容收缩」的盒子里的内容，卡片宽度会从通栏掉成
+   按文字收缩（一句话的卡片会缩成一小块，长句才铺满）。`display: block` 让包裹层
+   回到块级、宽度吃满父级，卡片的盒与内衬逐值不变。 */
+.sticky-user-message-tip {
+  display: block;
+}
+
 .sticky-user-message {
   position: relative;
   z-index: 20;
