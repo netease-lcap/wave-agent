@@ -1151,9 +1151,6 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({
         };
 
         const agent = await Agent.create({
-          // The renderer folds the transcript for this; the SDK needs it too, to
-          // expose `SendUserMessage` and add the matching prompt section.
-          focusView: focus,
           callbacks,
           restoreSessionId: effectiveRestoreSessionId,
           continueLastSession,
@@ -1278,7 +1275,6 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({
       model,
       initialPermissionMode,
       mcpServers,
-      focus,
       refreshMessages,
     ],
   );

@@ -126,20 +126,6 @@ export const TONE_AND_STYLE_PROMPT = `# Tone and style
 - Do not use a colon before tool calls. Your tool calls may not be shown directly in the output, so text like "Let me read the file:" followed by a read tool call should just be "Let me read the file." with a period.`;
 
 /**
- * The CLI focus view's instruction block (spec `ui/focus-view-cli.md`), sent only
- * while that view is on. It is the other half of the `SendUserMessage` tool: the
- * tool's own description says what the call is for, this says when the turn is
- * over — every turn, once, with the answer rather than a recap of the work.
- */
-export const FOCUS_VIEW_PROMPT = `# Focus view
-The user is reading this session in focus view: they see their own messages and the body of each \`SendUserMessage\` call, nothing else. Your prose between tool calls, your reasoning and the tool calls themselves are not shown to them.
-
-- End every turn by delivering its conclusion through \`SendUserMessage\`. Text you write outside it does not reach them, so an answer that only exists as plain text is an answer they never get.
-- Send it once, at the end, as the answer they asked for: the finding, the change, the next step. Not a recap of the work you did, not a checklist of steps, not "done" on its own.
-- A turn that needs several tool calls still ends with one message. Transitional narration ("let me look at X") can stay in your text — it costs them nothing there — but the conclusion goes in the delivery.
-- If you need something from the user before you can finish, say it in the message and end the turn there.`;
-
-/**
  * The lean static block, aligned with Claude Code 2.1.285's `Coo()`: the
  * identity line and the safety note stay as they are, and this replaces the
  * other five sections. Claude Code's lean variant omits the URL guard, so the
@@ -509,8 +495,6 @@ export interface SystemPromptOptions {
     content: string;
   };
   leanPrompt?: boolean;
-  /** CLI focus view (spec `ui/focus-view-cli.md`): adds the `SendUserMessage` rules. */
-  focusView?: boolean;
 }
 
 /**
@@ -660,14 +644,6 @@ OS Version: ${osVersion}
       memoryText += `\n\n## MEMORY.md\n\n${options.autoMemory.content}`;
     }
     sections.push({ id: "memory", text: memoryText, scope: "session" });
-  }
-
-  if (options.focusView) {
-    sections.push({
-      id: "focus-view",
-      text: FOCUS_VIEW_PROMPT,
-      scope: "session",
-    });
   }
 
   return sections;

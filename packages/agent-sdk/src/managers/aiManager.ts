@@ -68,7 +68,6 @@ import { readFile } from "node:fs/promises";
 import * as path from "node:path";
 import {
   EDIT_TOOL_NAME,
-  SEND_USER_MESSAGE_TOOL_NAME,
   TASK_UPDATE_TOOL_NAME,
   WRITE_TOOL_NAME,
 } from "../constants/tools.js";
@@ -295,46 +294,6 @@ function mapBackgroundTask(
     : (task.description ?? "");
   return { ...base, name };
 }
-
-/**
- * Did this model response hand the user an answer through `SendUserMessage`?
- * The focus view's end-of-turn reminder keys off this and nothing else
- * (spec `ui/focus-view-cli.md` 场景 8): prose does not count, because the
- * focus view does not print prose — a turn that only wrote text reaches the
- * user as an empty round, exactly like a silent one.
- *
- * Read off the blocks rather than the request's `tool_calls`: a call made from
- * inside a `REPL` script has no block of its own, only `nestedToolCalls` on the
- * `REPL` block that carried it, so block names alone would report a delivered turn
- * as undelivered. A failed call counts too — the model tried to answer, and the
- * error is already its to fix.
- */
-function focusViewDelivered(message: Message | undefined): boolean {
-  return (message?.blocks ?? []).some(
-    (block) =>
-      block.type === "tool" &&
-      (block.name === SEND_USER_MESSAGE_TOOL_NAME ||
-        block.nestedToolCalls?.includes(SEND_USER_MESSAGE_TOOL_NAME) === true),
-  );
-}
-
-/**
- * The one reminder a focus-view turn gets when it did not deliver an answer
- * (spec `ui/focus-view-cli.md` 场景 8). Wording follows Claude Code's brief-mode
- * stop hook, including its two permissions: say nothing about the reminder, and
- * let the turn end empty if there is genuinely nothing worth saying.
- *
- * A meta user message, like the other harness injections: the model reads it, the
- * user never does, and it is not part of what the focus view prints.
- */
-const FOCUS_VIEW_REMINDER =
-  "In focus view, plain assistant text is hidden from the user — only " +
-  SEND_USER_MESSAGE_TOOL_NAME +
-  " reaches them. Call it now with your substantive reply for this turn: the " +
-  "conclusion they asked for, not a summary of the work. Do not mention this " +
-  "reminder; the message should read as if you wrote it unprompted. If you " +
-  "genuinely have nothing useful to tell the user, you may end the turn without " +
-  "calling it.";
 
 export interface AIManagerCallbacks {
   onCompactionStateChange?: (isCompacting: boolean) => void;
@@ -1590,29 +1549,6 @@ export class AIManager {
   }
 
   /**
-   * Whether this session runs in the CLI's focus view (spec `ui/focus-view-cli.md`).
-   *
-   * Read live from `AgentOptions` instead of parked on a member: whoever starts the
-   * process declares it, nothing hot-reloads it, and the tool gate
-   * (`ToolManager`) and the prompt section must answer from the same fact.
-   */
-  private getFocusView(): boolean {
-    // 子代理不在这个视图里：它的答复回到父代理那里，而它自己的 `ToolManager`
-    // 建实例时没有带着这个开关 —— 工具本来就不在它的池子里。提示词、兜底判定和
-    // 工具池必须回答同一个事实，否则它会去调一个没声明的工具。
-    if (this.subagentType) return false;
-    const options =
-      this.container.get<import("../types/agent.js").AgentOptions>(
-        "AgentOptions",
-      );
-    if (options?.focusView !== true) return false;
-    // The tool gate can still drop the tool (`--tools`, `--disallowedTools`, a
-    // deny rule), so ask the registry rather than the option: telling the model
-    // to call a tool it cannot see is worse than not folding the view at all.
-    return this.toolManager.hasTool(SEND_USER_MESSAGE_TOOL_NAME);
-  }
-
-  /**
    * The options `buildSystemPromptSections()` needs for this turn.
    *
    * Split out from {@link buildMainSystemPrompt} because the token estimate in
@@ -1643,7 +1579,6 @@ export class AIManager {
         this.permissionManager?.getEffectiveAdditionalDirectories?.() ?? [],
       autoMemory: autoMemoryOptions,
       leanPrompt: isLeanPromptEnabled(this.getCurrentWorkdir()),
-      focusView: this.getFocusView(),
     };
   }
 
@@ -2947,12 +2882,6 @@ ${question}`;
     // `outer` 重开时都会重置，重开是同一轮里的新请求，mod 看到的步数不该退回 1。
     let turnSteps = 0;
 
-    // 聚焦视图这一轮交出去了什么（spec ui/focus-view-cli.md 场景 8）：`outer` 重开是
-    // 同一轮里的又一条请求，所以这两格必须活到重开之外；`reminded` 同时就是「本轮
-    // 最多催一次」的闸门 —— `turnOffset` 会被重开重置，它不能跟着重置。
-    const focusViewEnabled = this.getFocusView();
-    const focusTurn = { delivered: false, reminded: false };
-
     outer: while (true) {
       let shouldRestart = false;
 
@@ -3635,16 +3564,6 @@ ${question}`;
           // Finalize text/reasoning blocks for the final response (no tools)
           this.messageManager.finalizeStreamingBlocks();
 
-          // 聚焦视图：记下这条响应有没有交付答复（spec ui/focus-view-cli.md 场景 8）。
-          // 就在这一刻读：工具块的 `nestedToolCalls` 已落好；轮到轮尾再扫全部消息
-          // 就得自己猜这一轮的起点，而压缩会改写历史。
-          if (focusViewEnabled) {
-            const response = this.messageManager
-              .getMessages()
-              .find((message) => message.id === assistantMessageId);
-            focusTurn.delivered ||= focusViewDelivered(response);
-          }
-
           // Check if there are tool operations or response was truncated, if so automatically initiate next AI service call
           if (toolCalls.length > 0 || result.finish_reason === "length") {
             // Check maxTurns limit before continuing
@@ -3894,44 +3813,6 @@ ${question}`;
           turnOffset = 0;
         }
 
-        // 聚焦视图的兜底（spec ui/focus-view-cli.md 场景 8）：这一轮没把答复交给用户。
-        // 只写正文不算交付 —— 正文在聚焦视图里不显示，那一轮和沉默一样是空的。催一次，
-        // 让模型把结论交出来再收尾。只有一次（`reminded`，活到 `outer` 重开之外）：
-        // 催完仍不交就正常收尾，绝不反复催促空转。
-        //
-        // 中断的一轮（用户已经走了）、出错的一轮（没有结论可交）不催；队列里已有用户
-        // 消息时也不催 —— 与上面 mods 续跑同一条口径，否则那条消息会被一直饿着。
-        if (
-          focusViewEnabled &&
-          !shouldRestart &&
-          !turnAborted &&
-          !turnError &&
-          !focusTurn.reminded &&
-          !focusTurn.delivered
-        ) {
-          const queuedUserMessage = messageQueue
-            ?.getQueue()
-            .some((queued) => queued.type !== "notification");
-          if (queuedUserMessage) {
-            logger?.info(
-              "Focus view: 这一轮没交答复，但队列里有用户消息 — 照常收尾",
-            );
-          } else {
-            focusTurn.reminded = true;
-            logger?.info("Focus view: 这一轮没交答复，提醒模型补一次");
-            // 直接写一条 meta 消息，而不是走 `injectStopHookContext`：那条通道的
-            // 开场白是「插件在这一轮收尾时提醒」，会把这句框架话也念给模型。
-            this.messageManager.addUserMessage({
-              content: FOCUS_VIEW_REMINDER,
-              isMeta: true,
-            });
-            // 与后台任务通知、mods 续跑同一条重启路径：界面必须重新进入「生成中」。
-            this.setIsLoading(true);
-            myGeneration = this.turnGeneration;
-            shouldRestart = true;
-            turnOffset = 0;
-          }
-        }
         // 一轮真的要收尾之前，最后问一遍 mods：`classic.Stop` / `classic.SubagentStop`
         // 是仅有的两条带返回通道的影子事件（spec ecosystem/plugin-mods.md「一轮收尾
         // 时的非错误反馈」）。插件要说的话（`additionalContext`）会作为一条 meta 消息

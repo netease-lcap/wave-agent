@@ -5,7 +5,11 @@ import { useTerminalSize } from "../contexts/useTerminalSize.js";
 import type { Message, MessageBlock } from "wave-agent-sdk";
 import { MessageBlockItem } from "./MessageBlockItem.js";
 import { Markdown } from "./Markdown.js";
-import { projectFocusView, type FocusRow } from "../utils/focusProjection.js";
+import {
+  projectFocusView,
+  type FocusLive,
+  type FocusRow,
+} from "../utils/focusProjection.js";
 
 const MAX_MESSAGES_COLLAPSED = 30;
 const MAX_MESSAGES_EXPANDED = 10;
@@ -15,12 +19,15 @@ export interface MessageListProps {
   isExpanded?: boolean;
   version?: string;
   workdir?: string;
-  /** Focus view (`--focus`): each round folds down to its question and answer. */
+  /**
+   * Focus view (`--focus`): every assistant text block stays, and the process
+   * between two of them folds into one grey line.
+   */
   focusView?: boolean;
   /**
    * The runtime's live-turn signal (`useChat`'s `isLoading`). Focus view only
-   * settles a round once the turn is over — its answer and its count are printed
-   * into the append-only `<Static>` zone.
+   * settles a round once the turn is over — what it printed into the
+   * append-only `<Static>` zone can never change.
    */
   isStreaming?: boolean;
 }
@@ -38,19 +45,58 @@ const FocusRowItem = ({ row }: { row: FocusRow }) => {
           paddingTop={1}
         />
       );
-    case "answer":
+    case "text":
       return (
         <Box paddingTop={1}>
           <Markdown>{row.content}</Markdown>
         </Box>
       );
-    case "hidden":
+    case "fold":
       return (
         <Box paddingTop={1}>
           <Text color="gray" dimColor>{`· 隐藏 ${row.count} 条过程`}</Text>
         </Box>
       );
   }
+};
+
+/** The dynamic zone of the round that is still running. */
+const FocusLiveView = ({ text, status }: { text: string; status?: string }) => {
+  if (!text.trim() && !status) return null;
+  return (
+    <Box flexDirection="column">
+      {text.trim() && (
+        <Box paddingTop={1}>
+          <Markdown>{text}</Markdown>
+        </Box>
+      )}
+      {status && (
+        <Box paddingTop={1}>
+          <Text color="gray" dimColor>{`· ${status}`}</Text>
+        </Box>
+      )}
+    </Box>
+  );
+};
+
+/**
+ * The part of the streaming text that is not on screen yet.
+ *
+ * A text block can reopen (`stage "end"` → `"streaming"`) after its row was
+ * handed to `<Static>`, which never rewrites a printed row: the frozen prefix
+ * stays in the terminal output. The live zone must therefore render only what
+ * came after it, or the first words appear twice (the same reopen the normal
+ * view handles with `frozenContentRef`).
+ */
+const liveTail = (
+  live: FocusLive | undefined,
+  committed: Map<string, FocusRow>,
+): string => {
+  if (!live?.text) return "";
+  const frozen = committed.get(live.text.key);
+  return frozen?.kind === "text"
+    ? live.text.content.slice(frozen.content.length)
+    : live.text.content;
 };
 
 export const MessageList = React.memo(
@@ -88,13 +134,29 @@ export const MessageList = React.memo(
     // Filter out meta messages
     const visibleMessages = messages.filter((m) => !m.isMeta);
 
-    // Focus view folds each round down to its question, its answer and a count
-    // of what it hid. Ctrl+O ("expand") deliberately falls through to the full
-    // view: that is the only way back to the process, so it must not be folded.
-    const focusRows =
+    // Focus view keeps every assistant text block and folds the process between
+    // them into one line each. Ctrl+O ("expand") deliberately falls through to
+    // the full view: that is the only way back to the process, so it must not
+    // be folded.
+    const focusProjection =
       focusView && !isExpanded
         ? projectFocusView({ messages: visibleMessages, isStreaming })
         : undefined;
+
+    // Focus rows are committed into the append-only zone by key, never replaced:
+    // `<Static>` finds its frozen prefix by position (`items.slice(index)`), so a
+    // projection that drops a row would make it print a later row a second time.
+    // Rows can drop — a text block reopens (stage "end" → "streaming") and the
+    // projection hands it to the live zone until it ends again — and the
+    // committed copy is what keeps the printed history intact through that.
+    const committedFocusRowsRef = useRef(new Map<string, FocusRow>());
+    if (focusProjection) {
+      for (const row of focusProjection.rows) {
+        if (!committedFocusRowsRef.current.has(row.key)) {
+          committedFocusRowsRef.current.set(row.key, row);
+        }
+      }
+    }
 
     const isRunning = (b: MessageBlock) =>
       (b.type === "tool" &&
@@ -159,7 +221,7 @@ export const MessageList = React.memo(
     // Focus rows are already in display order; the welcome banner leads them.
     const focusStaticItems: ({ isWelcome: true; key: string } | FocusRow)[] = [
       { isWelcome: true, key: "welcome" },
-      ...(focusRows ?? []),
+      ...committedFocusRowsRef.current.values(),
     ];
 
     // Truncation keeps cutting on the message count (not on rows): a focus row
@@ -190,11 +252,11 @@ export const MessageList = React.memo(
     // keys for blocks that no longer exist (e.g. rewound or cleared messages).
     // Only text/reasoning blocks carry content and can reopen (end -> streaming).
     //
-    // Focus rows need none of this: a focus row is final the moment it is
-    // printed (a live round only prints an answer once its SendUserMessage
-    // completed) and the focus view has no dynamic zone at all.
+    // Focus rows are not part of this map: their own append-only commit (above)
+    // keeps the printed history intact, and the live zone reads the same
+    // committed rows to avoid reprinting a reopened block.
     const currentKeys = new Set<string>();
-    if (!focusRows) {
+    if (!focusProjection) {
       staticItems.forEach((item, position) => {
         if (item.isWelcome) return;
         currentKeys.add(item.key);
@@ -218,29 +280,27 @@ export const MessageList = React.memo(
     // Reopened blocks (in the dynamic zone but previously written to static)
     // must render only the content beyond the frozen prefix, otherwise the
     // already-displayed prefix appears twice on screen.
-    const dynamicBlocksWithDelta = focusRows
-      ? []
-      : dynamicBlocks.map((item) => {
-          const frozen = frozenContentRef.current.get(item.key);
-          if (
-            frozen !== undefined &&
-            (item.block.type === "text" || item.block.type === "reasoning") &&
-            item.block.content.length > frozen.length
-          ) {
-            return {
-              ...item,
-              block: {
-                ...item.block,
-                content: item.block.content.slice(frozen.length),
-              },
-            };
-          }
-          return item;
-        });
+    const dynamicBlocksWithDelta = dynamicBlocks.map((item) => {
+      const frozen = frozenContentRef.current.get(item.key);
+      if (
+        frozen !== undefined &&
+        (item.block.type === "text" || item.block.type === "reasoning") &&
+        item.block.content.length > frozen.length
+      ) {
+        return {
+          ...item,
+          block: {
+            ...item.block,
+            content: item.block.content.slice(frozen.length),
+          },
+        };
+      }
+      return item;
+    });
 
     return (
       <Box flexDirection="column" paddingBottom={1}>
-        {focusRows ? (
+        {focusProjection ? (
           <Static items={focusStaticItems} style={{ width: columns }}>
             {(item) => {
               if ("isWelcome" in item) {
@@ -284,20 +344,28 @@ export const MessageList = React.memo(
           )
         )}
 
-        {/* Dynamic blocks (focus view has none: it prints nothing until a round
-            settles, and the live turn shows up in `LoadingIndicator`) */}
-        {!focusRows && dynamicBlocksWithDelta.length > 0 && (
-          <Box flexDirection="column">
-            {dynamicBlocksWithDelta.map((item) => (
-              <MessageBlockItem
-                key={item.key}
-                block={item.block}
-                message={item.message}
-                isExpanded={isExpanded}
-                paddingTop={1}
-              />
-            ))}
-          </Box>
+        {/* The dynamic zone: focus view streams the text being written plus the
+            state of the open process segment (the same two things the webview's
+            last card shows), the full view its running blocks. */}
+        {focusProjection ? (
+          <FocusLiveView
+            text={liveTail(focusProjection.live, committedFocusRowsRef.current)}
+            status={focusProjection.live.status}
+          />
+        ) : (
+          dynamicBlocksWithDelta.length > 0 && (
+            <Box flexDirection="column">
+              {dynamicBlocksWithDelta.map((item) => (
+                <MessageBlockItem
+                  key={item.key}
+                  block={item.block}
+                  message={item.message}
+                  isExpanded={isExpanded}
+                  paddingTop={1}
+                />
+              ))}
+            </Box>
+          )
         )}
       </Box>
     );

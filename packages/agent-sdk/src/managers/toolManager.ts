@@ -21,7 +21,6 @@ import { cronListTool } from "../tools/cronListTool.js";
 import { webFetchTool } from "../tools/webFetchTool.js";
 import { webSearchTool } from "../tools/webSearchTool.js";
 import { sendUserFileTool } from "../tools/sendUserFileTool.js";
-import { sendUserMessageTool } from "../tools/sendUserMessageTool.js";
 import { artifactTool } from "../tools/artifactTool.js";
 import { replTool } from "../tools/replTool.js";
 import { artifactCommentsTool } from "../tools/artifactCommentsTool.js";
@@ -133,12 +132,6 @@ export interface ToolManagerOptions {
   disallowedTools?: string[];
   /** Custom tools to register alongside built-in tools */
   customTools?: ToolPlugin[];
-  /**
-   * CLI focus view (spec `ui/focus-view-cli.md`): only then is
-   * `SendUserMessage` — the answer channel that view renders — registered. An
-   * ordinary session keeps its plain text channel alone.
-   */
-  focusView?: boolean;
 }
 
 /**
@@ -300,7 +293,6 @@ class ToolManager {
   private tools?: string[];
   private disallowedTools?: string[];
   private customTools?: ToolPlugin[];
-  private focusView: boolean;
   private container: Container;
   /**
    * `tool.describe` 的快照（spec「给工具、技能、命令写描述」）。
@@ -333,7 +325,6 @@ class ToolManager {
     this.tools = options.tools;
     this.disallowedTools = options.disallowedTools;
     this.customTools = options.customTools;
-    this.focusView = options.focusView === true;
   }
 
   private get mcpManager(): McpManager {
@@ -529,14 +520,6 @@ class ToolManager {
     // not move it.
     if (isKnowledgeBaseEnabled(this.container.get<string>("SessionWorkdir"))) {
       builtInTools.push(...knowledgeBaseTools);
-    }
-
-    // The CLI focus view's answer channel (spec ui/focus-view-cli.md). Without the
-    // view there is no audience for it — the user reads the model's plain text — so
-    // an ordinary session never has the tool declared at all. The registration loop
-    // below still applies `--tools` / `--disallowedTools` to it like any other name.
-    if (this.focusView) {
-      builtInTools.push(sendUserMessageTool);
     }
 
     for (const tool of builtInTools) {

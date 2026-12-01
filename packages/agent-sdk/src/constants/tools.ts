@@ -50,14 +50,6 @@ export const REPORT_FINDINGS_TOOL_NAME = "ReportFindings";
 export const SEND_USER_FILE_TOOL_NAME = "SendUserFile";
 
 /**
- * The answer channel of the CLI's focus view (spec `ui/focus-view-cli.md`): the
- * body of this call is the only text the user reads in that view. Registered only
- * while the view is on, so an ordinary session never gains a second way to talk to
- * the user.
- */
-export const SEND_USER_MESSAGE_TOOL_NAME = "SendUserMessage";
-
-/**
  * Name of the REPL tool — the carrier of the on-demand tool pool.
  *
  * The only name it answers to. It used to be `Exec`, and Claude Code spells the

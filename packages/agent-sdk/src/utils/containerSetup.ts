@@ -566,10 +566,6 @@ export function setupAgentContainer(
     container,
     tools: options.tools,
     customTools: options.customTools ?? [],
-    // Declared, never hot-reloaded: the focus view is a property of how this
-    // process was started (spec ui/focus-view-cli.md has no settings key), so it
-    // cannot shift under a running session.
-    focusView: options.focusView,
   });
   container.register("ToolManager", toolManager);
 

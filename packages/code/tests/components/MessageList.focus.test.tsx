@@ -22,9 +22,8 @@ vi.mock("../../src/contexts/useChat.js", () => ({
   useChat: vi.fn(),
 }));
 
-const SEND_USER_MESSAGE = "SendUserMessage";
 const SEND_USER_FILE = "SendUserFile";
-const COUNT_LINE = "· 隐藏 ";
+const FOLD_LINE = "· 隐藏 ";
 
 const message = (
   id: string,
@@ -57,13 +56,13 @@ const tool = (name: string, options: ToolOptions = {}): MessageBlock => ({
 const assistant = (id: string, blocks: MessageBlock[]): Message =>
   message(id, "assistant", blocks);
 
-/** One settled round: narration, one tool, and the answer body. */
+/** One settled round: narration, one tool, then the answer. */
 const answeredRound = (n: number): Message[] => [
   prompt(`第[${n}]问`),
   assistant(`a${n}`, [
-    text(`过程 ${n}`, "end"),
+    text(`过程 ${n}`),
     tool("Bash", { compactParams: `Bash cat file${n}.ts` }),
-    tool(SEND_USER_MESSAGE, { result: `答案[${n}]` }),
+    text(`答案[${n}]`),
   ]),
 ];
 
@@ -78,60 +77,37 @@ describe("MessageList focus view", () => {
     } as unknown as ChatContextType);
   });
 
-  it("folds a round to question, answer and count, and the full view keeps the process", async () => {
+  it("keeps every paragraph and folds the process between them", async () => {
     const messages = answeredRound(1);
 
     const focus = render(<MessageList messages={messages} focusView />);
     await focus.settle();
     const focusFrame = focus.lastFrame() ?? "";
     expect(focusFrame).toContain("第[1]问");
+    // Both paragraphs are on screen, in order, and the tool between them is the
+    // one grey line.
+    expect(focusFrame).toContain("过程 1");
     expect(focusFrame).toContain("答案[1]");
-    expect(focusFrame).toContain(`${COUNT_LINE}2 条过程`);
-    // The narration and the tool row are what the count line stands for.
-    expect(focusFrame).not.toContain("过程 1");
+    expect(focusFrame).toContain(`${FOLD_LINE}1 条过程`);
+    expect(focusFrame.indexOf("过程 1")).toBeLessThan(
+      focusFrame.indexOf("答案[1]"),
+    );
     expect(focusFrame).not.toContain("Bash cat file1.ts");
 
     const full = render(<MessageList messages={messages} />);
     await full.settle();
     const fullFrame = full.lastFrame() ?? "";
-    expect(fullFrame).toContain("第[1]问");
-    expect(fullFrame).toContain("答案[1]");
     expect(fullFrame).toContain("过程 1");
     expect(fullFrame).toContain("Bash cat file1.ts");
-    expect(fullFrame).not.toContain(COUNT_LINE);
+    expect(fullFrame).toContain("答案[1]");
+    expect(fullFrame).not.toContain(FOLD_LINE);
   });
 
-  it("shows a SendUserMessage history as a plain tool row without --focus", async () => {
-    const messages = answeredRound(1);
-
-    const full = render(<MessageList messages={messages} />);
-    await full.settle();
-    const fullFrame = full.lastFrame() ?? "";
-    expect(fullFrame).toContain(SEND_USER_MESSAGE);
-
-    const focus = render(<MessageList messages={messages} focusView />);
-    await focus.settle();
-    // The call itself is process in focus mode; only its body shows.
-    expect(focus.lastFrame()).not.toContain(SEND_USER_MESSAGE);
-  });
-
-  it("adds no explanatory line of its own", async () => {
-    const messages = answeredRound(1);
-
-    const focus = render(<MessageList messages={messages} focusView />);
-    await focus.settle();
-    const frame = focus.lastFrame() ?? "";
-    // 与 CC 的 brief 模式一致：不额外打印「怎么退出」这类说明行，屏幕上只有
-    // welcome 和这一轮自己打印的行。
-    expect(frame).not.toContain("聚焦视图：");
-    expect(frame).not.toContain("--focus");
-    expect(frame).toContain("答案[1]");
-  });
-
-  it("keeps a delivered file and an error notice, and folds only the rest", async () => {
+  it("keeps a delivered file and an error notice outside the fold", async () => {
     const messages = [
       prompt("导出一份报告"),
       assistant("a1", [
+        text("我来导出。"),
         tool("Bash"),
         tool(SEND_USER_FILE, {
           result: "已发送 report.md",
@@ -146,100 +122,145 @@ describe("MessageList focus view", () => {
     const frame = view.lastFrame() ?? "";
     expect(frame).toContain("SendUserFile report.md");
     expect(frame).toContain("429");
-    expect(frame).toContain(`${COUNT_LINE}1 条过程`);
+    expect(frame).toContain(`${FOLD_LINE}1 条过程`);
   });
 
-  it("prints no fallback line under a round that delivered nothing", async () => {
-    const messages = [
-      prompt("解释一下这个报错"),
-      assistant("a1", [text("我先读日志"), tool("Read"), text("日志里是 OOM")]),
-    ];
-
-    const view = render(<MessageList messages={messages} focusView />);
-    await view.settle();
-    const frame = view.lastFrame() ?? "";
-    expect(frame).toContain("解释一下这个报错");
-    // Neither a paragraph of prose nor a line of our own stands in for the
-    // delivery the model never made.
-    expect(frame).not.toContain("日志里是 OOM");
-    expect(frame).not.toContain("本轮没有产出答复");
-    expect(frame).toContain(`${COUNT_LINE}3 条过程`);
-  });
-
-  it("prints only the question while the round is still running", async () => {
-    const messages = [
-      prompt("第二问"),
-      assistant("a2", [
-        text("准备中", "streaming"),
+  it("streams the text being written and the state of the open segment", async () => {
+    const live = [
+      prompt("跑一下测试"),
+      assistant("a1", [
+        text("先跑一遍", "streaming"),
         tool("Bash", { stage: "running" }),
       ]),
     ];
 
-    const view = render(
-      <MessageList messages={messages} focusView isStreaming />,
-    );
+    const view = render(<MessageList messages={live} focusView isStreaming />);
     await view.settle();
     const frame = view.lastFrame() ?? "";
-    expect(frame).toContain("第二问");
-    // The narration is still moving, so it is not printed here; the live turn
-    // itself is `LoadingIndicator`'s job, not the transcript's.
-    expect(frame).not.toContain("准备中");
-    expect(frame).not.toContain(COUNT_LINE);
-    expect(frame).not.toContain("✻");
+    // The paragraph is in the dynamic zone, with the one-line state under it.
+    expect(frame).toContain("先跑一遍");
+    expect(frame).toContain("· 正在执行 Bash…");
+    // Nothing of the segment itself, and no count line: it is still open.
+    expect(frame).not.toContain(FOLD_LINE);
+    expect(countOccurrences(frame, "先跑一遍")).toBe(1);
+
+    view.rerender(
+      <MessageList
+        messages={[
+          prompt("跑一下测试"),
+          assistant("a1", [text("先跑一遍"), tool("Bash")]),
+        ]}
+        focusView
+      />,
+    );
+    await view.settle();
+    const settled = view.lastFrame() ?? "";
+    // The text moved into the history and the running line is gone.
+    expect(settled).toContain("先跑一遍");
+    expect(settled).toContain(`${FOLD_LINE}1 条过程`);
+    expect(settled).not.toContain("正在执行");
+    for (const [index, printed] of view.frames.entries()) {
+      expect(
+        countOccurrences(printed, "先跑一遍"),
+        `frame ${index} printed the paragraph twice:\n${printed}`,
+      ).toBeLessThanOrEqual(1);
+    }
   });
 
   it("settles a round once and keeps every printed row intact afterwards", async () => {
     const live = [
       prompt("第一问"),
-      assistant("a1", [tool("Bash", { stage: "running" })]),
+      assistant("a1", [
+        text("第一段", "streaming"),
+        tool("Bash", { stage: "running" }),
+      ]),
     ];
     const settled = [
       prompt("第一问"),
-      assistant("a1", [
-        tool("Bash"),
-        tool(SEND_USER_MESSAGE, { result: "第一答" }),
-      ]),
+      assistant("a1", [text("第一段"), tool("Bash")]),
     ];
     const nextRound = [
       ...settled,
       prompt("第二问"),
       assistant("a2", [
-        text("还在写", "streaming"),
+        text("第二段", "streaming"),
         tool("Read", { stage: "running" }),
       ]),
     ];
 
     const view = render(<MessageList messages={live} focusView isStreaming />);
     await view.settle();
-    // A live round prints its question and nothing else: no process, no
-    // answer, no count line.
-    expect(view.lastFrame()).toContain("第一问");
-    expect(view.lastFrame()).not.toContain("第一答");
-    expect(view.lastFrame()).not.toContain(COUNT_LINE);
+    expect(view.lastFrame()).toContain("第一段");
+    expect(view.lastFrame()).not.toContain(FOLD_LINE);
 
     view.rerender(<MessageList messages={settled} focusView />);
     await view.settle();
-    expect(view.lastFrame()).toContain("第一答");
-    expect(view.lastFrame()).toContain(`${COUNT_LINE}1 条过程`);
+    expect(view.lastFrame()).toContain(`${FOLD_LINE}1 条过程`);
 
     view.rerender(<MessageList messages={nextRound} focusView isStreaming />);
     await view.settle();
     const frame = view.lastFrame() ?? "";
     expect(frame).toContain("第二问");
-    expect(frame).not.toContain("还在写");
-    // The settled round is printed once: the live round that follows appends,
-    // it never reprints what is already on screen.
+    expect(frame).toContain("第二段");
+    expect(frame).toContain("· 正在执行 Read…");
+    // Every row of the settled round is printed exactly once, and the live round
+    // appended its own question and kept its paragraph in the dynamic zone.
     expect(countOccurrences(frame, "第一问")).toBe(1);
-    expect(countOccurrences(frame, "第一答")).toBe(1);
-    expect(countOccurrences(frame, `${COUNT_LINE}1 条过程`)).toBe(1);
-    // The live round appended its question and stopped there.
+    expect(countOccurrences(frame, "第一段")).toBe(1);
+    expect(countOccurrences(frame, `${FOLD_LINE}1 条过程`)).toBe(1);
     expect(countOccurrences(frame, "第二问")).toBe(1);
     for (const [index, printed] of view.frames.entries()) {
       expect(
-        countOccurrences(printed, "第一答"),
-        `frame ${index} reprinted the settled answer:\n${printed}`,
+        countOccurrences(printed, "第一段"),
+        `frame ${index} reprinted the settled paragraph:\n${printed}`,
       ).toBeLessThanOrEqual(1);
     }
+  });
+
+  it("does not print a reopened paragraph twice", async () => {
+    // A text block can reopen (stage "end" → "streaming"): its row is already
+    // frozen in the terminal, so the live zone must show only what came after
+    // it. The frozen row keeps its place either way.
+    const settled = [
+      prompt("问一句"),
+      assistant("a1", [text("The answer", "end")]),
+    ];
+    const reopened = [
+      prompt("问一句"),
+      assistant("a1", [text("The answer is 42", "streaming")]),
+    ];
+    const refinalized = [
+      prompt("问一句"),
+      assistant("a1", [text("The answer is 42", "end")]),
+    ];
+
+    const view = render(<MessageList messages={settled} focusView />);
+    await view.settle();
+    view.rerender(<MessageList messages={reopened} focusView isStreaming />);
+    await view.settle();
+    expect(view.lastFrame()).toContain("is 42");
+    view.rerender(<MessageList messages={refinalized} focusView />);
+    await view.settle();
+
+    for (const [index, printed] of view.frames.entries()) {
+      expect(
+        countOccurrences(printed, "The answer"),
+        `frame ${index} reprinted the frozen prefix:\n${printed}`,
+      ).toBeLessThanOrEqual(1);
+    }
+  });
+
+  it("adds no explanatory line of its own", async () => {
+    const messages = answeredRound(1);
+
+    const focus = render(<MessageList messages={messages} focusView />);
+    await focus.settle();
+    const frame = focus.lastFrame() ?? "";
+    // 屏幕上只有 welcome 和这一轮自己打印的行：怎么看完整过程由启动参数
+    // 本身决定，不额外打印说明。
+    expect(frame).not.toContain("聚焦视图：");
+    expect(frame).not.toContain("--focus");
+    expect(frame).toContain("答案[1]");
   });
 
   it("Ctrl+O still shows the whole process in focus mode", async () => {
@@ -250,11 +271,10 @@ describe("MessageList focus view", () => {
     );
     await view.settle();
     const frame = view.lastFrame() ?? "";
+    // Expanded rows spell the process out: the paragraph, the call, the answer.
     expect(frame).toContain("过程 1");
-    // Expanded rows spell the call out instead of showing its one-line params.
     expect(frame).toContain("● Bash");
-    expect(frame).toContain(SEND_USER_MESSAGE);
-    expect(frame).not.toContain(COUNT_LINE);
+    expect(frame).not.toContain(FOLD_LINE);
   });
 
   it("still cuts on the message count, and never cuts a round in half", async () => {
@@ -267,11 +287,12 @@ describe("MessageList focus view", () => {
     const frame = view.lastFrame() ?? "";
     // 40 messages, 30 kept: the first five rounds are gone as a whole.
     expect(frame).not.toContain("第[1]问");
-    expect(frame).not.toContain("答案[1]");
+    expect(frame).not.toContain("过程 1\n");
     expect(frame).toContain("第[6]问");
+    expect(frame).toContain("过程 6");
     expect(frame).toContain("答案[6]");
     expect(frame).toContain("第[20]问");
     expect(frame).toContain("答案[20]");
-    expect(countOccurrences(frame, `${COUNT_LINE}2 条过程`)).toBe(15);
+    expect(countOccurrences(frame, `${FOLD_LINE}1 条过程`)).toBe(15);
   });
 });

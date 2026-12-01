@@ -43,7 +43,6 @@ import {
   READ_TOOL_NAME,
   REPORT_FINDINGS_TOOL_NAME,
   SEND_USER_FILE_TOOL_NAME,
-  SEND_USER_MESSAGE_TOOL_NAME,
   SKILL_TOOL_NAME,
   TASK_CREATE_TOOL_NAME,
   TASK_GET_TOOL_NAME,
@@ -128,10 +127,6 @@ import {
   renderSendUserFileResultData,
   type SendUserFileResultData,
 } from "./sendUserFile.js";
-import {
-  renderSendUserMessageResultData,
-  type SendUserMessageResultData,
-} from "./sendUserMessage.js";
 import { renderSkillResultData, type SkillResultData } from "./skill.js";
 import {
   renderTaskCreateResultData,
@@ -209,8 +204,6 @@ const RENDERERS: Record<string, ToolResultRenderer> = {
     renderReportFindingsResultData(data as ReportFindingsResultData),
   [SEND_USER_FILE_TOOL_NAME]: (data) =>
     renderSendUserFileResultData(data as SendUserFileResultData),
-  [SEND_USER_MESSAGE_TOOL_NAME]: (data) =>
-    renderSendUserMessageResultData(data as SendUserMessageResultData),
   [SKILL_TOOL_NAME]: (data) => renderSkillResultData(data as SkillResultData),
   [TASK_CREATE_TOOL_NAME]: (data) =>
     renderTaskCreateResultData(data as TaskCreateResultData),
