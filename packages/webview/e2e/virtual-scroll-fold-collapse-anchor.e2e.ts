@@ -1,6 +1,7 @@
 import { Page } from "@playwright/test";
 import { test, expect } from "./utils/webviewTestHarness.js";
 import { MessageInjector } from "./utils/messageInjector.js";
+import { waitForLayoutStable } from "./utils/settle.js";
 import { Message } from "wave-agent-sdk";
 
 /**
@@ -100,21 +101,21 @@ test.describe("收起时的锚点补偿", () => {
     });
     await injector.updateMessages(buildMessages());
     await injector.endStreaming();
-    await webviewPage.waitForTimeout(2500);
+    await waitForLayoutStable(webviewPage, { minWaitMs: 400 });
 
     // 从底部往上离底 400px：仍在一屏之内，但已经不钉底。
     await webviewPage.evaluate(() => {
       const c = document.getElementById("messagesContainer")!;
       c.scrollTop = c.scrollTop - 400;
     });
-    await webviewPage.waitForTimeout(900);
+    await waitForLayoutStable(webviewPage, { minWaitMs: 150, quietFrames: 2 });
     expect(await fromBottom(webviewPage)).toBeGreaterThan(300);
 
     // 开启聚焦视图 = 每一轮收成一行卡头，内容瞬间变矮上万像素。
     await webviewPage.getByTestId("more-btn").click();
-    await webviewPage.waitForTimeout(200);
+    // 菜单项出现即可点：Playwright 的 actionability 自己会等它稳定。
     await webviewPage.getByTestId("more-menu-focus-view-on").click();
-    await webviewPage.waitForTimeout(1500);
+    await waitForLayoutStable(webviewPage, { minWaitMs: 400 });
 
     expect(
       await webviewPage.locator('[data-testid="focus-fold"]').count(),

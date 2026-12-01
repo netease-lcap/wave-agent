@@ -1,6 +1,7 @@
 import { CDPSession, Page } from "@playwright/test";
 import { test, expect } from "./utils/webviewTestHarness.js";
 import { MessageInjector } from "./utils/messageInjector.js";
+import { waitForLayoutStable } from "./utils/settle.js";
 import { Message } from "wave-agent-sdk";
 
 /**
@@ -225,7 +226,7 @@ test.describe("virtual list scroll drift", () => {
     });
     await injector.updateMessages(buildMessages(24));
     await injector.endStreaming();
-    await webviewPage.waitForTimeout(1200);
+    await waitForLayoutStable(webviewPage, { minWaitMs: 400 });
 
     await installScrollRecorder(webviewPage);
     // 离开底部：钉底状态下账本变化走「跟随到底」，是另一条路径。滚动事件里
@@ -280,7 +281,7 @@ test.describe("virtual list scroll drift", () => {
     const firstPage = buildMessages(24);
     await injector.updateMessages(firstPage);
     await injector.endStreaming();
-    await webviewPage.waitForTimeout(1200);
+    await waitForLayoutStable(webviewPage, { minWaitMs: 400 });
 
     await installScrollRecorder(webviewPage);
     // 离开底部：钉底那一路走「跟随到底」，是另一条路径。
@@ -375,7 +376,7 @@ test.describe("virtual list scroll drift", () => {
     const firstPage = buildMessages(40);
     await injector.updateMessages(firstPage);
     await injector.endStreaming();
-    await webviewPage.waitForTimeout(1500);
+    await waitForLayoutStable(webviewPage, { minWaitMs: 400 });
 
     const measure = () =>
       webviewPage.evaluate(() => {
@@ -524,7 +525,7 @@ test.describe("virtual list scroll drift", () => {
     const firstPage = buildMessages(24);
     await injector.updateMessages(firstPage);
     await injector.endStreaming();
-    await webviewPage.waitForTimeout(1200);
+    await waitForLayoutStable(webviewPage, { minWaitMs: 400 });
 
     const measure = () =>
       webviewPage.evaluate(() => {
