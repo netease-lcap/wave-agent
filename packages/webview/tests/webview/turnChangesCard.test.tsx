@@ -145,7 +145,17 @@ describe("改动条的估高与路径拆分", () => {
     // 名字、目录、增删照旧显示：这一轮改了多少仍然是事实。
     expect(rows[0]).toHaveTextContent("a.ts");
     expect(rows[0]).toHaveTextContent("+4");
-    expect(rows[0].getAttribute("title")).toContain("无法在这里打开");
+
+    // 为什么打不开挂在悬停气泡上（中文），不用原生 `title`：后者的浮层由浏览器
+    // 自己画、样式压不住，晚约一秒才出，也留不进截图。
+    expect(rows[0]).not.toHaveAttribute("title");
+    const tooltip = screen.getByRole("tooltip", { hidden: true });
+    expect(tooltip).toHaveTextContent(
+      "这个文件不在本会话的目录内，无法在这里打开。",
+    );
+    // 悬停真会把它显出来（外层是气泡的触发器，不是行本身）。
+    fireEvent.mouseEnter(rows[0].parentElement!);
+    expect(tooltip.className).toContain("visible");
 
     fireEvent.click(rows[0]);
     expect(onOpenFile).not.toHaveBeenCalled();
@@ -168,6 +178,8 @@ describe("改动条的估高与路径拆分", () => {
     // 只断掉入口，不额外加灰度：class 与「本来就没有 onOpenFile」的静态行完全一样
     //（CC 的静态行那套样式里也没有任何颜色类）。
     expect(rows[1].className).toBe("turn-changes-row turn-changes-row--static");
+    // 外面多一层气泡容器，它得把这个位置占住（CSS 里换回满宽的那个类名）。
+    expect(rows[1].parentElement?.className).toContain("turn-changes-row-wrap");
 
     fireEvent.click(rows[0]);
     expect(onOpenFile).toHaveBeenCalledWith("/repo/src/a.ts");
