@@ -10,6 +10,7 @@ import React, {
 } from "react";
 import { ChevronIcon } from "./ChevronIcon";
 import { MoreIcon } from "./HeaderIcons";
+import { SessionRailStripGlyph } from "./SessionRailStripIcons";
 import { Tooltip } from "./Tooltip";
 import { useClickOutside } from "../utils/useClickOutside";
 import "../styles/SessionRailCard.css";
@@ -166,7 +167,6 @@ export const SessionRailCard: React.FC<SessionRailCardProps> = ({
   }, [compact, stripOpen]);
 
   const stripLabel = typeof title === "string" ? title : "卡片";
-  const stripGlyph = typeof title === "string" ? [...title][0] : "•";
 
   // 卡片本体：完整档直接画，图标条档摊在浮层里 —— 两种形态是同一份东西（标题行 +
   // 正文 + 「⋯」），只有外层壳不同。
@@ -296,7 +296,7 @@ export const SessionRailCard: React.FC<SessionRailCardProps> = ({
             onClick={() => setStripOpen((open) => !open)}
           >
             <span className="session-rail-strip-glyph" aria-hidden="true">
-              {stripGlyph}
+              <SessionRailStripGlyph id={id} title={title} />
             </span>
           </button>
         </Tooltip>

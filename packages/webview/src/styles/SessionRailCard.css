@@ -71,10 +71,27 @@
   outline-offset: 2px;
 }
 
+/* 图标条里的那枚标识：原先是标题首字（13/600），现在换成 16px 图标（见
+   `SessionRailStripIcons.tsx` 的选件表）。盒子钉成 16×16 居中，图标自己的视框
+   就是 16，摆进来不需要再借字体行高去对位；字号的声明留着，是给「没登记的卡
+   退回首字」那一路用的。 */
 .session-rail-strip-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
   font-size: 13px;
   font-weight: 600;
   line-height: 1;
+  color: inherit;
+}
+
+/* 图标一律吃按钮的字色（静止是 `--vscode-foreground`，悬停/摊开时按钮自己提亮），
+   不在这里另设一档。 */
+.session-rail-strip-glyph svg {
+  display: block;
+  color: inherit;
 }
 
 /* 摊开的那张卡：浮在对话列之上（往左探出 252px），列宽一点不动 —— 降级的意义
