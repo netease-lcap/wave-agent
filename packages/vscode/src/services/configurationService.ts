@@ -4,6 +4,7 @@ import type {
   UserPreferenceSettings,
   UserPreferenceSettingsView,
   UserPreferenceSource,
+  ViewMode,
 } from "wave-agent-sdk/host";
 
 export interface ConfigurationData {
@@ -30,6 +31,8 @@ export interface ConfigurationData {
    * spec core/repl-tool.md 边界说明「设置页只露二级开关」）。
    */
   enableReplCoreTools?: boolean;
+  /** 默认视图档位（顶层 `viewMode`，缺省为 `default`；spec ui/focus-view.md 场景 1）。 */
+  viewMode?: ViewMode;
   /**
    * 每个用户偏好键的来源层（`remote` / `user` / `env` / `default`）：回包带上
    * 它，设置页才能把被组织配置（Remote）覆盖的键显示为「生效值 + 置灰」而不是
@@ -137,5 +140,9 @@ function pickUserPreferences(
   // 核心工具收进 REPL（Code Mode）：总开关 enableRepl 不在设置页，故只透传二级开关。
   if (configData.enableReplCoreTools !== undefined)
     patch.enableReplCoreTools = configData.enableReplCoreTools;
+  // 视图档位（顶层 viewMode，spec ui/focus-view.md 场景 1）：设置页那颗开关写
+  // focus / default；`verbose` 只为我们读 CC 的配置文件而接受，本端不写它。
+  if (configData.viewMode === "focus" || configData.viewMode === "default")
+    patch.viewMode = configData.viewMode;
   return patch;
 }

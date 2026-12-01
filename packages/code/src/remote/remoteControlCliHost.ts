@@ -36,6 +36,7 @@ import type {
 import {
   listSessions,
   readRecentWorkdirs,
+  readUserPreferenceView,
   rememberRecentWorkdir,
 } from "wave-agent-sdk";
 import {
@@ -208,6 +209,16 @@ export class RemoteControlCliHost implements RemoteControlHost {
         await this.session.renameSession(title);
         return null;
       }
+      // 聚焦视图的持久默认（settings.json 顶层 `viewMode`，spec
+      // ui/focus-view.md 场景 1）：前台 CLI 这条本机自己就是 owner（没有 daemon
+      // 代为持盘），直接读用户级文件 —— 判据与 `getRecentWorkdirs` 同一档：
+      // 「本机的事实」不必问会话。**只读**：远控页的写入口只有 `/focus`（会话级、
+      // 不落盘），持久默认由桌面端/插件端设置页改，所以没有 `setViewMode`。
+      // 只认 `focus` / `default`：`verbose` 是读兼容档。
+      case "getViewMode":
+        return readUserPreferenceView().values.viewMode === "focus"
+          ? "focus"
+          : "default";
       case "compact":
         await this.session.compact(
           typeof p.customInstructions === "string"

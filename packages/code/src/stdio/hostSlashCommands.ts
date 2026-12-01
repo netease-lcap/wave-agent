@@ -200,6 +200,16 @@ export const HOST_SLASH_COMMANDS: readonly HostSlashCommandSpec[] = [
     // 页面上没有计划预览面板，计划正文渲染在 ExitPlanMode 的审批卡里。
     surfaces: GUIS,
   },
+  {
+    id: "focus",
+    description: "切换聚焦视图（只对当前对话生效）",
+    runOnSelect: true,
+    // 四端都实现：折叠是 webview 自己的渲染（spec ui/focus-view.md 场景 1），
+    // 不依赖编辑器、文件系统或面板机制，所以远控页也列。持久默认是设置页的
+    // 「聚焦视图」那一行（settings.json 顶层 `viewMode`），这条只管当前会话。
+    surfaces: ALL,
+    argumentHint: "[on|off]",
+  },
 ];
 
 /** The table as one surface sees it, already in wire shape. */

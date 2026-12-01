@@ -130,6 +130,7 @@ export async function main() {
         type: "string",
         global: false,
       })
+
       .option("dangerously-skip-permissions", {
         description: "Skip all permission checks (dangerous)",
         type: "boolean",

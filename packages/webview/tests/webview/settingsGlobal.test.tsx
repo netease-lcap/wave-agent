@@ -969,19 +969,15 @@ describe("SettingsPage「核心工具收进 REPL（Code Mode）」行（顶层 e
 
 /**
  * 聚焦视图（spec ui/focus-view.md 场景 1）：开关只在这一处 —— 聊天界面上没有按钮。
- * 纯显示偏好按端落 localStorage，不走 updateConfiguration，所以断言落在
- * localStorage 与 onSave 没被调用上（后者防止有人把它误接进 settings.json）。
+ * 它 2026-12-01 升格成 settings.json 的顶层键 `viewMode`（「默认视图」），四端读
+ * 同一份配置；`/focus` 只是本会话的临时覆盖，不落盘。
  */
-describe("SettingsPage「聚焦视图」行（全局显示偏好，落 localStorage）", () => {
-  const FOCUS_KEY = "wave.chat.focusView";
-
+describe("SettingsPage「聚焦视图」行（落 settings.json 的 viewMode）", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    window.localStorage.clear();
   });
 
   afterEach(() => {
-    window.localStorage.clear();
     delete window.waveHostType;
   });
 
@@ -989,34 +985,36 @@ describe("SettingsPage「聚焦视图」行（全局显示偏好，落 localStor
     return screen.getByLabelText("聚焦视图") as HTMLInputElement;
   }
 
-  it("缺省关：本地没有这颗键时开关是关的", () => {
+  it("缺省关：settings.json 没有 viewMode 时开关是关的", () => {
     renderGlobalView({ configurationData: {} });
 
     expect(focusSwitch().checked).toBe(false);
   });
 
-  it("偏好已是开时回填为开", () => {
-    window.localStorage.setItem(FOCUS_KEY, "1");
-    renderGlobalView({ configurationData: {} });
-
+  it("viewMode 已是 focus 时回填为开（verbose 等其它值按非聚焦读）", () => {
+    renderGlobalView({ configurationData: { viewMode: "focus" } });
     expect(focusSwitch().checked).toBe(true);
   });
 
-  it("拨到开 → 写进本地偏好，且不进 settings.json", () => {
+  it('拨到开 → 写 viewMode: "focus"', () => {
     const { onSave } = renderGlobalView({ configurationData: {} });
 
     fireEvent.click(focusSwitch());
 
-    expect(window.localStorage.getItem(FOCUS_KEY)).toBe("1");
-    expect(onSave).not.toHaveBeenCalled();
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({ viewMode: "focus" }),
+    );
   });
 
-  it("关掉 → 删掉这颗键（默认态不留垃圾）", () => {
-    window.localStorage.setItem(FOCUS_KEY, "1");
-    renderGlobalView({ configurationData: {} });
+  it("关掉 → 写回 default（不删键：CLI 侧按同一份值启动）", () => {
+    const { onSave } = renderGlobalView({
+      configurationData: { viewMode: "focus" },
+    });
 
     fireEvent.click(focusSwitch());
 
-    expect(window.localStorage.getItem(FOCUS_KEY)).toBeNull();
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({ viewMode: "default" }),
+    );
   });
 });

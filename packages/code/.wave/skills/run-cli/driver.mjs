@@ -119,12 +119,17 @@ class Screen {
   }
   csi(params, final) {
     const n = params.split(";").map((p) => (p === "" ? undefined : Number(p)));
-    const first = n[0] ?? 1;
+    // ECMA-48: a 0 parameter means "the default" for these. Terminals emit
+    // [0;0H for "home" (the CLI's clear-screen sequence does), and taking the
+    // 0 literally puts the cursor on row -1 — the next write then crashes.
+    const at = (value, fallback = 1) =>
+      value === undefined || value === 0 ? fallback : value;
+    const first = at(n[0]);
     switch (final) {
       case "H":
       case "f":
-        this.y = Math.min(this.rows - 1, (n[0] ?? 1) - 1);
-        this.x = Math.min(this.cols - 1, (n[1] ?? 1) - 1);
+        this.y = Math.min(this.rows - 1, at(n[0]) - 1);
+        this.x = Math.min(this.cols - 1, at(n[1]) - 1);
         break;
       case "A":
         this.y = Math.max(0, this.y - first);
@@ -154,6 +159,10 @@ class Screen {
       }
       case "J": {
         const mode = n[0] ?? 0;
+        // 3 = erase the scrollback, which this fixed grid does not model; erasing
+        // it as "everything below the cursor" (the old fallback) blanked the
+        // screen on the CLI's \x1b[2J\x1b[3J clear.
+        if (mode === 3) break;
         if (mode === 2) for (const row of this.grid) row.fill(" ");
         else if (mode === 1) {
           for (let y = 0; y < this.y; y++) this.grid[y].fill(" ");

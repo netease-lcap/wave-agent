@@ -39,6 +39,7 @@ import type {
   UserPreferenceKey,
   UserPreferenceSource,
   TranscriptOutlineEntry,
+  ViewMode,
 } from "wave-agent-sdk/types";
 import type { SessionMetadata, SessionData } from "wave-agent-sdk/types";
 import type { ToolBlockUpdateCallbackParams } from "wave-agent-sdk/types";
@@ -90,6 +91,7 @@ export type {
   ToolBlockUpdateCallbackParams,
   UserPreferenceKey,
   UserPreferenceSource,
+  ViewMode,
 };
 
 // Slash command types
@@ -1485,6 +1487,13 @@ export interface ConfigurationData {
    * （spec core/repl-tool.md 边界说明「设置页只露二级开关」）。
    */
   enableReplCoreTools?: boolean;
+  /**
+   * 默认视图档位（settings.json 顶层 `viewMode`，缺省 `"default"`）：`"focus"`
+   * 即聚焦视图。这是**持久默认**——`/focus` 命令改的是当前会话的临时覆盖、
+   * 不落盘（spec ui/focus-view.md 场景 1 的两层模型）。`"verbose"` 只为兼容
+   * CC 写下的配置文件而接受，我们不提供那一档，按非 `focus` 处理。
+   */
+  viewMode?: ViewMode;
   /**
    * 每个用户偏好键的来源层：用户级 `~/.wave/settings.json` 是用户偏好的**落点**，
    * 但生效值可能来自更高层（`remote` = 企业下发的组织配置，`env` = 机器环境变量）。

@@ -188,9 +188,15 @@ describe("回到最新入口", () => {
    * （行高从一大截压成一行）就得在同一帧里重新对一次账。
    */
   it("收起的这一轮把内容压回一屏内时，入口当场收回而不是等下一个事件", async () => {
-    window.localStorage.setItem("wave.chat.focusView", "1");
     try {
       renderChatApp();
+      // 聚焦视图的默认值来自 settings.json 的 `viewMode`（2026-12-01 从
+      // localStorage 升格），宿主在挂载后随 `configurationResponse` 下发。
+      act(() => {
+        sendCommand("configurationResponse", {
+          configurationData: { viewMode: "focus" },
+        });
+      });
       act(() => {
         sendCommand("updateMessages", {
           messages: [

@@ -249,54 +249,19 @@ describe("More Menu — 远控页的「切换电脑」", () => {
 });
 
 /**
- * 远控页没有设置页，聚焦视图这条显示偏好的入口就落在「更多」菜单里
- * （spec ui/focus-view.md 场景 1、remote/remote-web.md 场景 25）。它是纯显示
- * 偏好：只读写 localStorage，不发任何宿主命令。
+ * 聚焦视图在这一页只有 `/focus` 一条入口（2026-12-01 拍板去掉「更多」里那一行，
+ * spec ui/focus-view.md 场景 1）：同一件事两个入口就得给出「谁写得过谁」的规则，
+ * 而命令本来就四端都拦、不依赖宿主界面，也不用为托管配置单独做置灰。
+ * 「快照漏带 viewMode 不能把档位打回普通」那条守卫仍在 ChatApp 里，它要靠真的
+ * 折叠才看得见，所以用例放在 focusView.test.tsx。
  */
-describe("More Menu — 远控页的聚焦视图开关", () => {
+describe("More Menu — 没有聚焦视图那一行", () => {
   afterEach(() => {
     delete window.waveRemotePage;
-    window.localStorage.clear();
   });
 
-  it("默认是「开启聚焦视图」，点一下写进 localStorage 并收起菜单", () => {
+  it("远控页与四个本地宿主都不出现（入口是 /focus 与设置页）", () => {
     window.waveRemotePage = true;
-    const { vscode } = renderChatApp();
-
-    openMoreMenu();
-    expect(screen.getByTestId("more-menu-focus-view-on")).toHaveTextContent(
-      "开启聚焦视图",
-    );
-
-    vscode.postMessage.mockClear();
-    act(() => {
-      fireEvent.click(screen.getByTestId("more-menu-focus-view-on"));
-    });
-
-    expect(window.localStorage.getItem("wave.chat.focusView")).toBe("1");
-    // 纯本地开关，不惊动宿主
-    expect(vscode.postMessage).not.toHaveBeenCalled();
-    expect(screen.queryByTestId("more-menu")).toBeNull();
-  });
-
-  it("已开启时那一行是「关闭聚焦视图」，点一下把偏好清掉", () => {
-    window.waveRemotePage = true;
-    window.localStorage.setItem("wave.chat.focusView", "1");
-    renderChatApp();
-
-    openMoreMenu();
-    expect(screen.getByTestId("more-menu-focus-view-off")).toHaveTextContent(
-      "关闭聚焦视图",
-    );
-
-    act(() => {
-      fireEvent.click(screen.getByTestId("more-menu-focus-view-off"));
-    });
-
-    expect(window.localStorage.getItem("wave.chat.focusView")).toBeNull();
-  });
-
-  it("四个本地宿主不出现这一行（它们的入口是设置页）", () => {
     renderChatApp();
 
     openMoreMenu();

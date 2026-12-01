@@ -1,0 +1,413 @@
+import type { Message, MessageBlock, ToolBlock } from "wave-agent-sdk";
+import {
+  EXIT_PLAN_MODE_TOOL_NAME,
+  SEND_USER_FILE_TOOL_NAME,
+} from "wave-agent-sdk";
+
+/**
+ * One row of the terminal's focus view (`viewMode: "focus"`, or `/focus`).
+ *
+ * Rows are cut on **assistant text blocks**: every text block stays, and the
+ * process that sits between two of them (tool calls, thinking, compaction
+ * blocks) folds into a single `fold` row per segment. Same split rule as the
+ * webview's focus view (docs/specs/ui/focus-view.md); only the folded shape
+ * differs, because terminal history cannot be expanded again.
+ *
+ * Rows carry the index of the round's **last** message rather than of the block
+ * they came from: `<Static>` truncation keeps cutting on message count, and a
+ * round must never be cut in half (its text would print without its question).
+ */
+export type FocusRow =
+  /** The user's own words, text and images, printed in full. */
+  | {
+      kind: "question";
+      key: string;
+      messageIndex: number;
+      message: Message;
+      block: MessageBlock;
+    }
+  /** An assistant text block, rendered as markdown like any assistant text. */
+  | { kind: "text"; key: string; messageIndex: number; content: string }
+  /** A result the user asked for (a delivered file, an approved plan). */
+  | {
+      kind: "kept";
+      key: string;
+      messageIndex: number;
+      message: Message;
+      block: MessageBlock;
+    }
+  /** A notice line: it tells the user why a turn stopped, so it stays. */
+  | {
+      kind: "notice";
+      key: string;
+      messageIndex: number;
+      message: Message;
+      block: MessageBlock;
+    }
+  /** One process segment, folded into a single line carrying its block count. */
+  | { kind: "fold"; key: string; messageIndex: number; count: number };
+
+/**
+ * What the dynamic zone shows for the round that is still running.
+ *
+ * Only the last round can be live, and only while it has not settled
+ * (`isStreaming`, or a block of it still in flight). A settled round leaves
+ * this empty: its text has become a row by then.
+ */
+export interface FocusLive {
+  /**
+   * The assistant text block being written right now, in full.
+   *
+   * `key` is the row key the block gets once it is final. It is needed because
+   * a block can reopen (`stage "end"` → `"streaming"`, the same reopen the
+   * normal view's `frozenContentRef` handles) after its row was printed: the
+   * renderer then shows only the tail beyond the frozen row instead of the
+   * whole block a second time.
+   */
+  text?: { key: string; content: string };
+  /**
+   * `正在执行 Bash…` — the call the open process segment is running.
+   *
+   * Absent when no tool is in flight: `LoadingIndicator` already renders the
+   * turn's "✻ Thinking | tokens | Esc to abort" line, and a second "thinking"
+   * line under it would only be noise.
+   */
+  status?: string;
+}
+
+export interface FocusProjection {
+  /**
+   * Rows for the append-only `<Static>` zone, in display order.
+   *
+   * Invariant: a row is final when it appears here, so printing it can never
+   * need a rewrite. Everything still moving is either withheld (and handed to
+   * `live`) or counted as an open segment — that is what the "close a segment
+   * only behind a resident row, or when the round settles" rule buys.
+   *
+   * The sequence is append-only with one exception: a text block that reopens
+   * (stage "end" → "streaming") goes back to `live` until it ends again, so its
+   * row is missing from this projection in between. The renderer commits rows by
+   * key for exactly that case, which is what keeps `<Static>`'s frozen prefix
+   * intact (see MessageList).
+   */
+  rows: FocusRow[];
+  /** What the dynamic zone shows; empty once the last round has settled. */
+  live: FocusLive;
+}
+
+export interface FocusProjectionInput {
+  /** Messages in transcript order, with meta messages already filtered out. */
+  messages: Message[];
+  /**
+   * The runtime's live-turn signal (`useChat`'s `isLoading`). A round only
+   * settles once the turn is over: what it printed into the append-only
+   * `<Static>` zone must never change afterwards.
+   */
+  isStreaming: boolean;
+}
+
+/**
+ * How one block of a round shows up in focus mode.
+ *
+ * `process` blocks are the only ones that can be folded; everything else is a
+ * resident row that stays on screen where it is.
+ */
+type BlockRole =
+  | "invisible"
+  | "question"
+  | "text"
+  | "kept"
+  | "notice"
+  | "process";
+
+interface FocusRound {
+  /** Index of the round's first message in the input list. */
+  start: number;
+  /** Index of its last message (inclusive). */
+  end: number;
+  /** Stable prefix for the keys of the rows derived from this round. */
+  key: string;
+}
+
+/** Does the normal (non-focus) view print a row for this block at all? */
+const isRenderedInFullView = (block: MessageBlock): boolean => {
+  switch (block.type) {
+    case "text":
+      return block.content.trim() !== "";
+    case "reasoning":
+      // A blank thinking block renders nothing (ReasoningDisplay returns null).
+      return block.content.trim() !== "";
+    case "tool":
+    case "compact":
+    case "notice":
+    case "image":
+      return true;
+    case "file_history":
+    case "task_notification":
+      // Neither has a terminal representation: host bookkeeping, not a row.
+      return false;
+  }
+};
+
+/** Is the block still working (tool executing, text or thinking streaming)? */
+const isInFlight = (block: MessageBlock): boolean =>
+  (block.type === "tool" &&
+    (block.stage === "start" ||
+      block.stage === "streaming" ||
+      block.stage === "running")) ||
+  ((block.type === "reasoning" || block.type === "text") &&
+    block.stage === "streaming");
+
+/**
+ * A tool call that has finished and produced something to show.
+ *
+ * The stage check matters: a call in flight already carries its params, so
+ * without it a slow `SendUserFile` would be printed into the append-only zone
+ * as if it had been delivered, and could then never be corrected.
+ */
+const isSuccessfulToolBlock = (block: MessageBlock): block is ToolBlock =>
+  block.type === "tool" &&
+  !isInFlight(block) &&
+  block.success !== false &&
+  block.error === undefined;
+
+/**
+ * Tools whose block is a result for the user rather than process: a delivered
+ * file, a plan they had to approve. Folding those away would hide the very
+ * thing the round produced — and unlike a tool call there is no other place to
+ * read them.
+ *
+ * `AskUserQuestion` is deliberately *not* here: its question and options are a
+ * page-level dialog, and by the time the round is printed the answer is just
+ * part of how the round got there.
+ */
+const KEPT_TOOL_NAMES = new Set([
+  SEND_USER_FILE_TOOL_NAME,
+  EXIT_PLAN_MODE_TOOL_NAME,
+]);
+
+const isKeptTool = (block: MessageBlock): boolean =>
+  isSuccessfulToolBlock(block) &&
+  block.name !== undefined &&
+  KEPT_TOOL_NAMES.has(block.name);
+
+/**
+ * Classify one block. Both the rows and the counts go through this, so a folded
+ * count can never disagree with what the rows actually show.
+ */
+const classifyBlock = (message: Message, block: MessageBlock): BlockRole => {
+  if (!isRenderedInFullView(block)) return "invisible";
+  if (message.role === "user") {
+    // A prompt's text and images are the question; nothing else in a user
+    // message has a row here.
+    return block.type === "text" || block.type === "image"
+      ? "question"
+      : "invisible";
+  }
+  switch (block.type) {
+    case "text":
+      return "text";
+    case "notice":
+      return "notice";
+    case "tool":
+      return isKeptTool(block) ? "kept" : "process";
+    case "reasoning":
+    case "compact":
+    case "image":
+      return "process";
+    case "file_history":
+    case "task_notification":
+      return "invisible";
+  }
+};
+
+/**
+ * Split the transcript into rounds: one user prompt starts a round and runs to
+ * the message before the next one.
+ *
+ * A transcript that opens with assistant messages (a restored one whose prompt
+ * is already out of the window) still gets a round, so no block is left
+ * unclassified.
+ */
+const splitRounds = (messages: Message[]): FocusRound[] => {
+  const rounds: FocusRound[] = [];
+  messages.forEach((message, index) => {
+    if (message.role === "user" || rounds.length === 0) {
+      // The key must not carry the position: compaction rebuilds the list as
+      // [summary, ...the last rounds] and every kept round shifts, which would
+      // hand it a fresh key and make the append-only zone print it again.
+      rounds.push({ start: index, end: index, key: message.id });
+      return;
+    }
+    rounds[rounds.length - 1].end = index;
+  });
+  return rounds;
+};
+
+interface RoundProjection {
+  rows: FocusRow[];
+  live: FocusLive;
+}
+
+/**
+ * Project one round: resident rows in place, process segments folded into one
+ * line each, and the still-moving tail handed to `live`.
+ */
+const projectRound = (
+  roundMessages: Message[],
+  round: FocusRound,
+  isLive: boolean,
+): RoundProjection => {
+  const rows: FocusRow[] = [];
+  /**
+   * Keys of the process blocks seen since the last resident row: they become
+   * ONE `fold` row when the segment closes.
+   *
+   * A segment closes behind a resident row, or when the round settles — never
+   * earlier. `<Static>` cannot rewrite a printed row, so the count has to be
+   * final at the moment it is printed, and the tail segment of a running round
+   * is still going to grow.
+   */
+  let segment: string[] = [];
+  let liveText: FocusLive["text"];
+  let liveTool: string | undefined;
+
+  const closeSegment = () => {
+    if (segment.length === 0) return;
+    // The first block of the segment keys the row, so appending more process
+    // blocks afterwards can never mint a second row for the same segment.
+    rows.push({
+      kind: "fold",
+      key: `${segment[0]}:fold`,
+      messageIndex: round.end,
+      count: segment.length,
+    });
+    segment = [];
+  };
+
+  for (const message of roundMessages) {
+    message.blocks.forEach((block, blockIndex) => {
+      const key = `${round.key}:${message.id}:${blockIndex}`;
+      const role = classifyBlock(message, block);
+      if (role === "invisible") return;
+      // Only the last round can still be moving. In any other round the block
+      // is final by definition: the user has already left it behind, and what
+      // it holds must reach the screen.
+      const pending = isLive && isInFlight(block);
+
+      if (role === "process") {
+        segment.push(key);
+        // Only a call that is still running names the state line; once it is
+        // done the segment is just waiting for the model again, and
+        // `LoadingIndicator` already says so.
+        liveTool =
+          pending && block.type === "tool" && block.name
+            ? block.name
+            : undefined;
+        return;
+      }
+
+      // Every other role is a resident row: it stays on screen, in place, and
+      // closes the process segment in front of it.
+      closeSegment();
+
+      switch (role) {
+        case "question":
+          rows.push({
+            kind: "question",
+            key,
+            messageIndex: round.end,
+            message,
+            block,
+          });
+          return;
+        case "notice":
+          rows.push({
+            kind: "notice",
+            key,
+            messageIndex: round.end,
+            message,
+            block,
+          });
+          return;
+        case "kept":
+          rows.push({
+            kind: "kept",
+            key,
+            messageIndex: round.end,
+            message,
+            block,
+          });
+          return;
+        case "text":
+          // `role` came from the block, so this only narrows the type: a
+          // non-text block never classifies as `text`.
+          if (block.type !== "text") return;
+          if (pending) {
+            // Still growing: printing it now would freeze a prefix and lose the
+            // rest. It is the live zone's job until the block ends.
+            liveText = { key, content: block.content };
+            return;
+          }
+          liveText = undefined;
+          rows.push({
+            kind: "text",
+            key,
+            messageIndex: round.end,
+            content: block.content,
+          });
+          return;
+      }
+    });
+  }
+
+  // The tail segment of a running round stays open: the live status line is
+  // what the user sees, and its count would still grow before it is final.
+  if (!isLive) closeSegment();
+
+  if (!isLive) return { rows, live: {} };
+
+  return {
+    rows,
+    live: {
+      ...(liveText ? { text: liveText } : {}),
+      ...(liveTool ? { status: `正在执行 ${liveTool}…` } : {}),
+    },
+  };
+};
+
+/**
+ * The terminal's focus view: every assistant text block stays, and the process
+ * between two of them folds into one grey line.
+ *
+ * Pure — the caller owns the live-turn signal. Two outputs, two zones:
+ *
+ * - `rows` go to Ink's append-only `<Static>` zone. Everything they contain is
+ *   final; a settled round's rows never change, and a running round only adds
+ *   at the end — that is what lets `<Static>` keep its frozen prefix.
+ * - `live` is the dynamic zone of the round that is still running: the text
+ *   being written and the one-line state of the open segment. Empty once that
+ *   round settles.
+ */
+export const projectFocusView = ({
+  messages,
+  isStreaming,
+}: FocusProjectionInput): FocusProjection => {
+  const rounds = splitRounds(messages);
+  const rows: FocusRow[] = [];
+  let live: FocusLive = {};
+  rounds.forEach((round, index) => {
+    const roundMessages = messages.slice(round.start, round.end + 1);
+    // The runtime signal decides; a block still marked in flight keeps the last
+    // round live too, so a host that does not pass it cannot print a premature
+    // row.
+    const isLive =
+      index === rounds.length - 1 &&
+      (isStreaming ||
+        roundMessages.some((message) => message.blocks.some(isInFlight)));
+    const projected = projectRound(roundMessages, round, isLive);
+    rows.push(...projected.rows);
+    if (isLive) live = projected.live;
+  });
+  return { rows, live };
+};

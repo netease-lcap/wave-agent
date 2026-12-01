@@ -34,6 +34,12 @@ const hostNotice = vi.hoisted(() => ({
   subscribers: [] as Array<(notice: { kind: string; message: string }) => void>,
 }));
 
+// `settings.json` 的持久默认：只在这里变。`/focus` 是会话级覆盖，换会话后要回到
+// 它（bug：复位挂在 `/resume` 上，`/clear` 就把开关带进了新会话）。
+const preferences = vi.hoisted(() => ({
+  viewMode: "default" as "focus" | "default",
+}));
+
 // Mock wave-agent-sdk
 vi.mock("wave-agent-sdk", async () => {
   const actual = await vi.importActual("wave-agent-sdk");
@@ -42,6 +48,10 @@ vi.mock("wave-agent-sdk", async () => {
     Agent: {
       create: vi.fn(),
     },
+    readUserPreferenceView: vi.fn(() => ({
+      values: { viewMode: preferences.viewMode },
+      sources: {},
+    })),
     onHostNotice: vi.fn(
       (callback: (notice: { kind: string; message: string }) => void) => {
         hostNotice.subscribers.push(callback);
@@ -154,6 +164,7 @@ describe("ChatProvider", () => {
     vi.useFakeTimers();
     vi.clearAllMocks();
     hostNotice.subscribers.length = 0;
+    preferences.viewMode = "default";
     // 权限档位是会被改的状态：`setPermissionMode` 之后 `getPermissionMode` 就该
     // 读到新值（与真 agent 一致）。`clearAllMocks` 只清调用记录、不清实现，所以
     // 每个用例都换一对新 mock，别把上一轮的状态带进来。
@@ -340,6 +351,64 @@ describe("ChatProvider", () => {
       expect(lastValue?.isCompacting).toBe(true);
       expect(lastValue?.backgroundTasks).toEqual(newTasks);
       expect(lastValue?.permissionMode).toBe("bypassPermissions");
+    });
+  });
+
+  it("drops the /focus override when the session changes", async () => {
+    let lastValue: ChatContextType | undefined;
+    const onHookValue = (val: ChatContextType) => {
+      lastValue = val;
+    };
+
+    renderWithProvider(onHookValue);
+
+    await vi.waitFor(() => {
+      expect(Agent.create).toHaveBeenCalled();
+    });
+    const callbacks = vi.mocked(Agent.create).mock.calls[0][0].callbacks!;
+
+    // `/focus on` 只覆盖**这条会话**：持久默认仍是普通视图。
+    lastValue?.toggleFocusView("on");
+    await vi.waitFor(() => {
+      expect(lastValue?.focusView).toBe(true);
+    });
+
+    // `/clear` 换新 id、`/resume` 载入另一条，在这一层都只是 sessionId 变化 ——
+    // 覆盖不能跟着进下一条会话。
+    callbacks.onSessionIdChange!("another-session");
+    await vi.waitFor(() => {
+      expect(lastValue?.focusView).toBe(false);
+    });
+  });
+
+  it("returns to a focus persistent default when the session changes", async () => {
+    // 反向用例：复位是「回到持久默认」，不是「一律关掉」。持久默认本身是聚焦档
+    // 时，切会话之后仍应该是聚焦。
+    preferences.viewMode = "focus";
+
+    let lastValue: ChatContextType | undefined;
+    const onHookValue = (val: ChatContextType) => {
+      lastValue = val;
+    };
+
+    renderWithProvider(onHookValue);
+
+    await vi.waitFor(() => {
+      expect(Agent.create).toHaveBeenCalled();
+    });
+    const callbacks = vi.mocked(Agent.create).mock.calls[0][0].callbacks!;
+
+    await vi.waitFor(() => {
+      expect(lastValue?.focusView).toBe(true);
+    });
+    lastValue?.toggleFocusView("off");
+    await vi.waitFor(() => {
+      expect(lastValue?.focusView).toBe(false);
+    });
+
+    callbacks.onSessionIdChange!("another-session");
+    await vi.waitFor(() => {
+      expect(lastValue?.focusView).toBe(true);
     });
   });
 
@@ -3281,6 +3350,101 @@ describe("ChatProvider", () => {
         expect(lastAssistantText(lastValue)).toContain(
           "Failed to rename conversation: disk full",
         );
+      });
+    });
+  });
+
+  /**
+   * `/focus [on|off]`：本会话的临时覆盖，不落盘（spec ui/focus-view.md 场景 1
+   * 的两层模型）。持久默认值是 settings.json 的 `viewMode`，所以这里只验「改的是
+   * 这一层」，以及参数不认识时不猜用户意思。
+   */
+  describe("/focus", () => {
+    const withProvider = async () => {
+      let lastValue: ChatContextType | undefined;
+      renderWithProvider((val) => {
+        lastValue = val;
+      });
+      await vi.waitFor(() => {
+        expect(lastValue).toBeDefined();
+      });
+      return {
+        get: () => lastValue as ChatContextType,
+      };
+    };
+
+    it("on/off 显式设定，裸命令取反", async () => {
+      const ctx = await withProvider();
+
+      ctx.get().toggleFocusView("on");
+      await vi.waitFor(() => {
+        expect(ctx.get().focusView).toBe(true);
+        expect(ctx.get().hint).toBe("聚焦视图：开");
+      });
+
+      ctx.get().toggleFocusView(); // 裸命令
+      await vi.waitFor(() => {
+        expect(ctx.get().focusView).toBe(false);
+        expect(ctx.get().hint).toBe("聚焦视图：关");
+      });
+
+      ctx.get().toggleFocusView("off");
+      await vi.waitFor(() => {
+        expect(ctx.get().focusView).toBe(false);
+      });
+    });
+
+    it("切换档位时整屏重印，重复设成同一档则不清屏", async () => {
+      const ctx = await withProvider();
+      const before = ctx.get().remountKey;
+
+      // 全量与折叠两份列表长度不同，Ink 的 <Static> 游标套过去只会重印/漏印，
+      // 所以切档要整屏重来（与 Ctrl+O 同一条路）。
+      ctx.get().toggleFocusView("on");
+      await vi.waitFor(() => {
+        expect(ctx.get().focusView).toBe(true);
+      });
+      expect(ctx.get().remountKey).toBe(before + 1);
+
+      // 已经是这一档：状态没变，屏幕也不该被清掉。
+      ctx.get().toggleFocusView("on");
+      await vi.waitFor(() => {
+        expect(ctx.get().hint).toBe("聚焦视图：开");
+      });
+      expect(ctx.get().remountKey).toBe(before + 1);
+    });
+
+    it("换到另一条会话（/resume）后回到持久默认", async () => {
+      const ctx = await withProvider();
+      ctx.get().toggleFocusView("on");
+      await vi.waitFor(() => {
+        expect(ctx.get().focusView).toBe(true);
+      });
+
+      // 真 agent 载入另一条会话时会经 `messageManager.setSessionId` 回调这一条
+      // （`/focus` 的复位就挂在那个唯一信号上），mock 也得照做。
+      const callbacks = vi.mocked(Agent.create).mock.calls[0][0].callbacks!;
+      vi.mocked(mockAgent.restoreSession).mockImplementation(async () => {
+        mockAgent.sessionId = "target-session";
+        callbacks.onSessionIdChange!("target-session");
+      });
+      await ctx.get().resumeSession("target-session");
+
+      await vi.waitFor(() => {
+        expect(ctx.get().sessionId).toBe("target-session");
+        // 覆盖只对当时那条会话有效（spec focus-view 边界「恢复与跨端」）。
+        expect(ctx.get().focusView).toBe(false);
+      });
+    });
+
+    it("参数不认识时只提示用法，不动当前状态", async () => {
+      const ctx = await withProvider();
+
+      ctx.get().toggleFocusView("maybe");
+
+      await vi.waitFor(() => {
+        expect(ctx.get().hint).toBe("用法：/focus [on|off]");
+        expect(ctx.get().focusView).toBe(false);
       });
     });
   });

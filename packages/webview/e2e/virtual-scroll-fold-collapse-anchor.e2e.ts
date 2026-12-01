@@ -111,10 +111,17 @@ test.describe("收起时的锚点补偿", () => {
     await waitForLayoutStable(webviewPage, { minWaitMs: 150, quietFrames: 2 });
     expect(await fromBottom(webviewPage)).toBeGreaterThan(300);
 
-    // 开启聚焦视图 = 每一轮收成一行卡头，内容瞬间变矮上万像素。
-    await webviewPage.getByTestId("more-btn").click();
-    // 菜单项出现即可点：Playwright 的 actionability 自己会等它稳定。
-    await webviewPage.getByTestId("more-menu-focus-view-on").click();
+    // 切到聚焦视图 = 每一轮收成一行卡头，内容瞬间变矮上万像素。持久默认值
+    // 随快照到达（远控页的 `viewMode`）；再发一份带 `keepMessages` 的快照：
+    // 换档但不换列表，正好复现「列表原样还在、高度突然塌下去」。
+    await injector.simulateExtensionMessage("setInitialState", {
+      keepMessages: true,
+      viewMode: "focus",
+      isAuthenticated: true,
+      isStreaming: false,
+      sessions: [],
+      permissionMode: "default",
+    });
     await waitForLayoutStable(webviewPage, { minWaitMs: 400 });
 
     expect(

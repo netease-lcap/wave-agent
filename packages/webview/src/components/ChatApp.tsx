@@ -61,6 +61,7 @@ import type {
   ContextBreakdown,
   ContextUsage,
   SessionMetadata,
+  ViewMode,
 } from "wave-agent-sdk/types";
 import { PluginMarketPage } from "./PluginMarketPage";
 import { ArtifactsPage } from "./ArtifactsPage";
@@ -163,9 +164,7 @@ import { requestPreviewSource } from "../utils/previewSourceRequest";
 import { isMacHiddenTitlebar, isRemotePageHost } from "../utils/platform";
 import { useMediaQuery } from "../utils/useMediaQuery";
 import {
-  readFocusViewPreference,
   readSessionRailPreference,
-  subscribeFocusViewPreference,
   subscribeSessionRailPreference,
   writeSessionRailPreference,
 } from "../utils/displayPreferences";
@@ -815,12 +814,6 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     sessionId: string;
     directories: string[];
   } | null>(null);
-  // 聚焦视图开关（spec ui/focus-view.md 场景 1）：纯显示偏好，按端落
-  // localStorage —— 不进 settings，就不用同步四端白名单与内置 settings 技能。
-  // 开关本体在设置页（全局设置 › 聊天显示，2026-11-27 用户拍板）：聊天界面不再
-  // 挂按钮，所以这里只订阅偏好 —— 设置页改完，已挂载的聊天视图立刻跟着折叠。
-  const [focusView, setFocusView] = useState(readFocusViewPreference);
-  useEffect(() => subscribeFocusViewPreference(setFocusView), []);
   // The pane's effective cwd: its own session workdir wins; a new-session pane
   // (state.workdir empty during spawn) falls back to the most recently selected
   // repo root from recents — never to the host-level workdir, which follows the
@@ -899,6 +892,38 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   // the entries below that can only fail there are not rendered at all
   // (spec remote/remote-web.md 场景 21).
   const isRemotePage = isRemotePageHost();
+  // 聚焦视图（spec ui/focus-view.md 场景 1）是**两层**，不是一颗状态：
+  //  - 持久默认来自 settings.json 的顶层键 `viewMode`（四端读同一份用户级
+  //    文件，于是跨端一致）；桌面端/插件端随 `configurationData` 到达，远控页
+  //    没有设置页的快照，值随 `setInitialState` 到达（见下面的 message.viewMode）。
+  //  - `/focus [on|off]` 与远控页「更多」菜单那行是一次**会话级覆盖、不落盘**
+  //    （对齐 CC：命令写会话级 flag 层，`viewMode` 只是「启动时的默认视图」）。
+  //    覆盖记在它被敲下的那条会话名下：换会话即失效，回到 `viewMode` 那一档。
+  // 于是「敲过 /focus on 之后设置页那一行仍显示原值」是刻意的两层语义，不是
+  // 状态不同步。
+  const [remoteViewMode, setRemoteViewMode] = useState<ViewMode | undefined>();
+  const [focusOverride, setFocusOverride] = useState<{
+    sessionId?: string;
+    value: boolean;
+  } | null>(null);
+  const persistentViewMode = isRemotePage
+    ? remoteViewMode
+    : state.configurationData?.viewMode;
+  const focusViewDefault = persistentViewMode === "focus";
+  const focusSessionId = state.currentSession?.id;
+  // 新会话的 id 要到第一轮才铸出来：那一刻把覆盖认领到这条会话名下，别让
+  // 「先敲 /focus、再发第一条」的覆盖在半路丢掉（写进 state 的那次渲染即收敛）。
+  if (
+    focusOverride &&
+    focusOverride.sessionId === undefined &&
+    focusSessionId
+  ) {
+    setFocusOverride({ sessionId: focusSessionId, value: focusOverride.value });
+  }
+  const focusView =
+    focusOverride && focusOverride.sessionId === focusSessionId
+      ? focusOverride.value
+      : focusViewDefault;
   // Batch 2 (designer prototype): desktop settings full-page and session board
   // view switches. Only the root instance (paneId undefined) owns these — a
   // split-view pane never renders them. settingsOpen covers the desktop
@@ -3435,6 +3460,17 @@ export const ChatApp: React.FC<ChatAppProps> = ({
         break;
       case "setInitialState":
         if (!forThisPane(message)) break;
+        // 聚焦视图的持久默认值（settings.json 顶层 `viewMode`）：桌面端/插件端
+        // 走 configurationData 快照，只有远控页靠这条 —— 那一页没有设置页的
+        // 数据源，值是 shim 在 pullSnapshot 里单独问宿主要的。不放在快照的
+        // `session` 里：它是**机器级偏好**，换会话不该把它算成「会话变了」。
+        // 没带这条字段只说明「这一份快照没带上」——老机器没有 `getViewMode`
+        // （回 `-32601`，shim 那边吞成 undefined），换会话那份乐观快照也未必带。
+        // 无条件写入就等于把「不知道」当成「用户切回了普通模式」，手机上一换会话
+        // 聚焦视图就静默没了。台面上的真相仍由撑得起的那份快照说。
+        if (message.viewMode !== undefined) {
+          setRemoteViewMode(message.viewMode);
+        }
         // The context-usage percentage is conversation-scoped (spec「上下文用量
         // 指示器」场景 6 + session isolation), and desktop panes key ChatApp by
         // paneId, so a session switch must drop the previous session's number
@@ -4659,6 +4695,20 @@ export const ChatApp: React.FC<ChatAppProps> = ({
       // 例外——远端照常拦截，否则这句 `/btw 问题` 会作为正文进主对话、还能触发工具。
       const interceptHostLocalCommand = !isRemotePage;
 
+      // `/focus [on|off]`（spec ui/focus-view.md 场景 1）：**会话级**开关，不落盘
+      // ——所以它跟宿主界面无关，四端（含远控页）都拦，且不改 `viewMode`。裸
+      // `/focus` 取反；切到别的会话即回到 `viewMode` 的持久默认（见上面 focusView
+      // 的推导）。带别的参数（如 `/focus maybe`）按普通消息放行，不猜用户意思。
+      const focusCommand = /^\/focus(?:\s+(on|off))?$/i.exec(trimmedText);
+      if (focusCommand) {
+        const arg = focusCommand[1]?.toLowerCase();
+        setFocusOverride({
+          sessionId: focusSessionId,
+          value: arg === "on" ? true : arg === "off" ? false : !focusView,
+        });
+        return;
+      }
+
       // Intercept local slash commands — open dialogs instead of sending to agent
       // Desktop: /clear 已整端移除（2026-09-05 拍板），不再拦截 —— 手动敲 /clear
       // 作为普通消息发送（SDK 从未注册 clear，发给模型无害）；插件端保留拦截。
@@ -4923,6 +4973,8 @@ export const ChatApp: React.FC<ChatAppProps> = ({
       onOpenPluginMarketFromPane,
       askBtw,
       openContextPanel,
+      focusView,
+      focusSessionId,
     ],
   );
 

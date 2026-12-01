@@ -1447,6 +1447,25 @@ describe("MessageHandler settings tab", () => {
     expect(commands).toEqual(["configurationUpdated", "configurationResponse"]);
   });
 
+  test("updateConfiguration also echoes the new configuration to the chat webviews", async () => {
+    const session = createReadySession();
+    const { handler, context, configService } = createReadyHandler(session);
+    configService.loadConfiguration.mockResolvedValue({ viewMode: "focus" });
+
+    await handler.handleSettingsMessage({
+      command: "updateConfiguration",
+      configurationData: { viewMode: "focus" },
+    });
+
+    // 设置页是独立的 settings tab：只回发它，已打开的聊天 webview 拿不到新的
+    // viewMode，聚焦视图要等刷新才换档（spec ui/focus-view.md 场景 1「改完已打开
+    // 的聊天视图立刻跟着折叠，不需要刷新」）。发整份配置是因为 webview 的
+    // reducer 对 configurationData 是整份替换。
+    const echoes = sentPosts(context)("configurationResponse");
+    expect(echoes).toHaveLength(1);
+    expect(echoes[0].configurationData).toEqual({ viewMode: "focus" });
+  });
+
   test("getAgentsContent forwards scope/workdir and replies to the settings panel", async () => {
     const session = createReadySession();
     const { handler, context, utilityClient } = createReadyHandler(session);

@@ -92,13 +92,11 @@ test("折叠卡头在三档里都跟正文一样大", async ({ webviewPage }) =>
     isStreaming: false,
     sessions: [],
     permissionMode: "default",
+    viewMode: "focus",
   });
   await injector.updateMessages(buildTurns(2));
   await injector.endStreaming();
 
-  // 远控页的聚焦视图入口在「更多」菜单里（插件端走设置页，不在这里测）。
-  await webviewPage.getByTestId("more-btn").click();
-  await webviewPage.getByTestId("more-menu-focus-view-on").click();
   await expect(
     webviewPage.getByTestId("focus-fold-head").first(),
   ).toBeVisible();

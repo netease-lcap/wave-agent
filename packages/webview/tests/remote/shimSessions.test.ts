@@ -69,6 +69,14 @@ class FakeSocket {
   static opened: FakeSocket[] = [];
   readonly sent: string[] = [];
   readyState = 0;
+  /**
+   * 机器会自己答的那几个读：页面发出就回，省得每条用例都手答一遍。
+   *
+   * `getViewMode` 是快照里与其余三个读并行的第四个读（`settings.json` 顶层
+   * `viewMode`）：真机器总会答，不答的话整份快照就等在那里，`setInitialState`
+   * 永远不发出。要观察这一次读本身（取值、老机器 `-32601`）的用例自己接管。
+   */
+  autoAnswer: Record<string, unknown> = { getViewMode: "default" };
   onopen: (() => void) | null = null;
   onmessage: ((event: { data: string }) => void) | null = null;
   onclose: ((event: { code: number }) => void) | null = null;
@@ -80,6 +88,20 @@ class FakeSocket {
 
   send(line: string) {
     this.sent.push(line);
+    const frame = JSON.parse(line) as Frame;
+    const method = frame.method as string;
+    if (!(method in this.autoAnswer)) return;
+    const result = this.autoAnswer[method];
+    // 岔开一拍再回：此刻页面自己的 promise 链还在跑，回包得像网络上那样晚到。
+    queueMicrotask(() => {
+      this.onmessage?.({
+        data: JSON.stringify({
+          id: frame.id,
+          method: "result",
+          params: { result },
+        }),
+      });
+    });
   }
 
   /** The relay completed the handshake. */
@@ -120,6 +142,10 @@ function startPage(search: string, handshake = true) {
 
   new Function(SHIM)();
   const socket = FakeSocket.opened[FakeSocket.opened.length - 1];
+  // 这台机器认识「默认视图档位」这个读（`settings.json` 顶层 `viewMode`）：它是快照里
+  // 与其余三个读并行的第四个读，机器总会答。用例只关心别的行为，所以默认自己答掉；
+  // 要观察这一次读的用例（取值、老机器 `-32601`）自己接管。
+  socket.autoAnswer = { getViewMode: "default" };
   if (handshake) {
     socket.open();
     socket.receive({ type: "auth_ok" });
@@ -3488,6 +3514,73 @@ describe("remote page shim — 上翻取更早", () => {
       requestId: "earlier-4",
       messages: [],
       hasMore: false,
+    });
+  });
+});
+
+describe("remote page shim — 聚焦视图的默认档位", () => {
+  function lastOf(page: { posted: Frame[] }, command: string) {
+    const found = page.posted.filter((message) => message.command === command);
+    return found[found.length - 1];
+  }
+
+  /** 走到快照那一步，但把 `getViewMode` 的答复留给用例自己给。 */
+  async function openUpToTheViewModeRead() {
+    const page = startPage("?host=h-1");
+    // 这一组要看的就是这一次读本身，所以不吃默认答复。
+    page.socket.autoAnswer = {};
+    await flush();
+    page.api.postMessage({ command: "webviewReady" });
+    await flush();
+    await page.answer("listDaemonSessions", { sessions: SESSIONS });
+    await page.answer("getSessionInfo", {
+      sessionId: "s-new",
+      permissionMode: "default",
+    });
+    await page.answer("getMessages", { messages: [SEED] });
+    await page.answer("listPendingPermissions", { requests: [] });
+    return page;
+  }
+
+  // 默认档位是**机器级**偏好（`settings.json` 顶层 `viewMode`，见
+  // `core/agent-config.md` 边界说明）：它随快照下发，与看哪条会话无关。
+  test("快照带上这台机器的默认档位：一进来就是聚焦视图", async () => {
+    const page = await openUpToTheViewModeRead();
+    await page.answer("getViewMode", "focus");
+
+    expect(lastOf(page, "setInitialState")).toMatchObject({
+      command: "setInitialState",
+      viewMode: "focus",
+    });
+  });
+
+  // 老机器（这个读之前的那版 daemon）没有这个方法。它回 `-32601` 时页面只能当
+  // 「没设过」，绝不能因此把整份快照丢掉——那会让手机上什么都不显示。
+  test("老机器没有这个方法时，快照照发，档位按「没设过」处理", async () => {
+    const page = await openUpToTheViewModeRead();
+    await page.refuse("getViewMode", "Method not found", -32601);
+
+    const snapshot = lastOf(page, "setInitialState");
+    expect(snapshot).toBeDefined();
+    expect(snapshot?.viewMode).toBeUndefined();
+  });
+
+  // 换会话时先发出去的那份快照是 shim 自己拼的（不是 `getViewMode` 的回包，见
+  // `switchSession`）。它漏掉 `viewMode` 时页面只能把「没带」当成 `"default"` ——
+  // 手机上切一次会话，聚焦视图就静默退回普通模式。
+  test("换会话那份乐观快照沿用已经读到的档位", async () => {
+    const page = await openUpToTheViewModeRead();
+    await page.answer("getViewMode", "focus");
+    expect(lastOf(page, "setInitialState")).toMatchObject({
+      viewMode: "focus",
+    });
+
+    page.api.postMessage({ command: "restoreSession", sessionId: "s-old" });
+    await flush();
+
+    expect(lastOf(page, "setInitialState")).toMatchObject({
+      isRestoring: true,
+      viewMode: "focus",
     });
   });
 });

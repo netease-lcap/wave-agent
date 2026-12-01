@@ -25,15 +25,15 @@ function idsForAllSurfaces(): string[] {
   return HOST_SLASH_COMMANDS.map((command) => command.id);
 }
 
-test("每个入口拿到的正是它那份表：桌面 19 / VS Code 18 / JB 17 / 远控页 9", () => {
+test("每个入口拿到的正是它那份表：桌面 20 / VS Code 19 / JB 18 / 远控页 10", () => {
   // 数字是**能力盘点**，不是排版偏好：改动这张表就要连带确认对应入口真的能执行
   // 新加的那条（见下面的对齐用例），否则就是把一条点了没反应的行塞给用户。
-  expect(idsFor("desktop")).toHaveLength(19);
-  expect(idsFor("vscode")).toHaveLength(18);
-  expect(idsFor("jetbrains")).toHaveLength(17);
-  // 9 条，但**前台 CLI 承接时会少一条**（`/resume`，宿主在回包前自己删）：
+  expect(idsFor("desktop")).toHaveLength(20);
+  expect(idsFor("vscode")).toHaveLength(19);
+  expect(idsFor("jetbrains")).toHaveLength(18);
+  // 10 条，但**前台 CLI 承接时会少一条**（`/resume`，宿主在回包前自己删）：
   // 表的 `surfaces` 是入口的上限，宿主再收窄（commands/slash-commands.md 场景 4）。
-  expect(idsFor("remote-page")).toHaveLength(9);
+  expect(idsFor("remote-page")).toHaveLength(10);
 });
 
 test("各 GUI 入口的差异只有拍板的这四条", () => {
@@ -73,7 +73,7 @@ test("各 GUI 入口的差异只有拍板的这四条", () => {
   expect(jetbrains).toEqual(vscode.filter((id) => id !== "config"));
 });
 
-test("远控页只拿页面上真能执行的那 9 条，界面类的一条都不给", () => {
+test("远控页只拿页面上真能执行的那 10 条，界面类的一条都不给", () => {
   expect(idsFor("remote-page")).toEqual([
     "status",
     "context",
@@ -84,6 +84,9 @@ test("远控页只拿页面上真能执行的那 9 条，界面类的一条都�
     "rewind",
     "resume",
     "btw",
+    // `/focus` 2026-12-01 加入：折叠是 webview 自己的渲染，不问宿主能力
+    // （spec ui/focus-view.md 场景 1 与「覆盖的粒度」）。
+    "focus",
   ]);
   // 设置页 / 插件市场 / 计划预览 / 远程控制自身：页面上没有承载它们的界面
   // （remote/remote-web.md 场景 21），所以一条都不能出现在弹窗里。`/resume`
@@ -104,7 +107,7 @@ test("远控页只拿页面上真能执行的那 9 条，界面类的一条都�
   }
 });
 
-test("远控页那 9 条对应的远端方法都在白名单里", () => {
+test("远控页那 10 条对应的远端方法都在白名单里", () => {
   // 「弹窗里有 ⇒ 点了真的有效」。页面上的命令最终都落成远端 RPC，白名单是那道
   // 唯一的门；把两者钉在一起，才不会出现「点了回 -32601，提示去升级机器版本」。
   const remoteMethods: Record<string, string[]> = {
@@ -121,6 +124,9 @@ test("远控页那 9 条对应的远端方法都在白名单里", () => {
     // 读列表 + 打开一条：打开走的是 `initialize` 的 `restoreSessionId`
     // （**新建**一条会话从那份历史恢复），`restoreSession` 仍在白名单外。
     resume: ["listAllSessions", "initialize"],
+    // 纯渲染状态：拦在页面自己手里（`handleSendMessage` 里那条 `/focus` 分支），
+    // 一个远端方法都不需要 —— 它不读也不写持久默认 `viewMode`。
+    focus: [],
   };
 
   const listed = idsFor("remote-page");
@@ -149,10 +155,15 @@ test("表里说某入口支持的每一条，webview 里都有一条以它为准
     "utf8",
   );
 
+  // 带参数的命令拦的是正则（`/^\/focus(?:\s+(on|off))?$/i`），不是字面量比较，
+  // 所以两种形态都算：字面量分支，或正则里以这个命令名打头。
+  const hasBranch = (id: string) =>
+    chatApp.includes(`"/${id}"`) || chatApp.includes(`\\/${id}`);
+
   for (const command of HOST_SLASH_COMMANDS) {
     expect(
-      chatApp.includes(`"/${command.id}"`),
-      `${command.id} 在表里，但 webview 没有以 "/${command.id}" 为准的拦截分支`,
+      hasBranch(command.id),
+      `${command.id} 在表里，但 webview 没有以 "${command.id}" 为准的拦截分支`,
     ).toBe(true);
   }
 });
@@ -248,14 +259,17 @@ test("argumentHint 随命令一起过线，没写就不带这个键", () => {
     argumentHint: "[环境]",
   });
 
-  const btw = hostSlashCommandsFor("desktop").find(
-    (command) => command.id === "btw",
+  // 宿主表里接受参数的两条才带提示：`/btw` 要把问题补完（插入型），
+  // `/focus` 要选 on/off（选中即执行，参数是可选的）。其余都是「点了就打开
+  // 某个界面」，给它挂个提示反而误导。
+  const hinted = hostSlashCommandsFor("desktop").filter(
+    (command) => command.argumentHint !== undefined,
   );
-  // 宿主表里只有插入型命令（`/btw`）有「等用户补参数」这一步，所以只有它带提示。
-  expect(btw?.argumentHint).toBe("[你的问题]");
-  for (const command of hostSlashCommandsFor("desktop")) {
-    if (command.id !== "btw") expect(command.argumentHint).toBeUndefined();
-  }
+  expect(hinted.map((command) => command.id)).toEqual(["btw", "focus"]);
+  expect(hinted.map((command) => command.argumentHint)).toEqual([
+    "[你的问题]",
+    "[on|off]",
+  ]);
 });
 
 test("parseHostSurface 只认四个入口，其余（含缺失）一律 undefined", () => {

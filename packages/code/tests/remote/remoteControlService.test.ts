@@ -537,7 +537,11 @@ describe("RemoteControlService", () => {
     // opens a *new* session from — `restoreSession` is still refused) plus the
     // read-only context breakdown behind `/context` (`getContextBreakdown`:
     // takes no path, changes no state — the same "read-only observation"
-    // judgement that lets `/status` in) are the
+    // judgement that lets `/status` in), and the remote page's read of the
+    // persistent focus-view default (`getViewMode`: one whitelisted settings
+    // key, no settings page on the page — spec remote/remote-web.md 场景 25;
+    // the page's *write* is `/focus`, a session overlay that never lands on
+    // disk, so there is no `setViewMode`) are the
     // whole surface. Adding a method here is a deliberate
     // widening, so this list is pinned rather than derived.
     expect([...REMOTE_ALLOWED_METHODS].sort()).toEqual([
@@ -561,6 +565,7 @@ describe("RemoteControlService", () => {
       "getSessionWorktreeChanges",
       "getSlashCommands",
       "getTextPreview",
+      "getViewMode",
       "getWorkflowAgentActivity",
       "getWorkflowRuns",
       "initialize",

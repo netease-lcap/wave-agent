@@ -61,6 +61,7 @@ export const useInputManager = (
     onRenameSession,
     onPlanCommand,
     onContextCommand,
+    onToggleFocusView,
     onExportTranscript,
     isIdle: isIdleProp,
   } = callbacks;
@@ -307,6 +308,8 @@ export const useInputManager = (
                 await onContextCommand?.();
               } else if (command === "export") {
                 await onExportTranscript?.(effect.args);
+              } else if (command === "focus") {
+                onToggleFocusView?.(effect.args);
               }
             }
             break;
@@ -339,6 +342,7 @@ export const useInputManager = (
     onRenameSession,
     onPlanCommand,
     onContextCommand,
+    onToggleFocusView,
     onExportTranscript,
   ]);
 

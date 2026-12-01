@@ -79,6 +79,7 @@ test("卡头上方与下方的墨迹缝一样宽", async ({ webviewPage }) => {
     isStreaming: false,
     sessions: [],
     permissionMode: "default",
+    viewMode: "focus",
   });
   // 这一轮必须**还在跑**：结算后中间的叙述会被折进整轮卡、只留末段文本在卡外
   // （spec ui/focus-view.md 场景 2），「卡头上下都挨着正文行」这种形态只存在于
@@ -93,8 +94,6 @@ test("卡头上方与下方的墨迹缝一样宽", async ({ webviewPage }) => {
   await injector.updateMessages(messages);
   await injector.startStreaming();
 
-  await webviewPage.getByTestId("more-btn").click();
-  await webviewPage.getByTestId("more-menu-focus-view-on").click();
   await expect(webviewPage.getByTestId("focus-fold-head")).toHaveCount(3);
 
   const gaps = await webviewPage.evaluate(() => {

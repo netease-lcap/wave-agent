@@ -6,6 +6,7 @@ import {
   waitFor,
   act,
   fireEvent,
+  sendCommand,
   sendHostMessage,
   pinMessageListViewport,
 } from "./test-utils";
@@ -458,8 +459,6 @@ describe("聚焦视图上翻取更早：折叠卡换了身份也不甩到底", (
   });
 
   it("取回新一轮的用户消息后视口不跳", async () => {
-    window.localStorage.setItem("wave.chat.focusView", "1");
-
     // 首屏从第一轮中间切开：这一轮的「问」还在上一页里。
     const loaded = [
       MockDataGenerator.createAssistantMessageWithTool("", "Read", "{}", "ok"),
@@ -478,6 +477,13 @@ describe("聚焦视图上翻取更早：折叠卡换了身份也不甩到底", (
     }
 
     const { vscode } = renderChatApp();
+    // 聚焦视图的默认值来自 settings.json 的 `viewMode`，宿主随
+    // `configurationResponse` 下发（2026-12-01 从 localStorage 升格）。
+    act(() => {
+      sendCommand("configurationResponse", {
+        configurationData: { viewMode: "focus" },
+      });
+    });
     act(() => {
       sendHostMessage(
         fixtures.setInitialState({ messages: loaded, hasEarlier: false }),

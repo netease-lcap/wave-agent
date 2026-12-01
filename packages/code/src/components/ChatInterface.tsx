@@ -26,6 +26,7 @@ export const ChatInterface: React.FC = () => {
     connectMcpServer,
     disconnectMcpServer,
     isExpanded,
+    focusView,
     sessionId,
     latestTotalTokens,
     contextWindow,
@@ -87,6 +88,8 @@ export const ChatInterface: React.FC = () => {
         isExpanded={isExpanded}
         version={version}
         workdir={workdir}
+        focusView={focusView}
+        isStreaming={isLoading}
       />
 
       {!isConfirmationVisible && !isExpanded && (

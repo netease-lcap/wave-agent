@@ -7,13 +7,13 @@ import {
   act,
   fireEvent,
   sendCommand,
+  sendHostMessage,
+  setInputText,
   pinMessageListViewport,
   transcriptText,
 } from "./test-utils";
+import { fixtures } from "wave-webview-fixtures";
 import { MockDataGenerator } from "../fixtures/mockData";
-import { writeFocusViewPreference } from "../../src/utils/displayPreferences";
-
-const FOCUS_KEY = "wave.chat.focusView";
 
 /**
  * 聚焦视图（spec ui/focus-view.md）。
@@ -23,8 +23,20 @@ const FOCUS_KEY = "wave.chat.focusView";
  * 只钉住「折叠改的是布局，不是消息」，以及开关的定义域。
  */
 describe("聚焦视图", () => {
+  /**
+   * 持久默认值是 settings.json 的 `viewMode`（2026-12-01 从 localStorage
+   * 升格），由宿主随 `configurationResponse` 下发 —— 而消息监听是 ChatApp
+   * 挂载时装上的，发早了会扔。所以用例先记一个「要开着进页面」，由
+   * `renderWith` 在挂载后补发。
+   */
+  let focusModeFromSettings = false;
+  const enableFocusView = () => {
+    focusModeFromSettings = true;
+  };
+
   beforeEach(() => {
     vi.clearAllMocks();
+    focusModeFromSettings = false;
     window.localStorage.clear();
   });
   afterEach(() => {
@@ -85,6 +97,13 @@ describe("聚焦视图", () => {
     options: { streaming?: boolean } = {},
   ) {
     const result = renderChatApp();
+    if (focusModeFromSettings) {
+      act(() => {
+        sendCommand("configurationResponse", {
+          configurationData: { viewMode: "focus" },
+        });
+      });
+    }
     // 进行态由宿主的 startStreaming 说了算（真信号）。必须挂在 mount 之后：
     // 消息监听是 ChatApp 挂载时装上的，先发就扔了。
     if (options.streaming) {
@@ -111,7 +130,7 @@ describe("聚焦视图", () => {
   });
 
   it("开着进页面：这一轮收成一张卡，轮尾答复仍留在卡外", async () => {
-    window.localStorage.setItem(FOCUS_KEY, "1");
+    enableFocusView();
     await renderWith(conversation());
 
     await waitFor(() =>
@@ -127,7 +146,7 @@ describe("聚焦视图", () => {
   });
 
   it("这一轮结束时当场收成一张卡：中间那几段叙述一并收起，只留末段", async () => {
-    window.localStorage.setItem(FOCUS_KEY, "1");
+    enableFocusView();
     // 同一轮里两段过渡语各带一次工具调用，末尾才是答复。
     const messages = [
       MockDataGenerator.createUserMessage("第一问", "u1"),
@@ -174,7 +193,7 @@ describe("聚焦视图", () => {
   });
 
   it("点卡头展开这一轮，再点收起", async () => {
-    window.localStorage.setItem(FOCUS_KEY, "1");
+    enableFocusView();
     await renderWith(conversation());
     await waitFor(() =>
       expect(screen.getAllByTestId("focus-fold")).toHaveLength(1),
@@ -210,7 +229,7 @@ describe("聚焦视图", () => {
   it("卡内只有一条活动时整段竖线关掉（两头都没有可连的对象）", async () => {
     // 一轮只有一次工具调用：展开后卡内就一行，它的上下都没有别的节点。线若照
     // 常画就是从节点往下的一截孤立短线 —— 宁可关掉（与 single run 同一档）。
-    window.localStorage.setItem(FOCUS_KEY, "1");
+    enableFocusView();
     await renderWith([
       MockDataGenerator.createUserMessage("第一问", "u1"),
       MockDataGenerator.createAssistantMessageWithTool("", "Read", "{}", "ok"),
@@ -233,7 +252,7 @@ describe("聚焦视图", () => {
   it("压缩进行中的临时块折进正在跑的那一轮，卡外不多一行", async () => {
     // spec ui/focus-view.md「压缩块与通知行」：压缩块按过程折叠。还没落地的临时块
     // 同理 —— 它属于这一轮，收起态只看得到卡头，展开才在卡内末尾看到这一行。
-    window.localStorage.setItem(FOCUS_KEY, "1");
+    enableFocusView();
     await renderWith(
       [
         MockDataGenerator.createUserMessage("第一问", "u1"),
@@ -269,7 +288,7 @@ describe("聚焦视图", () => {
   });
 
   it("空闲时手动压缩没有「正在跑的一轮」，临时块仍留在列表末尾", async () => {
-    window.localStorage.setItem(FOCUS_KEY, "1");
+    enableFocusView();
     await renderWith(conversation());
     await waitFor(() =>
       expect(screen.getAllByTestId("focus-fold")).toHaveLength(1),
@@ -286,7 +305,7 @@ describe("聚焦视图", () => {
   it("轮尾那条消息里思考与答复并存时，思考收进卡、卡外只留答复", async () => {
     // 真实会话里常见：一条 assistant 消息 blocks = [reasoning, text]。折叠粒度
     // 若按整条消息算，思考就跟着答复一起露在卡外（spec 场景 2 按块切）。
-    window.localStorage.setItem(FOCUS_KEY, "1");
+    enableFocusView();
     const tail = MockDataGenerator.createAssistantMessage("重跑还在跑", "a2");
     tail.blocks = [
       {
@@ -325,7 +344,7 @@ describe("聚焦视图", () => {
   });
 
   it("一轮里上百次工具调用也只收成一行，DOM 行数仍然有界", async () => {
-    window.localStorage.setItem(FOCUS_KEY, "1");
+    enableFocusView();
     const messages = [MockDataGenerator.createUserMessage("干一大票", "u1")];
     for (let i = 0; i < 200; i++) {
       messages.push(
@@ -359,7 +378,7 @@ describe("聚焦视图", () => {
   it("一轮 200 次工具调用展开后，DOM 里仍只有视口内那几行", async () => {
     // 展开不是「把 200 条一次性挂出来」：这一轮变成 201 个虚拟行，仍然只挂
     // 视口内的那几行（对齐 CC 桌面端 —— 展开就是把 step 放回列表）。
-    window.localStorage.setItem(FOCUS_KEY, "1");
+    enableFocusView();
     const messages = [MockDataGenerator.createUserMessage("干一大票", "u1")];
     for (let i = 0; i < 200; i++) {
       messages.push(
@@ -391,7 +410,7 @@ describe("聚焦视图", () => {
   });
 
   it("搜索命中落在被折叠的活动里时，这一轮自动展开并滚到命中", async () => {
-    window.localStorage.setItem(FOCUS_KEY, "1");
+    enableFocusView();
     await renderWith([
       MockDataGenerator.createUserMessage("第一问", "u1"),
       // needle 在被折叠的过程块里（工具结果），不是卡外的正文。
@@ -446,7 +465,7 @@ describe("聚焦视图", () => {
     // 一条消息可以横跨两行：思考进卡、答复留卡外。搜索命中落在思考上时，
     // 若 reveal 只展开「消息坐标指向的那一行」（卡外的答复行），用户跳过去
     // 看到的是答复、思考仍收着 —— 等于没定位到（spec 场景 8）。
-    window.localStorage.setItem(FOCUS_KEY, "1");
+    enableFocusView();
     const tail = MockDataGenerator.createAssistantMessage("这一轮的答复", "a2");
     tail.blocks = [
       { type: "reasoning", content: "needle 在思考里", stage: "end" },
@@ -490,7 +509,7 @@ describe("聚焦视图", () => {
   });
 
   it("进行中的一轮又长出新消息时，用户展开的卡不会被收回去", async () => {
-    window.localStorage.setItem(FOCUS_KEY, "1");
+    enableFocusView();
     const first = [
       MockDataGenerator.createUserMessage("第一问", "u1"),
       MockDataGenerator.createAssistantMessageWithTool("", "Read", "{}", "ok"),
@@ -535,7 +554,7 @@ describe("聚焦视图", () => {
     // 末条永远是「文本 + 已结束的失败工具块」。这一轮必须算结束（spec
     // ui/focus-view.md「失败与中断」），卡头从「正在思考…」切回结算文案并补上
     // 失败计数。#3159 只看末条形状，这一行会永久停在「正在思考…」+ 脉冲点。
-    window.localStorage.setItem(FOCUS_KEY, "1");
+    enableFocusView();
     await renderWith(
       [
         MockDataGenerator.createUserMessage("第一问", "u1"),
@@ -580,25 +599,56 @@ describe("聚焦视图", () => {
     expect(screen.queryByTestId("focus-view-toggle")).toBeNull();
     expect(screen.queryAllByTestId("focus-fold")).toHaveLength(0);
 
-    // 设置页写的就是这颗偏好：同页面走 listeners、桌面端独立设置窗口走 storage
-    // 事件，两条都汇到 subscribeFocusViewPreference。
-    act(() => {
-      writeFocusViewPreference(true);
-    });
+    // 设置页写的就是 settings.json 的 `viewMode`：宿主回来一份新的
+    // `configurationResponse`，已挂载的聊天视图跟着折/展开。
+    const setViewMode = (viewMode: "focus" | "default") => {
+      act(() => {
+        sendCommand("configurationResponse", {
+          configurationData: { viewMode },
+        });
+      });
+    };
+
+    setViewMode("focus");
     await waitFor(() =>
       expect(screen.getAllByTestId("focus-fold")).toHaveLength(1),
     );
 
-    act(() => {
-      writeFocusViewPreference(false);
-    });
+    setViewMode("default");
     await waitFor(() =>
       expect(screen.queryAllByTestId("focus-fold")).toHaveLength(0),
     );
   });
 
+  it("远控页的快照漏带 viewMode 时，已开的聚焦档不被冲掉", async () => {
+    // 老机器的 `getViewMode` 回 -32601（shim 吞成 undefined），shim 换会话时自己
+    // 拼的那份乐观快照也可能不带这个字段。把「没带」当成 `"default"` 写下去，
+    // 手机上换一次会话聚焦视图就静默没了。判据落在渲染上：两帧快照之后仍然折叠。
+    window.waveRemotePage = true;
+    try {
+      await renderWith(conversation());
+      act(() => {
+        sendCommand("setInitialState", {
+          messages: conversation(),
+          viewMode: "focus",
+        });
+      });
+      await waitFor(() =>
+        expect(screen.getAllByTestId("focus-fold")).toHaveLength(1),
+      );
+
+      act(() => {
+        sendCommand("setInitialState", { messages: conversation() });
+      });
+
+      expect(screen.getAllByTestId("focus-fold")).toHaveLength(1);
+    } finally {
+      delete window.waveRemotePage;
+    }
+  });
+
   it("这一轮以失败提示收尾时，提示留在卡外原样可见", async () => {
-    window.localStorage.setItem(FOCUS_KEY, "1");
+    enableFocusView();
     await renderWith([
       MockDataGenerator.createUserMessage("第一问", "u1"),
       MockDataGenerator.createAssistantMessageWithTool(
@@ -625,7 +675,7 @@ describe("聚焦视图", () => {
     // spec ui/focus-view.md「交付内容」：交付是「结果」不是「过程」。模型交付完
     // 常常就收工，按「末条带工具块就整轮进卡」的老规则，卡片会被折进去 ——
     // 用户既看不见也点不到，交付等于没发生。
-    window.localStorage.setItem(FOCUS_KEY, "1");
+    enableFocusView();
     await renderWith([
       MockDataGenerator.createUserMessage("帮我出报告", "u1"),
       MockDataGenerator.createAssistantMessageWithTool(
@@ -649,11 +699,92 @@ describe("聚焦视图", () => {
       "1 次工具调用",
     );
   });
+  /**
+   * `/focus [on|off]`：**本会话**的临时覆盖、不落盘（spec ui/focus-view.md
+   * 场景 1 的两层模型）。持久默认值是设置页 / settings.json 的 `viewMode` ——
+   * 所以这条命令一个字节都不写回宿主，敲完只影响眼前这段对话。
+   */
+  describe("`/focus`：本会话的临时覆盖", () => {
+    /** 在输入框里敲一条命令并回车（走真实提交路径）。 */
+    async function submit(text: string) {
+      await setInputText(screen.getByTestId("message-input"), text);
+      await act(async () => {
+        fireEvent.click(screen.getByTestId("send-btn"));
+      });
+    }
+
+    it("默认关时 `/focus on` 当场折叠，命令不进对话、也不写配置", async () => {
+      const { vscode } = await renderWith(conversation());
+      await waitFor(() => expect(transcriptText()).toContain("第一轮的答复"));
+      expect(screen.queryAllByTestId("focus-fold")).toHaveLength(0);
+
+      await submit("/focus on");
+
+      await waitFor(() =>
+        expect(screen.getAllByTestId("focus-fold")).toHaveLength(1),
+      );
+      const sent = vscode.postMessage.mock.calls.map(([msg]) => msg);
+      expect(sent.filter((msg) => msg.command === "sendMessage")).toHaveLength(
+        0,
+      );
+      expect(
+        sent.filter((msg) => msg.command === "updateConfiguration"),
+      ).toHaveLength(0);
+    });
+
+    it("默认开时 `/focus off` 当场展开", async () => {
+      enableFocusView();
+      await renderWith(conversation());
+      await waitFor(() =>
+        expect(screen.getAllByTestId("focus-fold")).toHaveLength(1),
+      );
+
+      await submit("/focus off");
+
+      await waitFor(() =>
+        expect(screen.queryAllByTestId("focus-fold")).toHaveLength(0),
+      );
+    });
+
+    it("换到别的会话，覆盖即失效，回到 `viewMode` 的默认", async () => {
+      const messages = conversation();
+      const boot = (id: string) =>
+        act(() => {
+          sendHostMessage(
+            fixtures.setInitialState({
+              session: {
+                id,
+                sessionType: "main",
+                workdir: "/fake/project",
+                createdAt: new Date(),
+                lastActiveAt: new Date(),
+                latestTotalTokens: 0,
+              },
+              messages,
+            }),
+          );
+        });
+
+      await renderWith(messages);
+      // 先落在一条会话上：覆盖记在它名下，才算得上「换会话即失效」。
+      boot("session-a");
+      await submit("/focus on");
+      await waitFor(() =>
+        expect(screen.getAllByTestId("focus-fold")).toHaveLength(1),
+      );
+
+      boot("session-b");
+
+      await waitFor(() =>
+        expect(screen.queryAllByTestId("focus-fold")).toHaveLength(0),
+      );
+    });
+  });
 
   it("发现清单不进折叠卡：不展开就看得到这次审查的结论行", async () => {
     // spec ui/focus-view.md「发现清单」：/code-review 的清单是这次审查的结果，
     // 跟交付卡片同档 —— 折进卡里用户只剩下卡头一个计数。
-    window.localStorage.setItem(FOCUS_KEY, "1");
+    enableFocusView();
     await renderWith([
       MockDataGenerator.createUserMessage("审一下这段改动", "u1"),
       MockDataGenerator.createAssistantMessageWithTool(

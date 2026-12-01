@@ -289,8 +289,9 @@ class MessageHandler(
                     writeUserSettings(data)
                     // 成功**不弹提示**（spec「设置页反馈语义」）：即时提交下控件的
                     // 新状态就是回执，逐次弹「保存成功」只会淹掉失败提示。
-                    // 回发新配置刷新设置页展示值（用户偏好经 CLI 回读）
-                    postConfigurationResponse()
+                    // 回发新配置刷新设置页展示值（用户偏好经 CLI 回读），同一条也推给
+                    // 聊天 webview —— 那边靠它换聚焦视图档位（见 postConfigurationResponse）。
+                    postConfigurationResponse(echoToChat = true)
                     postMessage("configurationUpdated", JsonObject(emptyMap()))
                     postMessage("focusInput", JsonObject(emptyMap()))
                     postMessage("scrollToBottom", JsonObject(emptyMap()))
@@ -1684,10 +1685,24 @@ class MessageHandler(
         }
     }
 
-    private suspend fun postConfigurationResponse() {
-        postMessage("configurationResponse", buildJsonObject {
+    /**
+     * 设置页配置回包。[echoToChat] 时把**同一条**也推给聊天 webview：设置页是独立的
+     * editor tab，宿主回包到不了聊天那块面板，而聚焦视图的持久默认 viewMode 读的正是
+     * configurationData —— 不推就得等下一次快照才换档（spec ui/focus-view.md 场景 1
+     * 「改完已打开的聊天视图立刻跟着折叠，不需要刷新」）。跨面通道与 prefillPrompt 同
+     * 一条（WavePanelHolder 里那块聊天面板；没有聊天时是 no-op）。
+     */
+    private suspend fun postConfigurationResponse(echoToChat: Boolean = false) {
+        val payload = buildJsonObject {
             put("configurationData", configurationDataJson())
-        })
+        }
+        postMessage("configurationResponse", payload)
+        if (echoToChat) {
+            WavePanelHolder.getInstance(project).panel?.postMessage(
+                "configurationResponse",
+                payload,
+            )
+        }
     }
 
     /**
@@ -1731,6 +1746,8 @@ class MessageHandler(
             // 核心工具收进 REPL（Code Mode）（顶层 enableReplCoreTools，缺省为关，spec
             // core/repl-tool.md 边界说明「设置页只露二级开关」）。
             prefs["enableReplCoreTools"]?.let { put("enableReplCoreTools", it) }
+            // 视图档位（顶层 viewMode，缺省为 default，spec ui/focus-view.md 场景 1）。
+            prefs["viewMode"]?.let { put("viewMode", it) }
             prefs["preferenceSources"]?.let { put("preferenceSources", it) }
         }
     }
@@ -1767,6 +1784,8 @@ class MessageHandler(
             data["nextEditEnabled"]?.let { put("nextEditEnabled", it) }
             data["enableKnowledgeBase"]?.let { put("enableKnowledgeBase", it) }
             data["enableReplCoreTools"]?.let { put("enableReplCoreTools", it) }
+            // 视图档位（顶层 viewMode）：设置页那颗开关写 focus / default。
+            data["viewMode"]?.let { put("viewMode", it) }
         }
         val (client, _) = WaveBackendService.getInstance(project).ensureClient()
         StdioAgent.updateUserSettings(client, patch)

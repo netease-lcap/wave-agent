@@ -25,6 +25,7 @@ private val USER_PREFERENCE_LABELS = mapOf(
     "nextEditEnabled" to "下一步编辑建议",
     "enableKnowledgeBase" to "企业知识库",
     "enableReplCoreTools" to "核心工具收进 REPL（Code Mode）",
+    "viewMode" to "聚焦视图",
 )
 
 /**

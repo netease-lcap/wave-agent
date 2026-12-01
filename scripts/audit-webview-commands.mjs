@@ -184,6 +184,11 @@ const REMOTE_PAGE_GATED = new Set([
   // 但走的是它们自己的命令（desktopListResumeSessions / 头部弹窗），不经这条通道。
   "listResumeSessions",
   "resumeDiskSession",
+  // 聚焦视图的持久默认（spec ui/focus-view.md 场景 1）：手机页没有设置页，「更多」
+  // 菜单那一行就是它的设置入口，shim 转中继 getViewMode（随 setInitialState 的
+  // `viewMode` 字段下发）/ setViewMode。三个本地宿主有设置页，走 `updateConfiguration`
+  // 那条通道，永远收不到这条命令。
+  "setViewMode",
 ]);
 
 /** 第五个路由实例：手机页 shim 的 case 注册集合。 */

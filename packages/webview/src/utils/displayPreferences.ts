@@ -1,14 +1,16 @@
 /**
- * 聊天区的纯显示偏好。
+ * 聊天区的纯显示偏好（按端存 localStorage）。
  *
- * 与侧边栏折叠（`DesktopChromeContext`）、Artifacts 视图模式同档：按端存
- * localStorage，不落 settings.json、不进会话、不参与提示词，因此没有配置面
- * 那圈白名单要同步（对照 `focusView` 一旦要进 settings 就得改十来个宿主文件）。
+ * 与侧边栏折叠（`DesktopChromeContext`）、Artifacts 视图模式同档：不进会话、
+ * 不参与提示词。**但聚焦视图不在这一档了**（2026-12-01）：它升格成配置面的
+ * 顶层键 `viewMode`，四端读同一份 `~/.wave/settings.json`，见 spec
+ * ui/focus-view.md 场景 1 —— 所以那颗键由 `configurationData` 承载，本模块不再
+ * 有它的读写。
  *
- * **入口在设置页，不在聊天界面**（2026-11-27 用户拍板）：开关挪到「全局设置 ›
- * 聊天显示」后，设置页与聊天视图可能是两块不同的渲染面 —— 插件端是同一个
- * webview 内的页面切换，桌面端设置是独立窗口 —— 所以写完要能通知到已挂载的
- * 那个视图：同页面靠 listeners，跨窗口靠 storage 事件。
+ * **入口在设置页，不在聊天界面**（2026-11-27 用户拍板）：设置页与聊天视图可能
+ * 是两块不同的渲染面 —— 插件端是同一个 webview 内的页面切换，桌面端设置是独立
+ * 窗口 —— 所以写完要能通知到已挂载的那个视图：同页面靠 listeners，跨窗口靠
+ * storage 事件。
  */
 
 interface BooleanPreference {
@@ -71,19 +73,9 @@ function createBooleanPreference(
   return { read, write, subscribe };
 }
 
-const FOCUS_VIEW_KEY = "wave.chat.focusView";
 const SESSION_RAIL_KEY = "wave.chat.sessionRailShown";
 
-const focusViewPreference = createBooleanPreference(FOCUS_VIEW_KEY, false);
 const sessionRailPreference = createBooleanPreference(SESSION_RAIL_KEY, true);
-
-export const readFocusViewPreference = (): boolean =>
-  focusViewPreference.read();
-export const writeFocusViewPreference = (value: boolean): void =>
-  focusViewPreference.write(value);
-export const subscribeFocusViewPreference = (
-  listener: (value: boolean) => void,
-): (() => void) => focusViewPreference.subscribe(listener);
 
 /**
  * 对话信息栏是否显示。默认**显示**（2026-12 用户拍板翻过默认值：八张卡的形态

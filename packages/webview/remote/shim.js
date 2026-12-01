@@ -369,6 +369,15 @@
    */
   var streaming = false;
   /**
+   * 这台机器的默认视图档位（`settings.json` 顶层 `viewMode`）**最近一次读到或
+   * 写成功**的值；`undefined` = 还没问过，或这台机器没有这个方法（`-32601`）。
+   *
+   * 单独留一份是因为 `switchSession` 那份「切换那一瞬」的乐观快照不是从
+   * `getViewMode` 的回包里拼的（它只带标题、忙闲、目录），而漏掉这一条字段会被
+   * 页面当成「没设过」—— 手机上每切一次会话，聚焦视图就静默退回普通模式。
+   */
+  var viewMode;
+  /**
    * 会话列表两类标记的原始事实：**有待确认请求**的会话 id、**注册表里
    * `isLoading`** 的会话 id（两个集合都含当前这条，标不标当前那条由列表自己定）。
    *
@@ -2129,6 +2138,24 @@
     hasEarlier = false;
   }
 
+  /**
+   * 这台机器的默认视图档位（settings.json 顶层 `viewMode`）。进程级读，与会话
+   * 无关；只认 `focus` 这一档 —— 设置页那颗开关的判据就是 `=== "focus"`，页面
+   * 不该拿到一个它不认识的第三态（`verbose` 是读兼容档）。老机器没有这个方法
+   * （`-32601`）时回 `undefined`，页面按「没设过」处理，绝不让整份快照挂掉。
+   */
+  function readViewMode() {
+    return request("getViewMode", {}).then(
+      function (value) {
+        viewMode = value === "focus" ? "focus" : "default";
+        return viewMode;
+      },
+      function () {
+        return undefined;
+      },
+    );
+  }
+
   /** 首屏：一条会话的尾段（最近 `firstPageLimit` 条），加上此刻等着审批的卡。 */
   function pullSnapshot() {
     // Nothing to ask: `boot` already put the reason on screen (not logged in,
@@ -2151,17 +2178,22 @@
         // 待确认的授权是进程级读，与会话无关：会话列表没读到（刚删掉最后一条）时也
         // 照样要读，否则页面上剩下的提示卡会被一起擦掉。
         if (!sessionId)
-          return request("listPendingPermissions", {}).then(function (pending) {
-            return [null, null, pending];
+          return Promise.all([
+            request("listPendingPermissions", {}),
+            readViewMode(),
+          ]).then(function (r) {
+            return [null, null, r[0], r[1]];
           });
-        // 三个读互不依赖（`sessionId` 已定就够并行）：串行会让一次切换变成三个
+        // 这几个读互不依赖（`sessionId` 已定就够并行）：串行会让一次切换变成几个
         // 往返，手机上就是几百毫秒到几秒的空等（`remote-web.md` 场景 10「切换
         // 的那一瞬」）。首拍（列表）必须在前——它既决定看哪条会话，也带来忙闲；
-        // 这三个按原来的顺序发出，只是不再等前一个回包。
+        // 这些按原来的顺序发出，只是不再等前一个回包。
         return Promise.all([
           request("getSessionInfo", {}),
           request("getMessages", { limit: CONFIG.firstPageLimit }),
           request("listPendingPermissions", {}),
+          // 进程级的第四个读：默认视图档位与看哪条会话无关（见 readViewMode）。
+          readViewMode(),
         ]);
       })
       .then(function (replies) {
@@ -2178,6 +2210,7 @@
         var info = replies ? replies[0] : null;
         var tail = replies ? replies[1] : null;
         var pending = replies ? replies[2] : null;
+        var viewMode = replies ? replies[3] : undefined;
         if (info) state = info;
         if (tail) {
           messages = tail.messages || [];
@@ -2234,6 +2267,10 @@
           // arrives mid-turn must still offer the stop button — the phone has no
           // Escape key. Read here rather than captured, so a transition that
           // arrived while `getMessages` was in flight still wins.
+          // 默认视图档位（settings.json 顶层 `viewMode`）：与 `session` 分开，
+          // 因为它是**机器级偏好**，换会话不该算成「会话变了」。缺省（老机器）
+          // 不设字段，页面按 `"default"` 处理。
+          viewMode: viewMode,
           isStreaming: streaming,
           isCompacting: !!(state && state.isCompacting),
           isCommandRunning: !!(state && state.isCommandRunning),
@@ -3029,6 +3066,9 @@
       // 忙闲取自注册表（`listDaemonSessions` 的 isLoading），不假设空闲：切到
       // 一条正在生成的会话时，停止入口必须当场在位（场景 14）。
       isStreaming: isBusy(target),
+      // 机器级偏好照旧带上（见 `viewMode`）：这份载荷不带它，页面就会把「没带」
+      // 当成 `"default"`，换会话顺手把聚焦视图关了。还不知道就照旧不设字段。
+      viewMode: viewMode,
       workdir: workdirOf(target.id) || undefined,
       isAuthenticated: true,
     });

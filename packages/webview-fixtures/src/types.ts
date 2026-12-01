@@ -64,6 +64,7 @@ import type {
   ContextBreakdown,
   ContextUsage,
   TranscriptOutlineEntry,
+  ViewMode,
 } from "wave-agent-sdk/types";
 
 export type {
@@ -1264,6 +1265,12 @@ export interface SetInitialStateMessage extends HostToWebviewMessageBase {
    *  `updateSessionStatus` 的同一对值，只是搭快照的便车一次上屏。其余宿主不携带
    *  —— 缺席时 webview 保留自己手里的那一份（不清空）。 */
   sessionStatus?: SessionListStatus;
+  /** 默认视图档位（settings.json 顶层 `viewMode`；远控 Web 页专用）。那一页没有
+   *  设置页、也没有 `configurationData`，它的「更多」菜单是唯一的设置入口，值只能
+   *  搭这份快照下来（shim 的 `pullSnapshot` 单独向宿主要 `getViewMode`）。其余四端
+   *  走 `configurationData.viewMode`，不携带这个字段。注意它**不属于** `session`：
+   *  这是机器级偏好，换会话不该被当成「会话变了」。 */
+  viewMode?: ViewMode;
   isAuthenticated: boolean;
   /** 凭据形态（同 `authStatusResponse.credential`）；缺失 = 旧宿主，回落 isAuthenticated。 */
   credential?: AccountCredential;

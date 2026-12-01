@@ -157,6 +157,14 @@ export const AVAILABLE_COMMANDS: SlashCommand[] = [
     handler: () => {},
   },
   {
+    id: "focus",
+    name: "focus",
+    // 不落盘：只切换当前会话的临时覆盖，持久默认值在 settings.json 的 viewMode。
+    description: "Toggle focus view for this conversation",
+    argumentHint: "[on|off]",
+    handler: () => {}, // Handler here won't be used, actual processing is in the hook
+  },
+  {
     id: "add-dir",
     name: "add-dir",
     description: "Add a directory to the session Safe Zone",
