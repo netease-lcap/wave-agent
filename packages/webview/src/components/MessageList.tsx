@@ -178,6 +178,7 @@ export const MessageList = forwardRef<
     modNotices,
     onUndoTurnChanges,
     onOpenTurnChangesFile,
+    turnChangesRoots,
     showTurnChanges,
   },
   ref,
@@ -1785,6 +1786,7 @@ export const MessageList = forwardRef<
                         //（spec desktop/desktop-session-rail.md 场景 30）。
                         onOpenFile={onOpenTurnChangesFile ?? onOpenFile}
                         onUndo={onUndoTurnChanges}
+                        roots={turnChangesRoots}
                       />
                     )}
                   </div>

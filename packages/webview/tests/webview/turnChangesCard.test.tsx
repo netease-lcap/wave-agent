@@ -127,4 +127,57 @@ describe("改动条的估高与路径拆分", () => {
     expect(fileNameOf("C:\\work\\main.ts")).toBe("main.ts");
     expect(fileNameOf("main.ts")).toBe("main.ts");
   });
+  it("工作区外的文件：这行只作记录，不给点击入口（spec 场景 34）", () => {
+    const onOpenFile = vi.fn();
+    render(
+      <TurnChanges
+        changes={[change("/tmp/scratch/a.ts", 4, 0)]}
+        onOpenFile={onOpenFile}
+        roots={["/repo"]}
+      />,
+    );
+
+    const rows = screen.getAllByTestId("turn-changes-row");
+    expect(rows).toHaveLength(1);
+    // 静态行：渲染成 div 而不是 button —— 不给 hover 面、不进 Tab 序列。
+    expect(rows[0].tagName).toBe("DIV");
+    expect(rows[0]).toHaveAttribute("data-outside");
+    // 名字、目录、增删照旧显示：这一轮改了多少仍然是事实。
+    expect(rows[0]).toHaveTextContent("a.ts");
+    expect(rows[0]).toHaveTextContent("+4");
+    expect(rows[0].getAttribute("title")).toContain("无法在这里打开");
+
+    fireEvent.click(rows[0]);
+    expect(onOpenFile).not.toHaveBeenCalled();
+  });
+
+  it("同一轮里根内的行照旧可点，只有根外那行不可点", () => {
+    const onOpenFile = vi.fn();
+    render(
+      <TurnChanges
+        changes={[change("/repo/src/a.ts", 1, 0), change("/tmp/b.ts", 2, 0)]}
+        onOpenFile={onOpenFile}
+        roots={["/repo"]}
+      />,
+    );
+
+    const rows = screen.getAllByTestId("turn-changes-row");
+    expect(rows[0].tagName).toBe("BUTTON");
+    expect(rows[0]).not.toHaveAttribute("data-outside");
+    expect(rows[1].tagName).toBe("DIV");
+
+    fireEvent.click(rows[0]);
+    expect(onOpenFile).toHaveBeenCalledWith("/repo/src/a.ts");
+    expect(onOpenFile).toHaveBeenCalledTimes(1);
+  });
+
+  it("没给根目录时不判：每一行都可点（老宿主没推附加目录）", () => {
+    render(
+      <TurnChanges
+        changes={[change("/tmp/a.ts", 1, 0)]}
+        onOpenFile={vi.fn()}
+      />,
+    );
+    expect(screen.getAllByTestId("turn-changes-row")[0].tagName).toBe("BUTTON");
+  });
 });

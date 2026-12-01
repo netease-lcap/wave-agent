@@ -18,6 +18,7 @@
  */
 
 import type { Message } from "wave-agent-sdk/types";
+import { toAbsoluteFilePath } from "./messageUtils";
 import { collectFileOpList } from "./toolFileOps";
 
 /** 改动条里的一行文件。 */
@@ -138,3 +139,42 @@ export function undoTurnChangesPrompt(changes: readonly TurnChange[]): string {
     ...lines,
   ].join("\n");
 }
+
+/** 比较路径前的统一口径：正斜杠、去尾斜杠、Windows 盘符路径不分大小写。 */
+const comparablePath = (value: string): string => {
+  const slashed = value.replace(/\\/g, "/");
+  // 尾斜杠去掉，但斜杠根与盘符根都保留成一个能当比较基准的样子。
+  const trimmed = slashed.replace(/\/+$/, "") || "/";
+  return /^[A-Za-z]:/.test(trimmed) ? trimmed.toLowerCase() : trimmed;
+};
+
+/**
+ * 这个路径在不在会话的目录里（spec desktop/desktop-session-rail.md 场景 34）。
+ *
+ * 判据用的根与文件面板、差异面板同一个（工作目录 + 附加目录）：根内的文件点开
+ * 有落点，根外的没有 —— 差异面板走 git 树，工作区外的文件在那棵树里根本不存在。
+ * 口径同 CC 桌面端：这种行降级成一条只作记录、点不开的行，而不是点下去落进面板
+ * 再显示为空。
+ *
+ * 三种「判不了」都按「在里面」返回，宁可多给一个入口也不误封：根目录集合为空
+ * （老宿主没推附加目录、会话还没绑定）、路径拼不出绝对路径、以及以 ~ 开头的
+ * 路径（家目录简写由宿主展开，前端不知道展开成什么）。
+ *
+ * roots[0] 是会话工作目录 —— 工具报的相对路径按它补绝对。
+ */
+export const isInsideSessionFolders = (
+  filePath: string,
+  roots: readonly string[],
+): boolean => {
+  const usable = roots.filter((root) => root !== "");
+  if (usable.length === 0) return true;
+  if (/^~([\\/]|$)/.test(filePath)) return true;
+  const absolute = toAbsoluteFilePath(filePath, usable[0]);
+  if (absolute === null) return true;
+  const target = comparablePath(absolute);
+  return usable.some((root) => {
+    const base = comparablePath(root);
+    const prefix = base === "/" ? "/" : base + "/";
+    return target === base || target.startsWith(prefix);
+  });
+};

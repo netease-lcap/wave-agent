@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import type { TurnChange } from "../utils/turnChanges";
+import { isInsideSessionFolders, type TurnChange } from "../utils/turnChanges";
 import "../styles/TurnChanges.css";
 
 /**
@@ -58,12 +58,19 @@ export interface TurnChangesProps {
   onOpenFile?: (path: string) => void;
   /** 点「撤销」：由调用方发一条请模型回滚这一轮这些文件的消息。 */
   onUndo?: (changes: TurnChange[]) => void;
+  /**
+   * 会话的根目录集合（工作目录 + 附加目录，工作目录在第一个）。不在里面的行
+   * 只作记录、不给点击入口 —— 差异面板走 git 树，工作区外的文件在那棵树里没
+   * 有位置（spec desktop/desktop-session-rail.md 场景 34）。缺席 = 每行都可点。
+   */
+  roots?: readonly string[];
 }
 
 export const TurnChanges: React.FC<TurnChangesProps> = ({
   changes,
   onOpenFile,
   onUndo,
+  roots,
 }) => {
   const [expanded, setExpanded] = useState(false);
   // 这一轮没改文件：连壳都不留（空白与分隔线也算噪音，spec 场景 23）。
@@ -92,27 +99,43 @@ export const TurnChanges: React.FC<TurnChangesProps> = ({
       </>
     );
     const key = `${change.path}#${index}`;
+    // 工作区外的文件：差异面板走的是 git 树，那棵树里没有这个文件，所以在改动条
+    // 里就把入口断掉（口径同 CC 桌面端 —— 这行降级成一条只作记录的行），不是让
+    // 用户点进面板再看一个空。
+    const outside =
+      roots !== undefined && !isInsideSessionFolders(change.path, roots);
+    const rowTitle = outside
+      ? change.path + "\n不在本会话的目录内，无法在这里打开。"
+      : change.path;
     // 没有 onOpenFile 时不能长得像能点：静态行不给 hover 面、不进 Tab 序列。
-    return onOpenFile ? (
+    if (!onOpenFile || outside) {
+      return (
+        <div
+          key={key}
+          className={
+            outside
+              ? "turn-changes-row turn-changes-row--static turn-changes-row--blocked"
+              : "turn-changes-row turn-changes-row--static"
+          }
+          data-testid="turn-changes-row"
+          data-outside={outside ? true : undefined}
+          title={rowTitle}
+        >
+          {content}
+        </div>
+      );
+    }
+    return (
       <button
         type="button"
         key={key}
         className="turn-changes-row"
         data-testid="turn-changes-row"
-        title={change.path}
+        title={rowTitle}
         onClick={() => onOpenFile(change.path)}
       >
         {content}
       </button>
-    ) : (
-      <div
-        key={key}
-        className="turn-changes-row turn-changes-row--static"
-        data-testid="turn-changes-row"
-        title={change.path}
-      >
-        {content}
-      </div>
     );
   };
 
