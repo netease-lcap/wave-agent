@@ -116,13 +116,27 @@ self.addEventListener("notificationclick", function (event) {
           var client = list[i];
           if (new URL(client.url).origin !== self.location.origin) continue;
           return client.focus().then(function () {
-            // Navigate rather than postMessage: the address carries the
-            // session to land on (`?host=…&session=…`, the same shape the
-            // computer prints and the relay's landing-page template uses),
-            // and the page already pins itself from it on load.
-            return client.navigate(url);
+            // Hand the tap to the page instead of navigating it. The window is
+            // the running page, so a navigation would reload it — a cold start
+            // again, for a switch the page makes in one round trip (spec 场景
+            // 5). `url` rides along because reaching a session in-place is the
+            // page's call: another machine, or a session its list no longer
+            // holds, is only expressible in the address (`host=…`).
+            //
+            // An older page (loaded before this version took over) has no
+            // handler for the message and will simply come to the front: the
+            // cost of the hand-off, paid once per deploy.
+            client.postMessage({
+              type: "wave-open-session",
+              hostId: data.hostId,
+              sessionId: data.sessionId,
+              url: url,
+            });
           });
         }
+        // No window at all (the page was closed, or the phone evicted it): a
+        // cold start is the only way to show anything, and the address carries
+        // the session the notification is about.
         return self.clients.openWindow(url);
       }),
   );

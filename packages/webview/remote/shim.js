@@ -2998,6 +2998,46 @@
       });
   }
 
+  /**
+   * Point this view at another **live** session, and repaint.
+   *
+   * Two callers, one path: the session list's `restoreSession` and a tapped push
+   * notification (`openSessionFromNotification`). They are the same act — 「show me
+   * that conversation in this window」 — so they must not be able to land on two
+   * different pictures; the difference is only in how the target was chosen.
+   */
+  function switchSession(target) {
+    // 回看深度不跨会话累积（`remote-web.md` 场景 9）：换会话就从首屏一页重来。
+    resetMessages();
+    sessionId = target.id;
+    picked = true;
+    // 先把视图切过去，再拉数据（`remote-web.md` 场景 10「切换的那一瞬」）：
+    // 拉齐要几个往返，而这几百毫秒里若照旧渲染上一条会话的消息，用户看到的是
+    // 「点了没反应」——更糟的是，他此刻输入的内容已经属于目标会话。所以标题与
+    // 列表选中态当场换掉、消息清空，并挂上桌面端恢复会话那一层占位
+    // （`isRestoring` → webview 的 `chat-restoring-overlay`），与四端同一种
+    // 呈现。页面不保留任何会话内容（看过的那条也一样）：切会话必走网络，所以
+    // 每次都从占位起步，下一帧整份快照会把它揭开。
+    post({
+      command: "setInitialState",
+      messages: [],
+      hasEarlier: false,
+      isRestoring: true,
+      sessions: sessions,
+      session: target,
+      currentSession: target,
+      // 忙闲取自注册表（`listDaemonSessions` 的 isLoading），不假设空闲：切到
+      // 一条正在生成的会话时，停止入口必须当场在位（场景 14）。
+      isStreaming: isBusy(target),
+      workdir: workdirOf(target.id) || undefined,
+      isAuthenticated: true,
+    });
+    // Re-pull instead of asking the machine to switch: the target is already
+    // live, so its tail and its pending approvals come through the same
+    // `getMessages` + `listPendingPermissions` path a cold start uses.
+    void pullSnapshot();
+  }
+
   function handleCommand(msg) {
     var command = msg.command;
 
@@ -3147,35 +3187,7 @@
           showStatus("这条会话已经不在电脑侧的运行中了。");
           return;
         }
-        // 回看深度不跨会话累积（`remote-web.md` 场景 9）：换会话就从首屏一页重来。
-        resetMessages();
-        sessionId = target.id;
-        picked = true;
-        // 先把视图切过去，再拉数据（`remote-web.md` 场景 10「切换的那一瞬」）：
-        // 拉齐要几个往返，而这几百毫秒里若照旧渲染上一条会话的消息，用户看到的是
-        // 「点了没反应」——更糟的是，他此刻输入的内容已经属于目标会话。所以标题与
-        // 列表选中态当场换掉、消息清空，并挂上桌面端恢复会话那一层占位
-        // （`isRestoring` → webview 的 `chat-restoring-overlay`），与四端同一种
-        // 呈现。页面不保留任何会话内容（看过的那条也一样）：切会话必走网络，所以
-        // 每次都从占位起步，下一帧整份快照会把它揭开。
-        post({
-          command: "setInitialState",
-          messages: [],
-          hasEarlier: false,
-          isRestoring: true,
-          sessions: sessions,
-          session: target,
-          currentSession: target,
-          // 忙闲取自注册表（`listDaemonSessions` 的 isLoading），不假设空闲：切到
-          // 一条正在生成的会话时，停止入口必须当场在位（场景 14）。
-          isStreaming: isBusy(target),
-          workdir: workdirOf(target.id) || undefined,
-          isAuthenticated: true,
-        });
-        // Re-pull instead of asking the machine to switch: the target is already
-        // live, so its tail and its pending approvals come through the same
-        // `getMessages` + `listPendingPermissions` path a cold start uses.
-        void pullSnapshot();
+        switchSession(target);
         return;
       }
 
@@ -4296,15 +4308,56 @@
   }
 
   /**
-   * A push landed while the page was on screen. The worker deliberately shows
-   * no banner then (spec 场景 4); this is the page's half of that bargain —
-   * re-read the state so the confirmation card or the waiting marker is there
-   * without the user doing anything.
+   * The two things the worker says to a live page.
+   *
+   * `wave-push`: a push landed while the page was on screen — the worker
+   * deliberately shows no banner then (spec 场景 4), so this is the page's half
+   * of that bargain: re-read the state so the confirmation card or the waiting
+   * marker is there without the user doing anything.
+   *
+   * `wave-open-session`: the user tapped a banner, and the worker hands the tap
+   * over rather than navigating this window (spec 场景 5) — the page is the one
+   * that can switch sessions without a reload. Both halves are one switch: a
+   * message type this build does not know is ignored, which is what lets the
+   * worker be deployed on its own.
    */
   function onWorkerMessage(event) {
     var data = event && event.data;
-    if (!data || data.type !== "wave-push") return;
-    onResume();
+    if (!data) return;
+    if (data.type === "wave-push") {
+      onResume();
+      return;
+    }
+    if (data.type === "wave-open-session") openSessionFromNotification(data);
+  }
+
+  /**
+   * Land on the session a tapped notification is about, in this window.
+   *
+   * Anything this page cannot do in place is a **navigation**, because the
+   * address is the only place the other half of the pin exists: another machine
+   * (`host=`), or a session the list on hand does not hold — created while the
+   * page was frozen, or gone since the push left. The push can easily be newer
+   * than this page's list, so the fallback is the reload. A session the list
+   * does hold goes through `switchSession`, the same path the session list uses,
+   * so a tap and a list tap cannot end on two different pictures.
+   */
+  function openSessionFromNotification(data) {
+    var target = data.sessionId;
+    var otherMachine =
+      data.hostId && CONFIG.hostId && data.hostId !== CONFIG.hostId;
+    var known = !otherMachine && currentSession(sessions, target);
+    if (!known) {
+      if (data.url) window.location.assign(data.url);
+      return;
+    }
+    if (known.id === sessionId) {
+      // Already the conversation on screen: the tap asked to see it, and what it
+      // needs is not a repaint but the re-read a resuming page does anyway.
+      onResume();
+      return;
+    }
+    switchSession(known);
   }
 
   if (navigator.serviceWorker && navigator.serviceWorker.addEventListener) {

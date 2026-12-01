@@ -78,6 +78,8 @@ interface PushHarness {
   warns: string[];
   /** The message the shim registered on the worker (`wave-push` lands there). */
   workerMessage(event: unknown): void;
+  /** Addresses the page navigated itself to (the notification fallback). */
+  navigated: string[];
   /** Let every already-scheduled promise settle. */
   flush(): Promise<void>;
 }
@@ -188,6 +190,7 @@ function loadShim(options: PushOptions): PushHarness {
   };
 
   const location = new URL(PAGE_URL);
+  const navigated: string[] = [];
   const window = {
     location: {
       href: location.toString(),
@@ -196,6 +199,7 @@ function loadShim(options: PushOptions): PushHarness {
       pathname: location.pathname,
       search: location.search,
       replace: () => {},
+      assign: (next: string) => void navigated.push(next),
     },
     history: { replaceState: () => {} },
     localStorage: storage(local),
@@ -319,6 +323,7 @@ function loadShim(options: PushOptions): PushHarness {
   return {
     posted,
     post: (message) => window.acquireVsCodeApi().postMessage(message),
+    navigated,
     rest,
     get registered() {
       return state.registered;
@@ -558,5 +563,27 @@ describe("remote page shim — Web Push subscription lifecycle", () => {
         data: { type: "wave-push", hostId: "h-1", sessionId: "s-1" },
       }),
     ).not.toThrow();
+  });
+
+  it("navigates to the address when the tapped session is not one it can open here", async () => {
+    const page = loadShim({ serviceWorker: true, pushManager: true });
+    await page.flush();
+
+    // The worker hands a tapped banner over instead of navigating the window
+    // (场景 5); switching in place is only possible for a session this page's
+    // list holds. Another machine's session — or one created while the page was
+    // frozen — is only expressible in the address (`host=`), so the fallback is
+    // the reload the tap used to do unconditionally.
+    page.workerMessage({
+      data: {
+        type: "wave-open-session",
+        hostId: "h-9",
+        sessionId: "s-1",
+        url: "/remote/?host=h-9&session=s-1",
+      },
+    });
+    await page.flush();
+
+    expect(page.navigated).toEqual(["/remote/?host=h-9&session=s-1"]);
   });
 });
