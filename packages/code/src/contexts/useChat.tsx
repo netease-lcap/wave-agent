@@ -1086,6 +1086,11 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({
         },
         onSessionIdChange: (sessionId) => {
           setSessionId(sessionId);
+          // `/focus` 的覆盖只属于当时那条会话（spec ui/focus-view 场景 1、边界
+          // 「恢复与跨端」）：会话身份一变就回到 `viewMode` 那一档。复位挂在这个
+          // 唯一信号上——`/clear` 换新 id、`/resume` 载入另一条都经由此，
+          // 不再依赖每个切会话的动作自己记得清。
+          setFocusView(readUserPreferenceView().values.viewMode === "focus");
         },
         onCompactionStateChange: (isCompactingState) => {
           setIsCompacting(isCompactingState);
@@ -1859,9 +1864,8 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({
       setSessionId(agent.sessionId);
       setWorkingDirectory(agent.currentWorkdir);
       setIsLoading(agent.isLoading);
-      // `/focus` 只覆盖**那条会话**（spec ui/focus-view 边界「恢复与跨端」）：
-      // 换成另一条会话时回到持久默认，别把上一条的开关带进来。
-      setFocusView(readUserPreferenceView().values.viewMode === "focus");
+      // `/focus` 的覆盖随 sessionId 在 `onSessionIdChange` 里一起回到持久默认，
+      // 这里不再单独复位（spec ui/focus-view 边界「恢复与跨端」）。
       refreshMessages();
       forceRemount();
     },
