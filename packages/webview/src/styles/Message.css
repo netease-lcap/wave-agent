@@ -1552,6 +1552,12 @@ button.reasoning-header {
   line-height: 20px;
 }
 
+/* 「打开」提示只在桌面端显形（那里才有 hover）——基础档直接不渲染盒子，
+   移动端与远控页的交付行维持原样。桌面端的规则见 host-desktop.css。 */
+.delivered-file-hint {
+  display: none;
+}
+
 /* Not clickable (e.g. a PDF on the remote page): say so on the card instead of
  * looking pressable and doing nothing when tapped. */
 .delivered-file--plain {

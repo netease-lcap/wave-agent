@@ -8002,6 +8002,49 @@
   cursor: default;
 }
 
+/* ═══ 1201 评论：交付行右侧补「打开」提示 ═══
+   设计师点 `div.delivered-file`「index.html」：「这里能打开的，右侧 hover 后显示
+   打开文案，失焦后消失」。
+   · 只给能点开的那档（`--plain` 不可点的行没有这个盒子，组件里按 `onClick` 渲染）；
+   · 文案尺寸走辅助档 12/20，色取 `--cc-text-regular`（浅 #565A60 / 深 #C4C7C9）：
+     它是这一行的普通标签（design-system.md 的角色表「Ordinary labels and options」），
+     不是 metadata；而 2 级 #6C7076 压在这块 hover 面上只有 4.36:1，12px 正文档
+     要求 4.5:1 ⇒ 取 regular（hover 面 6.08:1 / 7.92:1，深色按 8% 白合成）。
+     也不抢右侧蓝色链接的注意力；
+   · **常驻占位**：盒子一直在流里（`opacity: 0` + `visibility: hidden`），只切可见性
+     ⇒ hover / 失焦时文件名一个像素都不挪，长名字的省略位也一样；
+   · 显隐带 120ms 淡入淡出（与代码块复制键同一档时长），隐藏时补 `visibility` 延迟
+     到淡出结束，避免半透明残影被点到。 */
+[data-host="desktop"] .delivered-file-hint {
+  display: inline-block;
+  flex: none;
+  margin-left: auto;
+  padding-left: 8px;
+  font-size: 12px;
+  line-height: 20px;
+  color: var(--cc-text-regular, #565a60);
+  white-space: nowrap;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 120ms ease,
+    visibility 0s linear 120ms;
+}
+
+[data-host="desktop"]
+  .delivered-file:not(.delivered-file--plain):hover
+  .delivered-file-hint,
+[data-host="desktop"]
+  .delivered-file:not(.delivered-file--plain):active
+  .delivered-file-hint,
+[data-host="desktop"] .delivered-file:focus-visible .delivered-file-hint {
+  opacity: 1;
+  visibility: visible;
+  transition:
+    opacity 120ms ease,
+    visibility 0s;
+}
+
 /* ═══ 1110 评论：代码块复制键对齐「预览面板工具条图标键」 ═══
    设计师两条评论（锚点 `button.md-code-copy` + `button.preview-pane-button`）：
    「复制按钮用这个按钮，圆角等，交互样式也保持一致」。

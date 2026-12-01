@@ -2027,6 +2027,15 @@ export const Message: React.FC<MessageProps> = React.memo(
                   >
                     <FileTypeIcon fileName={file.name} size={16} />
                     <span className="delivered-file-name">{file.name}</span>
+                    {/* 「打开」提示：只有能点开的那档才有。桌面上常驻占位、hover /
+                        键盘焦点才显形（`.delivered-file-hint` 在 Message.css 与
+                        host-desktop.css 里两段）；读屏不必念出来，整行已经是
+                        role="button"，名字就是它自己的可访问名。 */}
+                    {onClick ? (
+                      <span className="delivered-file-hint" aria-hidden="true">
+                        打开
+                      </span>
+                    ) : null}
                   </div>
                 );
               })}
