@@ -1,13 +1,27 @@
 import React from "react";
+import type { ContextBreakdown } from "wave-agent-sdk/types";
 import { SessionRailCard, type SessionRailCardSlots } from "../SessionRailCard";
+import {
+  categoryColor,
+  categoryLabel,
+  formatCompactTokens,
+  legendRows,
+} from "../../utils/contextCategories";
 import "../../styles/sessionRailCards/context.css";
 
 /**
- * 对话信息栏「上下文」卡（spec desktop-session-rail.md「列里的一张卡」）。
+ * 对话信息栏「上下文」卡（spec desktop-session-rail.md「列里的一张卡」与「上下文
+ * 卡里直接看构成、就地压缩」场景 75–81）。
  *
- * 这一列只有 280 宽，所以卡里只放三样：标题行的百分比摘要、一条用量条、一行
- * 「已用 / 窗口」tokens。构成明细（分类、MCP / 技能占比…）在右侧面板，由
- * onOpenPanel 交出去 —— 卡片自己不取数，只画调用方给的数。
+ * 卡里放三样：用量条（有构成报告时是分段条）、一行「已用 / 窗口」tokens、以及分类
+ * 图例（≤6 行）；卡头只写百分比文字，**不**再配一枚迷你用量指示器 —— 正文那条说的
+ * 就是同一个数，卡头再画一遍等于把「42%」表达两次。构成明细只到「分类一行」—— 逐条
+ * 清单在右侧面板 / `/context` 浮层，280 宽里摊开清单会把这张卡变成一张吃满整列的
+ * 清单卡（见规格「非目标」）。分类的名字与颜色都取自 `utils/contextCategories`，
+ * 与浮层同一套。
+ *
+ * 卡片自己不取数，只画调用方给的数：用量来自宿主推送的那一份（百分比、条、tokens
+ * 行同一来源），构成报告由调用方另取（缺了就退回单色条，见场景 77）。
  *
  * usedPercent 缺省或为 0 都整卡不渲染（返回 null）：列里「没数据不占位」由调用方
  * 的条件包裹负责（spec desktop-session-rail.md 场景 8），这里再兜一层，避免接线时
@@ -18,13 +32,11 @@ export interface ContextCardProps extends SessionRailCardSlots {
   usedPercent?: number; // 0–100
   usedTokens?: number;
   windowTokens?: number;
+  /** 宿主算好的构成报告；缺省 = 只画单色用量条 + tokens 行（场景 77）。 */
+  breakdown?: ContextBreakdown;
   onOpenPanel?: () => void; // 面板里有上下文详情
-}
-
-/** 千分位分组的整数 tokens，如 12,345（与 /context 浮层同一口径）。 */
-export function formatTokenCount(tokens: number): string {
-  if (!Number.isFinite(tokens)) return "0";
-  return Math.round(tokens).toLocaleString("en-US");
+  /** 「压缩对话」：与敲 `/compact`（不带附加指令）发的是同一条请求（场景 79）。 */
+  onCompact?: () => void;
 }
 
 /** 百分比夹到 0–100 并取整：小数、越界值都收敛成一个能画条的数。 */
@@ -33,31 +45,45 @@ function clampPercent(percent: number): number {
   return Math.min(100, Math.max(0, Math.round(percent)));
 }
 
-/** 摘要里的百分比，如 42%。 */
-export function formatPercent(percent: number): string {
+/** 卡头摘要里的百分比，如 42%。 */
+function formatPercent(percent: number): string {
   return `${clampPercent(percent)}%`;
 }
 
 /**
- * 「已用 / 窗口」那一行。窗口还没报上来（新会话首轮之前）时只给已用，反之只给
- * 窗口；两个都没有就不出这一行 —— 宁缺一行，也不写「0 / 0 tokens」这种假数。
+ * 「已用 / 窗口」那一行（紧凑写法，千分位留给浮层）。窗口还没报上来（新会话首轮
+ * 之前）时只给已用，反之只给窗口；两个都没有就不出这一行 —— 宁缺一行，也不写
+ * 「0 / 0」这种假数。
  */
 function tokensLabel(
   usedTokens?: number,
   windowTokens?: number,
 ): string | null {
   if (usedTokens !== undefined && windowTokens !== undefined) {
-    return `${formatTokenCount(usedTokens)} / ${formatTokenCount(
+    return `${formatCompactTokens(usedTokens)} / ${formatCompactTokens(
       windowTokens,
-    )} tokens`;
+    )}`;
   }
-  if (usedTokens !== undefined) {
-    return `已用 ${formatTokenCount(usedTokens)} tokens`;
-  }
+  if (usedTokens !== undefined)
+    return `已用 ${formatCompactTokens(usedTokens)}`;
   if (windowTokens !== undefined) {
-    return `窗口 ${formatTokenCount(windowTokens)} tokens`;
+    return `窗口 ${formatCompactTokens(windowTokens)}`;
   }
   return null;
+}
+
+/**
+ * 分段条的段。窗口未知或报告里没有任何体积（都是「没有可用构成」）时退回单色条：
+ * 那时按分类切出来的段全是 0，画出来是一条空轨道，比现状更差。
+ */
+function canSegment(
+  breakdown?: ContextBreakdown,
+): breakdown is ContextBreakdown {
+  return (
+    breakdown !== undefined &&
+    breakdown.contextWindow > 0 &&
+    breakdown.categories.some((category) => category.tokens > 0)
+  );
 }
 
 export const ContextCard: React.FC<ContextCardProps> = ({
@@ -65,7 +91,9 @@ export const ContextCard: React.FC<ContextCardProps> = ({
   usedPercent,
   usedTokens,
   windowTokens,
+  breakdown,
   onOpenPanel,
+  onCompact,
   onHide,
   onMoveUp,
   onMoveDown,
@@ -75,6 +103,10 @@ export const ContextCard: React.FC<ContextCardProps> = ({
   if (usedPercent === undefined || !(usedPercent > 0)) return null;
   const percent = clampPercent(usedPercent);
   const tokens = tokensLabel(usedTokens, windowTokens);
+  const segmented = canSegment(breakdown);
+  const rows = segmented
+    ? legendRows(breakdown.categories, breakdown.contextWindow)
+    : [];
   return (
     <SessionRailCard
       id={id}
@@ -82,25 +114,49 @@ export const ContextCard: React.FC<ContextCardProps> = ({
       onMoveUp={onMoveUp}
       onMoveDown={onMoveDown}
       title="上下文"
+      // 卡头只写百分比，**不**再配一枚迷你用量条：正文那条（分段条 / 单色条）说的
+      // 就是同一件事，卡头再来一枚只是把同一个百分比画两遍。折叠态也不靠它 ——
+      // 那一行字本来就留在卡头上。
       summary={`${formatPercent(usedPercent)} 已用`}
       onOpenPane={onOpenPanel}
       openPaneLabel="打开面板"
     >
-      <div
-        className="session-rail-context-meter"
-        data-testid="session-rail-context-meter"
-        role="progressbar"
-        aria-label="上下文用量"
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={percent}
-      >
+      {segmented ? (
         <div
-          className="session-rail-context-meter-fill"
-          data-testid="session-rail-context-meter-fill"
-          style={{ width: `${percent}%` }}
-        />
-      </div>
+          className="session-rail-context-meter"
+          data-testid="session-rail-context-meter"
+          role="img"
+          aria-label="上下文占用"
+        >
+          {breakdown.categories.map((category) => (
+            <div
+              key={category.id}
+              className="session-rail-context-segment"
+              style={{
+                flexGrow: Math.max(category.tokens, 0),
+                backgroundColor: categoryColor(category.id),
+              }}
+              title={`${categoryLabel(category)}: ${category.tokens} tokens`}
+            />
+          ))}
+        </div>
+      ) : (
+        <div
+          className="session-rail-context-meter"
+          data-testid="session-rail-context-meter"
+          role="progressbar"
+          aria-label="上下文用量"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={percent}
+        >
+          <div
+            className="session-rail-context-meter-fill"
+            data-testid="session-rail-context-meter-fill"
+            style={{ width: `${percent}%` }}
+          />
+        </div>
+      )}
       {tokens !== null && (
         <div
           className="session-rail-context-tokens"
@@ -108,6 +164,44 @@ export const ContextCard: React.FC<ContextCardProps> = ({
         >
           {tokens}
         </div>
+      )}
+      {rows.length > 0 && (
+        <div
+          className="session-rail-context-legend"
+          data-testid="session-rail-context-legend"
+        >
+          {rows.map((row) => (
+            <div
+              className="session-rail-context-legend-row"
+              key={row.key}
+              data-testid={`session-rail-context-category-${row.key}`}
+            >
+              <span
+                className="session-rail-context-legend-swatch"
+                style={{ backgroundColor: row.color }}
+              />
+              <span className="session-rail-context-legend-name">
+                {row.label}
+              </span>
+              <span className="session-rail-context-legend-tokens">
+                {formatCompactTokens(row.tokens)}
+              </span>
+              <span className="session-rail-context-legend-percent">
+                {row.percent}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+      {onCompact && (
+        <button
+          type="button"
+          className="session-rail-context-compact"
+          data-testid="session-rail-context-compact"
+          onClick={onCompact}
+        >
+          压缩对话
+        </button>
       )}
     </SessionRailCard>
   );

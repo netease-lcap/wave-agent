@@ -2,6 +2,9 @@
    尺寸与列里其余部分同一档（11/12px、tabular-nums），颜色只取 vscode 主题变量。 */
 
 .session-rail-context-meter {
+  /* 有构成报告时这里是分段条（每类一段、按 tokens 撑宽），没有时是单色条
+     （唯一子元素按百分比写死宽度）—— 两种都靠 flex 摆，不用两套容器。 */
+  display: flex;
   height: 4px;
   border-radius: 2px;
   /* 中性轨道，与账号卡用量条同一套取色：主题蓝只留给条本体，用尽时显示空条
@@ -32,4 +35,108 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* 卡头只有百分比文字，没有第二枚用量指示器：正文那条说的就是同一件事（曾经
+   照 CC 在卡头配过一枚 24×10 的迷你胶囊，展开态与正文重复，已删）。 */
+
+/* 分段条的一段：按 tokens 分到的宽度，颜色随分类（与 /context 浮层同源）。 */
+.session-rail-context-segment {
+  flex-basis: 0;
+  min-width: 0;
+  height: 100%;
+}
+
+/* ── 分类图例（spec 场景 75/76）───────────────────────────────────────────
+   列只有 280 宽，所以一行四个格子：色块、名称（可省）、tokens、百分比（右对齐、
+   定宽让小数点对齐）。字号取 11px —— 这是卡里的第三档文字（摘要 12、正文 13），
+   图例是「扫一眼的注释」，不该和 tokens 行抢同一档亮度。 */
+.session-rail-context-legend {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 2px;
+}
+
+.session-rail-context-legend-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--vscode-descriptionForeground, #999);
+}
+
+.session-rail-context-legend-swatch {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+
+.session-rail-context-legend-name {
+  flex: 1 1 auto;
+  min-width: 32px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-rail-context-legend-tokens {
+  flex: 0 0 auto;
+  color: var(--vscode-foreground, #ccc);
+  font-variant-numeric: tabular-nums;
+}
+
+.session-rail-context-legend-percent {
+  flex: 0 0 40px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 「压缩对话」（spec 场景 79/80）：/compact 的第二个入口，样子是列里的**次级
+   按钮** —— 实底 + 1px 描边 + 6px 圆角，取色与确认弹窗那三颗次级按钮同一套主题
+   变量（浅深两档由 host-desktop.css 定义，这里不另写一套色）。
+   早先这里写的是「透明底、hover 才出面」的文字钮（照「服务」卡行尾那颗停止钮），
+   但那是**行内工具**的口径；这颗是卡底部的卡级行动，透明底只会读成一行纯文字。
+   生成中照常可点，所以不写任何 :disabled。 */
+.session-rail-context-compact {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  align-self: flex-start;
+  height: 22px;
+  margin-top: 4px;
+  padding: 0 10px;
+  border: 1px solid
+    var(
+      --vscode-input-border,
+      var(--cc-border-lighter, rgba(128, 128, 128, 0.28))
+    );
+  border-radius: 6px;
+  background-color: var(
+    --vscode-button-secondaryBackground,
+    var(--cc-action-secondary, #eef0f3)
+  );
+  color: var(
+    --vscode-button-secondaryForeground,
+    var(--cc-action-secondary-text, #1f2329)
+  );
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.session-rail-context-compact:hover {
+  background-color: var(
+    --vscode-button-secondaryHoverBackground,
+    var(--cc-action-secondary-hover, #e3e6ea)
+  );
+}
+
+.session-rail-context-compact:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder, #007fd4);
+  outline-offset: 1px;
 }

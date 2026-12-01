@@ -1,5 +1,6 @@
 import React, { useState } from "react";
-import type { TurnChange } from "../utils/turnChanges";
+import { isInsideSessionFolders, type TurnChange } from "../utils/turnChanges";
+import { Tooltip } from "./Tooltip";
 import "../styles/TurnChanges.css";
 
 /**
@@ -17,6 +18,9 @@ import "../styles/TurnChanges.css";
 
 /** 默认最多列出的文件行数，余下的收进「还有 N 个文件」。 */
 export const TURN_CHANGES_MAX_ROWS = 3;
+
+/** 工作区外的文件打不开：原因挂在悬停 tooltip 上（口径同 CC 桌面端，文案用中文）。 */
+const OUTSIDE_TOOLTIP = "这个文件不在本会话的目录内，无法在这里打开。";
 
 const ROW_HEIGHT_PX = 28;
 const HEADER_HEIGHT_PX = 32;
@@ -63,12 +67,19 @@ export interface TurnChangesProps {
   onOpenFile?: (path: string) => void;
   /** 点「撤销」：由调用方发一条请模型回滚这一轮这些文件的消息。 */
   onUndo?: (changes: TurnChange[]) => void;
+  /**
+   * 会话的根目录集合（工作目录 + 附加目录，工作目录在第一个）。不在里面的行
+   * 只作记录、不给点击入口 —— 差异面板走 git 树，工作区外的文件在那棵树里没
+   * 有位置（spec desktop/desktop-session-rail.md 场景 34）。缺席 = 每行都可点。
+   */
+  roots?: readonly string[];
 }
 
 export const TurnChanges: React.FC<TurnChangesProps> = ({
   changes,
   onOpenFile,
   onUndo,
+  roots,
 }) => {
   const [expanded, setExpanded] = useState(false);
   // 这一轮没改文件：连壳都不留（空白与分隔线也算噪音，spec 场景 23）。
@@ -97,8 +108,49 @@ export const TurnChanges: React.FC<TurnChangesProps> = ({
       </>
     );
     const key = `${change.path}#${index}`;
+    // 工作区外的文件：差异面板走的是 git 树，那棵树里没有这个文件，所以在改动条
+    // 里就把入口断掉（口径同 CC 桌面端 —— 这行降级成一条只作记录的行），不是让
+    // 用户点进面板再看一个空。**不额外加灰度**：CC 的静态行（`onOpen === null`）
+    // 那套样式里没有任何颜色类，与可点的行只差 hover 面与 focus 环，这里跟着来。
+    const outside =
+      roots !== undefined && !isInsideSessionFolders(change.path, roots);
     // 没有 onOpenFile 时不能长得像能点：静态行不给 hover 面、不进 Tab 序列。
-    return onOpenFile ? (
+    if (!onOpenFile || outside) {
+      const row = (
+        <div
+          key={key}
+          className="turn-changes-row turn-changes-row--static"
+          data-testid="turn-changes-row"
+          data-outside={outside ? true : undefined}
+          title={outside ? undefined : change.path}
+        >
+          {content}
+        </div>
+      );
+      // 打不开的原因用真 tooltip 说，不用原生 `title`：后者的浮层由浏览器画，
+      // 晚约一秒才出、样式不可控，也留不进截图。CC 那边同样是一个 tooltip 组件
+      //（`An`）包住整行，不是 `title`。
+      if (!outside) return row;
+      // `portal`：这一行上面套着 `.turn-changes`（`overflow: hidden`）与虚拟列表
+      //（`transform` 会换掉 fixed 的包含块），气泡留在原地会被裁掉。
+      // `multiline`：气泡默认是 `nowrap` + 省略号，这句中文会被截断；开了才折行。
+      return (
+        <Tooltip
+          key={key}
+          text={OUTSIDE_TOOLTIP}
+          // `top-right` = 气泡左缘贴行左缘（Tooltip 的命名：这颗是「贴左」）。
+          // 用居中的 `top` 时，行很宽，气泡会落到卡片正中、压住上面那一行，
+          // 看起来像在指别人。
+          position="top-right"
+          multiline
+          portal
+          className="turn-changes-row-wrap"
+        >
+          {row}
+        </Tooltip>
+      );
+    }
+    return (
       <button
         type="button"
         key={key}
@@ -109,15 +161,6 @@ export const TurnChanges: React.FC<TurnChangesProps> = ({
       >
         {content}
       </button>
-    ) : (
-      <div
-        key={key}
-        className="turn-changes-row turn-changes-row--static"
-        data-testid="turn-changes-row"
-        title={change.path}
-      >
-        {content}
-      </div>
     );
   };
 

@@ -204,6 +204,10 @@ export interface ConfirmationRequest {
   /** Edit/Write only: directory of an out-of-Safe-Zone target, when the host
    *  wants the dialog to offer adding it to the session Safe Zone. */
   outsideSafeZoneDirectory?: string;
+  /** Write only: 被覆盖文件的原文。确认卡出现在执行之前、拿不到工具结果里的
+   *  structuredPatch，宿主又不碰文件系统，所以由 SDK 读一次盘带下来；
+   *  新建文件 / 读不到 / 文件过大时没有这个字段。 */
+  oldContent?: string;
 }
 
 export interface AttachedImage {
@@ -1150,6 +1154,10 @@ export interface ShowConfirmationMessage extends HostToWebviewMessageBase {
   /** Edit/Write only: directory of an out-of-Safe-Zone target, when the host
    *  wants the dialog to offer adding it to the session Safe Zone. */
   outsideSafeZoneDirectory?: string;
+  /** Write only: 被覆盖文件的原文。确认卡出现在执行之前、拿不到工具结果里的
+   *  structuredPatch，宿主又不碰文件系统，所以由 SDK 读一次盘带下来；
+   *  新建文件 / 读不到 / 文件过大时没有这个字段。 */
+  oldContent?: string;
 }
 
 /** 撤销一张还开着的审批卡 —— 那条待审批请求已经被**别处**答完了（手机上那一页、

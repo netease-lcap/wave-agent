@@ -35,6 +35,7 @@ object PermissionFlow {
         val hidePersistentOption = ctx?.get("hidePersistentOption")?.jsonPrimitive?.content?.toBoolean() ?: false
         val permissionMode = ctx?.get("permissionMode")?.jsonPrimitive?.content
         val outsideSafeZoneDirectory = ctx?.get("outsideSafeZoneDirectory")?.jsonPrimitive?.content
+        val oldContent = ctx?.get("oldContent")?.jsonPrimitive?.content
 
         // JB: ExitPlanMode plan preview lives in the editor-area tab (right column of the chat
         // split pane), not inside the confirmation dialog. Render it before showing the compact
@@ -59,6 +60,7 @@ object PermissionFlow {
             planContent = if (isPlanApproval) null else planContent,
             permissionMode = permissionMode,
             outsideSafeZoneDirectory = outsideSafeZoneDirectory,
+            oldContent = oldContent,
         )
 
         Edt.invokeLater {
@@ -74,6 +76,7 @@ object PermissionFlow {
                     hidePersistentOption = hidePersistentOption,
                     permissionMode = permissionMode,
                     outsideSafeZoneDirectory = outsideSafeZoneDirectory,
+                    oldContent = oldContent,
                 ),
             )
         }
@@ -165,6 +168,7 @@ object PermissionFlow {
         hidePersistentOption: Boolean,
         permissionMode: String?,
         outsideSafeZoneDirectory: String?,
+        oldContent: String?,
     ): JsonObject {
         val planApproval = isPlanApproval(toolName)
         return buildJsonObject {
@@ -177,6 +181,7 @@ object PermissionFlow {
             put("hidePersistentOption", hidePersistentOption)
             if (permissionMode != null) put("permissionMode", permissionMode)
             if (outsideSafeZoneDirectory != null) put("outsideSafeZoneDirectory", outsideSafeZoneDirectory)
+            if (oldContent != null) put("oldContent", oldContent)
         }
     }
 

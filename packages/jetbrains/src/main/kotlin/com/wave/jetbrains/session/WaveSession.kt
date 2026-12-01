@@ -42,6 +42,8 @@ data class PendingConfirmation(
     val planContent: String? = null,
     val permissionMode: String? = null,
     val outsideSafeZoneDirectory: String? = null,
+    /** Write 覆盖已有文件时的原文（确认卡渲染真实差异用）。 */
+    val oldContent: String? = null,
 )
 
 /**

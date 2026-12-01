@@ -47,6 +47,7 @@ import {
 import { BASH_DEFAULT_TIMEOUT_MS } from "../tools/bashTool.js";
 import { POWERSHELL_DEFAULT_TIMEOUT_MS } from "../tools/powershellTool/prompt.js";
 import { fallbackInterpretation } from "../tools/shellExitCode.js";
+import type { FileHunk } from "../tools/resultData/patch.js";
 import type { ReplFileOpData } from "../tools/resultData/repl.js";
 import type { ToolContext, ToolResult } from "../tools/types.js";
 import { logger } from "../utils/globalLogger.js";
@@ -975,12 +976,16 @@ function recordFileOp(frame: ReplFrame, name: string, output: unknown): void {
     typeof data.linesAdded === "number" &&
     typeof data.linesRemoved === "number";
   if (write) {
+    const patch = data.structuredPatch;
     frame.fileOps.push({
       kind: "write",
       path: data.filePath as string,
       tool: name,
       additions: data.linesAdded as number,
       deletions: data.linesRemoved as number,
+      // 工具自己算好的 hunk，原样带走：宿主侧要看「这次改了什么」时，
+      // 工作区外的文件在 git 里查不到，只剩这一份。
+      ...(Array.isArray(patch) ? { patch: patch as FileHunk[] } : {}),
     });
     return;
   }

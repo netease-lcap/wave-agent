@@ -3,6 +3,7 @@ import type { Message, MessageBlock, ToolBlock } from "../../src/types";
 import {
   collectTurnChanges,
   collectTurnChangesByTail,
+  isInsideSessionFolders,
   undoTurnChangesPrompt,
 } from "../../src/utils/turnChanges";
 
@@ -340,5 +341,51 @@ describe("undoTurnChangesPrompt", () => {
         "- `src/b.ts`",
       ].join("\n"),
     );
+  });
+});
+
+describe("isInsideSessionFolders", () => {
+  it("工作目录里的相对路径算在里面", () => {
+    expect(isInsideSessionFolders("src/a.ts", ["/repo"])).toBe(true);
+  });
+
+  it("工作区外的绝对路径不算", () => {
+    expect(isInsideSessionFolders("/tmp/scratch/a.ts", ["/repo"])).toBe(false);
+  });
+
+  it("附加目录里的也算在里面", () => {
+    expect(
+      isInsideSessionFolders("/shared/lib/b.ts", ["/repo", "/shared/lib"]),
+    ).toBe(true);
+  });
+
+  it("同名前缀的兄弟目录不算：比的是整段路径，不是裸字符串前缀", () => {
+    expect(isInsideSessionFolders("/repo-other/a.ts", ["/repo"])).toBe(false);
+  });
+
+  it("Windows 盘符路径不分大小写", () => {
+    expect(isInsideSessionFolders("C:\\Repo\\src\\a.ts", ["c:/repo"])).toBe(
+      true,
+    );
+  });
+
+  it("根目录带尾斜杠一样算在里面", () => {
+    expect(isInsideSessionFolders("/repo/src/a.ts", ["/repo/"])).toBe(true);
+  });
+
+  it("没有根目录时不判：老宿主没推附加目录、会话还没绑定", () => {
+    expect(isInsideSessionFolders("/tmp/a.ts", [])).toBe(true);
+  });
+
+  it("以 ~ 开头的路径不判：家目录简写由宿主展开", () => {
+    expect(isInsideSessionFolders("~/.wave/settings.json", ["/repo"])).toBe(
+      true,
+    );
+  });
+
+  it("工具报的绝对路径落在附加目录外时不算", () => {
+    expect(
+      isInsideSessionFolders("/tmp/scratch/a.ts", ["/repo", "/shared/lib"]),
+    ).toBe(false);
   });
 });

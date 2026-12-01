@@ -275,6 +275,9 @@ importers:
       cron-parser:
         specifier: ^5.5.0
         version: 5.5.0
+      diff:
+        specifier: ^8.0.2
+        version: 8.0.2
       esbuild:
         specifier: ^0.28.2
         version: 0.28.2

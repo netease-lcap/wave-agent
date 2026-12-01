@@ -35,6 +35,7 @@ import { buildFocusItems, type FocusItem } from "../utils/focusItems";
 import { FocusFoldRow } from "./FocusFoldRow";
 import { TurnChanges, estimateTurnChangesHeight } from "./TurnChanges";
 import {
+  collectTurnChanges,
   collectTurnChangesByTail,
   type TurnChange,
 } from "../utils/turnChanges";
@@ -179,6 +180,7 @@ export const MessageList = forwardRef<
     modNotices,
     onUndoTurnChanges,
     onOpenTurnChangesFile,
+    turnChangesRoots,
     showTurnChanges,
   },
   ref,
@@ -320,7 +322,37 @@ export const MessageList = forwardRef<
       isCompacting,
     ],
   );
-  const items = focusLayout.items;
+  /**
+   * 本轮（最后一条非 meta 用户消息之后）的改动条，固定渲染在列表**最后一行**
+   * （spec desktop/desktop-session-rail.md 场景 34）。挂在轮尾正文那一行里时，
+   * 卡片占住的那段高度不属于任何 `.timeline-row`、没有时间线竖线；本轮后面再
+   * 出现一行（「正在压缩对话」的临时块、落地的摘要块）就会被它顶到卡片下方，
+   * 竖线在卡片那一截断开。作为独立的一行排在末尾，线从轮尾机身一路接到压缩块，
+   * 卡片退到整条时间线的最下面。
+   *
+   * 历史轮次的条仍挂在自己那一轮的行内（见下面的 turnChangesByRow）。
+   */
+  const tailTurnChanges = useMemo(() => {
+    // 与 turnChangesByRow 同一道宿主闸门：插件端与远控页整条不渲染。
+    if (!showTurnChanges) return undefined;
+    const changes = collectTurnChanges(visibleMessages);
+    return changes.length > 0 ? changes : undefined;
+  }, [visibleMessages, showTurnChanges]);
+
+  const items = useMemo<FocusItem[]>(
+    () =>
+      tailTurnChanges === undefined
+        ? focusLayout.items
+        : [
+            ...focusLayout.items,
+            {
+              kind: "turn-changes" as const,
+              key: "turn-changes",
+              changes: tailTurnChanges,
+            },
+          ],
+    [focusLayout, tailTurnChanges],
+  );
   const itemsRef = useRef<FocusItem[]>(items);
   itemsRef.current = items;
   const rowIndexByMessageIndexRef = useRef<number[]>(
@@ -337,11 +369,11 @@ export const MessageList = forwardRef<
   const keys = useMemo(() => items.map((item) => item.key), [items]);
 
   /**
-   * 每一轮末尾的改动条，按行号索引（spec desktop/desktop-session-rail.md
-   * 「对话流本轮的改动条」）。改动条挂在那一轮最后一条助手消息所在的虚拟行里，
-   * 不新开一种布局项：行内挂件跟着那一行走、行高由 measureRow 一起量，而新
-   * 加一种 item 会同时改到时间线 run、reveal 坐标与估高三条线，换来的视觉结果
-   * 一模一样。
+   * **历史轮次**的改动条，按行号索引（spec desktop/desktop-session-rail.md
+   * 「对话流本轮的改动条」场景 33）。这些条挂在那一轮最后一条助手消息所在的
+   * 虚拟行里：行内挂件跟着那一行走、行高由 measureRow 一起量。本轮（最后一条
+   * 非 meta 用户消息之后那一段）的条不在这张表里 —— 它渲染成列表末尾独立的
+   * 一行（见上面的 tailTurnChanges），这样后面的行不会被它顶下去、竖线不断。
    *
    * 收起态的折叠卡把整轮收成一行：那时这一轮所有消息的行坐标都指向卡头/卡外
    * 答复那一行，改动条自然落在整张卡的末尾。
@@ -352,13 +384,17 @@ export const MessageList = forwardRef<
     // 看不到 diff，这两端整条不渲染。交一张空表就同时管住渲染、估高与实测行高
     // —— 三处读的都是这张表，不必各自再套一次宿主判断。
     if (!showTurnChanges) return byRow;
-    for (const entry of collectTurnChangesByTail(visibleMessages)) {
+    const entries = collectTurnChangesByTail(visibleMessages);
+    // 末尾那条属于本轮 ⟺ tailTurnChanges 有值（同一份 visibleMessages、同一条
+    // 轮边界判据）：两者必须一起去重，否则同一轮的条会出现两条。
+    const history = tailTurnChanges ? entries.slice(0, -1) : entries;
+    for (const entry of history) {
       const rowIndex = focusLayout.rowIndexByMessageIndex[entry.messageIndex];
       if (rowIndex === undefined) continue;
       byRow.set(rowIndex, entry.changes);
     }
     return byRow;
-  }, [visibleMessages, focusLayout, showTurnChanges]);
+  }, [visibleMessages, focusLayout, showTurnChanges, tailTurnChanges]);
 
   /**
    * 正文列的实际宽度。估算必须按它折行——同一个「62 字/行」的常量在手机列上会
@@ -498,6 +534,16 @@ export const MessageList = forwardRef<
         // 第一条消息自己）。
         return;
       }
+      if (item.kind === "turn-changes") {
+        // 本轮改动条是这一轮结果的收尾，不是时间线上的一个节点：它是 run 之后的
+        // 独立一行，竖线在上一条消息上收口，轮间留白也移给这一行（卡片贴着正文、
+        // 底下的留白交给它），否则卡片左边会拖出一段通向空处的线。
+        flushRun(i - 1);
+        classes[i] = "";
+        if (i > 0) paddings[i - 1] = 0;
+        paddings[i] = AFTER_TURN_GAP;
+        return;
+      }
       if (item.kind === "compaction") {
         // 临时压缩块也是一颗真实的点：竖线因此一路接到它身上，摘要块落地时线
         // 不会突然长出来。它折进卡里时按卡内活动行那套算起收（下面 cardRows），
@@ -547,6 +593,12 @@ export const MessageList = forwardRef<
       }
       if (item.kind === "notice") return TRUNCATED_NOTICE_HEIGHT_PX;
       if (item.kind === "compaction") return COMPACTION_HINT_HEIGHT_PX;
+      // 尾行自身的行顶内衬（CSS 里这一行的 12px）比
+      // estimateTurnChangesHeight 计入的 GAP（6px）多 6px：这里按后者估，
+      // 差额由 measureRow 的实测校正。
+      if (item.kind === "turn-changes") {
+        return estimateTurnChangesHeight(item.changes.length);
+      }
       // 卡头恒为一行：展开态的活动各自是独立的行，高度由各自的消息估算与实测
       // 负责。把整轮的消息高度加起来当一行的估高，既估不准（工具输出差着数量
       // 级），也让整轮只有一行 —— 虚拟列表没得窗口化。
@@ -1777,6 +1829,21 @@ export const MessageList = forwardRef<
                           </div>
                         </div>
                       </div>
+                    ) : item?.kind === "turn-changes" ? (
+                      // 本轮的改动条：列表最后一行，排在「正在压缩对话」这类
+                      // 属于轮后、但不属于该轮正文的进行态行之下（spec 场景 34）。
+                      // 行顶留白写在这一行上 —— 行高按 border box 量，卡片的
+                      // margin 不计入账本。
+                      <div
+                        className="turn-changes-tail"
+                        data-testid="turn-changes-tail"
+                      >
+                        <TurnChanges
+                          changes={item.changes}
+                          onOpenFile={onOpenTurnChangesFile ?? onOpenFile}
+                          onUndo={onUndoTurnChanges}
+                        />
+                      </div>
                     ) : item?.kind === "fold" ? (
                       <FocusFoldRow
                         item={item}
@@ -1799,6 +1866,7 @@ export const MessageList = forwardRef<
                         //（spec desktop/desktop-session-rail.md 场景 30）。
                         onOpenFile={onOpenTurnChangesFile ?? onOpenFile}
                         onUndo={onUndoTurnChanges}
+                        roots={turnChangesRoots}
                       />
                     )}
                   </div>

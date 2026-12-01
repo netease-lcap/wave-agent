@@ -111,6 +111,18 @@ export interface ToolPermissionContext {
    * UI offer adding that directory to the session Safe Zone.
    */
   outsideSafeZoneDirectory?: string;
+  /**
+   * `Write` 覆盖已有文件时的原文，给确认 UI 渲染真实差异。
+   *
+   * 确认卡出现在工具执行**之前**，那时还没有 `structuredPatch`，而 webview /
+   * 桌面端不碰文件系统 ⇒ 由 SDK 在把卡片交给宿主之前读一次盘（
+   * `PermissionManager.askUserForPermission`）。这张卡正是用户决定「要不要覆盖」
+   * 的地方，只显示成整份新增等于没让他看。
+   *
+   * 新建文件、读不到、或文件大到不该塞进一次 permission 请求时没有这个字段，
+   * 确认屏就照旧按「整份都是新增」渲染。
+   */
+  oldContent?: string;
   /** The ID of the tool call that triggered this permission request */
   toolCallId?: string;
   /** The content of the plan being exited from */

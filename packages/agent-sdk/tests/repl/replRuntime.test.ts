@@ -2338,6 +2338,42 @@ describe("嵌套调用碰过的文件", () => {
     ]);
   });
 
+  it("写操作带上工具自己算的 hunk（界面拿它出 git 看不到的 diff）", async () => {
+    const patch = [
+      {
+        oldStart: 3,
+        oldLines: 1,
+        newStart: 3,
+        newLines: 1,
+        lines: ["-old", "+new"],
+      },
+    ];
+    const h = harness((_name) => ({
+      success: true,
+      content: "written",
+      data: {
+        type: "update",
+        filePath: "/w/p.ts",
+        linesAdded: 1,
+        linesRemoved: 1,
+        structuredPatch: patch,
+      },
+    }));
+
+    const result = await runRepl(h, 'await tools.Echo({ a: 1 }); return "ok";');
+
+    expect(result.fileOps).toEqual([
+      {
+        kind: "write",
+        path: "/w/p.ts",
+        tool: "Echo",
+        additions: 1,
+        deletions: 1,
+        patch,
+      },
+    ]);
+  });
+
   it("没碰文件时结果里不带 fileOps 字段", async () => {
     const h = harness(() => ok("plain"));
 

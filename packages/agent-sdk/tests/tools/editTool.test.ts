@@ -169,6 +169,39 @@ describe("editTool", () => {
     );
   });
 
+  it("reports every replaced site in data.structuredPatch (replace_all)", async () => {
+    // The whole-file diff is the only source that reports all N sites; deriving
+    // it from old_string/new_string would report one.
+    const mockContent = "var x = 1;\nvar y = 2;\nvar z = 3;";
+
+    vi.mocked(readFile).mockResolvedValue(mockContent);
+    vi.mocked(writeFile).mockResolvedValue(undefined);
+
+    const result = await editTool.execute(
+      {
+        file_path: "/test/file.js",
+        old_string: "var",
+        new_string: "let",
+        replace_all: true,
+      },
+      mockContext,
+    );
+
+    expect(result.success).toBe(true);
+    const data = result.data as { structuredPatch: { lines: string[] }[] };
+    const lines = data.structuredPatch.flatMap((hunk) => hunk.lines);
+    expect(lines.filter((line) => line.startsWith("-var "))).toEqual([
+      "-var x = 1;",
+      "-var y = 2;",
+      "-var z = 3;",
+    ]);
+    expect(lines.filter((line) => line.startsWith("+let "))).toEqual([
+      "+let x = 1;",
+      "+let y = 2;",
+      "+let z = 3;",
+    ]);
+  });
+
   it("should keep $ sequences in new_string literal (issue #1752)", async () => {
     const mockContent = "line one\nline two\nline three";
     const expectedContent = "line one\nA$&B A$$B A$1B A$xB\nline three";
