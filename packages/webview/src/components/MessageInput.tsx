@@ -263,6 +263,48 @@ export const SELECTION_CHANGE_DEBOUNCE_MS = 200;
 /** 输入草稿上报宿主的防抖。 */
 export const INPUT_DRAFT_DEBOUNCE_MS = 150;
 
+/**
+ * 从输入框正文头部去掉 `prefix`（连同它前面的分隔空白）。
+ *
+ * 队列消息进入编辑态时输入框是 `[chip, " ", 原文, 用户续写…]`（见
+ * `loadQueuedEditContent`）。原文出队之后这一段就是一份已经发走的副本，留着
+ * 会让下一次回车把它再发一遍。只在原文仍是正文前缀时才摘——用户改过原文就整份
+ * 留着，宁可重复也不丢字。摘除按文本节点逐字扣，`<br>` 与内联元素里的文字也
+ * 照扣；扣到半个元素中间就停手，剩下的整段保留。
+ */
+function stripPrefixFromInputBody(container: HTMLElement, prefix: string) {
+  const nodes: Array<{ node: Node; text: string }> = [];
+  const collect = (node: Node) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      nodes.push({ node, text: node.textContent ?? "" });
+      return;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    if ((node as HTMLElement).tagName === "BR") {
+      nodes.push({ node, text: "\n" });
+      return;
+    }
+    Array.from(node.childNodes).forEach(collect);
+  };
+  Array.from(container.childNodes).forEach(collect);
+
+  const body = nodes.map((n) => n.text).join("");
+  const lead = body.length - body.trimStart().length;
+  if (!body.slice(lead).startsWith(prefix)) return;
+
+  let remaining = lead + prefix.length;
+  for (const { node, text } of nodes) {
+    if (remaining <= 0) break;
+    if (text.length <= remaining) {
+      node.parentNode?.removeChild(node);
+      remaining -= text.length;
+      continue;
+    }
+    node.textContent = text.slice(remaining);
+    remaining = 0;
+  }
+}
+
 export const MessageInput = forwardRef<
   MessageInputHandle,
   MessageInputPropsWithCompress
@@ -587,6 +629,11 @@ export const MessageInput = forwardRef<
    * （2026-11-09 报障：新对话里输入斜杠没有任何反应，切到别的对话再切回来又恢复）。
    */
   const lastSelectionChangePosRef = useRef<number | null>(null);
+  /**
+   * 进入编辑态时那条队列消息的原文。编辑态被外部收回（id 已不在队列里）时用它
+   * 把输入框里那份「原文副本」摘掉，只留用户后来续写的内容。
+   */
+  const queuedEditBodyRef = useRef<string | null>(null);
 
   /**
    * `$.prompt.fill` 的落点（spec ecosystem/plugin-mods.md「把草稿填进输入框」）。
@@ -1071,6 +1118,8 @@ export const MessageInput = forwardRef<
       const bodyNode = document.createTextNode(text);
       textareaRef.current.appendChild(bodyNode);
 
+      // 记下原文：编辑态被收回时要靠它认出「正文里这一段是已经发走的副本」。
+      queuedEditBodyRef.current = text;
       setMessage(textareaRef.current.innerText);
 
       vscode.postMessage({
@@ -1089,6 +1138,41 @@ export const MessageInput = forwardRef<
     },
     [vscode, draftScopeKey],
   );
+
+  /**
+   * 编辑态被外部收回时收拾输入框（队列里那条消息已经不在了：SDK 自己派发 /
+   * 别处删除 / 宿主快照换了队列）。摘掉只读 chip 让输入框回到普通发送态，并去掉
+   * 那份已经发走的原文，只留用户续写的内容；用户自己打的字一个不动。
+   */
+  const dropStaleQueuedEdit = useCallback(() => {
+    const container = textareaRef.current;
+    const origin = queuedEditBodyRef.current;
+    queuedEditBodyRef.current = null;
+    const chip = container?.querySelector(".queued-edit-chip");
+    // 没有 chip：用户自己在框里把标记删掉了（handleInput 已退出编辑态），或者
+    // 提交 / 发送时整份清空过——输入框已经是干净的，不要再动它。
+    if (!container || !chip) return;
+
+    chip.remove();
+    if (origin) stripPrefixFromInputBody(container, origin);
+
+    // DOM 被程序改写（非用户输入）：光标追踪与草稿版本都要重置，草稿也重报一次。
+    lastSelectionChangePosRef.current = null;
+    draftVersionRef.current++;
+    setMessage(container.innerText);
+    vscode.postMessage({
+      command: "updateInputContent",
+      content: serializeInputDraft(container, draftScopeKey),
+    });
+  }, [vscode, draftScopeKey]);
+
+  // reducer 已把「队列里没有这条消息了的」编辑态收回 null（见
+  // keepEditingQueuedIdInQueue）；输入框这边要把 chip 与原文副本一起收拾掉，
+  // 否则回车仍按「提交编辑」发给一条不存在的队列项，正文发不出去还随清空丢字。
+  useEffect(() => {
+    if (editingQueuedId) return;
+    dropStaleQueuedEdit();
+  }, [editingQueuedId, dropStaleQueuedEdit]);
 
   // Detect 指令 in text
   const detectSlashCommand = useCallback(

@@ -9,6 +9,23 @@ import type {
 } from "../types";
 import { pinSessionTitle } from "../utils/session";
 
+/**
+ * 让编辑态跟着队列走：队列里已经没有这条消息时，`editingQueuedId` 必须一起
+ * 置空。留着的话输入框处于「幽灵编辑态」——回车走的是 `updateQueuedMessage`
+ * （发给一条已不存在的队列项，正文发不出去），紧接着的清空把用户刚打的字一起
+ * 带走（2026-12-01 报障：编辑途中队列消息自己派发了，续写的内容回车即丢）。
+ *
+ * 队列消息出队的来源不止一个（SDK 派发、删除、别的窗口、宿主快照），所以判据
+ * 放在这里，任何一条队列更新路径都自愈。
+ */
+const keepEditingQueuedIdInQueue = (
+  editingQueuedId: string | null,
+  queuedMessages: ChatState["queuedMessages"],
+): string | null =>
+  editingQueuedId && queuedMessages.some((qm) => qm.id === editingQueuedId)
+    ? editingQueuedId
+    : null;
+
 export const initialState: ChatState = {
   messages: [],
   tasks: [],
@@ -259,6 +276,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       const messages = action.payload.keepMessages
         ? state.messages
         : action.payload.messages;
+      const initialQueuedMessages = action.payload.queuedMessages || [];
       return {
         ...state,
         messages,
@@ -300,7 +318,13 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         // 早于本字段（或该宿主根本没有会话列表），把它当「没有对话在等/在跑」
         // 会给出一个比事实更安静的画面。
         sessionStatus: action.payload.sessionStatus || state.sessionStatus,
-        queuedMessages: action.payload.queuedMessages || [],
+        queuedMessages: initialQueuedMessages,
+        // 快照里那份队列同样可能已经不含正在编辑的消息（切会话 / pane 重挂载）：
+        // 同一份判据，别让上一份队列的编辑态跟过来。
+        editingQueuedId: keepEditingQueuedIdInQueue(
+          state.editingQueuedId,
+          initialQueuedMessages,
+        ),
         backgroundTasks: action.payload.backgroundTasks ?? [],
         workflowRuns: action.payload.workflowRuns ?? [],
         inputContent: action.payload.inputContent,
@@ -337,11 +361,18 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       // `QueuedMessageList`, throws on `.slice`, and takes the whole tree down
       // (no error boundary); keeping the current queue is also the honest
       // answer — a malformed update says nothing about the real queue.
+      // 队列更新就把编辑态一并对齐：那条消息可能已经自己派发出去了
+      // （见 keepEditingQueuedIdInQueue 注释）。
+      const queuedMessages = Array.isArray(action.payload)
+        ? action.payload
+        : state.queuedMessages;
       return {
         ...state,
-        queuedMessages: Array.isArray(action.payload)
-          ? action.payload
-          : state.queuedMessages,
+        queuedMessages,
+        editingQueuedId: keepEditingQueuedIdInQueue(
+          state.editingQueuedId,
+          queuedMessages,
+        ),
       };
     case "SET_EDITING_QUEUED_ID":
       return {
