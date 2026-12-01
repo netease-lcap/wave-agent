@@ -9,6 +9,7 @@ import {
   waitFor,
   within,
 } from "./test-utils";
+import type { ContextBreakdown } from "wave-agent-sdk/types";
 import { fixtures } from "wave-webview-fixtures";
 import {
   FIRST_USER_MESSAGE,
@@ -630,8 +631,9 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
 
     const card = () => document.querySelector(CARD) as HTMLElement | null;
     expect(card()).toBeTruthy();
-    expect(card()!.textContent).toContain("42% 已用");
-    expect(card()!.textContent).toContain("84,000 / 200,000 tokens");
+    expect(card()!.textContent).toContain("42%");
+    // 卡里是紧凑写法（千分位留给 /context 浮层那份精确读数，场景 81）。
+    expect(card()!.textContent).toContain("84K / 200K");
 
     // 下一轮（流式途中也行）：宿主再推一份就够，两行一起前进。
     act(() =>
@@ -642,8 +644,8 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
       }),
     );
     await twoFrames();
-    expect(card()!.textContent).toContain("47% 已用");
-    expect(card()!.textContent).toContain("94,000 / 200,000 tokens");
+    expect(card()!.textContent).toContain("47%");
+    expect(card()!.textContent).toContain("94K / 200K");
   });
 
   it("老宿主只发 percent：百分比照常，tokens 行不画", async () => {
@@ -655,11 +657,111 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
 
     const card = document.querySelector(CARD) as HTMLElement | null;
     expect(card).toBeTruthy();
-    expect(card!.textContent).toContain("42% 已用");
+    expect(card!.textContent).toContain("42%");
     // 缺字段 = 「这一份没说」，不是 0 —— 宁缺一行，也不写「0 / 0 tokens」。
     expect(
       document.querySelector('[data-testid="session-rail-context-tokens"]'),
     ).toBeNull();
+  });
+
+  /** 一份自洽的构成报告：三个 used 分类，够画出分段条与图例。 */
+  const BREAKDOWN: ContextBreakdown = {
+    model: "test-model",
+    contextWindow: 200_000,
+    autoCompactThreshold: 167_000,
+    maxOutputTokens: 8_000,
+    usedTokens: 28_000,
+    measured: true,
+    usedPercent: 14,
+    categories: [
+      {
+        id: "systemPrompt",
+        kind: "used",
+        name: "System prompt",
+        tokens: 6_000,
+      },
+      { id: "messages", kind: "used", name: "Messages", tokens: 20_000 },
+      { id: "skills", kind: "used", name: "Skills", tokens: 2_000 },
+      { id: "free", kind: "free", name: "Free space", tokens: 172_000 },
+    ],
+    mcpTools: [],
+    systemTools: [],
+    skills: [],
+    agents: [],
+    memoryFiles: [],
+    errors: [],
+  };
+
+  it("列在屏上时另取一份构成报告，回包后卡里出现分段条与图例（场景 75/78）", async () => {
+    await page.viewport(2100, 900);
+    const { vscode } = renderDesktopApp();
+    bootDesktopInSession({});
+    act(() =>
+      sendCommand("contextUsage", {
+        percent: 14,
+        tokens: 28_000,
+        window: 200_000,
+      }),
+    );
+    await twoFrames();
+
+    // 用量仍只读推送；构成是**另取**的一份，列在屏上、这一轮空闲时问一次。
+    const request = lastSent(vscode, "getContextBreakdown");
+    expect(request).toBeTruthy();
+
+    act(() =>
+      sendHostMessage({
+        command: "contextBreakdownResponse",
+        requestId: request!.requestId as string,
+        breakdown: BREAKDOWN,
+      }),
+    );
+    await twoFrames();
+
+    const card = document.querySelector(CARD) as HTMLElement | null;
+    // 回包按 requestId 认领后落进卡里：分段条 + 图例（used 按体积降序）。
+    expect(
+      card!.querySelectorAll(".session-rail-context-segment"),
+    ).toHaveLength(4);
+    expect(
+      document.querySelector(
+        '[data-testid="session-rail-context-category-messages"]',
+      ),
+    ).toBeTruthy();
+    expect(card!.textContent).toContain("对话消息");
+    // 分段条替掉了单色条，不再是那个 progressbar。
+    expect(screen.queryByRole("progressbar")).toBeNull();
+  });
+
+  it("构成报告取不到时退回单色条，不报错也不整卡消失（场景 77）", async () => {
+    await page.viewport(2100, 900);
+    const { vscode } = renderDesktopApp();
+    bootDesktopInSession({});
+    act(() => sendCommand("contextUsage", { percent: 14, tokens: 28_000 }));
+    await twoFrames();
+
+    const request = lastSent(vscode, "getContextBreakdown");
+    expect(request).toBeTruthy();
+    act(() =>
+      sendHostMessage({
+        command: "contextBreakdownResponse",
+        requestId: request!.requestId as string,
+        error: "No active session",
+      }),
+    );
+    await twoFrames();
+
+    const card = document.querySelector(CARD) as HTMLElement | null;
+    expect(card).toBeTruthy();
+    expect(card!.textContent).toContain("14%");
+    // 失败是「这份增强没了」，不是要用户处理的事：卡里不出现错误文案、也不留空白。
+    expect(card!.textContent).not.toContain("No active session");
+    expect(
+      document.querySelector('[data-testid="session-rail-context-legend"]'),
+    ).toBeNull();
+    expect(
+      document.querySelector('[data-testid="session-rail-context-meter-fill"]'),
+    ).toBeTruthy();
   });
 });
 

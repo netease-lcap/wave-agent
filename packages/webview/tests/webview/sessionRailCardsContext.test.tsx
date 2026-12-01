@@ -1,32 +1,77 @@
 import { describe, expect, it, vi } from "vitest";
+import type { ContextBreakdown, ContextCategory } from "wave-agent-sdk/types";
 import { fireEvent, render, screen, within } from "./test-utils";
 import { ContextCard } from "../../src/components/sessionRailCards/ContextCard";
 
 /**
- * 对话信息栏各张卡的展示口径（spec desktop-session-rail.md「列里的一张卡」）。
+ * 对话信息栏「上下文」卡的展示口径（spec desktop-session-rail.md「列里的一张卡」
+ * 与「上下文卡里直接看构成、就地压缩」场景 75–81）。
  *
- * 这一层只钉「给了数之后用户看到的字」：摘要里的数字怎么格式化、tokens 的具体
- * 串、空数据整卡不出现、超出 maxRows 的收尾行。数据从哪来、卡片挂在哪里由接入方
- * （ChatApp）负责，不在这一层。
+ * 这一层只钉「给了数之后用户看到的字」：卡头的百分比文字、tokens 的紧凑写法、
+ * 分段条与图例的行数与折行、压缩按钮的回调、空数据整卡不出现。数据从哪
+ * 来（推送的用量快照、另取的构成报告）、卡片挂在哪里由接入方（ChatApp）负责，不在
+ * 这一层。
  */
 
+/** 一份构成报告：三段 used + buffer/free，数字取到好读的百分比。 */
+function breakdownWith(categories: ContextCategory[]): ContextBreakdown {
+  return {
+    model: "test-model",
+    contextWindow: 200000,
+    autoCompactThreshold: 167000,
+    maxOutputTokens: 8000,
+    usedTokens: 28000,
+    measured: true,
+    usedPercent: 14,
+    categories,
+    mcpTools: [],
+    systemTools: [],
+    skills: [],
+    agents: [],
+    memoryFiles: [],
+    errors: [],
+  };
+}
+
+function category(
+  id: ContextCategory["id"],
+  kind: ContextCategory["kind"],
+  tokens: number,
+): ContextCategory {
+  return { id, kind, name: id, tokens };
+}
+
 describe("上下文卡", () => {
-  it("渲染百分比摘要、用量条与已用/窗口 tokens", () => {
+  it("卡头只写百分比文字，正文是那条用量条（不画第二枚用量指示器）", () => {
     render(
       <ContextCard usedPercent={42} usedTokens={12345} windowTokens={200000} />,
     );
 
     const card = screen.getByTestId("session-rail-card-context");
     expect(within(card).getByText("上下文")).toBeInTheDocument();
-    expect(card).toHaveTextContent("42% 已用");
-    expect(card).toHaveTextContent("12,345 / 200,000 tokens");
+    expect(card).toHaveTextContent("42%");
 
-    // 用量条是「按百分比撑宽的 div」，不是 svg 环。
+    // 卡头不再有第二枚用量指示器：下面那条说的就是同一个数，卡头再画一枚只是
+    // 把 42% 表达两遍（曾经照 CC 在卡头配过一枚迷你胶囊，已删）。
+    expect(screen.queryByTestId("session-rail-context-pill-fill")).toBeNull();
+
+    // 没有构成报告时用量条是「按百分比撑宽的 div」那一档，不是 svg 环。
     const meter = screen.getByRole("progressbar");
     expect(meter).toHaveAttribute("aria-valuenow", "42");
     expect(
       screen.getByTestId("session-rail-context-meter-fill").style.width,
     ).toBe("42%");
+  });
+
+  it("tokens 行写紧凑写法而不是千分位（场景 81）", () => {
+    render(
+      <ContextCard usedPercent={42} usedTokens={12345} windowTokens={200000} />,
+    );
+
+    // 12.3K / 200K —— 千分位（12,345 / 200,000）留给 /context 浮层那份精确读数。
+    expect(screen.getByTestId("session-rail-context-tokens")).toHaveTextContent(
+      "12.3K / 200K",
+    );
   });
 
   it("usedPercent 缺省时整卡不渲染", () => {
@@ -36,17 +81,17 @@ describe("上下文卡", () => {
 
   it("usedPercent 为 0 时整卡不渲染（压缩后还没有新一轮响应，0 = 没有数据）", () => {
     // 宿主在压缩刚结束时推的是 0（SDK 用它表达「没有实测用量」），照数字画就是
-    // 一张「0% 已用」的假卡 —— 与输入框那颗环同一个口径（0 与未知同语义）。
+    // 一张「0%」的假卡 —— 与输入框那颗环同一个口径（0 与未知同语义）。
     const { container } = render(
       <ContextCard usedPercent={0} usedTokens={0} />,
     );
     expect(container).toBeEmptyDOMElement();
   });
 
-  it("百分比取整并夹在 0–100 之间", () => {
+  it("百分比取整并夹在 0–100 之间（卡头文字与用量条同一个数）", () => {
     const { unmount } = render(<ContextCard usedPercent={12.6} />);
     expect(screen.getByTestId("session-rail-card-context")).toHaveTextContent(
-      "13% 已用",
+      "13%",
     );
     expect(
       screen.getByTestId("session-rail-context-meter-fill").style.width,
@@ -55,7 +100,7 @@ describe("上下文卡", () => {
 
     render(<ContextCard usedPercent={150} />);
     expect(screen.getByTestId("session-rail-card-context")).toHaveTextContent(
-      "100% 已用",
+      "100%",
     );
     expect(
       screen.getByTestId("session-rail-context-meter-fill").style.width,
@@ -77,11 +122,112 @@ describe("上下文卡", () => {
 
   it("缺 tokens / window（老宿主只发 percent）时不画 tokens 行，百分比照常", () => {
     // 向后兼容的那一档：老宿主、以及只有百分比的用量重放，都给不出 tokens。
-    // 缺字段是「这一份没说」，不是 0 —— 不画那一行，也不写「0 / 0 tokens」。
+    // 缺字段是「这一份没说」，不是 0 —— 不画那一行，也不写「0 / 0」。
     render(<ContextCard usedPercent={42} />);
 
     const card = screen.getByTestId("session-rail-card-context");
-    expect(card).toHaveTextContent("42% 已用");
+    expect(card).toHaveTextContent("42%");
     expect(screen.queryByTestId("session-rail-context-tokens")).toBeNull();
+  });
+
+  it("有构成报告时分段条按分类切段，图例每行给色块+名称+tokens+百分比（场景 75）", () => {
+    const breakdown = breakdownWith([
+      category("systemPrompt", "used", 6000),
+      category("messages", "used", 20000),
+      category("skills", "used", 2000),
+      category("buffer", "buffer", 20000),
+      category("free", "free", 152000),
+    ]);
+    const { container } = render(
+      <ContextCard
+        usedPercent={14}
+        usedTokens={28000}
+        windowTokens={200000}
+        breakdown={breakdown}
+      />,
+    );
+
+    // 分段条：一类一段（不再是单色条），按分类取色。
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(
+      container.querySelectorAll(".session-rail-context-segment"),
+    ).toHaveLength(5);
+
+    // 图例里 used 按体积降序（列里关心「谁最大」），buffer / free 恒排最后。
+    const names = Array.from(
+      container.querySelectorAll(".session-rail-context-legend-name"),
+    ).map((node) => node.textContent);
+    expect(names).toEqual([
+      "对话消息",
+      "系统提示词",
+      "技能",
+      "自动压缩预留",
+      "剩余空间",
+    ]);
+
+    const messages = screen.getByTestId(
+      "session-rail-context-category-messages",
+    );
+    expect(messages).toHaveTextContent("对话消息");
+    expect(messages).toHaveTextContent("20K");
+    expect(messages).toHaveTextContent("10.0%");
+    // buffer / free 不占对话可用量：百分比列给「—」（与浮层同一口径）。
+    expect(
+      screen.getByTestId("session-rail-context-category-free"),
+    ).toHaveTextContent("—");
+  });
+
+  it("used 分类多于 6 项时折成前 5 项 + 「其他（N 项）」（场景 76）", () => {
+    const breakdown = breakdownWith([
+      category("systemPrompt", "used", 1000),
+      category("systemTools", "used", 1000),
+      category("mcpTools", "used", 1000),
+      category("memory", "used", 1000),
+      category("skills", "used", 1000),
+      category("agents", "used", 1000),
+      category("messages", "used", 1000),
+    ]);
+    const { container } = render(
+      <ContextCard usedPercent={14} breakdown={breakdown} />,
+    );
+
+    expect(
+      container.querySelectorAll(".session-rail-context-legend-row"),
+    ).toHaveLength(6);
+    const other = screen.getByTestId("session-rail-context-category-other");
+    // 前 5 项各占一行，余下 2 项并成这一行（tokens 取合计）。
+    expect(other).toHaveTextContent("其他（2 项）");
+    expect(other).toHaveTextContent("2K");
+  });
+
+  it("构成报告取不到时退回单色条 + tokens 行，不报错也不整卡消失（场景 77）", () => {
+    render(
+      <ContextCard usedPercent={42} usedTokens={12345} windowTokens={200000} />,
+    );
+
+    expect(screen.queryByTestId("session-rail-context-legend")).toBeNull();
+    expect(screen.getByRole("progressbar")).toHaveAttribute(
+      "aria-valuenow",
+      "42",
+    );
+    expect(screen.getByTestId("session-rail-context-tokens")).toHaveTextContent(
+      "12.3K / 200K",
+    );
+  });
+
+  it("给了 onCompact 才出现「压缩对话」，点了回调一次（场景 79/80）", () => {
+    const onCompact = vi.fn();
+    const { unmount } = render(<ContextCard usedPercent={42} />);
+    expect(
+      screen.queryByRole("button", { name: "压缩对话" }),
+    ).not.toBeInTheDocument();
+    unmount();
+
+    // 生成中照常可点：不自己发明禁用条件（场景 80）。
+    render(<ContextCard usedPercent={42} onCompact={onCompact} />);
+    const button = screen.getByRole("button", { name: "压缩对话" });
+    expect(button).not.toBeDisabled();
+    fireEvent.click(button);
+    expect(onCompact).toHaveBeenCalledTimes(1);
   });
 });
