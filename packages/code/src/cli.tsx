@@ -99,7 +99,6 @@ export async function startCli(options: CliOptions): Promise<void> {
     version,
     model,
     mcpServers,
-    focus,
   } = options;
 
   // Continue with ink-based UI for normal mode
@@ -134,7 +133,6 @@ export async function startCli(options: CliOptions): Promise<void> {
       version={version}
       model={model}
       mcpServers={mcpServers}
-      focus={focus}
       // Late-bound: the hook is created before `render()` returns the instance
       // whose `clear()` it calls.
       onClearOutput={() => clear()}

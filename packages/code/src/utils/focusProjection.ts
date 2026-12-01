@@ -5,7 +5,7 @@ import {
 } from "wave-agent-sdk";
 
 /**
- * One row of the terminal's focus view (`--focus`).
+ * One row of the terminal's focus view (`viewMode: "focus"`, or `/focus`).
  *
  * Rows are cut on **assistant text blocks**: every text block stays, and the
  * process that sits between two of them (tool calls, thinking, compaction

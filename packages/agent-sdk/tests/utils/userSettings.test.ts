@@ -154,6 +154,7 @@ describe("userSettings", () => {
             nextEditEnabled: "default",
             enableKnowledgeBase: "default",
             enableReplCoreTools: "default",
+            viewMode: "default",
             language: "remote",
             contextLength: "default",
             autoMemoryEnabled: "default",
@@ -175,6 +176,7 @@ describe("userSettings", () => {
           nextEditEnabled: "default",
           enableKnowledgeBase: "default",
           enableReplCoreTools: "default",
+          viewMode: "default",
           language: "default",
           contextLength: "default",
           autoMemoryEnabled: "default",
@@ -203,6 +205,7 @@ describe("userSettings", () => {
           nextEditEnabled: "default",
           enableKnowledgeBase: "default",
           enableReplCoreTools: "default",
+          viewMode: "default",
           language: "user",
           contextLength: "user",
           autoMemoryEnabled: "user",
@@ -222,6 +225,7 @@ describe("userSettings", () => {
           nextEditEnabled: "default",
           enableKnowledgeBase: "default",
           enableReplCoreTools: "default",
+          viewMode: "default",
           language: "default",
           contextLength: "remote",
           autoMemoryEnabled: "default",
@@ -238,6 +242,7 @@ describe("userSettings", () => {
           nextEditEnabled: "default",
           enableKnowledgeBase: "default",
           enableReplCoreTools: "default",
+          viewMode: "default",
           language: "default",
           contextLength: "user",
           autoMemoryEnabled: "default",
@@ -255,6 +260,7 @@ describe("userSettings", () => {
           nextEditEnabled: "default",
           enableKnowledgeBase: "default",
           enableReplCoreTools: "default",
+          viewMode: "default",
           language: "default",
           contextLength: "env",
           autoMemoryEnabled: "default",
@@ -275,6 +281,7 @@ describe("userSettings", () => {
           nextEditEnabled: "default",
           enableKnowledgeBase: "default",
           enableReplCoreTools: "default",
+          viewMode: "default",
           language: "default",
           contextLength: "default",
           autoMemoryEnabled: "remote",
@@ -298,6 +305,7 @@ describe("userSettings", () => {
           nextEditEnabled: "default",
           enableKnowledgeBase: "default",
           enableReplCoreTools: "default",
+          viewMode: "default",
           language: "default",
           contextLength: "default",
           autoMemoryEnabled: "remote",
@@ -327,6 +335,7 @@ describe("userSettings", () => {
           nextEditEnabled: "default",
           enableKnowledgeBase: "default",
           enableReplCoreTools: "default",
+          viewMode: "default",
           language: "default",
           contextLength: "default",
           autoMemoryEnabled: "user",
@@ -349,6 +358,7 @@ describe("userSettings", () => {
           nextEditEnabled: "default",
           enableKnowledgeBase: "default",
           enableReplCoreTools: "default",
+          viewMode: "default",
           language: "default",
           contextLength: "default",
           autoMemoryEnabled: "user",
@@ -368,6 +378,7 @@ describe("userSettings", () => {
           nextEditEnabled: "default",
           enableKnowledgeBase: "default",
           enableReplCoreTools: "default",
+          viewMode: "default",
           language: "default",
           contextLength: "default",
           autoMemoryEnabled: "env",
@@ -384,6 +395,7 @@ describe("userSettings", () => {
           nextEditEnabled: "default",
           enableKnowledgeBase: "default",
           enableReplCoreTools: "default",
+          viewMode: "default",
           language: "default",
           contextLength: "default",
           autoMemoryEnabled: "default",
@@ -404,6 +416,7 @@ describe("userSettings", () => {
           nextEditEnabled: "default",
           enableKnowledgeBase: "default",
           enableReplCoreTools: "default",
+          viewMode: "default",
           language: "default",
           contextLength: "default",
           autoMemoryEnabled: "default",
@@ -426,6 +439,7 @@ describe("userSettings", () => {
           nextEditEnabled: "default",
           enableKnowledgeBase: "default",
           enableReplCoreTools: "default",
+          viewMode: "default",
           language: "default",
           contextLength: "default",
           autoMemoryEnabled: "default",
@@ -442,6 +456,7 @@ describe("userSettings", () => {
           nextEditEnabled: "default",
           enableKnowledgeBase: "default",
           enableReplCoreTools: "default",
+          viewMode: "default",
           language: "default",
           contextLength: "default",
           autoMemoryEnabled: "default",
@@ -467,6 +482,7 @@ describe("userSettings", () => {
           nextEditEnabled: "default",
           enableKnowledgeBase: "default",
           enableReplCoreTools: "default",
+          viewMode: "default",
           language: "remote",
           contextLength: "env",
           autoMemoryEnabled: "default",
@@ -798,6 +814,71 @@ describe("userSettings", () => {
       await updateUserPreferenceSettings({ enableReplCoreTools: false }, FILE);
 
       expect(writtenJson()).toEqual({ enableReplCoreTools: false });
+    });
+  });
+
+  describe("聚焦视图（顶层 viewMode）", () => {
+    it("回读顶层键；只认三个档位，其余按未设置处理", () => {
+      seedFile({ viewMode: "focus" });
+      expect(readUserPreferenceSettings(FILE).viewMode).toBe("focus");
+
+      for (const raw of ["brief", "FOCUS", true, 1, null]) {
+        seedFile({ viewMode: raw });
+        expect(readUserPreferenceSettings(FILE).viewMode).toBe(undefined);
+      }
+    });
+
+    it("兼容 CC 的 verbose：如实透出，不在读层折成 default（判定在消费方）", () => {
+      seedFile({ viewMode: "verbose" });
+      expect(readUserPreferenceSettings(FILE).viewMode).toBe("verbose");
+    });
+
+    it("归因：Remote 顶层键赢用户文件，用户文件提供时来源是 user", () => {
+      seedFile({ viewMode: "default" });
+      const remoteView = readUserPreferenceView(
+        { viewMode: "focus" },
+        FILE,
+        {},
+      );
+      expect(remoteView.values.viewMode).toBe("focus");
+      expect(remoteView.sources.viewMode).toBe("remote");
+
+      seedFile({ viewMode: "focus" });
+      const userView = readUserPreferenceView(null, FILE, {});
+      expect(userView.values.viewMode).toBe("focus");
+      expect(userView.sources.viewMode).toBe("user");
+    });
+
+    it("写在顶层，与其余偏好键和 env 块共存", async () => {
+      seedFile({ language: "Chinese", env: { KEEP: "1" } });
+
+      const result = await updateUserPreferenceSettings(
+        { viewMode: "focus" },
+        FILE,
+      );
+
+      expect(writtenJson()).toEqual({
+        language: "Chinese",
+        env: { KEEP: "1" },
+        viewMode: "focus",
+      });
+      expect(result.viewMode).toBe("focus");
+    });
+
+    it("写回 default 是显式值（不删键：载荷没有删键语义）", async () => {
+      seedFile({ viewMode: "focus" });
+
+      await updateUserPreferenceSettings({ viewMode: "default" }, FILE);
+
+      expect(writtenJson()).toEqual({ viewMode: "default" });
+    });
+
+    it("非法档位算空载荷：不写盘，也不把文件改坏", async () => {
+      seedFile({ viewMode: "focus" });
+
+      await updateUserPreferenceSettings({ viewMode: "brief" as never }, FILE);
+
+      expect(mockWrite).not.toHaveBeenCalled();
     });
   });
 });

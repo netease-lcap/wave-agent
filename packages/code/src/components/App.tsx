@@ -98,7 +98,6 @@ const AppWithProviders: React.FC<AppWithProvidersProps> = ({
   version,
   model,
   mcpServers,
-  focus,
   onClearOutput,
   onExit,
 }) => {
@@ -136,7 +135,6 @@ const AppWithProviders: React.FC<AppWithProvidersProps> = ({
         version={version}
         model={model}
         mcpServers={mcpServers}
-        focus={focus}
         onClearOutput={onClearOutput}
       >
         <ChatWithExitPrompt worktreeSession={worktreeSession} onExit={onExit} />
@@ -160,7 +158,6 @@ const AppWithProviders: React.FC<AppWithProvidersProps> = ({
       version={version}
       model={model}
       mcpServers={mcpServers}
-      focus={focus}
       onClearOutput={onClearOutput}
     >
       <ChatInterface />
@@ -185,7 +182,6 @@ export const App: React.FC<AppProps> = ({
   version,
   model,
   mcpServers,
-  focus,
   onClearOutput,
   onExit,
 }) => {
@@ -210,7 +206,6 @@ export const App: React.FC<AppProps> = ({
           version={version}
           model={model}
           mcpServers={mcpServers}
-          focus={focus}
           onClearOutput={onClearOutput}
           onExit={onExit}
         />

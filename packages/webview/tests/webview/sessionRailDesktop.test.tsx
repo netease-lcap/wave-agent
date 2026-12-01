@@ -1282,7 +1282,6 @@ describe("对话流本轮的改动条 · 点一行打开差异面板", () => {
 
   it("聚焦视图收起态：本轮的条自成列表最后一行（不并进折叠卡）", async () => {
     // 聚焦视图把这一轮的工具活动收成一行卡头；这一轮没有轮尾答复，整轮进卡。
-    window.localStorage.setItem("wave.chat.focusView", "1");
     await page.viewport(1280, 900);
     renderDesktopApp();
     bootDesktopInSession({
@@ -1308,6 +1307,11 @@ describe("对话流本轮的改动条 · 点一行打开差异面板", () => {
           ],
         },
       ],
+    });
+    act(() => {
+      sendCommand("configurationResponse", {
+        configurationData: { viewMode: "focus" },
+      });
     });
     await twoFrames();
 
@@ -1703,9 +1707,15 @@ describe("改动条 · 聚焦视图里的左内衬", () => {
   const indentOfBar = () => getComputedStyle(bar()).marginLeft;
 
   async function openFocusTurn(messages: SessionMessages) {
-    window.localStorage.setItem("wave.chat.focusView", "1");
     renderDesktopApp();
     bootDesktopInSession({ workdir: "/work/a", messages });
+    // 聚焦视图的默认值来自 settings.json 的 `viewMode`（2026-12-01 从
+    // localStorage 升格）：桌面端由宿主随 `configurationResponse` 下发。
+    act(() => {
+      sendCommand("configurationResponse", {
+        configurationData: { viewMode: "focus" },
+      });
+    });
     await twoFrames();
   }
 

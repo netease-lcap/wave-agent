@@ -9868,6 +9868,12 @@ export class DesktopHost {
     if (configData.enableReplCoreTools !== undefined) {
       patch.enableReplCoreTools = configData.enableReplCoreTools;
     }
+    // 视图档位（顶层 `viewMode`，缺省 `default`，spec ui/focus-view.md 场景 1）：
+    // 设置页那颗「聚焦视图」开关写的就是这一键。只认三档里的两个可写值 ——
+    // `verbose` 是给 CC 的配置文件读的，本端没有对应的开关去写它。
+    if (configData.viewMode === "focus" || configData.viewMode === "default") {
+      patch.viewMode = configData.viewMode;
+    }
     const settings = (await this.utilityClientFor(host).request(
       "updateUserSettings",
       patch,

@@ -259,10 +259,10 @@ describe("MessageList focus view", () => {
     const focus = render(<MessageList messages={messages} focusView />);
     await focus.settle();
     const frame = focus.lastFrame() ?? "";
-    // 屏幕上只有 welcome 和这一轮自己打印的行：怎么看完整过程由启动参数
-    // 本身决定，不额外打印说明。
+    // 屏幕上只有 welcome 和这一轮自己打印的行：怎么切换、当前开没开，
+    // 都由 `/focus` 与输入框提示说，渲染层不额外打印说明。
     expect(frame).not.toContain("聚焦视图：");
-    expect(frame).not.toContain("--focus");
+    expect(frame).not.toContain("/focus");
     expect(frame).toContain("答案[1]");
   });
 

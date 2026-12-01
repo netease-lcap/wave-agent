@@ -54,6 +54,7 @@ describe("describeUserPreferencePatch", () => {
       nextEditEnabled: "下一步编辑建议",
       enableKnowledgeBase: "企业知识库",
       enableReplCoreTools: "核心工具收进 REPL（Code Mode）",
+      viewMode: "聚焦视图",
     });
   });
 });

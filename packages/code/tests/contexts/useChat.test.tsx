@@ -3284,4 +3284,56 @@ describe("ChatProvider", () => {
       });
     });
   });
+
+  /**
+   * `/focus [on|off]`：本会话的临时覆盖，不落盘（spec ui/focus-view.md 场景 1
+   * 的两层模型）。持久默认值是 settings.json 的 `viewMode`，所以这里只验「改的是
+   * 这一层」，以及参数不认识时不猜用户意思。
+   */
+  describe("/focus", () => {
+    const withProvider = async () => {
+      let lastValue: ChatContextType | undefined;
+      renderWithProvider((val) => {
+        lastValue = val;
+      });
+      await vi.waitFor(() => {
+        expect(lastValue).toBeDefined();
+      });
+      return {
+        get: () => lastValue as ChatContextType,
+      };
+    };
+
+    it("on/off 显式设定，裸命令取反", async () => {
+      const ctx = await withProvider();
+
+      ctx.get().toggleFocusView("on");
+      await vi.waitFor(() => {
+        expect(ctx.get().focusView).toBe(true);
+        expect(ctx.get().hint).toBe("聚焦视图：开");
+      });
+
+      ctx.get().toggleFocusView(); // 裸命令
+      await vi.waitFor(() => {
+        expect(ctx.get().focusView).toBe(false);
+        expect(ctx.get().hint).toBe("聚焦视图：关");
+      });
+
+      ctx.get().toggleFocusView("off");
+      await vi.waitFor(() => {
+        expect(ctx.get().focusView).toBe(false);
+      });
+    });
+
+    it("参数不认识时只提示用法，不动当前状态", async () => {
+      const ctx = await withProvider();
+
+      ctx.get().toggleFocusView("maybe");
+
+      await vi.waitFor(() => {
+        expect(ctx.get().hint).toBe("用法：/focus [on|off]");
+        expect(ctx.get().focusView).toBe(false);
+      });
+    });
+  });
 });

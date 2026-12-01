@@ -140,6 +140,11 @@ export interface InputManagerCallbacks {
   onRenameSession?: (args?: string) => Promise<void>;
   onPlanCommand?: (args?: string) => Promise<void> | void;
   /**
+   * `/focus [on|off]`：只切当前会话的聚焦视图覆盖，不写 settings.json
+   * （持久默认值是 `viewMode`）。spec `ui/focus-view-cli.md`。
+   */
+  onToggleFocusView?: (args?: string) => void;
+  /**
    * `/export`：把会话转录渲染成纯文本，交剪贴板或写成 `.txt`（带 `args` 时直接
    * 落盘、跳过选择浮层）。spec `commands/export-command.md`。
    */

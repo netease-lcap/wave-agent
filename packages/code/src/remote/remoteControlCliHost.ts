@@ -36,7 +36,9 @@ import type {
 import {
   listSessions,
   readRecentWorkdirs,
+  readUserPreferenceView,
   rememberRecentWorkdir,
+  updateUserPreferenceSettings,
 } from "wave-agent-sdk";
 import {
   hostSlashCommandsFor,
@@ -207,6 +209,25 @@ export class RemoteControlCliHost implements RemoteControlHost {
         if (!title) throw invalidParams("renameSession requires a title");
         await this.session.renameSession(title);
         return null;
+      }
+      // 聚焦视图的持久默认（settings.json 顶层 `viewMode`，spec
+      // ui/focus-view.md 场景 1）：前台 CLI 这条本机自己就是 owner（没有 daemon
+      // 代为持盘），直接读写用户级文件 —— 判据与 `getRecentWorkdirs` 同一档：
+      // 「本机的事实」不必问会话。写盘落点与桌面端设置页完全相同。
+      // 只认 `focus` / `default`：`verbose` 是读兼容档，没有写入路径。
+      case "getViewMode":
+        return readUserPreferenceView().values.viewMode === "focus"
+          ? "focus"
+          : "default";
+      case "setViewMode": {
+        const next = p.viewMode;
+        if (next !== "focus" && next !== "default") {
+          throw invalidParams(`Invalid viewMode: ${String(next)}`);
+        }
+        // 已经开着的这段转录不重新折叠：它是页面自己的显示状态（同 `/focus`），
+        // 新值从下次启动、以及这台机器上其它端读同一份文件时开始生效。
+        await updateUserPreferenceSettings({ viewMode: next });
+        return next;
       }
       case "compact":
         await this.session.compact(

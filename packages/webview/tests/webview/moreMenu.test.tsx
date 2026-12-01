@@ -250,16 +250,16 @@ describe("More Menu — 远控页的「切换电脑」", () => {
 
 /**
  * 远控页没有设置页，聚焦视图这条显示偏好的入口就落在「更多」菜单里
- * （spec ui/focus-view.md 场景 1、remote/remote-web.md 场景 25）。它是纯显示
- * 偏好：只读写 localStorage，不发任何宿主命令。
+ * （spec ui/focus-view.md 场景 1、remote/remote-web.md 场景 25）。它读写的是
+ * 那台机器上的 settings.json（`viewMode`）：状态随 `setInitialState` 下来，
+ * 点击发 `setViewMode` 回去 —— 单一事实来源，手机改完桌面端也是同一个值。
  */
 describe("More Menu — 远控页的聚焦视图开关", () => {
   afterEach(() => {
     delete window.waveRemotePage;
-    window.localStorage.clear();
   });
 
-  it("默认是「开启聚焦视图」，点一下写进 localStorage 并收起菜单", () => {
+  it("默认是「开启聚焦视图」，点一下发 setViewMode 并收起菜单", () => {
     window.waveRemotePage = true;
     const { vscode } = renderChatApp();
 
@@ -273,27 +273,32 @@ describe("More Menu — 远控页的聚焦视图开关", () => {
       fireEvent.click(screen.getByTestId("more-menu-focus-view-on"));
     });
 
-    expect(window.localStorage.getItem("wave.chat.focusView")).toBe("1");
-    // 纯本地开关，不惊动宿主
-    expect(vscode.postMessage).not.toHaveBeenCalled();
+    expect(vscode.postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ command: "setViewMode", viewMode: "focus" }),
+    );
     expect(screen.queryByTestId("more-menu")).toBeNull();
   });
 
-  it("已开启时那一行是「关闭聚焦视图」，点一下把偏好清掉", () => {
+  it("已开启时那一行是「关闭聚焦视图」，点一下写回 default", () => {
     window.waveRemotePage = true;
-    window.localStorage.setItem("wave.chat.focusView", "1");
-    renderChatApp();
+    const { vscode } = renderChatApp();
+    act(() => {
+      sendCommand("setInitialState", { messages: [], viewMode: "focus" });
+    });
 
     openMoreMenu();
     expect(screen.getByTestId("more-menu-focus-view-off")).toHaveTextContent(
       "关闭聚焦视图",
     );
 
+    vscode.postMessage.mockClear();
     act(() => {
       fireEvent.click(screen.getByTestId("more-menu-focus-view-off"));
     });
 
-    expect(window.localStorage.getItem("wave.chat.focusView")).toBeNull();
+    expect(vscode.postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ command: "setViewMode", viewMode: "default" }),
+    );
   });
 
   it("四个本地宿主不出现这一行（它们的入口是设置页）", () => {

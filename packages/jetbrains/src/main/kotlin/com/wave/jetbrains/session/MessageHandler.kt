@@ -1731,6 +1731,8 @@ class MessageHandler(
             // 核心工具收进 REPL（Code Mode）（顶层 enableReplCoreTools，缺省为关，spec
             // core/repl-tool.md 边界说明「设置页只露二级开关」）。
             prefs["enableReplCoreTools"]?.let { put("enableReplCoreTools", it) }
+            // 视图档位（顶层 viewMode，缺省为 default，spec ui/focus-view.md 场景 1）。
+            prefs["viewMode"]?.let { put("viewMode", it) }
             prefs["preferenceSources"]?.let { put("preferenceSources", it) }
         }
     }
@@ -1767,6 +1769,8 @@ class MessageHandler(
             data["nextEditEnabled"]?.let { put("nextEditEnabled", it) }
             data["enableKnowledgeBase"]?.let { put("enableKnowledgeBase", it) }
             data["enableReplCoreTools"]?.let { put("enableReplCoreTools", it) }
+            // 视图档位（顶层 viewMode）：设置页那颗开关写 focus / default。
+            data["viewMode"]?.let { put("viewMode", it) }
         }
         val (client, _) = WaveBackendService.getInstance(project).ensureClient()
         StdioAgent.updateUserSettings(client, patch)

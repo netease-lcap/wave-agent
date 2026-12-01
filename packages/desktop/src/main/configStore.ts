@@ -4,6 +4,7 @@ import { app } from "electron";
 import type {
   UserPreferenceKey,
   UserPreferenceSource,
+  ViewMode,
 } from "wave-agent-sdk/host";
 import { LOCAL_HOST, type SshConnection } from "./sshHosts";
 import type {
@@ -58,6 +59,12 @@ export interface DesktopConfigData {
    * 缺省为关；spec core/repl-tool.md 边界说明「设置页只露二级开关」）。
    */
   enableReplCoreTools?: boolean;
+  /**
+   * 用户偏好：默认视图档位（顶层 `viewMode`，缺省为 `default`；`focus` = 聚焦
+   * 视图，`verbose` 只为读 CC 的配置文件而接受）。设置页那颗「聚焦视图」开关
+   * 写的就是这一键（spec ui/focus-view.md 场景 1）。
+   */
+  viewMode?: ViewMode;
   /**
    * 用户偏好每个键的**来源层**（`remote` / `user` / `env` / `default`）：回包
    * 里带上它，设置页才能把被组织配置（Remote）覆盖的键显示为「生效值 + 置灰」

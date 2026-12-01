@@ -41,6 +41,7 @@ import type {
   UserPreferenceKey,
   UserPreferenceSettings,
   UserPreferenceSource,
+  ViewMode,
   WaveConfiguration,
 } from "../types/configuration.js";
 
@@ -97,6 +98,13 @@ function envAutoMemoryFrequency(raw: unknown): number | undefined {
 /** 非空字符串 / 未提供（空串视作未提供，不编造默认值）。 */
 function nonEmptyString(raw: unknown): string | undefined {
   return typeof raw === "string" && raw.trim() !== "" ? raw : undefined;
+}
+
+/** 视图档位（`viewMode` 顶层键）：只认这三个值，其余当作「没设置」。 */
+function asViewMode(raw: unknown): ViewMode | undefined {
+  return raw === "default" || raw === "verbose" || raw === "focus"
+    ? raw
+    : undefined;
 }
 
 /** 按优先级取第一个提供了值的层。 */
@@ -187,6 +195,11 @@ function toSettings(data: Record<string, unknown>): UserPreferenceSettings {
   if (typeof data.enableReplCoreTools === "boolean") {
     settings.enableReplCoreTools = data.enableReplCoreTools;
   }
+  // 默认视图（顶层键，缺省 default；spec ui/focus-view.md 场景 1）。`verbose`
+  // 是 CC 那一档的兼容值，我们不做那档视图，读取时如实透出、由解析链判定
+  // （只有 focus 才算聚焦）。
+  const viewMode = asViewMode(data.viewMode);
+  if (viewMode !== undefined) settings.viewMode = viewMode;
   return settings;
 }
 
@@ -253,6 +266,7 @@ export function readUserPreferenceView(
     nextEditEnabled: "default",
     enableKnowledgeBase: "default",
     enableReplCoreTools: "default",
+    viewMode: "default",
   };
 
   // language 没有 env 落点（`resolveLanguage` 只读合并后的顶层键）。
@@ -364,6 +378,18 @@ export function readUserPreferenceView(
     values.enableReplCoreTools = enableReplCoreTools.value;
     sources.enableReplCoreTools = enableReplCoreTools.source;
   }
+  // 默认视图（`viewMode` 顶层键，缺省 default）：托管层优先于用户级文件，与
+  // `resolveViewMode` 的判定顺序一致（remote → 本地合并 → 默认 default；该键
+  // 没有 env 落点）。注意这里给的是**持久默认**，会话级的 /focus 覆盖不在
+  // 本视图里（那个不落盘）。
+  const viewMode = selectPreference<ViewMode>([
+    ["remote", asViewMode(remote?.viewMode)],
+    ["user", asViewMode(user.viewMode)],
+  ]);
+  if (viewMode) {
+    values.viewMode = viewMode.value;
+    sources.viewMode = viewMode.source;
+  }
 
   return { values, sources };
 }
@@ -386,6 +412,7 @@ export async function updateUserPreferenceSettings(
   const hasNextEditEnabled = patch.nextEditEnabled !== undefined;
   const hasKnowledgeBase = patch.enableKnowledgeBase !== undefined;
   const hasReplCoreTools = patch.enableReplCoreTools !== undefined;
+  const hasViewMode = asViewMode(patch.viewMode) !== undefined;
   // 空串视作未提供（省略键 = 不改该键，UI 也没有删键语义），避免把
   // 「清空下拉」翻译成写一个空模型名。
   const completionModel = nonEmptyString(patch.completionModel);
@@ -398,6 +425,7 @@ export async function updateUserPreferenceSettings(
     !hasNextEditEnabled &&
     !hasKnowledgeBase &&
     !hasReplCoreTools &&
+    !hasViewMode &&
     completionModel === undefined
   ) {
     return toSettings(data);
@@ -436,6 +464,9 @@ export async function updateUserPreferenceSettings(
   // 核心工具收进 REPL（Code Mode）的开关同样落顶层键（与 `enableRepl` 同层，
   // 设置页那一行；spec core/repl-tool.md「设置页里的核心工具收进 REPL（Code Mode）」）。
   if (hasReplCoreTools) data.enableReplCoreTools = patch.enableReplCoreTools;
+  // 默认视图同样落顶层键（spec ui/focus-view.md 场景 1：设置页这一行写的是
+  // 持久默认，/focus 命令写的是不落盘的会话覆盖）。
+  if (hasViewMode) data.viewMode = patch.viewMode;
 
   // 首次保存时 `~/.wave` 可能尚不存在（会话启动时文件不存在，场景 7），
   // 原子写需要同目录可写，先确保目录存在。

@@ -89,6 +89,13 @@ export interface SandboxConfiguration {
 }
 
 /**
+ * 视图档位（settings.json 顶层 `viewMode`）：`focus` 是聚焦视图，`default` 是
+ * 完整转录。`verbose` 只为兼容 CC 写的配置文件而接受，我们不做那一档，解析链
+ * 按 `focus` / 非 `focus` 二分（见 utils/userSettings.ts 的 `asViewMode`）。
+ */
+export type ViewMode = "default" | "verbose" | "focus";
+
+/**
  * Root configuration structure for all Wave Agent settings including hooks and environment variables
  */
 export interface WaveConfiguration {
@@ -185,6 +192,19 @@ export interface WaveConfiguration {
    * `enableRepl` is off — the master switch decides whether a pool exists at all.
    */
   enableReplCoreTools?: boolean;
+  /**
+   * Default transcript view mode on startup — `"focus"` folds the process
+   * between assistant text blocks into one line each, unset (or
+   * `"default"`) shows the full transcript.
+   *
+   * This is the **persistent default**; the `/focus` command writes a
+   * session-scoped overlay that is not persisted (same two layers as Claude
+   * Code, whose settings key reads "Default transcript view mode on
+   * startup"). `"verbose"` is accepted for compatibility with a settings file
+   * written by CC and reads as non-focus. Any other value reads as unset (see
+   * `asViewMode` in utils/userSettings.ts).
+   */
+  viewMode?: ViewMode;
   /**
    * Retired spelling of `enableRepl`, still accepted on both the local and the
    * remote layer so a settings file or an admin push written before the rename
@@ -309,6 +329,14 @@ export interface UserPreferenceSettings {
    * core/repl-tool.md 边界说明「设置页只露二级开关」）。
    */
   enableReplCoreTools?: boolean;
+  /**
+   * 默认视图（settings.json 顶层 `viewMode`，缺省 `"default"`）：`"focus"` 即
+   * 聚焦视图。这是**持久默认**——`/focus` 命令改的是会话级覆盖、不落盘（见
+   * spec ui/focus-view.md 场景 1）。旧 `localStorage` 键 `wave.chat.focusView`
+   * 不迁移，升级后静默回落本键（spec core/agent-config.md 边界说明
+   * 「聚焦视图开关的落点」）。
+   */
+  viewMode?: ViewMode;
 }
 
 /** 用户偏好键（设置页控件）。 */

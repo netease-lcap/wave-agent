@@ -493,6 +493,15 @@ export class AgentBridge {
       case "updateUserSettings":
         return this.updateUserSettings(p as UserPreferenceSettings);
 
+      // ── 视图档位（remote-control Web 页专用）──
+      // 远控页没有设置页，它的「更多」菜单要读写**持久默认** `viewMode`。刻意不
+      // 给那一页开放 `getUserSettings` / `updateUserSettings`：后者是整个用户偏好
+      // 的写面，手机端只需要这一个键（同 `removeWorktree` 不进白名单的道理）。
+      case "getViewMode":
+        return this.getViewMode();
+      case "setViewMode":
+        return this.setViewMode(p.viewMode as string);
+
       // ── Messages ──
       case "sendMessage":
         return this.sendMessage(
@@ -2429,6 +2438,37 @@ export class AgentBridge {
   private userSettingsView(): UserPreferenceSettingsView {
     const { values, sources } = readUserPreferenceView();
     return { ...values, preferenceSources: sources };
+  }
+
+  /**
+   * 远控页要的**持久默认**视图档位：只回 `focus` / `default` 两档。
+   *
+   * `verbose` 只为我们读得动 CC 写下的配置文件而存在，本产品没有那一档，所以
+   * 归并成 `default` —— 页面拿到一个自己不认识的值只能当第三态处理，不如在
+   * 这里就二分（与 setting 页那颗开关同一判据：`viewMode === "focus"` 才算开）。
+   */
+  private getViewMode(): "focus" | "default" {
+    return readUserPreferenceView().values.viewMode === "focus"
+      ? "focus"
+      : "default";
+  }
+
+  /**
+   * 远控页写持久默认档位。写盘走 `updateUserSettings`，因此与本机设置页同一个
+   * 落点、同样的串行队列与实时重载 —— 手机上关掉，桌面端下一轮就是关的。
+   *
+   * 只接受两个可写值：`verbose` 是**读兼容**档，不提供写入路径（否则页面就能给
+   * 本机写下一个我们自己不渲染的档位）。
+   */
+  private async setViewMode(viewMode: string): Promise<"focus" | "default"> {
+    if (viewMode !== "focus" && viewMode !== "default") {
+      throw new RpcError(
+        PROTOCOL_INVALID_PARAMS,
+        `Invalid viewMode: ${viewMode}`,
+      );
+    }
+    await this.updateUserSettings({ viewMode });
+    return viewMode;
   }
 
   // ── Messages ──────────────────────────────────────────────────

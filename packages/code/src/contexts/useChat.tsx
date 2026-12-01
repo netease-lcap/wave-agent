@@ -50,6 +50,7 @@ import {
   extractLatestTotalTokens,
   PLUGIN_CHANGE_PENDING_MESSAGE,
   PLUGIN_RELOADED_MESSAGE,
+  readUserPreferenceView,
   onHostNotice,
   buildExportFilename,
   describeTranscriptUnavailable,
@@ -163,10 +164,15 @@ export interface ChatContextType {
   // Message display state
   isExpanded: boolean;
   /**
-   * Focus view (`--focus`): every paragraph of the answer stays on screen and
-   * the process between them folds into one line each.
+   * 聚焦视图（spec ui/focus-view.md 场景 1）：回答的每一段都留在屏幕上，夹在
+   * 段与段之间的过程各折成一行。
+   *
+   * 初值来自 settings.json 顶层 `viewMode`（持久默认，与设置页那颗开关同一键）；
+   * `/focus on|off` 只在**本会话**上覆盖它，不落盘。
    */
-  focus: boolean;
+  focusView: boolean;
+  /** `/focus [on|off]`：本会话的聚焦视图开关（裸命令取反），不写 settings。 */
+  toggleFocusView: (args?: string) => void;
   isTaskListVisible: boolean;
   setIsTaskListVisible: (visible: boolean) => void;
   // True while the /btw side-question overlay is on display
@@ -622,7 +628,6 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({
   version,
   model,
   mcpServers,
-  focus = false,
   onClearOutput,
 }) => {
   const { restoreSessionId, continueLastSession } = useAppConfig();
@@ -630,6 +635,17 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({
 
   // Message Display State
   const [isExpanded, setIsExpanded] = useState(false);
+
+  // 聚焦视图（spec ui/focus-view.md 场景 1）。两层，别把它们混成一颗状态：
+  //  - **持久默认**来自 settings.json 顶层 `viewMode`（设置页那颗开关写它，四端
+  //    读同一份用户级文件），启动时读一次；
+  //  - `/focus on|off` 只覆盖**这个进程里的当前会话**，不写盘 —— 对齐 CC（命令写
+  //    会话级 flag，`viewMode` 只是「启动时的默认视图」）。所以敲完 /focus 之后
+  //    设置页那一行不变，这是刻意的两层语义。
+  // 读不到配置（还没登录 / 文件坏）按完整转录处理：`undefined` 就是非 focus。
+  const [focusView, setFocusView] = useState(
+    () => readUserPreferenceView().values.viewMode === "focus",
+  );
   const isExpandedRef = useRef(isExpanded);
 
   const [isTaskListVisible, setIsTaskListVisible] = useState(true);
@@ -1309,6 +1325,29 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({
     // 一次性提示：数秒后自行消失，不留常驻标识。
     hintTimer.current = setTimeout(() => setHint(null), 8000);
   }, []);
+
+  /**
+   * `/focus [on|off]`（spec ui/focus-view.md 场景 1）：切换**当前会话**的聚焦
+   * 视图，不落盘。裸 `/focus` 取反；`/focus on` / `/focus off` 显式设定；别的参数
+   * 不猜，回一句用法。
+   *
+   * 切档只影响**之后的渲染**：Ink 的 `<Static>` 区是 append-only，已经打印出去的
+   * 行改不了（终端载体与 webview 的差别，写进规格的边界情况），所以切换那一刻
+   * 之前的内容保持原样，等下一轮重新折叠。
+   */
+  const toggleFocusView = useCallback(
+    (args?: string) => {
+      const arg = args?.trim().toLowerCase();
+      if (arg !== undefined && arg !== "" && arg !== "on" && arg !== "off") {
+        showHint("用法：/focus [on|off]");
+        return;
+      }
+      const next = arg === "on" ? true : arg === "off" ? false : !focusView;
+      setFocusView(next);
+      showHint(next ? "聚焦视图：开" : "聚焦视图：关");
+    },
+    [focusView, showHint],
+  );
 
   // ── 插件 MODS 的 surface 接口（spec「终端形态」）──
   // 三个都直接打在 agent 实例上：终端是**进程内** surface，没有 stdio 那一层。
@@ -2154,7 +2193,8 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({
     isLoading,
     isCommandRunning,
     isExpanded,
-    focus,
+    focusView,
+    toggleFocusView,
     isTaskListVisible,
     setIsTaskListVisible,
     isBtwActive,

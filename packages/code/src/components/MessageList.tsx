@@ -20,8 +20,9 @@ export interface MessageListProps {
   version?: string;
   workdir?: string;
   /**
-   * Focus view (`--focus`): every assistant text block stays, and the process
-   * between two of them folds into one grey line.
+   * Focus view (settings `viewMode: "focus"`, or `/focus` for this session):
+   * every assistant text block stays, and the process between two of them
+   * folds into one grey line.
    */
   focusView?: boolean;
   /**

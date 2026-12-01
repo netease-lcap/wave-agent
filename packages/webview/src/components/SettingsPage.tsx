@@ -67,11 +67,6 @@ import {
   isRemotePageHost,
 } from "../utils/platform";
 import { useLatestRef } from "../utils/useLatestRef";
-import {
-  readFocusViewPreference,
-  subscribeFocusViewPreference,
-  writeFocusViewPreference,
-} from "../utils/displayPreferences";
 import type { AgentsReadState } from "../utils/agentsReadState";
 
 export interface SettingsPageProps {
@@ -473,14 +468,11 @@ const SettingsPage: React.FC<SettingsPageProps> = ({
   // `enableRepl` 不进设置页，因此这一行不因它为 false 置灰（spec
   // core/repl-tool.md 边界说明「设置页只露二级开关」）。
   const [enableReplCoreTools, setEnableReplCoreTools] = useState(false);
-  // 聚焦视图（spec ui/focus-view.md 场景 1）：纯显示偏好，按端落 localStorage，
-  // 不进 settings.json —— 所以不走 commitToggle（那套是 updateConfiguration 的
-  // 乐观提交 + 失败回滚），写完自己就生效。订阅是为了和已挂载的聊天视图对齐：
-  // 桌面端设置是独立窗口，那边改了这里要跟着变（见 displayPreferences 注释）。
-  const [focusViewEnabled, setFocusViewEnabled] = useState(
-    readFocusViewPreference,
-  );
-  useEffect(() => subscribeFocusViewPreference(setFocusViewEnabled), []);
+  // 聚焦视图（spec ui/focus-view.md 场景 1）：settings.json 顶层键 `viewMode`，
+  // 值是三档字符串而这一行只是开关，所以草稿按布尔存（`"focus"` = 开），提交时
+  // 折回字符串——`"verbose"` 只为兼容 CC 的配置文件而接受，读成「非聚焦」。
+  // 这里改的是**持久默认**；`/focus on|off` 是会话级覆盖、不落盘，两边互不写。
+  const [focusViewEnabled, setFocusViewEnabled] = useState(false);
   // 补全两行只在**提供补全的宿主**渲染（VS Code / JetBrains）：桌面端与远端网页
   // 没有代码编辑器、补全从不触发，在那里摆一个开关等于承诺一个不会发生的功能
   // （spec ui/code-completion.md 边界情况「补全设置行的宿主范围」）。本组件为四端
@@ -677,6 +669,7 @@ const SettingsPage: React.FC<SettingsPageProps> = ({
       if (canWrite("enableReplCoreTools")) {
         setEnableReplCoreTools(data.enableReplCoreTools ?? false);
       }
+      if (canWrite("viewMode")) setFocusViewEnabled(data.viewMode === "focus");
     },
     [],
   );
@@ -1346,6 +1339,9 @@ const SettingsPage: React.FC<SettingsPageProps> = ({
                     <div className="settings-row-copy">
                       <h3>聚焦视图</h3>
                       <p>把夹在回答之间的工具调用收成卡片，点开卡头看细节</p>
+                      {orgManaged("viewMode") && (
+                        <p className="settings-row-hint">由组织配置管理</p>
+                      )}
                     </div>
                     <div className="settings-control">
                       <label className="settings-switch">
@@ -1353,10 +1349,17 @@ const SettingsPage: React.FC<SettingsPageProps> = ({
                           type="checkbox"
                           aria-label="聚焦视图"
                           checked={focusViewEnabled}
+                          disabled={
+                            !configurationData || orgManaged("viewMode")
+                          }
                           onChange={(e) => {
                             const next = e.target.checked;
                             setFocusViewEnabled(next);
-                            writeFocusViewPreference(next);
+                            commitSelect(
+                              "viewMode",
+                              next ? "focus" : "default",
+                              configurationData?.viewMode ?? "default",
+                            );
                           }}
                         />
                         <span className="settings-switch-slider" />
