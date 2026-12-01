@@ -75,7 +75,7 @@ const FOCUS_VIEW_KEY = "wave.chat.focusView";
 const SESSION_RAIL_KEY = "wave.chat.sessionRailShown";
 
 const focusViewPreference = createBooleanPreference(FOCUS_VIEW_KEY, false);
-const sessionRailPreference = createBooleanPreference(SESSION_RAIL_KEY, false);
+const sessionRailPreference = createBooleanPreference(SESSION_RAIL_KEY, true);
 
 export const readFocusViewPreference = (): boolean =>
   focusViewPreference.read();
@@ -86,10 +86,8 @@ export const subscribeFocusViewPreference = (
 ): (() => void) => focusViewPreference.subscribe(listener);
 
 /**
- * 对话信息栏是否显示。默认**收起**：列里现在只有一行上下文用量，默认常驻一列
- * 280 宽的空白会显得很空（对标 CC 的默认 true 那是有内容垫着的形态）。等第二块
- * 实质内容（本对话改动摘要）落地后再评估翻回默认显示；打开后落 `"1"`，跨窗口
- * 靠 storage 事件同步。
+ * 对话信息栏是否显示。默认**显示**（2026-12 用户拍板翻过默认值：八张卡的形态
+ * 已经跑稳，常驻显示才有意义）；收起后落 `"0"`，跨窗口靠 storage 事件同步。
  */
 export const readSessionRailPreference = (): boolean =>
   sessionRailPreference.read();

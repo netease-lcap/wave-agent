@@ -74,8 +74,7 @@ test("rail 设置卡里的两个下拉与行同档，不吃底栏尺寸", async 
     currentModel: "deepseek-flash",
   });
 
-  // 这一列默认收起（偏好默认关），顶栏那颗 ⓘ 是唯一入口。
-  await webviewPage.getByTestId("rail-toggle-btn").click();
+  // 这一列默认显示（2026-12 起偏好缺省为开），不需要再点顶栏那颗 ⓘ。
   await expect(webviewPage.getByTestId("session-rail")).toBeVisible();
 
   const geometry = (selector: string) =>
