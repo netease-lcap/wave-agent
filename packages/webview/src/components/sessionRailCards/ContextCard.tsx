@@ -7,6 +7,7 @@ import {
   formatCompactTokens,
   legendRows,
 } from "../../utils/contextCategories";
+import { formatClock } from "../../utils/formatClock";
 import "../../styles/sessionRailCards/context.css";
 
 /**
@@ -38,8 +39,18 @@ export interface ContextCardProps extends SessionRailCardSlots {
   usedPercent?: number; // 0–100
   usedTokens?: number;
   windowTokens?: number;
-  /** 宿主算好的构成报告；缺省 = 只画单色用量条 + tokens 行（场景 77）。 */
+  /** 宿主算好的构成报告；缺省 = 只画单色用量条 + tokens 行（场景 78）。 */
   breakdown?: ContextBreakdown;
+  /**
+   * 这份报告的取数时刻（ms）：卡里那行「最后更新 {time}」读它（场景 86）。
+   * 缺省 = 调用方没给时刻，那时整行不画 —— 宁可少一行，也不写一个编出来的时间。
+   */
+  breakdownAt?: number;
+  /**
+   * 这一轮还在进行（生成 / 压缩中）：那一行改说「本轮结束后自动刷新」，与
+   * `/context` 浮层底部同一档文案。
+   */
+  refreshAfterTurn?: boolean;
   /** 「压缩对话」：与敲 `/compact`（不带附加指令）发的是同一条请求（场景 79）。 */
   onCompact?: () => void;
 }
@@ -97,6 +108,8 @@ export const ContextCard: React.FC<ContextCardProps> = ({
   usedTokens,
   windowTokens,
   breakdown,
+  breakdownAt,
+  refreshAfterTurn,
   onCompact,
   onHide,
   onMoveUp,
@@ -193,6 +206,15 @@ export const ContextCard: React.FC<ContextCardProps> = ({
               </span>
             </div>
           ))}
+        </div>
+      )}
+      {segmented && breakdownAt !== undefined && (
+        <div
+          className="session-rail-context-updated"
+          data-testid="session-rail-context-updated"
+        >
+          最后更新 {formatClock(new Date(breakdownAt))}。
+          {refreshAfterTurn ? "本轮结束后自动刷新。" : "发一条消息即可刷新。"}
         </div>
       )}
       {/* 卡底只有「压缩对话」这一颗（场景 79/80/83）：卡里不另放明细入口，逐条清单

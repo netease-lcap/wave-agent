@@ -964,12 +964,14 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   // 栏的上下文卡都读它 —— 一个对象喂两处，百分比与 tokens 行不可能来自两次取数、
   // 两个分母。Undefined = 还没收到（spec 场景 4: 环不带百分比、卡整张不渲染）。
   const [contextUsage, setContextUsage] = useState<ContextUsage | undefined>();
-  // 上下文卡的构成明细（spec desktop-session-rail.md 场景 75–78）：宿主那份
+  // 上下文卡的构成明细（spec desktop-session-rail.md 场景 75–78、84–86）：宿主那份
   // getContextBreakdown 报告。与上面那份用量快照是**两条链路** —— 用量由宿主推、
-  // 构成按需取。连「这是哪条会话的」一起存：切会话时旧报告一律不显示（渲染期按
-  // 会话过滤，不在消息处理器里清 state —— 那条路与 usageSessionRef 是同一个坑）。
+  // 构成按需取。报告**按会话存**（落 `sessionUi` 的会话快照，见
+  // `ContextBreakdownSnapshot`），这里这份只是「刚取到的那一份」的镜像，用来即时
+  // 重渲染；渲染时按会话取（当前会话有镜像用镜像，否则读它自己那一格），所以切会话
+  // 中间那一帧宁可退回单色条，也不会把上一条会话的构成贴到这一条上。
   const [railContextBreakdown, setRailContextBreakdown] = useState<
-    { sessionId?: string; breakdown: ContextBreakdown } | undefined
+    { sessionId?: string; breakdown: ContextBreakdown; at: number } | undefined
   >();
   /** 在途的那笔构成请求：回包按 requestId 认领，浮层自己的那笔不接。 */
   const railContextRequestRef = useRef<{
@@ -1812,6 +1814,9 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   useEffect(() => {
     if (!groupKey || groupKey !== stateGroupKey) return;
     const snapshot: SessionUiState = {
+      // 打底保留本 effect 不管的字段（上下文卡的构成报告按会话存，见
+      // `ContextBreakdownSnapshot`）—— 全量写入不能把它们抹掉。
+      ...sessionUi.get(groupKey),
       checked: tabs,
       panelWidth,
       panelWidthManual,
@@ -3883,13 +3888,16 @@ export const ChatApp: React.FC<ChatAppProps> = ({
         const pending = railContextRequestRef.current;
         if (!pending || pending.requestId !== message.requestId) break;
         railContextRequestRef.current = null;
-        // 取不到（旧宿主没有这条 RPC / RPC 失败）就退回单色用量条 + tokens 行：
-        // 不报错、不占位、整卡也不消失（spec 场景 77）。
-        setRailContextBreakdown(
-          message.breakdown
-            ? { sessionId: pending.sessionId, breakdown: message.breakdown }
-            : undefined,
-        );
+        // 取不到（旧宿主没有这条 RPC / RPC 失败）时**不清**已有的报告（场景 85）：
+        // 失败只决定下一次什么时候再取，界面上「最后更新 {time}」那行已经交代了手上
+        // 这份是旧的。从来没有过报告的会话自然还是单色用量条 + tokens 行（场景 78）
+        // —— 不报错、不占位、整卡也不消失。
+        if (!message.breakdown) break;
+        const snapshot = { breakdown: message.breakdown, at: Date.now() };
+        if (pending.sessionId) {
+          sessionUi.patch(pending.sessionId, { contextBreakdown: snapshot });
+        }
+        setRailContextBreakdown({ sessionId: pending.sessionId, ...snapshot });
         break;
       }
       case "agentsContentResponse":
@@ -4151,7 +4159,10 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   // 一次、这一轮结束再取一次」，与 `/context` 浮层「本轮结束后自动刷新」同一个理由：
   // 生成中取到的构成必然落后于这一轮。生成中不取，结束后 `railContextIdle` 翻回 true
   // 就自然再取一次。
-  const railContextSessionId = state.currentSession?.id;
+  // 「哪条会话的构成」读宿主权威的 `boundSessionId`（desktopPanes 推送），不是
+  // 晚一拍的 `state.currentSession`：切换会话时新会话的消息先到、元数据后到，用后者
+  // 判归属会在那一拍里把报告认成上一条会话的（场景 84）。
+  const railContextSessionId = boundSessionId ?? state.currentSession?.id;
   const railContextIdle = !state.isStreaming && !state.isCompacting;
   useEffect(() => {
     if (!sessionRailDataEnabled || !railContextIdle) return;
@@ -4167,6 +4178,17 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     railContextSessionId,
     postToHost,
   ]);
+
+  // 卡上该画哪一份报告（场景 84/86）：当前会话刚取到的那份优先，其次这条会话在会话
+  // 快照里存着的那份 —— 切回一条看过构成的会话，先把上次那份连同「最后更新」显示出来，
+  // 同时照常再取一次（拿到就替换，拿不到就留着那份，见场景 85）。
+  const railContextCardBreakdown = useMemo(() => {
+    if (railContextBreakdown?.sessionId === railContextSessionId) {
+      return railContextBreakdown;
+    }
+    if (!railContextSessionId) return undefined;
+    return sessionUi.get(railContextSessionId)?.contextBreakdown;
+  }, [railContextSessionId, railContextBreakdown]);
 
   // 「原地守卫」：清空（`/clear`）或原地恢复替换当前会话会把正在跑的这一轮生成、
   // 正在进行的压缩、正在跑的后台任务打断，或让它们与 UI 脱离 —— streaming / 压缩
@@ -8424,14 +8446,12 @@ export const ChatApp: React.FC<ChatAppProps> = ({
       usedPercent={contextUsage?.percent}
       usedTokens={contextUsage?.tokens}
       windowTokens={contextUsage?.window}
-      // 构成明细只认「这份报告是哪条会话的」：切会话时旧的那份不显示 —— 与上面
-      // 那份用量快照同一口径，宁可退回单色条，也不把上一场会话的构成贴到这一场。
-      breakdown={
-        railContextBreakdown &&
-        railContextBreakdown.sessionId === state.currentSession?.id
-          ? railContextBreakdown.breakdown
-          : undefined
-      }
+      // 构成明细只认「这份报告是哪条会话的」（场景 84–86）：当前会话有刚取到的镜像
+      // 就用它，否则读这条会话自己那一格（切回看过的会话先看上次那份）；两者都没有
+      // 才退回单色条 —— 宁可少画，也不把上一场会话的构成贴到这一场。
+      breakdown={railContextCardBreakdown?.breakdown}
+      breakdownAt={railContextCardBreakdown?.at}
+      refreshAfterTurn={!railContextIdle}
       onCompact={handleCompactSession}
     />,
     <ConnectorsCard

@@ -225,6 +225,52 @@ describe("上下文卡", () => {
     );
   });
 
+  it("报告那行写明「最后更新 {time}」与下次刷新时机（场景 86）", () => {
+    const at = new Date(2026, 11, 1, 9, 7).getTime();
+    const { unmount } = render(
+      <ContextCard
+        usedPercent={42}
+        breakdown={breakdownWith([
+          category("systemPrompt", "used", 6000),
+          category("messages", "used", 20000),
+          category("free", "free", 174000),
+        ])}
+        breakdownAt={at}
+      />,
+    );
+    // 空闲：这一行说「发一条消息即可刷新」，时间取与 /context 浮层同一套格式。
+    expect(
+      screen.getByTestId("session-rail-context-updated"),
+    ).toHaveTextContent("最后更新 09:07。发一条消息即可刷新。");
+    unmount();
+
+    // 这一轮还在跑：同一行改说「本轮结束后自动刷新」。
+    render(
+      <ContextCard
+        usedPercent={42}
+        breakdown={breakdownWith([category("messages", "used", 20000)])}
+        breakdownAt={at}
+        refreshAfterTurn
+      />,
+    );
+    expect(
+      screen.getByTestId("session-rail-context-updated"),
+    ).toHaveTextContent("最后更新 09:07。本轮结束后自动刷新。");
+  });
+
+  it("没有取数时刻（老调用方）时不画那一行，也不编一个时间", () => {
+    render(
+      <ContextCard
+        usedPercent={42}
+        breakdown={breakdownWith([category("messages", "used", 20000)])}
+      />,
+    );
+    expect(
+      screen.getByTestId("session-rail-context-legend"),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("session-rail-context-updated")).toBeNull();
+  });
+
   it("给了 onCompact 才出现「压缩对话」，点了回调一次（场景 79/80）", () => {
     const onCompact = vi.fn();
     const { unmount } = render(<ContextCard usedPercent={42} />);
