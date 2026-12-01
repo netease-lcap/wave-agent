@@ -165,6 +165,9 @@ describe("改动条的估高与路径拆分", () => {
     expect(rows[0].tagName).toBe("BUTTON");
     expect(rows[0]).not.toHaveAttribute("data-outside");
     expect(rows[1].tagName).toBe("DIV");
+    // 只断掉入口，不额外加灰度：class 与「本来就没有 onOpenFile」的静态行完全一样
+    //（CC 的静态行那套样式里也没有任何颜色类）。
+    expect(rows[1].className).toBe("turn-changes-row turn-changes-row--static");
 
     fireEvent.click(rows[0]);
     expect(onOpenFile).toHaveBeenCalledWith("/repo/src/a.ts");

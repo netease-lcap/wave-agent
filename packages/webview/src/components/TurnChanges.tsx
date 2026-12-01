@@ -101,7 +101,8 @@ export const TurnChanges: React.FC<TurnChangesProps> = ({
     const key = `${change.path}#${index}`;
     // 工作区外的文件：差异面板走的是 git 树，那棵树里没有这个文件，所以在改动条
     // 里就把入口断掉（口径同 CC 桌面端 —— 这行降级成一条只作记录的行），不是让
-    // 用户点进面板再看一个空。
+    // 用户点进面板再看一个空。**不额外加灰度**：CC 的静态行（`onOpen === null`）
+    // 那套样式里没有任何颜色类，与可点的行只差 hover 面与 focus 环，这里跟着来。
     const outside =
       roots !== undefined && !isInsideSessionFolders(change.path, roots);
     const rowTitle = outside
@@ -112,11 +113,7 @@ export const TurnChanges: React.FC<TurnChangesProps> = ({
       return (
         <div
           key={key}
-          className={
-            outside
-              ? "turn-changes-row turn-changes-row--static turn-changes-row--blocked"
-              : "turn-changes-row turn-changes-row--static"
-          }
+          className="turn-changes-row turn-changes-row--static"
           data-testid="turn-changes-row"
           data-outside={outside ? true : undefined}
           title={rowTitle}

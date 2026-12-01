@@ -183,12 +183,3 @@ button.turn-changes-row:hover {
   outline: 1px solid var(--vscode-focusBorder, #1676d2);
   outline-offset: -1px;
 }
-
-/* 工作区外的文件：差异面板里没有它的位置，这一行只作记录（spec
-   desktop/desktop-session-rail.md 场景 34）。按静态行画 —— 不给 hover 面、
-   不进 Tab 序列（靠渲染成 div 而不是 button），名字与目录再降一档灰度，
-   让「点不动」在视觉上先说出来。增删数字维持原样：改了多少仍然是事实。 */
-.turn-changes-row--blocked .turn-changes-name,
-.turn-changes-row--blocked .turn-changes-dir {
-  color: var(--vscode-disabledForeground, rgba(128, 128, 128, 0.7));
-}
