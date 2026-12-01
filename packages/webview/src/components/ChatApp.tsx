@@ -8288,10 +8288,13 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     <OutputsCard
       id="outputs"
       key="outputs"
-      items={conversationFiles.map((file) => ({
-        path: file.path,
-        label: file.name,
-      }))}
+      items={conversationFiles
+        .filter((file) => file.written)
+        .map((file) => ({
+          path: file.path,
+          label: file.name,
+          lines: file.lines,
+        }))}
       onOpen={handleOpenFile}
     />,
     <ContextCard

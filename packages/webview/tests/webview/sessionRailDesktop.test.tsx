@@ -318,6 +318,64 @@ describe("对话信息栏 · 八张卡在真桌面布局里", () => {
     expect(drawn).toEqual(CARD_IDS);
   });
 
+  it("产出卡只列写出的文件，行尾是本会话写它的增删行数（场景 61–63）", async () => {
+    renderDesktopApp();
+    bootDesktopInSession({
+      workdir: "/Users/dev/projects/wave-agent",
+      messages: [
+        // 只读过、没写过：不进产出卡（它仍在右侧面板的「当前对话的文件」清单里）。
+        {
+          id: "m-read",
+          role: "assistant",
+          content: "",
+          blocks: [
+            {
+              type: "tool",
+              id: "b-read",
+              name: "Read",
+              stage: "end",
+              success: true,
+              parameters: JSON.stringify({ file_path: "src/read-only.ts" }),
+            },
+          ],
+        },
+        // 写出过：行尾的 +N −M 取自工具结果的 linesAdded / linesRemoved。
+        {
+          id: "m-write",
+          role: "assistant",
+          content: "",
+          blocks: [
+            {
+              type: "tool",
+              id: "b-write",
+              name: "Write",
+              stage: "end",
+              success: true,
+              parameters: JSON.stringify({ file_path: "src/main.ts" }),
+              data: {
+                type: "create",
+                filePath: "src/main.ts",
+                linesAdded: 12,
+                linesRemoved: 0,
+              },
+            },
+          ],
+        },
+      ],
+    });
+    act(() => sendCommand("contextUsage", { percent: 42 }));
+    await twoFrames();
+
+    const card = screen.getByTestId("session-rail-card-outputs");
+    // 只有写出的那一个文件：读过的那份不占行，摘要也只算写出的。
+    expect(
+      within(card)
+        .getAllByTestId(/^outputs-row-/)
+        .map((row) => row.textContent),
+    ).toEqual(["main.ts+12−0"]);
+    expect(within(card).getByText("1 个")).toBeTruthy();
+  });
+
   it("后台任务就地停：走的是与右侧面板同一条宿主命令（场景 53–56）", async () => {
     const { vscode } = renderDesktopApp();
     bootDesktopInSession({ workdir: "/Users/dev/projects/wave-agent" });

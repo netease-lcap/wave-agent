@@ -28,6 +28,8 @@ const entry = (
   path,
   name,
   displayPath: path,
+  // 这里只钉图标：面板的清单不按「写过没有」筛行。
+  written: false,
 });
 
 const iconNameOf = (root: Element | null | undefined) =>

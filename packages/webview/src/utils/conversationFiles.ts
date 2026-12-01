@@ -26,6 +26,12 @@ import type { Message } from "../types";
 import { toAbsoluteFilePath, toRelativePath } from "./messageUtils";
 import { collectFileOpList } from "./toolFileOps";
 
+/** 一次写报出来的增删行数。 */
+export interface FileLines {
+  additions: number;
+  deletions: number;
+}
+
 /** One file this conversation touched. */
 export interface ConversationFileEntry {
   /**
@@ -42,12 +48,38 @@ export interface ConversationFileEntry {
   name: string;
   /** Workdir-relative display path (falls back to the absolute path). */
   displayPath: string;
+  /**
+   * Whether this conversation **wrote** the file (`Write` / `Edit`), as opposed
+   * to only reading it. The rail's outputs card lists only these; the panel's
+   * list keeps showing every touched file.
+   */
+  written: boolean;
+  /**
+   * Lines this conversation added to / removed from the file, summed over its
+   * successful writes. `undefined` while no write reported counts (an old /
+   * unexpected tool result) — "unknown" is not the same number as "0 lines".
+   */
+  lines?: FileLines;
 }
 
 const basename = (p: string): string => {
   const parts = p.split(/[\\/]+/).filter(Boolean);
   return parts.length > 0 ? parts[parts.length - 1] : p;
 };
+
+/** 一次写的计数合并进此前的计数：`Write` 整体覆盖，`Edit` 累加。 */
+const mergeLines = (
+  previous: FileLines | undefined,
+  additions: number,
+  deletions: number,
+  overwrite: boolean,
+): FileLines =>
+  previous === undefined || overwrite
+    ? { additions, deletions }
+    : {
+        additions: previous.additions + additions,
+        deletions: previous.deletions + deletions,
+      };
 
 /**
  * This conversation's files, most recently touched first.
@@ -73,12 +105,29 @@ export const collectConversationFiles = (
     // Without a workdir a relative path cannot be resolved; it is then its
     // own key and its own display path (same fallback as the click path).
     const absolutePath = toAbsoluteFilePath(path, workdir) ?? path;
+    const previous = byPath.get(absolutePath);
+    const write = op.kind === "write";
+    const counts =
+      write &&
+      typeof op.additions === "number" &&
+      typeof op.deletions === "number"
+        ? { additions: op.additions, deletions: op.deletions }
+        : undefined;
     byPath.delete(absolutePath);
     byPath.set(absolutePath, {
       absolutePath,
       path,
       name: basename(path),
       displayPath: toRelativePath(absolutePath, workdir),
+      written: previous?.written === true || write,
+      lines: counts
+        ? mergeLines(
+            previous?.lines,
+            counts.additions,
+            counts.deletions,
+            op.overwrite,
+          )
+        : previous?.lines,
     });
   }
 
