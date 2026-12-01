@@ -1,7 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
-import { PermissionManager } from "../../src/managers/permissionManager.js";
+import {
+  MAX_CONFIRMATION_OLD_CONTENT_CHARS,
+  PermissionManager,
+} from "../../src/managers/permissionManager.js";
 import {
   RESTRICTED_TOOLS,
   USER_INTERACTION_REQUIRED_TOOLS,
@@ -15,6 +18,18 @@ import type {
 import { Container } from "../../src/utils/container.js";
 import { logger } from "../../src/utils/globalLogger.js";
 import type { ConfigurationService } from "../../src/services/configurationService.js";
+
+// `Write` 的确认屏要带被覆盖文件的原文（见 PermissionManager
+// .withWriteOldContent）：只替换 readFile，其余 fs 导出保持真实实现。
+const readFileMock = vi.hoisted(() => vi.fn());
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return {
+    ...actual,
+    readFile: readFileMock,
+    default: { ...actual, readFile: readFileMock },
+  };
+});
 
 vi.mock("../../src/utils/globalLogger.js", () => ({
   logger: {
@@ -46,6 +61,88 @@ describe("PermissionManager", () => {
 
     // Create PermissionManager instance
     permissionManager = new PermissionManager(container);
+  });
+
+  describe("Write 确认屏的原文（oldContent）", () => {
+    // 卡片拿到的 context 逐条记下来：断言看的就是宿主/SDK 之间真正传的那份。
+    const seen: ToolPermissionContext[] = [];
+    const ask = () =>
+      vi.fn(async (promptContext: ToolPermissionContext) => {
+        seen.push(promptContext);
+        return { behavior: "allow" as const };
+      });
+
+    beforeEach(() => {
+      seen.length = 0;
+      // 默认按「文件不存在」处理：既有用例的 Write 路径都走新建分支。
+      readFileMock.mockRejectedValue(new Error("ENOENT"));
+    });
+
+    it("覆盖已有文件时把原文带进 permission 上下文", async () => {
+      readFileMock.mockResolvedValue("第一行\n第二行\n");
+      const callback = ask();
+      const context = permissionManager.createContext(
+        "Write",
+        "default",
+        callback,
+        { file_path: "/repo/a.ts", content: "第一行\n第三行\n" },
+      );
+
+      const decision = await permissionManager.checkPermission(context);
+
+      expect(decision.behavior).toBe("allow");
+      expect(readFileMock).toHaveBeenCalledTimes(1);
+      expect(callback).toHaveBeenCalledTimes(1);
+      // 卡片靠它渲染真实差异：只给新全文的话，覆盖会显示成整份新增。
+      expect(seen[0].oldContent).toBe("第一行\n第二行\n");
+    });
+
+    it("新建文件（读不到）时不带 oldContent", async () => {
+      const callback = ask();
+      const context = permissionManager.createContext(
+        "Write",
+        "default",
+        callback,
+        { file_path: "/repo/new.ts", content: "x\n" },
+      );
+
+      await permissionManager.checkPermission(context);
+
+      expect(seen[0].oldContent).toBeUndefined();
+    });
+
+    it("原文超过上限时不带：整份大文件不值得塞进一次确认请求", async () => {
+      readFileMock.mockResolvedValue(
+        "x".repeat(MAX_CONFIRMATION_OLD_CONTENT_CHARS + 1),
+      );
+      const callback = ask();
+      const context = permissionManager.createContext(
+        "Write",
+        "default",
+        callback,
+        { file_path: "/repo/big.ts", content: "x\n" },
+      );
+
+      await permissionManager.checkPermission(context);
+
+      expect(seen[0].oldContent).toBeUndefined();
+    });
+
+    it("Edit 不带这个字段：它入参里本来就有新旧两段", async () => {
+      readFileMock.mockResolvedValue("old\n");
+      const callback = ask();
+      const context = permissionManager.createContext(
+        "Edit",
+        "default",
+        callback,
+        { file_path: "/repo/a.ts", old_string: "old", new_string: "new" },
+      );
+
+      await permissionManager.checkPermission(context);
+
+      expect(readFileMock).not.toHaveBeenCalled();
+      expect(seen[0].oldContent).toBeUndefined();
+    });
   });
 
   describe("Constructor and Initialization", () => {

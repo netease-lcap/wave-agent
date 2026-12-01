@@ -1391,6 +1391,11 @@ export interface ConfirmationRequest {
    * session Safe Zone.
    */
   outsideSafeZoneDirectory?: string;
+  /**
+   * Write 覆盖已有文件时的原文（SDK 在弹卡前读好带下来）。确认卡显示真实差异
+   * 靠它 —— 工具还没执行，`structuredPatch` 还不存在。新建文件时没有。
+   */
+  oldContent?: string;
 }
 
 export interface ConfirmationDecision {

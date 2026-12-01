@@ -2803,6 +2803,7 @@ export class MessageHandler {
       suggestedPrefix: pending.suggestedPrefix,
       permissionMode: pending.permissionMode,
       outsideSafeZoneDirectory: pending.outsideSafeZoneDirectory,
+      oldContent: pending.oldContent,
     }));
 
     // 首屏就是整份列表（spec ui/message-rendering-system.md「首屏就是整份列表，

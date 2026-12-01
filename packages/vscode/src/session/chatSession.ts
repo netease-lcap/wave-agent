@@ -162,6 +162,8 @@ export class ChatSession {
       warning?: string;
       permissionMode?: PermissionMode;
       outsideSafeZoneDirectory?: string;
+      /** Write 覆盖已有文件时的原文（确认卡渲染真实差异用）。 */
+      oldContent?: string;
     }
   > = new Map();
 

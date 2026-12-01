@@ -166,6 +166,33 @@ describe("writeTool", () => {
     );
   });
 
+  it("carries structuredPatch only when it overwrites an existing file", async () => {
+    // A new file's whole content is already the `content` parameter, so a diff
+    // for it would be a second copy of the same text.
+    vi.mocked(readFile).mockResolvedValue("old line\n");
+    vi.mocked(mkdir).mockResolvedValue(undefined);
+    vi.mocked(writeFile).mockResolvedValue(undefined);
+
+    const overwrite = await writeTool.execute(
+      { file_path: "/test/file.js", content: "new line\n" },
+      mockContext,
+    );
+    const overwriteData = overwrite.data as {
+      structuredPatch?: { lines: string[] }[];
+    };
+    expect(
+      overwriteData.structuredPatch?.flatMap((hunk) => hunk.lines),
+    ).toEqual(["-old line", "+new line"]);
+
+    vi.mocked(readFile).mockRejectedValue(new Error("ENOENT"));
+    const created = await writeTool.execute(
+      { file_path: "/test/brand-new.js", content: "hello" },
+      mockContext,
+    );
+    expect(created.success).toBe(true);
+    expect(created.data).not.toHaveProperty("structuredPatch");
+  });
+
   it("should report failure when the atomic write rejects", async () => {
     vi.mocked(readFile).mockRejectedValue(new Error("File not found"));
     vi.mocked(mkdir).mockResolvedValue(undefined);

@@ -4,11 +4,13 @@
  * 形状与文本照 CC：`FileWriteTool.ts:68-88` 的 outputSchema、`:418-433` 的
  * `mapToolResultToToolResultBlockParam`。
  *
- * CC 的 outputSchema 还有三个大字段，我方一律不落盘：
- * `content`（模型自己传进来的正文）、`originalFile`（覆盖前的全文）、
- * `structuredPatch`（两者的 diff）。前两个回传等于落盘翻倍，第三个是同一份正文
- * 的第三种写法；渲染一个都不用，宿主要 diff 时按 `filePath` 现读现算。
+ * CC 的 outputSchema 还有三个大字段，我方落其中的 `structuredPatch`（见
+ * `patch.ts`），仅在覆盖已有文件时带 —— 宿主的 diff 视图要的是「改了什么」，写完
+ * 再读盘只剩新内容，算不出来。`content`（模型自己传进来的正文）与 `originalFile`
+ * （覆盖前的全文）不落盘：前者等于把正文再写一遍，后者是靠 hunk 表达的那份原文。
  */
+import type { FileHunk } from "./patch.js";
+
 export interface WriteResultData {
   /** "create" = 新文件，"update" = 覆盖了已有文件。 */
   type: "create" | "update";
@@ -21,6 +23,11 @@ export interface WriteResultData {
    */
   linesAdded: number;
   linesRemoved: number;
+  /**
+   * 覆盖已有文件时「原文 vs 新文」的 hunk。新建文件没有这一项 —— 整份内容就是
+   * 参数里的 `content`，再算一遍 diff 等于把正文写第二份。
+   */
+  structuredPatch?: FileHunk[];
 }
 
 export function renderWriteResultData(data: WriteResultData): string {
@@ -58,6 +65,12 @@ export const writeOutputSchema: Record<string, unknown> = {
       type: "number",
       description:
         "Line count of the content this write replaced; 0 when the file did not exist.",
+    },
+    structuredPatch: {
+      type: "array",
+      description:
+        "Hunks of what the overwrite changed, each line prefixed with ' ', '+' or '-'. Absent for a newly created file.",
+      items: { type: "object" },
     },
   },
   required: ["type", "filePath", "linesAdded", "linesRemoved"],

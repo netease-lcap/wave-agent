@@ -4,10 +4,13 @@
  * 形状与文本照 CC：`FileEditTool/types.ts:63-80` 的 outputSchema、
  * `FileEditTool.ts:575-594` 的 `mapToolResultToToolResultBlockParam`。
  *
- * CC 的 outputSchema 还有四个大字段，我方一律不落盘：`oldString` / `newString`
- * （模型自己传的参数，回传等于落盘翻倍）、`originalFile`、`structuredPatch`。
- * 渲染一个都不用。
+ * CC 的 outputSchema 还有四个大字段，我方落其中一个：`structuredPatch`（见
+ * `patch.ts`）。宿主的三处 diff 视图（工具块、本轮改动条、右侧 diff 面板）都从它
+ * 渲染 —— 写完之后再读盘只能读到新内容，算不出这次改了什么，所以必须随结果带回来。
+ * 另外三个不落盘：`oldString` / `newString`（模型自己传的参数，回传等于落盘翻倍）、
+ * `originalFile`（全文，hunk 是它的最小可渲染子集）。
  */
+import type { FileHunk } from "./patch.js";
 
 /**
  * Prepended to the result of an edit that applied to a file which changed on
@@ -37,6 +40,12 @@ export interface EditResultData {
    */
   linesAdded: number;
   linesRemoved: number;
+  /**
+   * 这次编辑真正改了哪些行。「应用之后的全文 vs 原文」算出来的 hunk，所以
+   * `replace_all` 也是完整的 N 处 —— 不要用 `old_string` / `new_string` 自己算，
+   * 那只出一处。没有变化或 diff 过长时是空数组。
+   */
+  structuredPatch: FileHunk[];
 }
 
 export function renderEditResultData(data: EditResultData): string {
@@ -88,6 +97,12 @@ export const editOutputSchema: Record<string, unknown> = {
       description:
         "Line count of `old_string` times the number of replacements made.",
     },
+    structuredPatch: {
+      type: "array",
+      description:
+        "Hunks of what actually changed (old vs new whole file), each line prefixed with ' ', '+' or '-'. Empty when nothing changed or the diff was too large.",
+      items: { type: "object" },
+    },
   },
   required: [
     "filePath",
@@ -96,6 +111,7 @@ export const editOutputSchema: Record<string, unknown> = {
     "staleRecovered",
     "linesAdded",
     "linesRemoved",
+    "structuredPatch",
   ],
   additionalProperties: false,
 };

@@ -12,6 +12,116 @@ describe("Diff Viewer", () => {
     vi.clearAllMocks();
   });
 
+  it("shows the overwrite hunk from the tool result, not a whole-file addition", () => {
+    // A Write only carries the new content, so deriving the diff from the
+    // parameters shows every line as added. The result's own hunks are the only
+    // honest source for an overwrite.
+    renderChatApp();
+
+    const mockWriteMessage: Message = {
+      id: "msg_patch_write",
+      role: "assistant" as const,
+      timestamp: "2024-01-01T00:00:00.000Z",
+      blocks: [
+        {
+          type: "tool",
+          name: WRITE_TOOL_NAME,
+          parameters: JSON.stringify({
+            file_path: "src/example.ts",
+            content: "new line\n",
+          }),
+          compactParams: "src/example.ts",
+          stage: "end" as const,
+          success: true,
+          id: "write_patch_1",
+          data: {
+            type: "update",
+            filePath: "src/example.ts",
+            linesAdded: 1,
+            linesRemoved: 1,
+            structuredPatch: [
+              {
+                oldStart: 1,
+                oldLines: 1,
+                newStart: 1,
+                newLines: 1,
+                lines: ["-old line", "+new line"],
+              },
+            ],
+          },
+        },
+      ],
+    };
+
+    sendCommand("updateMessages", { messages: [mockWriteMessage] });
+
+    const removed = document.querySelector(".diff-line-removed");
+    const added = document.querySelector(".diff-line-added");
+    expect(removed?.textContent).toContain("old line");
+    expect(added?.textContent).toContain("new line");
+  });
+
+  it("shows every replaced site of a replace_all Edit", () => {
+    renderChatApp();
+
+    const lines = [
+      "-var x = 1;",
+      "+let x = 1;",
+      " var y = 2;",
+      "-var z = 3;",
+      "+let z = 3;",
+    ];
+    const mockEditMessage: Message = {
+      id: "msg_patch_edit",
+      role: "assistant" as const,
+      timestamp: "2024-01-01T00:00:00.000Z",
+      blocks: [
+        {
+          type: "tool",
+          name: EDIT_TOOL_NAME,
+          parameters: JSON.stringify({
+            file_path: "src/example.ts",
+            old_string: "var",
+            new_string: "let",
+            replace_all: true,
+          }),
+          compactParams: "src/example.ts",
+          stage: "end" as const,
+          success: true,
+          id: "edit_patch_1",
+          data: {
+            filePath: "src/example.ts",
+            replaceAll: true,
+            linesAdded: 2,
+            linesRemoved: 2,
+            structuredPatch: [
+              {
+                oldStart: 1,
+                oldLines: 3,
+                newStart: 1,
+                newLines: 3,
+                lines,
+              },
+            ],
+          },
+        },
+      ],
+    };
+
+    sendCommand("updateMessages", { messages: [mockEditMessage] });
+
+    const removed = document.querySelectorAll(".diff-line-removed");
+    const added = document.querySelectorAll(".diff-line-added");
+    expect([...removed].map((el) => el.textContent)).toEqual([
+      "-var x = 1;",
+      "-var z = 3;",
+    ]);
+    expect([...added].map((el) => el.textContent)).toEqual([
+      "+let x = 1;",
+      "+let z = 3;",
+    ]);
+  });
+
   it("should render diff viewer for Edit tool block", () => {
     renderChatApp();
 

@@ -11,6 +11,7 @@ import {
   writeOutputSchema,
   type WriteResultData,
 } from "./resultData/write.js";
+import { buildFileHunks } from "./resultData/patch.js";
 
 /**
  * File Write Tool Plugin
@@ -255,11 +256,22 @@ When to use: creating a new file, or fully replacing one you've already ${READ_T
       const linesRemoved = isExistingFile
         ? originalContent.split("\n").length
         : 0;
+      // Hunks only for an overwrite: a new file's whole content is already the
+      // `content` parameter, so diffing it would be a second copy of the same text.
       const data: WriteResultData = {
         type: isExistingFile ? "update" : "create",
         filePath: resolvedPath,
         linesAdded: lines,
         linesRemoved,
+        ...(isExistingFile
+          ? {
+              structuredPatch: buildFileHunks(
+                resolvedPath,
+                originalContent,
+                content,
+              ),
+            }
+          : {}),
       };
 
       logger.debug(`Write tool: ${shortResult}`);

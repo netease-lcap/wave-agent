@@ -7,6 +7,7 @@
  */
 
 import path from "node:path";
+import { readFile } from "node:fs/promises";
 import { minimatch } from "minimatch";
 import type {
   PermissionDecision,
@@ -277,6 +278,15 @@ export interface PermissionManagerOptions {
   /** Optional logger */
   logger?: Logger;
 }
+
+/**
+ * 确认屏上一次最多带多少字符的旧文件内容。
+ *
+ * 这份内容只为了让人看清「即将被覆盖的是什么」，不是给模型用的：几十万字符的
+ * 文件在卡片里读 diff 没有意义，而整份原文要随 permission 请求过一遍 JSON-RPC
+ * 到 webview。超了就当作没有，确认屏回到「整份都是新增」。
+ */
+export const MAX_CONFIRMATION_OLD_CONTENT_CHARS = 200_000;
 
 export class PermissionManager {
   private configuredPermissionMode?: PermissionMode;
@@ -981,11 +991,44 @@ export class PermissionManager {
    * `cardReason` 是插件给的「为什么还要问一次」（`tool.check` 抬成 `ask` 时的那
    * 句 reason），作为卡片上的一行提示带下去；宿主自己决定问的时候没有这一行。
    */
+
+  /**
+   * `Write` 覆盖已有文件时，把原文附到 permission 上下文上，让确认屏显示真实
+   * 差异 —— 这张卡正是用户决定「要不要覆盖」的地方，只给新增行等于没让他看。
+   *
+   * 只在真要问用户时读：被规则 / 模式直接放行的路径一次 IO 都不多花。读不到
+   * （新建文件、目录、权限不足）就不带字段，确认屏照旧按新增渲染。
+   */
+  private async withWriteOldContent(
+    context: ToolPermissionContext,
+  ): Promise<ToolPermissionContext> {
+    if (context.toolName !== WRITE_TOOL_NAME) return context;
+    if (context.oldContent !== undefined) return context;
+    const filePath = context.toolInput?.file_path;
+    if (typeof filePath !== "string" || filePath === "") return context;
+    // 与写工具同一套解析：相对路径按会话 workdir 补全，MSYS 路径转成原生形式。
+    const { resolvedPath } = this.isInsideSafeZone(
+      filePath,
+      context.toolInput?.workdir as string | undefined,
+    );
+    try {
+      const content = await readFile(resolvedPath, "utf-8");
+      if (content.length > MAX_CONFIRMATION_OLD_CONTENT_CHARS) {
+        return context;
+      }
+      return { ...context, oldContent: content };
+    } catch {
+      return context;
+    }
+  }
+
   private async askUserForPermission(
     context: ToolPermissionContext,
     cardReason?: string,
   ): Promise<PermissionResolution> {
-    if (!context.canUseToolCallback) {
+    // 收窄到局部常量：`await` 之后再读属性上的收窄会作废（属性可能被改）。
+    const canUseToolCallback = context.canUseToolCallback;
+    if (!canUseToolCallback) {
       logger?.warn(
         "No permission callback provided for restricted tool in default mode",
         {
@@ -1017,12 +1060,14 @@ export class PermissionManager {
     const telemetry = this.telemetryContext();
     beginUserWait(telemetry);
     try {
-      const answered = await context.canUseToolCallback(
+      // Write 覆盖已有文件时补上原文，让卡片能显示真实差异（新建文件不带）。
+      const promptContext = await this.withWriteOldContent(context);
+      const answered = await canUseToolCallback(
         // 一行插件给的提示走 `warning` 这条现成的通道（宿主把它画在卡片上）；
         // 不动调用方那份 context。
         cardReason === undefined
-          ? context
-          : { ...context, warning: cardReason },
+          ? promptContext
+          : { ...promptContext, warning: cardReason },
       );
       if (answered.behavior !== "allow") {
         logger?.debug("Custom callback returned decision", {

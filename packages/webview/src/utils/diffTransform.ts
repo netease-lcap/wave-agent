@@ -36,6 +36,11 @@ function parseToolParameters(toolBlock: ToolBlock): unknown {
  */
 export function transformWriteParameters(
   parameters: WriteToolParameters,
+  /**
+   * 被覆盖文件的原文。只有确认卡带得下来（SDK 在弹卡前读一次盘，工具还没执行、
+   * 拿不到结果里的 structuredPatch）；新建文件或读不到时为空 ⇒ 整份算新增。
+   */
+  oldContent?: string,
 ): Change[] {
   // Validate required parameters
   if (!parameters || typeof parameters.content !== "string") {
@@ -44,7 +49,7 @@ export function transformWriteParameters(
 
   return [
     {
-      oldContent: "", // No previous content for write operations
+      oldContent: oldContent ?? "",
       newContent: parameters.content,
     },
   ];
@@ -80,11 +85,15 @@ export function transformEditParameters(
 export function transformParametersToChanges(
   toolName: string,
   parameters: unknown,
+  oldContent?: string,
 ): Change[] {
   try {
     switch (toolName) {
       case WRITE_TOOL_NAME:
-        return transformWriteParameters(parameters as WriteToolParameters);
+        return transformWriteParameters(
+          parameters as WriteToolParameters,
+          oldContent,
+        );
 
       case EDIT_TOOL_NAME:
         return transformEditParameters(parameters as EditToolParameters);

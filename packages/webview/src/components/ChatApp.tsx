@@ -3374,6 +3374,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
             suggestedPrefix: message.suggestedPrefix,
             hidePersistentOption: message.hidePersistentOption,
             outsideSafeZoneDirectory: message.outsideSafeZoneDirectory,
+            oldContent: message.oldContent,
             permissionMode: message.permissionMode,
             warning: message.warning,
           },

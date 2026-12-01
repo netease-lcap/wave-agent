@@ -2,6 +2,7 @@ import {
   REPL_DEFAULT_MAX_RESULT_CHARS,
   REPL_PART_CHAR_LIMIT,
 } from "../../repl/constants.js";
+import type { FileHunk } from "./patch.js";
 
 /**
  * `REPL` 的 `data` 形状与 `data → 文本` 渲染器（issue #3055 阶段 1）。
@@ -124,6 +125,14 @@ export interface ReplFileOpData {
   additions?: number;
   /** 仅 `write`：这次调用删的行数。 */
   deletions?: number;
+  /**
+   * 仅 `write`：这次改动自己的 hunk（工具结果里就有，由它从「改前全文 vs 改后全文」
+   * 算出来）。宿主用它给改动条 / 差异面板出真实 diff —— 工作区外的文件（临时目录、
+   * 已提交或已回退的改动）在 git 里看不到，只有这份数据还留着。
+   *
+   * 缺席是正常的：老宿主的结果里没有它，MCP 写工具也不报。
+   */
+  patch?: FileHunk[];
 }
 
 /**
