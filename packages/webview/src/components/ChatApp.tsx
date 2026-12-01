@@ -7469,6 +7469,9 @@ export const ChatApp: React.FC<ChatAppProps> = ({
           workdir={state.workdir}
           onOpenPreview={openPreviewHandler}
           onOpenFile={handleOpenFile}
+          // 消息里那份清单卡的动作（「应用修复」/「重新审查」）就发一条普通消息，
+          // 与用户敲进输入框同一个入口（spec ui/findings-card.md）。
+          onSendMessage={handleSendMessage}
           onOpenFileExternal={
             canOpenWithSystemApp ? handleOpenFileExternal : undefined
           }
