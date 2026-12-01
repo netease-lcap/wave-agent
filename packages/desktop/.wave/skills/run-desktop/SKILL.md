@@ -15,7 +15,13 @@ Electron 主进程包住共享 webview（`webview/` 由 `packages/webview/dist` 
 pnpm install
 ```
 
-electron 二进制在第一次解析时自动下载（~`node_modules/.pnpm/electron@*/dist/electron.exe`）；`node-pty` 只在真会话里用到。
+electron 二进制在第一次解析时自动下载（~`node_modules/.pnpm/electron@*/dist/electron`，Windows 上是 `electron.exe`）；`node-pty` 只在真会话里用到。
+
+Linux 上没有桌面会话（`$DISPLAY` 为空）时还要 xvfb —— 不装窗口根本起不来：
+
+```bash
+apt-get install -y xvfb
+```
 
 ## Build
 
@@ -28,6 +34,18 @@ pnpm -F wave-desktop compile    # sync:webview + bundleCli + tsup
 三条都要：少了前两条，`compile` 会以「缺少 wave CLI 构建产物」或「Missing chat.js」退出。改 webview 源码后重跑第一条 + 第三条即可。
 
 ## Run（agent 路径）
+
+Linux / macOS（没有 `$DISPLAY` 时 `xvfb-run -a` 是必需的；本机有桌面会话可以去掉这个前缀）：
+
+```bash
+cd packages/desktop
+S="${TMPDIR:-/tmp}/run-desktop-shots"
+mkdir -p "$S"
+printf 'launch\nwait 4000\nss\nclick text=插件市场\nwait 1500\nss\nquit\n' > "$S/cmds.txt"
+xvfb-run -a node .wave/skills/run-desktop/driver.mjs --shots "$S" < "$S/cmds.txt"
+```
+
+Windows（git bash）：
 
 ```bash
 cd packages/desktop
@@ -72,7 +90,9 @@ pnpm -F wave-desktop run run
 ## 坑（都踩过）
 
 - **`ELECTRON_RUN_AS_NODE=1` 会让 Electron 起成 node 进程**：环境里带着它时窗口根本不出现（报错也是 node 的）。driver 会从子进程 env 里删掉它；手工起 Electron 记得 `unset ELECTRON_RUN_AS_NODE`。
-- **别用假 APPDATA/HOME 隔离 profile**：Electron 43 的 appData 走 Windows shell 而不是环境变量，覆盖后启动直接 `Failed to get 'appData' path`（实测；把基目录先建出来也没用）。隔离只能靠 `--fresh` 清 dev profile。
+- **Linux 无 `$DISPLAY` 必须套 `xvfb-run -a`**：否则 Playwright 只报 `electron.launch: Process failed to launch!`，真正的 `Missing X server or $DISPLAY` 埋在十几行 launch 日志中间（实测）。driver 检测到这种情况会先打一行 `[driver] no DISPLAY — re-run under: xvfb-run -a node <this driver>`。
+- **别用假 APPDATA/HOME 隔离 profile（Windows）**：Electron 43 的 appData 走 Windows shell 而不是环境变量，覆盖后启动直接 `Failed to get 'appData' path`（实测；把基目录先建出来也没用）。隔离只能靠 `--fresh` 清 dev profile。**Linux 上相反**：appData 跟随 `XDG_CONFIG_HOME`，`XDG_CONFIG_HOME=/tmp/xxx` 会把整个 dev profile 搬过去（实测 `/tmp/xxx/wave-desktop-dev` 会生成），要一次性干净环境时用它代替 `--fresh`。
+- **dev profile 路径按平台不同**（`--fresh` 删的就是它）：Windows `%APPDATA%\wave-desktop-dev`、macOS `~/Library/Application Support/wave-desktop-dev`、Linux `${XDG_CONFIG_HOME:-~/.config}/wave-desktop-dev`。
 - **首次点会话会同步 CLI**：中间态是「正在同步 Wave CLI…」，5 秒不够，等 `wait 15000`。同步完之后侧边栏的会话才真正可点。
 - **陈旧会话会自己消失**：dev profile 里指向已删 worktree 的条目（例如别的机器上的路径）点一下就报「worktree 目录不存在…已从会话列表移除」并被清掉——这不是新 bug，收截图时别当成缺陷。
 - **这个 driver 用的是真凭证**：窗口里发消息会走本机真实登录态（真模型、真计费）。只验 UI 时不要发送；要跑真模型回合用 `/run-cli` 或 `verifier-cli` 的隔离法。
@@ -81,13 +101,14 @@ pnpm -F wave-desktop run run
 
 ## Troubleshooting
 
-| 症状                                                              | 处理                                                                               |
-| ----------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| `bundleCli] 缺少 wave CLI 构建产物`                               | 先 `pnpm -F wave-code build`                                                       |
-| `Missing chat.js in packages/webview/dist`                        | 先 `pnpm -F wave-webview build`                                                    |
-| `Failed to get 'appData' path`                                    | 你把 APPDATA/HOME 指向了别处；去掉覆盖，改用 `--fresh`                             |
-| 窗口起来但截图是白屏/只有 logo                                    | 等更久（首屏 4s 起步，会话加载 15s）；先 `text` 看 `body.innerText` 到底有没有内容 |
-| `electron.launch: Process failed to launch!` 且日志里是 node 报错 | `ELECTRON_RUN_AS_NODE` 还在，删掉                                                  |
+| 症状                                                                  | 处理                                                                               |
+| --------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `bundleCli] 缺少 wave CLI 构建产物`                                   | 先 `pnpm -F wave-code build`                                                       |
+| `Missing chat.js in packages/webview/dist`                            | 先 `pnpm -F wave-webview build`                                                    |
+| `Failed to get 'appData' path`                                        | 你把 APPDATA/HOME 指向了别处；去掉覆盖，改用 `--fresh`                             |
+| 窗口起来但截图是白屏/只有 logo                                        | 等更久（首屏 4s 起步，会话加载 15s）；先 `text` 看 `body.innerText` 到底有没有内容 |
+| `electron.launch: Process failed to launch!` 且日志里是 node 报错     | `ELECTRON_RUN_AS_NODE` 还在，删掉                                                  |
+| `Process failed to launch!` 且日志里有 `Missing X server or $DISPLAY` | Linux 没有桌面会话：命令前加 `xvfb-run -a`                                         |
 
 ## 分工
 

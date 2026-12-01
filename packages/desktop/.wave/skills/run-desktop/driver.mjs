@@ -46,18 +46,39 @@ async function launch() {
   // mode instead of showing a window (scripts/dev.mjs does the same).
   delete env.ELECTRON_RUN_AS_NODE;
 
-  // Do NOT redirect APPDATA/HOME to fake a profile: Electron 43 resolves appData
-  // through the Windows shell (not the env var) and dies with
+  // Headless Linux: the launch dies with a wall of "Process failed to launch!"
+  // whose only real line is "Missing X server or $DISPLAY", buried in the
+  // Playwright log. Say it before launching so the next agent doesn't read tea
+  // leaves.
+  if (process.platform === "linux" && !env.DISPLAY && !env.WAYLAND_DISPLAY) {
+    console.error(
+      "[driver] no DISPLAY — re-run under: xvfb-run -a node <this driver>",
+    );
+  }
+
+  // Do NOT redirect APPDATA/HOME to fake a profile on Windows: Electron 43
+  // resolves appData through the Windows shell (not the env var) and dies with
   // "Failed to get 'appData' path". So this drives the app's own dev profile
   // (app.setPath("userData", appData/wave-desktop-dev) when unpackaged);
   // --fresh wipes it for a pristine run.
+  //
+  // Three explicit branches, not "darwin, else Windows": on Linux APPDATA is
+  // undefined, so the old else-branch produced the relative path
+  // "wave-desktop-dev" and --fresh deleted nothing while the real profile under
+  // ~/.config kept its state. Linux resolves appData from XDG_CONFIG_HOME.
   const devUserData =
     process.platform === "darwin"
       ? path.join(
           process.env.HOME ?? "",
           "Library/Application Support/wave-desktop-dev",
         )
-      : path.join(process.env.APPDATA ?? "", "wave-desktop-dev");
+      : process.platform === "win32"
+        ? path.join(process.env.APPDATA ?? "", "wave-desktop-dev")
+        : path.join(
+            process.env.XDG_CONFIG_HOME ||
+              path.join(process.env.HOME ?? "", ".config"),
+            "wave-desktop-dev",
+          );
   if (process.argv.includes("--fresh")) {
     fs.rmSync(devUserData, { recursive: true, force: true });
   }
