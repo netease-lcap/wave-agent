@@ -52,6 +52,21 @@
   overflow: visible;
 }
 
+/* 摊开卡开着的那一刻，这一列要压过对话流里「悬浮展示的用户消息」：
+   `.sticky-user-wrapper` / `.sticky-user-message` 是 z-index 20（见
+   MessageList.css），而这一列整体被锁在 3 —— 摊开卡自己写的是 30，但它在
+   这一列的层叠上下文里，跟外面的 20 比的是 3，于是卡片被那张吸顶的用户
+   弹层压住（1201 评论：「对话流中用户的话悬浮展示时，卡片的层级也要高于
+   用户的话」）。
+
+   只在摊开卡存在时抬高（`:has` 命中，卡片是 `stripOpen` 才挂载的），平时
+   仍是 3：上面那段注释里让给分屏拖拽浮层（5/6/7）、欢迎页浮层顶栏（5）、
+   面板左缘拖拽把手（10）的关系一条不变。开着卡再去拖分屏是互斥操作，
+   21 也不必为此让步。 */
+.session-rail--compact:has(.session-rail-strip-flyout) {
+  z-index: 21;
+}
+
 .session-rail--compact .session-rail-body {
   align-items: center;
   gap: 2px;
