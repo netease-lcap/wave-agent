@@ -9,7 +9,6 @@ import {
 import React from "react";
 import { FilePane, type FilePaneProps } from "../../src/components/FilePane";
 import type { FileViewState, OpenFileTab } from "../../src/types";
-import type { ConversationFileEntry } from "../../src/utils/conversationFiles";
 import { pinScrollBoxHeight } from "./test-utils";
 
 /**
@@ -17,7 +16,7 @@ import { pinScrollBoxHeight } from "./test-utils";
  * 文件内查找跳行、工具条动作。
  *
  * 一个文件一个一级 tab 之后，FilePane 只认两个形态：`file`（这个 tab 绑定的
- * 那个文件）和没有 `file`（清单 tab）。标签栏本身（文件名、同名后缀、关闭、右键
+ * 那个文件）和没有 `file`（空面板：目录树 ＋ 引导空态）。标签栏本身（文件名、同名后缀、关闭、右键
  * 菜单）在 desktopFileTabs.test.tsx 里覆盖。
  */
 
@@ -78,32 +77,71 @@ describe("文件面板正文（spec「文件以一级 Tab 排列」场景 3）",
     fireEvent.click(screen.getByTestId("file-pane-deleted-close"));
     expect(handlers.onCloseTab).toHaveBeenCalledTimes(1);
   });
+});
 
-  it("清单 tab 且对话没有文件时给空态引导", () => {
-    renderPane({ file: undefined, conversationFiles: [] });
+describe("空面板的引导空态（spec「文件面板的引导空态」场景 1-2、5）", () => {
+  const vscode = () =>
+    ({
+      postMessage: vi.fn(),
+      getState: vi.fn(),
+      setState: vi.fn(),
+    }) as unknown as FilePaneProps["vscode"];
+  const hint = () => screen.getByTestId("file-pane-empty-none");
+
+  it("宿主没有树列（没 vscode）：只提消息里的文件路径", () => {
+    renderPane({ file: undefined });
     // 1030 评论：标题行「打开的文件会显示在这里」已拿掉，只留引导句。
-    expect(screen.getByTestId("file-pane-empty-none")).toHaveTextContent(
+    expect(hint()).toHaveTextContent("点击消息里的文件路径");
+    expect(hint()).not.toHaveTextContent("文件树");
+  });
+
+  it("树被用户收起、对话里也没有文件路径：只给「先展开文件树」这一条路", () => {
+    renderPane({
+      file: undefined,
+      treeRoot: "/work/a",
+      treeVisible: false,
+      vscode: vscode(),
+    });
+    expect(hint()).toHaveTextContent(
+      "用工具条的树开关展开文件树，再点其中的文件",
+    );
+  });
+
+  it("树被收起、对话里有文件路径：消息路径与展开树并列", () => {
+    renderPane({
+      file: undefined,
+      treeRoot: "/work/a",
+      treeVisible: false,
+      vscode: vscode(),
+      hasConversationFilePaths: true,
+    });
+    expect(hint()).toHaveTextContent(
+      "点击消息里的文件路径，或用工具条的树开关展开文件树",
+    );
+  });
+
+  it("树在屏上：引导改口为目录树，不再提消息路径", () => {
+    renderPane({ file: undefined, treeRoot: "/work/a", vscode: vscode() });
+    expect(hint()).toHaveTextContent("点击目录树中的文件");
+    expect(hint()).not.toHaveTextContent("消息里的文件路径");
+  });
+
+  it("树在屏上且对话有文件：两条入口并列", () => {
+    renderPane({
+      file: undefined,
+      treeRoot: "/work/a",
+      vscode: vscode(),
+      hasConversationFilePaths: true,
+    });
+    expect(hint()).toHaveTextContent(
       "点击目录树中的文件，或点击消息里的文件路径",
     );
   });
 
-  it("清单 tab 有对话文件时列清单，点一行交回去开文件 tab", () => {
-    const handlers = renderPane({
-      file: undefined,
-      conversationFiles: [
-        {
-          absolutePath: "/work/a/src/app.ts",
-          path: "/work/a/src/app.ts",
-          name: "app.ts",
-          displayPath: "app.ts",
-          written: false,
-        } satisfies ConversationFileEntry,
-      ],
-    });
-    fireEvent.click(screen.getByText("app.ts"));
-    expect(handlers.onOpenFileInPanel).toHaveBeenCalledWith(
-      "/work/a/src/app.ts",
-    );
+  it("不列对话读写过的文件，也没有「返回文件列表」（清单已按 CC 删掉）", () => {
+    renderPane({ file: undefined, hasConversationFilePaths: true });
+    expect(screen.queryByTestId("file-pane-conversation-files")).toBeNull();
+    expect(screen.queryByTestId("file-pane-back-to-list")).toBeNull();
   });
 });
 

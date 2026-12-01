@@ -874,10 +874,11 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   // 先让卡片出来（用户得先处理掉那个请求），处理完再出恢复提示。
   const showFolderRecovery =
     sessionFolderMissing && state.pendingConfirmations.length === 0;
-  // 文件面板列表态的数据（spec desktop-file-panel.md「文件面板列出当前对话的文
-  // 件」）：本对话读过/写过的文件，从消息流派生——宿主没有「本对话涉及的文件」
-  // 这条数据，派生也就顺带让它对远程会话与所有宿主都成立。插件端没有该面板，
-  // 跳过这道全景扫描（与 fileAutoRefresh 那道 effect 同一个开销量级）。
+  // 本对话读过/写过的文件，从消息流派生——宿主没有「本对话涉及的文件」这条数据，
+  // 派生也就顺带让它对远程会话与所有宿主都成立。消费方三处：rail 的产出卡（用它
+  // 出文件行）、文件面板空态的引导文案（只用一个布尔：对话里有没有可点的路径）、
+  // 以及「这一列有没有东西」的判据。插件端没有文件面板，跳过这道全景扫描（与
+  // fileAutoRefresh 那道 effect 同一个开销量级）。
   const conversationFiles = useMemo(
     () =>
       isDesktop
@@ -6906,8 +6907,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
       return (
         <FilePane
           file={fileOf(tab)}
-          conversationFiles={conversationFiles}
-          onBackToList={() => void tryOpenPanel("file")}
+          hasConversationFilePaths={conversationFiles.length > 0}
           onOpenExternal={handleOpenFileExternal}
           workdir={effectiveWorkdir}
           // The tree is rooted at the session's workspace root (`.wave/rules/

@@ -42,9 +42,10 @@ export const PANEL_ITEMS: Array<{
   { kind: "plan", label: "计划" },
   { kind: "diff", label: "差异", shortcut: isMac ? "⇧⌘D" : "Ctrl+Shift+D" },
   { kind: "terminal", label: "终端", shortcut: isMac ? "⌃`" : "Ctrl+`" },
-  // 文件面板无快捷键（与 Claude Code Desktop 一致；Ctrl+Shift+F 与 Windows
-  // 输入法简繁切换冲突），仅经菜单栏「面板 → 文件」或点击文件路径打开。
-  { kind: "file", label: "文件" },
+  // 文件面板的开/关切换，与 Claude Code Desktop 的「Toggle Files」同键。
+  // Windows 上 Ctrl+Shift+F 也是微软拼音的简繁切换，输入法在中文态时会吃掉它
+  // ——菜单栏「面板 → 文件」与「＋」菜单仍在。
+  { kind: "file", label: "文件", shortcut: isMac ? "⇧⌘F" : "Ctrl+Shift+F" },
   // 后台任务面板无快捷键：入口是 `/tasks`、本菜单与菜单栏「面板 → 后台任务」
   // （spec desktop-right-panel.md「后台任务面板」）。
   { kind: "tasks", label: "后台任务" },

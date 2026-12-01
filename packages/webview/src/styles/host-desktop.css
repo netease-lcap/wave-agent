@@ -2581,18 +2581,6 @@
   color: var(--cc-text-regular);
   opacity: 1;
 }
-/* ═══ 1029 第十二轮：会话文件清单圆角对齐设置页卡片 ═══
-   设计师 1029 预览评论 `div.file-pane-conversation-file-list`「这里圆角同以下」，
-   参考件点名 `div.settings-card`「这里保持一致」。同一次运行实测（1440×1000、
-   浅深两主题）：清单改前 6px（FilePane.css:80，框 482×331），设置卡片 12px
-   （SettingsPage.css:335，0916 拍板 = `--cc-radius-lg`，框 712×344）。
-   只抬容器圆角：容器自己 `overflow: hidden`，首/末行的 hover 底色会跟着新圆角
-   被裁出来，行内几何（29/30 高、内衬、分隔线）一个值没动，框宽高也未变。
-   作用域：桌面端独有 ——插件端保持 base 的 6px。 */
-[data-host="desktop"] .file-pane-conversation-file-list {
-  border-radius: var(--cc-radius-lg, 12px);
-}
-
 /* 重名后缀比名字小一档（14 → 12），且激活态也保持次要色：它只是脚注。 */
 [data-host="desktop"] .file-tab-name-suffix {
   font-size: 12px;
@@ -5799,11 +5787,6 @@
        切换两态就是那「抖一下」的一半根因（另一半 = 描边占位，见上文
        `.preview-pane-address` 的桌面规则）。 */
     .preview-pane-address,
-    /* 文件面板「当前对话的文件」列表行（1029 评论：「按照 skill 和设计规范统一这里的
-       字体规范，标题也提到 14」）—— 行是 `<button>`，同样不继承页面字体：改前实测
-       font-family = Arial、13px，中文文件名会掉到 Arial 上，字号提到 14 也只是
-       「大一号的 Arial」，所以字体族一起补进白名单。 */
-    .file-pane-conversation-file-row,
     /* 对话里产物卡的动作键（1109 评论：「要符合按钮规范」，含 14px 标签）——
        `<button>` 同样不继承页面字体，改前实测 `Arial`。 */
     .message-file-card-toggle
@@ -7522,18 +7505,6 @@
 [data-host="desktop"] .file-pane-editor > .file-pane-status {
   position: absolute;
   inset: 0;
-}
-
-/* ═══ 1030 第四轮：「当前对话的文件」列表行高 32px ═══
-   设计师评论（`button.file-pane-conversation-file-row`「logo.png」）：「这里高度改成32」。
-   改前行高实测 30px（= 上下内衬 6+6 + 14px 文案的 18 行盒，图标 16 不撑高）；
-   改后固定 32px：`height: 32px` + `box-sizing: border-box`（行间距那条 1px
-   `border-top` 也算在内，`+` 相邻行的上边框不会把行顶到 33），上下内衬归零、
-   左右 10px 不动，`align-items: center` 由 base 提供。仅桌面端。 */
-[data-host="desktop"] .file-pane-conversation-file-row {
-  box-sizing: border-box;
-  height: 32px;
-  padding: 0 10px;
 }
 
 /* ═══ 1030 第五轮：会话头取侧栏面、面板（预览）区取会话内容面 ═══

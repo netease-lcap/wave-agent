@@ -253,20 +253,27 @@ describe("matchPanelToggleInput", () => {
     ).toBeNull();
   });
 
-  it("does not map Shift+Cmd+F / Ctrl+Shift+F (file panel has no shortcut)", () => {
-    // The file panel deliberately has no shortcut: Ctrl+Shift+F collides with
-    // the Windows IME simplified↔traditional toggle.
+  it("maps Shift+Cmd+F / Ctrl+Shift+F to file (Claude Code Desktop Toggle Files)", () => {
     expect(
       matchPanelToggleInput(
         keyEvent({ key: "F", code: "KeyF", meta: true, shift: true }),
         true,
       ),
-    ).toBeNull();
+    ).toBe("file");
     expect(
       matchPanelToggleInput(
         keyEvent({ key: "F", code: "KeyF", control: true, shift: true }),
         false,
       ),
+    ).toBe("file");
+  });
+
+  it("does not map Cmd/Ctrl+F to file (that is find, and needs Shift)", () => {
+    expect(
+      matchPanelToggleInput(keyEvent({ code: "KeyF", meta: true }), true),
+    ).toBeNull();
+    expect(
+      matchPanelToggleInput(keyEvent({ code: "KeyF", control: true }), false),
     ).toBeNull();
   });
 });
@@ -852,7 +859,7 @@ describe("buildApplicationMenuTemplate", () => {
   }
 
   it("shows the panel toggles with informational accelerators (registerAccelerator: false)", () => {
-    // macOS: Shift+Cmd+P / Shift+Cmd+D; terminal is Ctrl+`; 计划/文件 have no shortcut.
+    // macOS: Shift+Cmd+P / Shift+Cmd+D / Shift+Cmd+F; terminal is Ctrl+`; 计划 has no shortcut.
     expect(panelItemByLabel(true, "预览")).toMatchObject({
       accelerator: "Shift+Cmd+P",
       registerAccelerator: false,
@@ -862,12 +869,17 @@ describe("buildApplicationMenuTemplate", () => {
       registerAccelerator: false,
     });
     expect(panelItemByLabel(true, "计划")).not.toHaveProperty("accelerator");
-    expect(panelItemByLabel(true, "文件")).not.toHaveProperty("accelerator");
+    expect(panelItemByLabel(true, "文件")).toMatchObject({
+      accelerator: "Shift+Cmd+F",
+      registerAccelerator: false,
+    });
     expect(panelItemByLabel(true, "终端")).toMatchObject({
       accelerator: "Ctrl+`",
       registerAccelerator: false,
     });
-    // Windows/Linux: Ctrl+Shift+P / Ctrl+Shift+D; terminal still Ctrl+`; 计划/文件 no shortcut.
+    // Windows/Linux: Ctrl+Shift+P / Ctrl+Shift+D / Ctrl+Shift+F; terminal still
+    // Ctrl+`; 计划 has no shortcut. (Ctrl+Shift+F is also the Microsoft Pinyin
+    // simplified↔traditional toggle — the menu item stays as the fallback.)
     expect(panelItemByLabel(false, "预览")).toMatchObject({
       accelerator: "Ctrl+Shift+P",
       registerAccelerator: false,
@@ -877,7 +889,10 @@ describe("buildApplicationMenuTemplate", () => {
       registerAccelerator: false,
     });
     expect(panelItemByLabel(false, "计划")).not.toHaveProperty("accelerator");
-    expect(panelItemByLabel(false, "文件")).not.toHaveProperty("accelerator");
+    expect(panelItemByLabel(false, "文件")).toMatchObject({
+      accelerator: "Ctrl+Shift+F",
+      registerAccelerator: false,
+    });
     expect(panelItemByLabel(false, "终端")).toMatchObject({
       accelerator: "Ctrl+`",
       registerAccelerator: false,

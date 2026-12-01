@@ -100,7 +100,7 @@ pnpm build
 `;
 
 test.describe("Desktop file pane screenshots", () => {
-  test("closed file panel lists the conversation's files", async ({
+  test("empty file panel guides instead of listing conversation files", async ({
     webviewPage,
   }) => {
     const injector = new MessageInjector(webviewPage);
@@ -114,8 +114,8 @@ test.describe("Desktop file pane screenshots", () => {
       { sessionId: "s-fp-1", title: "修复登录页样式对齐" },
     ]);
     await injector.simulateExtensionMessage("setInitialState", initialState);
-    // Three successful tool calls: the panel's list view is derived from them
-    // (spec desktop-file-panel.md「文件面板列出当前对话的文件」).
+    // 对话里有文件路径：空面板的引导句据此把「消息里的文件路径」一起提出来
+    // （spec desktop-file-panel.md「文件面板的引导空态」场景 1）。
     await injector.updateMessages([
       MockDataGenerator.createUserMessage("帮我修复登录页的样式问题", "msg-u1"),
       MockDataGenerator.createAssistantMessageWithTool(
@@ -130,60 +130,24 @@ test.describe("Desktop file pane screenshots", () => {
         JSON.stringify({ file_path: "README.md" }),
         "File written",
       ),
-      MockDataGenerator.createAssistantMessageWithTool(
-        "订单页的表单校验也要改。",
-        "Edit",
-        JSON.stringify({ file_path: "src/pages/orders.tsx" }),
-        "File edited",
-      ),
     ]);
 
-    // Open the (empty) file tab from the header toggle's empty state: with no
-    // file open, the panel shows this conversation's files instead of a blank.
+    // 从头部开关的空态入口打开文件面板：没有任何 file tab 时得到那个不绑定
+    // 文件的「文件」tab，正文是目录树 ＋ 引导空态（不再列对话读写过的文件）。
     await webviewPage.getByTestId("panel-toggle-btn").click();
     await webviewPage.getByTestId("panel-empty-item-file").click();
     const pane = webviewPage.getByTestId("file-pane");
-    await expect(
-      pane.getByTestId("file-pane-conversation-files"),
-    ).toBeVisible();
-    const rows = pane.getByTestId("file-pane-conversation-file-row");
-    await expect(rows).toHaveCount(3);
-    // Newest hit first.
-    await expect(rows.first()).toContainText("orders.tsx");
     await seedFileTree(injector, TREE);
     await expect(
       pane.getByTestId("file-pane-tree").getByText("package.json"),
     ).toBeVisible();
+    await expect(pane.getByTestId("file-pane-empty-none")).toContainText(
+      "点击目录树中的文件，或点击消息里的文件路径",
+    );
     await screenshotWebp(
       webviewPage,
-      "../../docs/public/screenshots/desktop-file-pane-conversation-files.webp",
+      "../../docs/public/screenshots/desktop-file-pane-empty.webp",
     );
-
-    // Clicking a row opens that file in the same tab (host replies below), and
-    // the toolbar offers a way back to the list. Scoped to the list: the tree
-    // on the left lists a `README.md` of its own.
-    await pane
-      .getByTestId("file-pane-conversation-files")
-      .getByText("README.md")
-      .click();
-    // The reply is keyed by the path the panel asked for — the path the tool
-    // recorded (`README.md`), which is what the real host echoes back. A reply
-    // carrying some other spelling of the same file (`/Users/…/README.md`)
-    // matches nothing on the open-file strip and is dropped (spec
-    // desktop-file-panel.md「文件面板已打开文件的标签」).
-    await injector.simulateExtensionMessage("desktopFileContent", {
-      fileView: {
-        path: "README.md",
-        host: "local",
-        content: MD_CONTENT,
-        loading: false,
-      },
-    });
-    await expect(pane.locator(".file-pane-markdown h2").first()).toBeVisible();
-    await pane.getByTestId("file-pane-back-to-list").click();
-    await expect(
-      pane.getByTestId("file-pane-conversation-files"),
-    ).toBeVisible();
   });
 
   test("read tool path opens the file panel", async ({ webviewPage }) => {
