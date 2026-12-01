@@ -100,6 +100,28 @@ export function bootDesktop(options: {
 }
 
 /**
+ * 一条最普通的用户消息。对话信息栏在「新对话页」（还没有任何可见消息）上整列
+ * 不出现（spec desktop-session-rail.md 场景 51），所以凡是要量这一列的用例都得
+ * 先让会话真正开始 —— 下面那个 helper 就是那条消息。
+ */
+export const FIRST_USER_MESSAGE = {
+  id: "u1",
+  role: "user",
+  content: "hi",
+  blocks: [],
+};
+
+/** 同 `bootDesktop`，但会话已经开始了（自带一条用户消息）。 */
+export function bootDesktopInSession(
+  options: Parameters<typeof bootDesktop>[0] = {},
+) {
+  return bootDesktop({
+    ...options,
+    messages: options.messages ?? [FIRST_USER_MESSAGE],
+  });
+}
+
+/**
  * 复制链路探针：把 `navigator.clipboard.writeText` 换掉，写进去的文本留在
  * `window.__copied` 上。走的仍是面板自己的复制链路，只是终点从系统剪贴板换成
  * 这个函数（headless 下系统剪贴板读不回来，权限也不一定给）。

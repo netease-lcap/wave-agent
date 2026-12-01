@@ -1477,6 +1477,15 @@ export const ChatApp: React.FC<ChatAppProps> = ({
    * —— 桌面端不画对话列的那个实例永远量不到，会一路放行。取数的闸门因此还要求
    * 这个实例真量到过行宽（见下）。
    */
+  // 这一列在「新对话页」上整块不出现（spec desktop-session-rail.md 场景 51）：
+  // 判据与欢迎页同一条 —— 还没有任何可见消息时不渲染、也不取数。界面上不渲染的
+  // 隐藏 meta 用户消息（SessionStart hook 的 additionalContext，`isMeta: true`）
+  // 不算消息。定义放在这里，是因为下面三处都要用它：取数闸门、列本身、顶栏 ⓘ。
+  const hasVisibleMessages = state.messages.some(
+    (m) => !(m.role === "user" && m.isMeta),
+  );
+  const showWelcome = !hasVisibleMessages;
+
   const sessionRailFits = isSessionRailVisible({
     enabled: sessionRailEnabled,
     rowWidth: chatRowWidth,
@@ -1513,13 +1522,14 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   // —— 列收起 / 让位时不该有 git 读取或 RPC 往返；生成结束时再取一次，这一轮的改动
   // 是那时才定下来的。
   //
-  // 「真在屏上」= 偏好开着 + 行宽放得下 + **这个实例真的量到过行宽**。最后一条不能
+  // 「真在屏上」= 会话已经开始（新对话页整列不出现，spec 场景 51）+ 偏好开着 +
+  // 行宽放得下 + **这个实例真的量到过行宽**。最后一条不能
   // 省：行宽是 `.chat-container` 的实测值，量不到就说明这个实例压根没挂对话列（桌面端
   // root 实例只画 DesktopShell、握手期只画占位），而几何判据把「还没量到」当成放得下
   // （首帧先画出来的取舍）。少了它，每切一次会话宿主就多收一轮 git 读取和一次
   // getMcpServers，屏幕上的列却只有一份（#3206）。
   const sessionRailDataEnabled =
-    isDesktop && sessionRailFits && chatRowWidth !== null;
+    isDesktop && !showWelcome && sessionRailFits && chatRowWidth !== null;
   const sessionRailConnectors = useSessionRailConnectors(
     sessionRailDataEnabled,
     vscode,
@@ -4770,18 +4780,11 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     [vscode, effectiveWorkdir],
   );
 
-  // A message counts as chat content only when the UI renders it — hidden meta
-  // user messages (e.g. SessionStart hook additionalContext, isMeta: true) do
-  // not, so they must not suppress the welcome page, the desktop new-session
-  // pickers, or the desktop worktree trigger.
-  const hasVisibleMessages = state.messages.some(
-    (m) => !(m.role === "user" && m.isMeta),
-  );
-
   // Welcome page shows only when there are no visible messages yet. An
   // unauthenticated user who sends a message must still see the chat, not the
-  // welcome page.
-  const showWelcome = !hasVisibleMessages;
+  // welcome page.（`hasVisibleMessages` / `showWelcome` 定义在上面那一列几何判据
+  // 之前：这条判据同时管着欢迎页、桌面端新会话的目录选择器与工作树触发，以及
+  // 对话信息栏的显隐。）
   // Withhold the welcome page until the initial state (incl. auth status) has
   // arrived, otherwise logged-in users see the login CTA flash before
   // setInitialState updates isAuthenticated to true.
@@ -7796,7 +7799,10 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     />,
   ];
   const showSessionRail =
-    !previewFullscreen && sessionRailHasContent && sessionRailFits;
+    !previewFullscreen &&
+    !showWelcome &&
+    sessionRailHasContent &&
+    sessionRailFits;
   const chatContainer = (
     <div
       className={`chat-container${
@@ -7910,9 +7916,11 @@ export const ChatApp: React.FC<ChatAppProps> = ({
             : undefined
         }
         // 对话信息栏的开/关：紧跟面板那颗（右起第二颗），位置与屏幕上的顺序一致
-        // （面板在列左边）。只在桌面端 —— 插件端与远控页没有这一列。
+        // （面板在列左边）。只在桌面端 —— 插件端与远控页没有这一列；新对话页
+        // （还没有可见消息）这颗也不挂：列此刻不可能出现，留着就是一颗点下去没
+        // 任何变化的按钮（spec 场景 51）。
         railToggle={
-          isDesktop
+          isDesktop && !showWelcome
             ? {
                 expanded: sessionRailEnabled,
                 onToggle: handleToggleSessionRail,

@@ -10,7 +10,9 @@ import {
 } from "./test-utils";
 import { fixtures } from "wave-webview-fixtures";
 import {
+  FIRST_USER_MESSAGE,
   bootDesktop,
+  bootDesktopInSession,
   isVisible,
   lastSent,
   renderDesktopApp,
@@ -55,9 +57,35 @@ async function openFilePanel() {
 }
 
 describe("对话信息栏 · 桌面端落位", () => {
+  it("新对话页整列不出现：顶栏 ⓘ 也不挂，也不为它取数", async () => {
+    const { vscode } = renderDesktopApp();
+    bootDesktop({});
+    act(() => sendCommand("contextUsage", { percent: 42 }));
+    await twoFrames();
+
+    // 还没有可见消息＝新对话页：这一列此刻不可能出现，所以列本身、顶栏那颗开关、
+    // 以及它自己的取数三样都不该发生（spec desktop-session-rail.md 场景 51）。
+    expect(document.querySelector(RAIL)).toBeNull();
+    expect(screen.queryByTestId("rail-toggle-btn")).toBeNull();
+    expect(
+      sentCommands(vscode).some(
+        (message) => message.command === "getMcpServers",
+      ),
+    ).toBe(false);
+
+    // 发出第一条消息后，列按偏好（这个套件开着它）与行宽照常出现，不需要用户再点
+    // 一次开关（场景 52）。
+    act(() =>
+      sendCommand("updateMessages", { messages: [FIRST_USER_MESSAGE] }),
+    );
+    await twoFrames();
+    expect(document.querySelector(RAIL)).toBeTruthy();
+    expect(screen.getByTestId("rail-toggle-btn")).toBeTruthy();
+  });
+
   it("面板关着时贴在行右缘，宽 280", async () => {
     renderDesktopApp();
-    bootDesktop({});
+    bootDesktopInSession({});
     // 列里目前唯一一块内容（上下文用量）是列本身存在的条件：没有它，整列按
     // spec 场景 9 不渲染。真机上这来自宿主推送的 `contextUsage`。
     act(() => sendCommand("contextUsage", { percent: 42 }));
@@ -93,7 +121,7 @@ describe("对话信息栏 · 桌面端落位", () => {
     // 把窗口拉到「0.4 × 行宽 ≥ 640」以上：2100 的窗口行宽约 1839、面板约 1103。
     await page.viewport(2100, 900);
     renderDesktopApp();
-    bootDesktop({});
+    bootDesktopInSession({});
     // 列里目前唯一一块内容（上下文用量）是列本身存在的条件：没有它，整列按
     // spec 场景 9 不渲染。真机上这来自宿主推送的 `contextUsage`。
     act(() => sendCommand("contextUsage", { percent: 42 }));
@@ -123,7 +151,7 @@ describe("对话信息栏 · 桌面端落位", () => {
   it("顶栏 ⓘ 双向切换：收起后入口还在、再点一下回来，偏好跟着落盘", async () => {
     await page.viewport(2100, 900);
     renderDesktopApp();
-    bootDesktop({});
+    bootDesktopInSession({});
     // 列里目前唯一一块内容（上下文用量）是列本身存在的条件：没有它，整列按
     // spec 场景 9 不渲染。真机上这来自宿主推送的 `contextUsage`。
     act(() => sendCommand("contextUsage", { percent: 42 }));
@@ -199,7 +227,7 @@ describe("对话信息栏 · 八张卡在真桌面布局里", () => {
 
   it("八类数据都有时八张卡都画出来，顺序就是装配顺序", async () => {
     const { vscode } = renderDesktopApp();
-    bootDesktop({
+    bootDesktopInSession({
       workdir: "/Users/dev/projects/wave-agent",
       messages: [fileTouched],
     });
@@ -290,7 +318,7 @@ describe("对话信息栏 · 八张卡在真桌面布局里", () => {
   it("偏好默认关闭：数据齐全也不出列、也不为它取数", async () => {
     window.localStorage.clear();
     const { vscode } = renderDesktopApp();
-    bootDesktop({ workdir: "/Users/dev/projects/wave-agent" });
+    bootDesktopInSession({ workdir: "/Users/dev/projects/wave-agent" });
     act(() => sendCommand("contextUsage", { percent: 42 }));
     await twoFrames();
 
@@ -304,7 +332,7 @@ describe("对话信息栏 · 八张卡在真桌面布局里", () => {
     // 要透传到它内部那个 SessionRailCard 才生效 —— 这条钉住那层透传，否则「⋯」
     // 永远不出现、排序/隐藏是一套死代码。
     renderDesktopApp();
-    bootDesktop({ workdir: "/Users/dev/projects/wave-agent" });
+    bootDesktopInSession({ workdir: "/Users/dev/projects/wave-agent" });
     act(() => sendCommand("contextUsage", { percent: 42 }));
     await twoFrames();
 
@@ -353,7 +381,7 @@ describe("对话信息栏 · 工作树会话的环境卡", () => {
 
   it("文件夹给主仓、工作树另占一行、分支按工作树查", async () => {
     const { vscode } = renderDesktopApp();
-    bootDesktop({ workdir: REPO });
+    bootDesktopInSession({ workdir: REPO });
     act(() =>
       sendHostMessage(
         fixtures.desktopPanes({
@@ -374,7 +402,10 @@ describe("对话信息栏 · 工作树会话的环境卡", () => {
       ),
     );
     act(() =>
-      sendCommand("setInitialState", { messages: [], paneId: "pane-1" }),
+      sendCommand("setInitialState", {
+        messages: [FIRST_USER_MESSAGE],
+        paneId: "pane-1",
+      }),
     );
     act(() => sendCommand("contextUsage", { percent: 42 }));
     await twoFrames();
@@ -414,7 +445,7 @@ describe("对话信息栏 · 窄窗里 ⓘ 的说明", () => {
     // 侧栏没收起就更窄。
     await page.viewport(560, 900);
     renderDesktopApp();
-    bootDesktop({});
+    bootDesktopInSession({});
     act(() => sendCommand("contextUsage", { percent: 42 }));
     await twoFrames();
 
@@ -448,7 +479,7 @@ describe("对话信息栏 · 取数只由画出这一列的实例发起", () => 
   it("分屏常驻时窗口级取数只发一次，root 实例一条都不发", async () => {
     await page.viewport(2100, 900);
     const { vscode } = renderDesktopApp();
-    bootDesktop({});
+    bootDesktopInSession({});
     act(() => sendCommand("contextUsage", { percent: 42 }));
     await twoFrames();
 
@@ -481,7 +512,7 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
   it("一份 payload 同时驱动摘要百分比与 tokens 行，下一次推送两行一起变", async () => {
     await page.viewport(2100, 900);
     renderDesktopApp();
-    bootDesktop({});
+    bootDesktopInSession({});
     // 84,000 / 200,000 = 42%：宿主那份 payload 自己就是自洽的。
     act(() =>
       sendCommand("contextUsage", {
@@ -513,7 +544,7 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
   it("老宿主只发 percent：百分比照常，tokens 行不画", async () => {
     await page.viewport(2100, 900);
     renderDesktopApp();
-    bootDesktop({});
+    bootDesktopInSession({});
     act(() => sendCommand("contextUsage", { percent: 42 }));
     await twoFrames();
 
@@ -541,7 +572,7 @@ describe("对话流本轮的改动条 · 点一行打开差异面板", () => {
     await page.viewport(2100, 900);
     const { vscode } = renderDesktopApp();
     const workdir = "/Users/dev/projects/wave-agent";
-    bootDesktop({
+    bootDesktopInSession({
       workdir,
       messages: [
         {
@@ -632,7 +663,7 @@ describe("对话流本轮的改动条 · 点一行打开差异面板", () => {
   it("历史轮次各自的条留在自己那一轮末尾", async () => {
     await page.viewport(1280, 900);
     renderDesktopApp();
-    bootDesktop({
+    bootDesktopInSession({
       workdir: "/work/a",
       messages: [
         {
@@ -705,7 +736,7 @@ describe("对话流本轮的改动条 · 点一行打开差异面板", () => {
     window.localStorage.setItem("wave.chat.focusView", "1");
     await page.viewport(1280, 900);
     renderDesktopApp();
-    bootDesktop({
+    bootDesktopInSession({
       workdir: "/work/a",
       messages: [
         {
@@ -753,7 +784,7 @@ describe("对话信息栏 · 行宽落到 640–900 时降成图标条", () => {
     // 但离完整卡要的 900 还差一截。
     await page.viewport(1000, 900);
     renderDesktopApp();
-    bootDesktop({});
+    bootDesktopInSession({});
     act(() => sendCommand("contextUsage", { percent: 42 }));
     await twoFrames();
 
