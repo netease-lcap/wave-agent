@@ -693,6 +693,41 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
     ).toBeNull();
   });
 
+  it("卡头只留折叠箭头：收起只收正文，卡里没有第二个通往明细的入口（场景 83）", async () => {
+    await page.viewport(2100, 900);
+    renderDesktopApp();
+    bootDesktopInSession({});
+    act(() =>
+      sendCommand("contextUsage", {
+        percent: 42,
+        tokens: 84_000,
+        window: 200_000,
+      }),
+    );
+    await twoFrames();
+
+    const card = document.querySelector(CARD) as HTMLElement;
+    const body = () => card.querySelector(".session-rail-card-body");
+    const dialog = () =>
+      document.querySelector('[data-testid="context-dialog"]');
+
+    // 卡头不再挂「打开面板」那颗箭头：它落到的是输入框上方的浮层，与折叠箭头
+    // 同族并排 —— 用户照着折叠去点就被浮层挡住（2026-12-01 现场反馈）。
+    expect(card.querySelector(".session-rail-card-open")).toBeNull();
+    expect(body()).not.toBeNull();
+    expect(dialog()).toBeNull();
+
+    fireEvent.click(card.querySelector(".session-rail-card-toggle") as Element);
+    await twoFrames();
+    expect(body()).toBeNull();
+    // 收起只收正文，浮层不会被顺手打开。
+    expect(dialog()).toBeNull();
+
+    // 卡里也不放「完整明细」：明细从用量环 / `/context` 进（CC 的 rail 卡底同样
+    // 只有「压缩对话」）。
+    expect(screen.queryByTestId("session-rail-context-detail")).toBeNull();
+  });
+
   /** 一份自洽的构成报告：三个 used 分类，够画出分段条与图例。 */
   const BREAKDOWN: ContextBreakdown = {
     model: "test-model",
@@ -791,6 +826,207 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
     expect(
       document.querySelector('[data-testid="session-rail-context-meter-fill"]'),
     ).toBeTruthy();
+  });
+
+  /** 一条会话的元数据（切会话时宿主随 setInitialState 下发的那一份）。 */
+  function sessionMeta(id: string) {
+    return {
+      id,
+      sessionType: "main" as const,
+      workdir: "/tmp/test",
+      createdAt: new Date(),
+      lastActiveAt: new Date(),
+      latestTotalTokens: 0,
+    };
+  }
+
+  /** 侧栏会话树里的一条（与 setInitialState 的会话元数据不是一个形状）。 */
+  function sidebarSession(id: string) {
+    return {
+      sessionId: id,
+      title: id,
+      lastActiveAt: Date.now(),
+      hasWorktree: false,
+    };
+  }
+
+  /**
+   * 切到另一条会话：宿主先推会话树（树里的会话都算「活着」，它们的会话快照 ——
+   * 包括构成报告 —— 不会被 prune 掉），再推 panes（绑定），最后推快照（元数据）。
+   */
+  function switchToSession(sessionId: string, treeIds: string[] = [sessionId]) {
+    act(() =>
+      sendHostMessage(
+        fixtures.desktopSessionTree({
+          groups: [
+            {
+              host: "local",
+              workdir: "/tmp/test",
+              sessions: treeIds.map(sidebarSession),
+            },
+          ],
+        }),
+      ),
+    );
+    act(() =>
+      sendHostMessage(
+        fixtures.desktopPanes({
+          panes: [
+            { paneId: "pane-1", sessionId, row: 0, host: "local", width: 1 },
+          ],
+          focusedPaneId: "pane-1",
+        }),
+      ),
+    );
+    act(() =>
+      sendCommand("setInitialState", {
+        paneId: "pane-1",
+        messages: [FIRST_USER_MESSAGE],
+        session: sessionMeta(sessionId),
+      }),
+    );
+    // 切会话时宿主会清掉上一条的用量、再推这一条的：没有它上下文卡整卡不渲染
+    // （场景 44），也就无从断言报告画在哪儿。
+    act(() =>
+      sendCommand("contextUsage", {
+        percent: 14,
+        tokens: 28_000,
+        window: 200_000,
+      }),
+    );
+  }
+
+  it("切换会话不串台：上一条的构成不画到这一条上，切回来它自己那份还在（场景 84）", async () => {
+    await page.viewport(2100, 900);
+    const { vscode } = renderDesktopApp();
+    bootDesktopInSession({});
+    switchToSession("s1", ["s1", "s2"]);
+    act(() =>
+      sendCommand("contextUsage", {
+        percent: 14,
+        tokens: 28_000,
+        window: 200_000,
+      }),
+    );
+    await twoFrames();
+
+    const first = lastSent(vscode, "getContextBreakdown");
+    expect(first).toBeTruthy();
+    act(() =>
+      sendHostMessage({
+        command: "contextBreakdownResponse",
+        requestId: first!.requestId as string,
+        breakdown: BREAKDOWN,
+      }),
+    );
+    await twoFrames();
+    // 切会话可能让卡片节点重挂载，断言一律现查（拿着旧引用等于在量一个游离节点）。
+    expect(
+      document.querySelectorAll(".session-rail-context-segment"),
+    ).toHaveLength(4);
+
+    // 切到 s2：这条会话还没取过构成 —— 宁可退回单色条，也不把 s1 那 4 段贴过来。
+    switchToSession("s2", ["s1", "s2"]);
+    await twoFrames();
+    const second = lastSent(vscode, "getContextBreakdown");
+    expect(second!.requestId).not.toBe(first!.requestId);
+    expect(
+      document.querySelectorAll(".session-rail-context-segment"),
+    ).toHaveLength(0);
+    expect(screen.queryByTestId("session-rail-context-updated")).toBeNull();
+    // s2 取到的是**它自己那份**（只有两段）：卡换成它，不再有 s1 那四段。
+    act(() =>
+      sendHostMessage({
+        command: "contextBreakdownResponse",
+        requestId: second!.requestId as string,
+        breakdown: {
+          ...BREAKDOWN,
+          usedTokens: 20_000,
+          usedPercent: 10,
+          categories: [
+            {
+              id: "messages",
+              kind: "used",
+              name: "Messages",
+              tokens: 20_000,
+            },
+            { id: "free", kind: "free", name: "Free space", tokens: 180_000 },
+          ],
+        },
+      }),
+    );
+    await twoFrames();
+    expect(
+      document.querySelectorAll(".session-rail-context-segment"),
+    ).toHaveLength(2);
+
+    // 切回 s1：手上那份镜像此时是 s2 的，卡要回到 s1 **自己存着的那份**（四段），
+    // 连同取数时间一起回来 —— 这就是「报告按会话存」在界面上的用处。
+    switchToSession("s1", ["s1", "s2"]);
+    await twoFrames();
+    expect(document.querySelector(CARD)).toBeTruthy();
+    expect(
+      document.querySelectorAll(".session-rail-context-segment"),
+    ).toHaveLength(4);
+    expect(screen.getByTestId("session-rail-context-updated")).toBeTruthy();
+  });
+
+  it("这一轮刷新失败时保留手上那份报告，并说明它是什么时候取的（场景 85/86）", async () => {
+    await page.viewport(2100, 900);
+    const { vscode } = renderDesktopApp();
+    bootDesktopInSession({});
+    switchToSession("s1");
+    act(() => sendCommand("contextUsage", { percent: 14, tokens: 28_000 }));
+    await twoFrames();
+
+    const first = lastSent(vscode, "getContextBreakdown");
+    act(() =>
+      sendHostMessage({
+        command: "contextBreakdownResponse",
+        requestId: first!.requestId as string,
+        breakdown: BREAKDOWN,
+      }),
+    );
+    await twoFrames();
+    const card = document.querySelector(CARD) as HTMLElement;
+    expect(card.querySelectorAll(".session-rail-context-segment")).toHaveLength(
+      4,
+    );
+    // 空闲时这一行说的是「发一条消息即可刷新」——与 /context 浮层同一档文案。
+    expect(
+      screen.getByTestId("session-rail-context-updated").textContent,
+    ).toContain("发一条消息即可刷新。");
+
+    // 这一轮跑起来：卡里那份构成还在（生成中不重取），文案改说「本轮结束后自动刷新」。
+    act(() => sendCommand("startStreaming"));
+    await twoFrames();
+    expect(card.querySelectorAll(".session-rail-context-segment")).toHaveLength(
+      4,
+    );
+    expect(
+      screen.getByTestId("session-rail-context-updated").textContent,
+    ).toContain("本轮结束后自动刷新。");
+
+    // 本轮结束 → 宿主再取一次，这次失败：手上那份**不清**，只当没刷新到。
+    act(() => sendCommand("endStreaming"));
+    await twoFrames();
+    const retry = lastSent(vscode, "getContextBreakdown");
+    act(() =>
+      sendHostMessage({
+        command: "contextBreakdownResponse",
+        requestId: retry!.requestId as string,
+        error: "No active session",
+      }),
+    );
+    await twoFrames();
+    expect(card.querySelectorAll(".session-rail-context-segment")).toHaveLength(
+      4,
+    );
+    expect(
+      screen.getByTestId("session-rail-context-updated").textContent,
+    ).toContain("发一条消息即可刷新。");
+    // 失败不是要用户处理的事：卡里不出现错误文案。
+    expect(card.textContent).not.toContain("No active session");
   });
 });
 

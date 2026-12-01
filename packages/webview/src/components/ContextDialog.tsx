@@ -35,6 +35,7 @@ import {
 import { useAnchoredMenuStyle } from "../utils/anchoredMenu";
 import type { MenuAnchorRect } from "../utils/anchoredMenu";
 import { viewportSize } from "../utils/viewport";
+import { formatClock } from "../utils/formatClock";
 import { useClickOutside } from "../utils/useClickOutside";
 import { useHostMessage } from "../utils/useHostMessage";
 import { ConversationCloseIcon } from "./HeaderIcons";
@@ -84,13 +85,6 @@ const MEMORY_TYPE_LABELS: Record<string, string> = {
 /** 某个 tokens 值占窗口的比例，如 `83.5%`（阈值那一行用）。 */
 function windowShareLabel(tokens: number, window: number): string {
   return `${Number(((tokens / window) * 100).toFixed(1))}%`;
-}
-
-function formatClock(date: Date): string {
-  return date.toLocaleTimeString(undefined, {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
 }
 
 /** 一个明细分组的行：超过 `DETAIL_LIMIT` 时截断并把余量并成 `Other`。 */

@@ -1,4 +1,5 @@
 import type { PanelTab } from "../types";
+import type { ContextBreakdown } from "wave-agent-sdk/types";
 
 /** Shared panel-slot default width (also the fresh-group default below). */
 export const PANEL_DEFAULT_WIDTH = 420;
@@ -97,6 +98,23 @@ export interface BtwPanelState {
   draft: string;
 }
 
+/**
+ * 上下文卡的构成报告（spec desktop/desktop-session-rail.md 场景 84–86）。
+ *
+ * 报告**按会话存**：它是宿主对「这条会话此刻的上下文构成」的一次取数结果，归属
+ * 单位与会话同级 —— 切到哪条就读哪条那一格，切回看过的会话先看它自己那份（带
+ * 取数时刻，卡里那行「最后更新 {time}」用它），会话被删时随快照一起失效。
+ *
+ * 与 #2081 的 context-usage 缓存不是一回事：那个是宿主对 CLI 事件流的跨进程回放
+ * （cache-before-pane-check），webview 侧只是 live 显示态；这里是**一条按需 RPC
+ * 的结果**，只服务界面，没有回放源，所以收编在会话快照里。
+ */
+export interface ContextBreakdownSnapshot {
+  breakdown: ContextBreakdown;
+  /** 取到这份报告的墙钟时刻（ms）：卡里「最后更新 {time}」读它。 */
+  at: number;
+}
+
 /** 单个会话的 UI 状态快照。新字段按「折叠状态（80db706b）/ 预览 URL（#2049）
  *  的先例」直接加在这里——声明即纳入快照/恢复/失效的全套机制。 */
 export interface SessionUiState {
@@ -161,6 +179,11 @@ export interface SessionUiState {
    * request included.
    */
   btwPanel: BtwPanelState | null;
+  /**
+   * 上下文卡的构成报告（场景 84–86）。缺省 = 这条会话还没取到过 —— 卡走单色用量
+   * 条，不是「用了 0%」。取数失败**不写**这里（保留上一次那份，见场景 85）。
+   */
+  contextBreakdown?: ContextBreakdownSnapshot;
 }
 
 export type SessionUiKey = string;

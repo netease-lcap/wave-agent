@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { ContextBreakdown, ContextCategory } from "wave-agent-sdk/types";
 import { fireEvent, render, screen, within } from "./test-utils";
 import { ContextCard } from "../../src/components/sessionRailCards/ContextCard";
+import { formatClock } from "../../src/utils/formatClock";
 
 /**
  * 对话信息栏「上下文」卡的展示口径（spec desktop-session-rail.md「列里的一张卡」
@@ -107,17 +108,27 @@ describe("上下文卡", () => {
     ).toBe("100%");
   });
 
-  it("给了 onOpenPanel 才出现「打开面板」按钮，点了回调一次", () => {
-    const onOpenPanel = vi.fn();
-    const { unmount } = render(<ContextCard usedPercent={42} />);
-    expect(
-      screen.queryByRole("button", { name: "打开面板" }),
-    ).not.toBeInTheDocument();
-    unmount();
+  it("卡头只有折叠箭头，卡里没有第二个通往明细的入口（场景 83）", () => {
+    // 上下文卡的明细不是一个右侧面板：卡头那颗箭头按下去开的是输入框上方的浮层，
+    // 与折叠箭头同族并排、落点却不同 —— 照着折叠去点会被浮层挡住（2026-12-01 现场
+    // 反馈）。卡里也不另放「完整明细」：CC 桌面端的 rail 卡底只有「压缩对话」（同日
+    // 裁定「CC 没有我们也不要有」），逐条清单从用量环 / `/context` 进。
+    render(<ContextCard usedPercent={42} onCompact={() => {}} />);
 
-    render(<ContextCard usedPercent={42} onOpenPanel={onOpenPanel} />);
-    fireEvent.click(screen.getByRole("button", { name: "打开面板" }));
-    expect(onOpenPanel).toHaveBeenCalledTimes(1);
+    const card = screen.getByTestId("session-rail-card-context");
+    expect(card.querySelector(".session-rail-card-open")).toBeNull();
+    expect(
+      within(card).queryByRole("button", { name: "打开面板" }),
+    ).not.toBeInTheDocument();
+    // 折叠开关照旧在：卡头唯一那颗箭头。
+    expect(card.querySelector(".session-rail-card-toggle")).not.toBeNull();
+    expect(
+      within(card).queryByRole("button", { name: "完整明细" }),
+    ).not.toBeInTheDocument();
+    // 卡底只剩「压缩对话」。
+    expect(
+      screen.getByTestId("session-rail-context-compact"),
+    ).toBeInTheDocument();
   });
 
   it("缺 tokens / window（老宿主只发 percent）时不画 tokens 行，百分比照常", () => {
@@ -213,6 +224,55 @@ describe("上下文卡", () => {
     expect(screen.getByTestId("session-rail-context-tokens")).toHaveTextContent(
       "12.3K / 200K",
     );
+  });
+
+  it("报告那行写明「最后更新 {time}」与下次刷新时机（场景 86）", () => {
+    const at = new Date(2026, 11, 1, 9, 7).getTime();
+    // 时钟按浏览器 locale 渲染（CI 的 Chromium 是 en-US，写出来是 09:07 AM；
+    // 本机中文环境是 09:07），所以期望值取同一个格式化函数，不写字面量。
+    const clock = formatClock(new Date(at));
+    const { unmount } = render(
+      <ContextCard
+        usedPercent={42}
+        breakdown={breakdownWith([
+          category("systemPrompt", "used", 6000),
+          category("messages", "used", 20000),
+          category("free", "free", 174000),
+        ])}
+        breakdownAt={at}
+      />,
+    );
+    // 空闲：这一行说「发一条消息即可刷新」，时间取与 /context 浮层同一套格式。
+    expect(
+      screen.getByTestId("session-rail-context-updated"),
+    ).toHaveTextContent(`最后更新 ${clock}。发一条消息即可刷新。`);
+    unmount();
+
+    // 这一轮还在跑：同一行改说「本轮结束后自动刷新」。
+    render(
+      <ContextCard
+        usedPercent={42}
+        breakdown={breakdownWith([category("messages", "used", 20000)])}
+        breakdownAt={at}
+        refreshAfterTurn
+      />,
+    );
+    expect(
+      screen.getByTestId("session-rail-context-updated"),
+    ).toHaveTextContent(`最后更新 ${clock}。本轮结束后自动刷新。`);
+  });
+
+  it("没有取数时刻（老调用方）时不画那一行，也不编一个时间", () => {
+    render(
+      <ContextCard
+        usedPercent={42}
+        breakdown={breakdownWith([category("messages", "used", 20000)])}
+      />,
+    );
+    expect(
+      screen.getByTestId("session-rail-context-legend"),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("session-rail-context-updated")).toBeNull();
   });
 
   it("给了 onCompact 才出现「压缩对话」，点了回调一次（场景 79/80）", () => {
