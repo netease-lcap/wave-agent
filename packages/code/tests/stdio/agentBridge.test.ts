@@ -20,7 +20,7 @@ import {
   updateUserPreferenceSettings,
   normalizeEntrypoint,
   getAutoCompactThreshold,
-  execFileSyncHidden,
+  execFileAsyncHidden,
   readRecentWorkdirs,
   rememberRecentWorkdir,
   forgetRecentWorkdir,
@@ -5018,11 +5018,11 @@ test("notifications route by sessionId when callbacks fire", async () => {
 test("listGitBranches returns branches and current branch", async () => {
   const { bridge } = createBridge();
 
-  vi.mocked(execFileSyncHidden)
+  vi.mocked(execFileAsyncHidden)
     // git for-each-ref
-    .mockReturnValueOnce("main\ndev\nfeature-x\n")
+    .mockResolvedValueOnce({ stdout: "main\ndev\nfeature-x\n", stderr: "" })
     // git rev-parse --abbrev-ref HEAD
-    .mockReturnValueOnce("dev\n");
+    .mockResolvedValueOnce({ stdout: "dev\n", stderr: "" });
 
   const result = (await bridge.handleRequest("listGitBranches", {
     workdir: "/repo",
@@ -5031,12 +5031,12 @@ test("listGitBranches returns branches and current branch", async () => {
   expect(result.branches).toEqual(["main", "dev", "feature-x"]);
   expect(result.current).toBe("dev");
 
-  expect(execFileSyncHidden).toHaveBeenCalledWith(
+  expect(execFileAsyncHidden).toHaveBeenCalledWith(
     "git",
     ["for-each-ref", "--format=%(refname:short)", "refs/heads"],
     expect.objectContaining({ cwd: "/repo" }),
   );
-  expect(execFileSyncHidden).toHaveBeenCalledWith(
+  expect(execFileAsyncHidden).toHaveBeenCalledWith(
     "git",
     ["rev-parse", "--abbrev-ref", "HEAD"],
     expect.objectContaining({ cwd: "/repo" }),
@@ -5052,9 +5052,9 @@ test("listGitBranches throws when workdir is missing", async () => {
 
 test("listGitBranches throws when not a git repo", async () => {
   const { bridge } = createBridge();
-  vi.mocked(execFileSyncHidden).mockImplementation(() => {
-    throw new Error("not a git repository");
-  });
+  vi.mocked(execFileAsyncHidden).mockRejectedValue(
+    new Error("not a git repository"),
+  );
 
   await expect(
     bridge.handleRequest("listGitBranches", { workdir: "/not-a-repo" }),
@@ -5063,9 +5063,9 @@ test("listGitBranches throws when not a git repo", async () => {
 
 test("listGitBranches returns null current on detached HEAD", async () => {
   const { bridge } = createBridge();
-  vi.mocked(execFileSyncHidden)
-    .mockReturnValueOnce("main\n")
-    .mockReturnValueOnce("HEAD\n");
+  vi.mocked(execFileAsyncHidden)
+    .mockResolvedValueOnce({ stdout: "main\n", stderr: "" })
+    .mockResolvedValueOnce({ stdout: "HEAD\n", stderr: "" });
 
   const result = (await bridge.handleRequest("listGitBranches", {
     workdir: "/repo",
@@ -5076,11 +5076,9 @@ test("listGitBranches returns null current on detached HEAD", async () => {
 
 test("listGitBranches returns null current when rev-parse fails", async () => {
   const { bridge } = createBridge();
-  vi.mocked(execFileSyncHidden)
-    .mockReturnValueOnce("main\n")
-    .mockImplementationOnce(() => {
-      throw new Error("rev-parse failed");
-    });
+  vi.mocked(execFileAsyncHidden)
+    .mockResolvedValueOnce({ stdout: "main\n", stderr: "" })
+    .mockRejectedValueOnce(new Error("rev-parse failed"));
 
   const result = (await bridge.handleRequest("listGitBranches", {
     workdir: "/repo",
@@ -5092,9 +5090,9 @@ test("listGitBranches returns null current when rev-parse fails", async () => {
 
 test("listGitBranches returns an empty list when the repo has no refs", async () => {
   const { bridge } = createBridge();
-  vi.mocked(execFileSyncHidden)
-    .mockReturnValueOnce("")
-    .mockReturnValueOnce("main\n");
+  vi.mocked(execFileAsyncHidden)
+    .mockResolvedValueOnce({ stdout: "", stderr: "" })
+    .mockResolvedValueOnce({ stdout: "main\n", stderr: "" });
 
   const result = (await bridge.handleRequest("listGitBranches", {
     workdir: "/repo",
