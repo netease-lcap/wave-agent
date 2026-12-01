@@ -9,12 +9,16 @@
  * 工具块里的 `data.linesAdded / data.linesRemoved` 是工具自己报的增量，天然
  * 一轮一份；也因此在没有 git 的宿主（远控页、SSH 会话）上一样能用。
  *
+ * 数据来源是 `collectFileOpList`：顶层 `Write` / `Edit` 块与 `REPL` 块里的嵌套写
+ * 都被展开成同一种写操作。少了这一层，核心工具收进 REPL（`enableReplCoreTools`）
+ * 的会话每一轮都是空集 —— 那正是这条条「看不见」的原因。
+ *
  * 纯函数、不碰 DOM 与宿主：聚合规则（成功才计、同路径累加、Write 覆盖、轮边界）
  * 就是这条条的全部契约，单独测。
  */
 
-import { WRITE_TOOL_NAME } from "wave-agent-sdk/constants";
-import type { Message, ToolBlock } from "wave-agent-sdk/types";
+import type { Message } from "wave-agent-sdk/types";
+import { collectFileOpList } from "./toolFileOps";
 
 /** 改动条里的一行文件。 */
 export interface TurnChange {
@@ -31,77 +35,37 @@ export interface TurnChangesAtTail {
   changes: TurnChange[];
 }
 
-/** 一次写文件工具调用从 `data` 里读出来的东西。 */
-interface EditCall {
-  filePath: string;
-  additions: number;
-  deletions: number;
-  /** `Write` 是整体覆盖：它的行数不与此前同文件的编辑相加。 */
-  isWrite: boolean;
-}
-
 /**
- * 从工具块的 `data` 里读一次编辑调用。
+ * 一段消息里的写操作 → 按路径聚合（首次出现的位置即顺序，同路径累加）。
  *
- * 判据是**数据形状**而不是工具名：`data` 必须同时带 `filePath`、
- * `linesAdded`、`linesRemoved` 才算「改了文件、且知道改了多少」。宿主必须把
- * `data` 当未知结构（SDK 的 ToolBlock 注释），所以这里逐字段判类型；只带
- * `filePath` 的块（Read / LSP / 老形态没有结构化结果的工具）一律不算。
+ * 「哪一次算写、写的是哪个文件、增删多少行」不在这里判 —— 那套判据与 `REPL` 块内
+ * 嵌套调用的展开一起放在 `toolFileOps.ts`，改动条只做聚合。这一步是必须的：核心
+ * 工具收进 REPL 之后写操作不再以顶层 `Write` / `Edit` 块出现，只按顶层块读的话
+ * 每一轮都是空集，改动条整条不渲染。
+ *
+ * 没有行数的写（老宿主的结果只有路径）不计：这条条回答的是「增删多少行」。
  */
-const readEditCall = (block: ToolBlock): EditCall | null => {
-  const data = block.data;
-  if (typeof data !== "object" || data === null) return null;
-  if (
-    !("filePath" in data) ||
-    !("linesAdded" in data) ||
-    !("linesRemoved" in data)
-  ) {
-    return null;
-  }
-  const filePath = data.filePath;
-  const additions = data.linesAdded;
-  const deletions = data.linesRemoved;
-  if (typeof filePath !== "string" || filePath.length === 0) return null;
-  if (typeof additions !== "number" || !Number.isFinite(additions)) return null;
-  if (typeof deletions !== "number" || !Number.isFinite(deletions)) return null;
-  const type = "type" in data ? data.type : undefined;
-  return {
-    filePath,
-    additions,
-    deletions,
-    // Write 的结果里 `type` 是 create/update（Edit 没有这个字段）；块名也认，
-    // 免得将来某个工具的结果里恰好也有个 `type`。
-    isWrite:
-      block.name === WRITE_TOOL_NAME || type === "create" || type === "update",
-  };
-};
-
-/** 一段消息里的写文件调用 → 按路径聚合（首次出现的位置即顺序，同路径累加）。 */
 const aggregate = (messages: Message[]): TurnChange[] => {
   const byPath = new Map<string, TurnChange>();
-  for (const message of messages) {
-    if (message.role !== "assistant") continue;
-    for (const block of message.blocks ?? []) {
-      if (block.type !== "tool") continue;
-      // 还没结束、或失败（被拒、路径不存在、参数不合法）的调用不算：它们没改到
-      // 文件，行数也是半截的。
-      if (block.stage !== "end" || block.success === false) continue;
-      const call = readEditCall(block);
-      if (!call) continue;
-      const previous = byPath.get(call.filePath);
-      if (previous === undefined || call.isWrite) {
-        // `Map.set` 命中已有键时保留原来的位置：同一个文件反复改，行数跟着涨，
-        // 但它不会因此跳到列表末尾。
-        byPath.set(call.filePath, {
-          path: call.filePath,
-          additions: call.additions,
-          deletions: call.deletions,
-        });
-        continue;
-      }
-      previous.additions += call.additions;
-      previous.deletions += call.deletions;
+  const assistantMessages = messages.filter(
+    (message) => message.role === "assistant",
+  );
+  for (const op of collectFileOpList(assistantMessages)) {
+    if (op.kind !== "write") continue;
+    const additions = op.additions;
+    const deletions = op.deletions;
+    if (typeof additions !== "number" || !Number.isFinite(additions)) continue;
+    if (typeof deletions !== "number" || !Number.isFinite(deletions)) continue;
+    const previous = byPath.get(op.path);
+    // `overwrite` = `Write` 整体覆盖：它的行数不与此前同文件的编辑相加。
+    if (previous === undefined || op.overwrite) {
+      // `Map.set` 命中已有键时保留原来的位置：同一个文件反复改，行数跟着涨，
+      // 但它不会因此跳到列表末尾。
+      byPath.set(op.path, { path: op.path, additions, deletions });
+      continue;
     }
+    previous.additions += additions;
+    previous.deletions += deletions;
   }
   return [...byPath.values()];
 };

@@ -359,4 +359,33 @@ describe("REPL 的 data 组装", () => {
     expect(replResultDataOf(run)).not.toHaveProperty("toolsUsed");
     expect(replResultDataOf(run)).not.toHaveProperty("ms");
   });
+
+  // 核心工具收进 REPL 之后，宿主侧的改动条 / 产出卡 / 文件列表 / 自动刷新只能从
+  // 这里拿到「脚本碰过哪些文件」。
+  it("嵌套调用碰过的文件搬进 data.fileOps，不写进正文", () => {
+    const fileOps = [
+      {
+        kind: "write" as const,
+        path: "/w/a.ts",
+        tool: "Edit",
+        additions: 2,
+        deletions: 1,
+      },
+      { kind: "read" as const, path: "/w/b.ts", tool: "Read" },
+    ];
+
+    const data = replResultDataOf({ ok: true, logs: [], fileOps });
+    expect(data.fileOps).toEqual(fileOps);
+    // 渲染器不认识它：模型读到的正文不会多出这一段。
+    expect(renderReplResultData(data)).toBe(
+      "result:\nThe script finished without a return value and without any self.log() output.",
+    );
+    // 没有文件操作时字段不出现（老宿主 / 不碰文件的脚本同一形状）。
+    expect(
+      replResultDataOf({ ok: true, logs: [], fileOps: [] }),
+    ).not.toHaveProperty("fileOps");
+    expect(replResultDataOf({ ok: true, logs: [] })).not.toHaveProperty(
+      "fileOps",
+    );
+  });
 });

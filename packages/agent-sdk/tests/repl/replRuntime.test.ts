@@ -2258,3 +2258,91 @@ describe("the mark the GUI judges a block by", () => {
     expect(updates).toEqual([]);
   });
 });
+
+/**
+ * 嵌套调用碰过的文件（`data.fileOps`）。
+ *
+ * 宿主侧四处读路径（本轮改动条、产出卡、本对话文件列表、文件面板自动刷新）在
+ * 核心工具收进 REPL 之后没有顶层 `Write` / `Edit` 块可读，只能靠这份记录。
+ * 判据是结果形状而不是工具名：这里故意用 `Echo` / `Fail` 两个名字与文件无关的
+ * 工具，证明收集走的是 `data`，不是白名单。
+ */
+describe("嵌套调用碰过的文件", () => {
+  const fileBehavior: Behavior = (_name, args) => {
+    if (args.kind === "write") {
+      return {
+        success: true,
+        content: "written",
+        data: {
+          type: "update",
+          filePath: "/w/a.ts",
+          linesAdded: 4,
+          linesRemoved: 2,
+        },
+      };
+    }
+    return {
+      success: true,
+      content: "read",
+      data: { type: "text", file: { filePath: "/w/r.ts" } },
+    };
+  };
+
+  it("记下读与写，同一路径的读只记一次，失败调用不记", async () => {
+    const h = harness(fileBehavior);
+
+    const result = await runRepl(
+      h,
+      `
+      await tools.Echo({ kind: "write" });
+      await tools.Echo({ kind: "read" });
+      await tools.Echo({ kind: "read" });
+      await tools.Fail({});
+      return "done";
+    `,
+    );
+
+    expect(result.ok).toBe(true);
+    expect(result.fileOps).toEqual([
+      {
+        kind: "write",
+        path: "/w/a.ts",
+        tool: "Echo",
+        additions: 4,
+        deletions: 2,
+      },
+      { kind: "read", path: "/w/r.ts", tool: "Echo" },
+    ]);
+  });
+
+  it("脚本最后抛错，已经成功的写仍然报出来", async () => {
+    const h = harness(fileBehavior);
+
+    const result = await runRepl(
+      h,
+      `
+      await tools.Echo({ kind: "write" });
+      throw new Error("boom");
+    `,
+    );
+
+    expect(result.ok).toBe(false);
+    expect(result.fileOps).toEqual([
+      {
+        kind: "write",
+        path: "/w/a.ts",
+        tool: "Echo",
+        additions: 4,
+        deletions: 2,
+      },
+    ]);
+  });
+
+  it("没碰文件时结果里不带 fileOps 字段", async () => {
+    const h = harness(() => ok("plain"));
+
+    const result = await runRepl(h, 'await tools.Echo({ a: 1 }); return "ok";');
+
+    expect(result.fileOps).toBeUndefined();
+  });
+});

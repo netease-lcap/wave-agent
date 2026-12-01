@@ -101,7 +101,6 @@ import type {
   PushNotificationControl,
   ThemeSource,
   ToastKind,
-  ToolBlock,
   ToolBlockUpdateCallbackParams,
   UpdateChannel,
   UpdateToast,
@@ -130,7 +129,7 @@ import type { ModSurfaceMetrics } from "wave-agent-sdk/types";
 // part of the host → webview contract (fixtures defines `PushState`), and the
 // import is erased so nothing runtime-bound survives.
 import type { ConfiguredModel, PushState } from "wave-webview-fixtures";
-import { collectWriteEditBlocks, pathsMatch } from "../utils/fileAutoRefresh";
+import { collectWriteBlocks, pathsMatch } from "../utils/fileAutoRefresh";
 import {
   activeFileOf,
   allOpenFiles,
@@ -6224,7 +6223,8 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   }, [handleOpenFile]);
 
   // Desktop file panel auto-refresh (spec: 文件面板自动刷新): when the agent
-  // finishes a Write/Edit on the file currently shown, re-read it (soft refresh
+  // finishes writing the file currently shown (top-level `Write` / `Edit`, or a
+  // `REPL` block whose script wrote it), re-read it (soft refresh
   // via the same openFile → desktopFileContent chain, so the host resolves the
   // path and the panel keeps its old content until the reply lands). Only the
   // FIRST observation of a block's completion triggers a refresh: each block's
@@ -6234,7 +6234,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   // Local .html preview tabs reload through the same trigger (spec
   // desktop-preview.md「本地 HTML 文件预览」 scenario 5): the matching tab
   // re-requests its URL and remounts, so the pane shows the new bytes.
-  const fileToolStagesRef = useRef<Map<string, ToolBlock["stage"]>>(new Map());
+  const fileToolStagesRef = useRef<Map<string, boolean>>(new Map());
   useEffect(() => {
     if (!isDesktop) return;
     // 条上每个已打开文件都要重新读一遍（多标签后一次写盘可能命中条上多个文件）。
@@ -6245,35 +6245,36 @@ export const ChatApp: React.FC<ChatAppProps> = ({
       .filter((p): p is string => p !== undefined);
     const workdir = effectiveWorkdirRef.current;
     const stages = fileToolStagesRef.current;
-    for (const ref of collectWriteEditBlocks(state.messages)) {
+    for (const ref of collectWriteBlocks(state.messages)) {
       const key = `${ref.messageId}:${ref.blockId}`;
       const prev = stages.get(key);
-      const completed = ref.stage === "end" && ref.success === true;
       if (prev === undefined) {
         // First observation (history loaded via setInitialState/SET_MESSAGES or
         // the block's earlier stages arrived): record, never fire for a block
         // that is already completed on arrival.
-        stages.set(key, ref.stage);
+        stages.set(key, ref.settled);
         continue;
       }
-      if (prev !== "end" && completed && ref.targetPath) {
-        // Re-read every open file tab the block touched. A tab with an unsaved
-        // draft is not re-read — that would swallow the user's edits (spec
-        // desktop-file-panel.md「文件面板内编辑与保存」场景 8); it only gets the
-        // 「磁盘变了」marker instead.
-        for (const path of filePaths) {
-          if (pathsMatch(ref.targetPath, path, workdir)) {
-            handleFileAutoRefresh(path);
+      if (!prev && ref.settled) {
+        // Re-read every open file tab the block touched — a REPL block may have
+        // written several. A tab with an unsaved draft is not re-read — that
+        // would swallow the user's edits (spec desktop-file-panel.md「文件面板内
+        // 编辑与保存」场景 8); it only gets the 「磁盘变了」marker instead.
+        for (const targetPath of ref.targetPaths) {
+          for (const path of filePaths) {
+            if (pathsMatch(targetPath, path, workdir)) {
+              handleFileAutoRefresh(path);
+            }
           }
-        }
-        // Reload every preview tab previewing that .html file.
-        for (const path of previewFilePaths) {
-          if (pathsMatch(ref.targetPath, path, workdir)) {
-            handlePreviewHtmlFile(path);
+          // Reload every preview tab previewing that .html file.
+          for (const path of previewFilePaths) {
+            if (pathsMatch(targetPath, path, workdir)) {
+              handlePreviewHtmlFile(path);
+            }
           }
         }
       }
-      stages.set(key, ref.stage);
+      stages.set(key, ref.settled);
     }
   }, [state.messages, isDesktop, handleFileAutoRefresh, handlePreviewHtmlFile]);
 
