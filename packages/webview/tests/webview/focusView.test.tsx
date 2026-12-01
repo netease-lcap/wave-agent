@@ -126,6 +126,53 @@ describe("聚焦视图", () => {
     expect(document.querySelectorAll("[data-in-fold]")).toHaveLength(0);
   });
 
+  it("这一轮结束时当场收成一张卡：中间那几段叙述一并收起，只留末段", async () => {
+    window.localStorage.setItem(FOCUS_KEY, "1");
+    // 同一轮里两段过渡语各带一次工具调用，末尾才是答复。
+    const messages = [
+      MockDataGenerator.createUserMessage("第一问", "u1"),
+      MockDataGenerator.createAssistantMessageWithTool(
+        "我先看下文件",
+        "Read",
+        "{}",
+        "ok",
+      ),
+      MockDataGenerator.createAssistantMessageWithTool(
+        "再看下日志",
+        "Write",
+        "{}",
+        "ok",
+      ),
+      MockDataGenerator.createAssistantMessage("第一轮的答复", "a4"),
+    ];
+    // 末段答复还在流式输出：形状上这一轮才算「没结束」（另一个信号是宿主推的
+    // isStreaming，下面用 startStreaming 给）。
+    (messages[3].blocks as { stage?: "streaming" | "end" }[])[0].stage =
+      "streaming";
+    await renderWith(messages, { streaming: true });
+
+    // 进行中按文本块切分：两段叙述都在卡外，各夹着``一张``卡。
+    await waitFor(() =>
+      expect(screen.getAllByTestId("focus-fold")).toHaveLength(2),
+    );
+    expect(transcriptText()).toContain("我先看下文件");
+    expect(transcriptText()).toContain("再看下日志");
+
+    // 宿主说这一轮结束了 ⇒ 当场塌缩成一张卡 + 末段答复（spec 场景 3）。
+    act(() => {
+      sendCommand("endStreaming");
+    });
+    await waitFor(() =>
+      expect(screen.getAllByTestId("focus-fold")).toHaveLength(1),
+    );
+    expect(screen.getByTestId("focus-fold-head").textContent).toContain(
+      "2 次工具调用",
+    );
+    expect(transcriptText()).not.toContain("我先看下文件");
+    expect(transcriptText()).not.toContain("再看下日志");
+    expect(transcriptText()).toContain("第一轮的答复");
+  });
+
   it("点卡头展开这一轮，再点收起", async () => {
     window.localStorage.setItem(FOCUS_KEY, "1");
     await renderWith(conversation());
@@ -362,9 +409,9 @@ describe("聚焦视图", () => {
       ),
       MockDataGenerator.createAssistantMessage("第一轮的答复", "a3"),
     ]);
-    // 按文本块切分：两段正文之间各有一张卡。
+    // 这一轮已经结束：中间那段叙述「再看一步」与两次工具一起收进同一张卡。
     await waitFor(() =>
-      expect(screen.getAllByTestId("focus-fold")).toHaveLength(2),
+      expect(screen.getAllByTestId("focus-fold")).toHaveLength(1),
     );
     expect(document.querySelectorAll("[data-in-fold]")).toHaveLength(0);
 
