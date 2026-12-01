@@ -323,4 +323,25 @@ describe("SkillManager skill sources", () => {
 
     expect(findNestedSkillRoots).toHaveBeenCalled();
   });
+
+  it("setAdditionalDirectories 让会话中途 /add-dir 的目录技能立即可用", async () => {
+    const manager = await initialize();
+    expect(names(manager)).not.toContain("extra-skill");
+
+    await manager.setAdditionalDirectories([EXTRA]);
+
+    expect(names(manager)).toContain("extra-skill");
+    // 原有项目技能没被这次重扫换掉。
+    expect(names(manager)).toContain("project-wave");
+  });
+
+  it("setAdditionalDirectories 列表没变时不重扫", async () => {
+    const manager = await initialize({ additionalDirectories: [EXTRA] });
+    expect(names(manager)).toContain("extra-skill");
+
+    vi.mocked(readdir).mockClear();
+    await manager.setAdditionalDirectories([EXTRA]);
+
+    expect(readdir).not.toHaveBeenCalled();
+  });
 });

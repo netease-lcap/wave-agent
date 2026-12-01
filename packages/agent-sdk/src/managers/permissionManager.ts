@@ -7,7 +7,6 @@
  */
 
 import path from "node:path";
-import os from "node:os";
 import { minimatch } from "minimatch";
 import type {
   PermissionDecision,
@@ -153,27 +152,9 @@ const DEFAULT_ALLOWED_RULES = [
 ];
 
 import { logger } from "../utils/globalLogger.js";
+import { resolveAdditionalDirectory } from "../utils/additionalDirectoryValidation.js";
 
-/**
- * Resolve an additional-directory config entry to an absolute path.
- * Supports `~` / `~/` prefixes (expanded against the user home directory,
- * aligned with Claude Code's expandPath) alongside absolute paths and paths
- * relative to the working directory.
- */
-export function resolveAdditionalDirectory(
-  dir: string,
-  workdir: string | undefined,
-): string {
-  if (dir === "~" || dir.startsWith("~/")) {
-    const expanded =
-      dir === "~" ? os.homedir() : path.join(os.homedir(), dir.slice(2));
-    return path.resolve(expanded);
-  }
-  if (workdir && !path.isAbsolute(dir)) {
-    return path.resolve(workdir, dir);
-  }
-  return path.resolve(dir);
-}
+export { resolveAdditionalDirectory };
 
 /**
  * Where an answer that came back from the user originated.

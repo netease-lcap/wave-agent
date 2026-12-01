@@ -3075,6 +3075,10 @@ describe("ChatProvider", () => {
     });
 
     it("adds a directory session-level without persistence by default", async () => {
+      mockAgent.addAdditionalDirectory.mockResolvedValue({
+        resultType: "success",
+        absolutePath: "/opt/config",
+      });
       let lastValue: ChatContextType | undefined;
       const onHookValue = (val: ChatContextType) => {
         lastValue = val;
@@ -3096,12 +3100,16 @@ describe("ChatProvider", () => {
       );
       await vi.waitFor(() => {
         const content = lastAssistantText(lastValue);
-        expect(content).toContain("Added ./config");
+        expect(content).toContain("Added /opt/config to the session Safe Zone");
         expect(content).not.toContain("remembered");
       });
     });
 
     it("persists the directory when --remember is passed", async () => {
+      mockAgent.addAdditionalDirectory.mockResolvedValue({
+        resultType: "success",
+        absolutePath: "/opt/config",
+      });
       let lastValue: ChatContextType | undefined;
       const onHookValue = (val: ChatContextType) => {
         lastValue = val;
@@ -3123,6 +3131,84 @@ describe("ChatProvider", () => {
       );
       await vi.waitFor(() => {
         expect(lastAssistantText(lastValue)).toContain(" (remembered)");
+      });
+    });
+
+    it("tells the user when the path does not exist", async () => {
+      mockAgent.addAdditionalDirectory.mockResolvedValue({
+        resultType: "pathNotFound",
+        directoryPath: "/opt/missing",
+        absolutePath: "/opt/missing",
+      });
+      let lastValue: ChatContextType | undefined;
+      const onHookValue = (val: ChatContextType) => {
+        lastValue = val;
+      };
+
+      renderWithProvider(onHookValue);
+
+      await vi.waitFor(() => {
+        expect(lastValue).toBeDefined();
+      });
+
+      await lastValue!.addDir("/opt/missing --remember");
+
+      await vi.waitFor(() => {
+        expect(lastAssistantText(lastValue)).toContain(
+          "Path /opt/missing was not found.",
+        );
+      });
+    });
+
+    it("points at the parent directory when the path is a file", async () => {
+      mockAgent.addAdditionalDirectory.mockResolvedValue({
+        resultType: "notADirectory",
+        directoryPath: "/opt/config.json",
+        absolutePath: "/opt/config.json",
+      });
+      let lastValue: ChatContextType | undefined;
+      const onHookValue = (val: ChatContextType) => {
+        lastValue = val;
+      };
+
+      renderWithProvider(onHookValue);
+
+      await vi.waitFor(() => {
+        expect(lastValue).toBeDefined();
+      });
+
+      await lastValue!.addDir("/opt/config.json");
+
+      await vi.waitFor(() => {
+        expect(lastAssistantText(lastValue)).toContain(
+          "Did you mean to add the parent directory /opt?",
+        );
+      });
+    });
+
+    it("reports a directory that is already reachable", async () => {
+      mockAgent.addAdditionalDirectory.mockResolvedValue({
+        resultType: "alreadyInWorkingDirectory",
+        directoryPath: "/repo/src",
+        workingDir: "/repo",
+      });
+      let lastValue: ChatContextType | undefined;
+      const onHookValue = (val: ChatContextType) => {
+        lastValue = val;
+      };
+
+      renderWithProvider(onHookValue);
+
+      await vi.waitFor(() => {
+        expect(lastValue).toBeDefined();
+      });
+
+      await lastValue!.addDir("/repo/src");
+
+      await vi.waitFor(() => {
+        expect(lastAssistantText(lastValue)).toContain(
+          "is already accessible within the working directory /repo.",
+        );
       });
     });
   });

@@ -1,5 +1,5 @@
 import { readdir, stat, rm } from "fs/promises";
-import { join } from "path";
+import { join, resolve } from "path";
 import { homedir } from "os";
 import { EventEmitter } from "events";
 import {
@@ -802,6 +802,32 @@ export class SkillManager extends EventEmitter {
    * follows the gate.
    */
   async reloadFeatureGatedSkills(): Promise<void> {
+    await this.refreshSkills();
+  }
+
+  /**
+   * Replace the extra directories scanned for project skills and rescan.
+   *
+   * `/add-dir` extends the Safe Zone mid-session; without this, skills sitting
+   * in that directory would stay invisible until the next start. A no-op when
+   * the list is unchanged, and deferred before `initialize()` — that scan
+   * already reads whatever list is installed by then.
+   */
+  async setAdditionalDirectories(directories: string[]): Promise<void> {
+    const next = directories.map((directory) => resolve(directory));
+    const unchanged =
+      next.length === this.additionalDirectories.length &&
+      next.every(
+        (directory, index) => directory === this.additionalDirectories[index],
+      );
+    if (unchanged) return;
+
+    this.additionalDirectories = next;
+    if (!this.initialized) return;
+
+    if (this.watchEnabled) {
+      await this.setupWatcher();
+    }
     await this.refreshSkills();
   }
 
