@@ -88,9 +88,28 @@
   margin-top: 0;
 }
 
-/* 聚焦视图里时间线节点不画了、消息顶到左边，这条也跟着对齐（含卡内那一行）。 */
+/* 聚焦视图里时间线节点不画了、卡外的消息顶到左边，这条也跟着对齐。 */
 .messages-container[data-focus-view="true"] .turn-changes {
   margin-left: 0;
+}
+
+/* 例外：折叠卡**展开**着的时候，卡里的活动行仍是普通视图那一套 —— 节点与竖线
+   留在它们左边、那 12 / 桌面 20 的左内衬照旧（见 MessageList.css「聚焦视图：节点
+   只在展开的折叠卡里」）。本轮改动条紧跟在卡内活动行下面时，就得让出同一段，
+   否则它比上面那一行少缩进一截、左边对不上。跟在卡头或卡外轮尾答复（都没有
+   内衬）下面的条不受影响：判据是上面的行带不带 `foldKey`，由 MessageList 写成
+   `data-fold-indent`。 */
+.messages-container[data-focus-view="true"]
+  .turn-changes-tail[data-fold-indent]
+  > .turn-changes {
+  margin-left: 12px;
+}
+
+[data-host="desktop"]
+  .messages-container[data-focus-view="true"]
+  .turn-changes-tail[data-fold-indent]
+  > .turn-changes {
+  margin-left: 20px;
 }
 
 /* 标题行：文件数 + 合计增删 + 右侧「撤销」。一个文件时不渲染这一行。
