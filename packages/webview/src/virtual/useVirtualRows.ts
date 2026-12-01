@@ -127,7 +127,12 @@ export interface UseVirtualRowsOptions {
 export interface VirtualRows {
   containerRef: React.MutableRefObject<HTMLDivElement | null>;
   rows: VirtualRow[];
-  /** spacer 该写多高（行的总高 + 原点偏移 + 末尾留白）。 */
+  /**
+   * spacer 该写多高 = 行的总高。行坐标（`rows[].start`）里已经含了原点偏移，
+   * spacer 与行又从同一个内容原点起算，所以这里**不能**再加 `originOffsetPx`：
+   * 加了就在内容底下多出一圈 —— 贴底时末行离视口下沿的那段从 10px 变 20px，
+   * 比 `.messages-column` 的下内衬多一倍。
+   */
   totalSize: number;
   measureRow: (node: HTMLDivElement | null) => void;
   scrollToEnd: (behavior?: ScrollBehavior) => void;
@@ -444,10 +449,7 @@ export function useVirtualRows(options: UseVirtualRowsOptions): VirtualRows {
       tailKey === undefined ? undefined : nodesRef.current.get(tailKey);
     if (!tailNode) return fromMetrics;
     const rowsBottom = tailNode.offsetTop + tailNode.offsetHeight;
-    return Math.min(
-      fromMetrics,
-      rowsBottom + originOffsetPx + bottomOffsetPx - viewport,
-    );
+    return Math.min(fromMetrics, rowsBottom + bottomOffsetPx - viewport);
   }, [bottomOffsetPx, originOffsetPx]);
 
   const pinToTrueBottom = useCallback(() => {
@@ -918,7 +920,7 @@ export function useVirtualRows(options: UseVirtualRowsOptions): VirtualRows {
   return {
     containerRef,
     rows,
-    totalSize: metrics.total + originOffsetPx,
+    totalSize: metrics.total,
     measureRow,
     scrollToEnd,
     scrollToIndex,
