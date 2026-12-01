@@ -27,11 +27,23 @@
 }
 
 /* 模型名与权限模式全称都可能很长：按钮自己撑到 132 才省，比纯展示那列的 50% 宽一点
-   （下拉还带着箭头，太窄会把文字挤成一个词）。 */
-.session-rail-setting-control .model-picker-trigger,
-.session-rail-setting-control .permission-mode-select {
+   （下拉还带着箭头，太窄会把文字挤成一个词）。
+
+   ⚠️ 这两条必须带 `[data-host="desktop"]`（0,3,0）：底栏那两颗按钮的桌面档
+   （host-desktop.css 的 `[data-host="desktop"] .permission-mode-select`、ModelPicker.css
+   的 `[data-host="desktop"] .model-picker-trigger`，同为 0,2,0）在本文件**之后**加载，
+   同分即由它们胜出。2026-12 走查：「设置卡里权限下拉字号太大」—— 实测卡里那颗拿到的
+   是底栏尺寸（14px / 32px 高 / 112px 宽 / 内衬 0 / 内容居中），红字撑满一整行。
+   提权重之外，底栏那几条几何（min-height / width / padding / gap / justify-content）
+   也得在这里逐项收回，否则「字号对了、按钮还是 32 高」。 */
+[data-host="desktop"] .session-rail-setting-control .model-picker-trigger,
+[data-host="desktop"] .session-rail-setting-control .permission-mode-select {
+  width: auto;
+  min-height: 20px;
   max-width: 132px;
   padding: 0 4px;
+  gap: 4px;
+  justify-content: flex-start;
   border-radius: 6px;
   font-size: 12px;
   line-height: 20px;
