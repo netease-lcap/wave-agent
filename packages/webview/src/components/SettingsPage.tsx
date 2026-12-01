@@ -1345,7 +1345,7 @@ const SettingsPage: React.FC<SettingsPageProps> = ({
                   <div className="settings-row">
                     <div className="settings-row-copy">
                       <h3>聚焦视图</h3>
-                      <p>把每一轮的工具调用收成一行摘要，点开卡头看细节</p>
+                      <p>把夹在回答之间的工具调用收成卡片，点开卡头看细节</p>
                     </div>
                     <div className="settings-control">
                       <label className="settings-switch">

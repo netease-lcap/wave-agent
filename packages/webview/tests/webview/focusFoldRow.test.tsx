@@ -12,6 +12,7 @@ function foldItem(overrides: Partial<FocusFoldItem> = {}): FocusFoldItem {
       MockDataGenerator.createAssistantMessage("先读文件", "a1"),
       MockDataGenerator.createAssistantMessage("再改文件", "a2"),
     ],
+    coveredMessageIndexes: [1, 2],
     startMessageIndex: 1,
     endMessageIndex: 2,
     callCount: 3,

@@ -347,17 +347,24 @@ describe("聚焦视图", () => {
     window.localStorage.setItem(FOCUS_KEY, "1");
     await renderWith([
       MockDataGenerator.createUserMessage("第一问", "u1"),
-      MockDataGenerator.createAssistantMessageWithTool("", "Read", "{}", "ok"),
+      // needle 在被折叠的过程块里（工具结果），不是卡外的正文。
       MockDataGenerator.createAssistantMessageWithTool(
+        "",
+        "Read",
+        "{}",
         "needle 在这一步",
+      ),
+      MockDataGenerator.createAssistantMessageWithTool(
+        "再看一步",
         "Write",
         "{}",
         "ok",
       ),
       MockDataGenerator.createAssistantMessage("第一轮的答复", "a3"),
     ]);
+    // 按文本块切分：两段正文之间各有一张卡。
     await waitFor(() =>
-      expect(screen.getAllByTestId("focus-fold")).toHaveLength(1),
+      expect(screen.getAllByTestId("focus-fold")).toHaveLength(2),
     );
     expect(document.querySelectorAll("[data-in-fold]")).toHaveLength(0);
 
@@ -373,13 +380,19 @@ describe("聚焦视图", () => {
         "1/1",
       ),
     );
-    // 卡展开后，命中所在的那条活动有自己的行了（虚拟列表里的一行）。
+    // 含命中的那张卡展开了：卡内活动有了自己的行（虚拟列表里的一行），卡头
+    // 也切到 aria-expanded=true。工具结果本身默认收在工具行里，所以这里不断言
+    // 屏幕文本含 needle —— 定位到「那张卡开没开」为止。
     await waitFor(() =>
       expect(
         document.querySelectorAll("[data-in-fold]").length,
       ).toBeGreaterThan(0),
     );
-    expect(transcriptText()).toContain("needle 在这一步");
+    expect(
+      screen
+        .getAllByTestId("focus-fold-head")
+        .some((head) => head.getAttribute("aria-expanded") === "true"),
+    ).toBe(true);
   });
 
   it("搜索命中落在轮尾那条消息的思考里时，装思考的那张卡也跟着展开", async () => {
