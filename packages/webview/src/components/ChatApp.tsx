@@ -149,13 +149,7 @@ import type { ModSurfaceMetrics } from "wave-agent-sdk/types";
 // import is erased so nothing runtime-bound survives.
 import type { ConfiguredModel, PushState } from "wave-webview-fixtures";
 import { collectWriteBlocks, pathsMatch } from "../utils/fileAutoRefresh";
-import {
-  activeFileOf,
-  allOpenFiles,
-  openFilesOf,
-  patchOpenFile,
-  patchOpenFileByPath,
-} from "../utils/fileTabs";
+import { allOpenFiles, fileOf, patchFileByPath } from "../utils/fileTabs";
 import { collectConversationFiles } from "../utils/conversationFiles";
 import {
   askDiscardUnsavedDraft,
@@ -1380,24 +1374,20 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   const discardAllDrafts = useCallback(() => {
     setTabs((prev) =>
       prev.map((t) => {
-        const files = openFilesOf(t);
-        if (!files.some((f) => isFileViewDirty(f.fileView))) return t;
+        const file = fileOf(t);
+        if (!file || !isFileViewDirty(file.fileView)) return t;
         return {
           ...t,
-          openFiles: files.map((f) =>
-            isFileViewDirty(f.fileView)
-              ? {
-                  ...f,
-                  fileView: {
-                    ...f.fileView!,
-                    draft: undefined,
-                    saving: undefined,
-                    saveError: undefined,
-                    diskChanged: undefined,
-                  },
-                }
-              : f,
-          ),
+          file: {
+            ...file,
+            fileView: {
+              ...file.fileView!,
+              draft: undefined,
+              saving: undefined,
+              saveError: undefined,
+              diskChanged: undefined,
+            },
+          },
         };
       }),
     );
@@ -1453,13 +1443,10 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     tasks: 0,
     mod: 0,
   });
-  // Per-open-file id source (f1, f2, …) for the file panel's own tab strip.
-  // Restored ids are absorbed into it in the same effect as the tab ids.
-  const openFileSeqRef = useRef(0);
   useEffect(() => {
     // Absorb every restored tab id into its kind's counter (initial mount and
     // each session switch — the key change runs this after the swap effect
-    // re-seeded `tabs`).
+    // re-seeded tabs).
     const current = tabsRef.current;
     for (const t of current) {
       const m = /^(\w+)-(\d+)$/.exec(t.id);
@@ -1471,19 +1458,8 @@ export const ChatApp: React.FC<ChatAppProps> = ({
         );
       }
     }
-    for (const t of current) {
-      for (const f of openFilesOf(t)) {
-        const m = /^f(\d+)$/.exec(f.id);
-        if (m) {
-          openFileSeqRef.current = Math.max(
-            openFileSeqRef.current,
-            Number(m[1]),
-          );
-        }
-      }
-    }
     // Intentional: only run when the session group key changes — the swap
-    // effect above re-seeds `tabs` first, so re-running per tab tweak is
+    // effect above re-seeds tabs first, so re-running per tab tweak is
     // unnecessary (the max() absorption is idempotent anyway).
   }, [groupKey]);
   // Tabbed panels: one shared slot width for every panel type.
@@ -3056,46 +3032,41 @@ export const ChatApp: React.FC<ChatAppProps> = ({
       case "desktopFileContent":
         // File panel content reply (file panel spec scenario 1/2). Routed by
         // paneId so a sibling pane's reply never overwrites this pane's view;
-        // within the pane it lands on the open file with the same path.
+        // within the pane it lands on the file tab showing the same path — that
+        // tab IS the file's identity now (one file per tab).
         if (!forThisPane(message)) break;
         {
           const fv = message.fileView as FileViewState;
-          // 面板内多标签（spec「文件面板已打开文件的标签」）后，path 是这条回包
-          // 的归属键：落到条上同路径的那个文件上。条上没有这个文件（标签被关
-          // 了、或回包飞在半路用户已关掉）就丢弃——旧模型里「绑到当前空白标签」
-          // 的兜底已经没有对应物。
           setTabs((prev) =>
-            prev.map((t) =>
-              patchOpenFileByPath(t, fv.path, (f) => {
-                // 「路径已不在」是状态不是错误（spec desktop-file-panel.md 场景
-                // 13）：标签保留、标为不可用并给出「关闭标签」，内容区显示
-                // 「文件已不存在」，不再退化成一条读失败横幅。内容留着（可能是
-                // 之前读到的那份），下次读成功时连同 `deleted` 一起清掉。
-                if (fv.missing) {
-                  return {
-                    ...f,
-                    deleted: true,
-                    fileView: {
-                      ...(f.fileView ?? fv),
-                      missing: true,
-                      error: undefined,
-                    },
-                  };
-                }
-                // 草稿在身时这份重读不回填（spec desktop-file-panel.md「文件面板
-                // 内编辑与保存」场景 8）：自动刷新、再次点开同一路径都会走到这里，
-                // 直接替换就把用户没保存的修改吞了。只把「磁盘变了」告诉面板，
-                // 由用户选「覆盖」还是「重新加载」；内容没变则什么都不做。
-                if (f.fileView?.draft !== undefined) {
-                  if (fv.error || fv.content === f.fileView.content) return f;
-                  return {
-                    ...f,
-                    fileView: { ...f.fileView, diskChanged: true },
-                  };
-                }
-                return { ...f, deleted: undefined, fileView: fv };
-              }),
-            ),
+            patchFileByPath(prev, fv.path, (f) => {
+              // 「路径已不在」是状态不是错误（spec desktop-file-panel.md 场景
+              // 13）：tab 保留、标为已删除并给出关闭动作，内容区显示「文件已不
+              // 存在」。内容留着（可能是之前读到的那份），下次读成功时连同
+              // deleted 一起清掉。
+              if (fv.missing) {
+                return {
+                  ...f,
+                  deleted: true,
+                  fileView: {
+                    ...(f.fileView ?? fv),
+                    missing: true,
+                    error: undefined,
+                  },
+                };
+              }
+              // 草稿在身时这份重读不回填（spec desktop-file-panel.md「文件面板
+              // 内编辑与保存」场景 8）：自动刷新、再次点开同一路径都会走到这里，
+              // 直接替换就把用户没保存的修改吞了。只把「磁盘变了」告诉面板，
+              // 由用户选「覆盖」还是「重新加载」；内容没变则什么都不做。
+              if (f.fileView?.draft !== undefined) {
+                if (fv.error || fv.content === f.fileView.content) return f;
+                return {
+                  ...f,
+                  fileView: { ...f.fileView, diskChanged: true },
+                };
+              }
+              return { ...f, deleted: undefined, fileView: fv };
+            }),
           );
         }
         break;
@@ -3106,15 +3077,13 @@ export const ChatApp: React.FC<ChatAppProps> = ({
         // 文件——状态一律以那个文件此刻的样子为准。
         if (!forThisPane(message)) break;
         {
-          const fileId = fileSaveRequestsRef.current.get(message.requestId);
-          if (!fileId) break;
+          const path = fileSaveRequestsRef.current.get(message.requestId);
+          if (!path) break;
           fileSaveRequestsRef.current.delete(message.requestId);
           const patchSaving = (patch: (fv: FileViewState) => FileViewState) =>
             setTabs((prev) =>
-              prev.map((t) =>
-                patchOpenFile(t, fileId, (f) =>
-                  f.fileView ? { ...f, fileView: patch(f.fileView) } : f,
-                ),
+              patchFileByPath(prev, path, (f) =>
+                f.fileView ? { ...f, fileView: patch(f.fileView) } : f,
               ),
             );
           if (message.status === "saved") {
@@ -5724,8 +5693,8 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     [ensurePanelSpace, genTabId, showPanelHint],
   );
 
-  // Open-or-activate a single-instance kind (every kind except preview): the
-  // existing tab is activated, never duplicated.
+  // Open-or-activate a single-instance kind (plan / diff / terminal / tasks):
+  // the existing tab is activated, never duplicated.
   const ensureUniqueTab = useCallback(
     (kind: DesktopPanelKind): string | null => {
       const existing = tabsRef.current.find((t) => t.kind === kind);
@@ -5743,14 +5712,27 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     ensureTabRef.current = ensureUniqueTab;
   }, [ensureUniqueTab]);
 
-  // "＋" tab-bar menu: only preview is multi-instance — every click adds a
-  // fresh blank tab (its address bar lets the user type a new URL). All other
-  // kinds (plan/diff/terminal/file/tasks) are single-instance: open-or-activate
-  // the unique tab, never duplicating.
+  // "＋" tab-bar menu: preview adds a fresh blank tab every time (its address
+  // bar lets the user type a new URL); file opens/activates the one file **list**
+  // tab. The rest (plan/diff/terminal/tasks) are single-instance: open-or-
+  // activate the unique tab, never duplicating.
   const tryOpenPanel = useCallback(
     (kind: DesktopPanelKind): boolean => {
       if (kind === "preview") {
         return addTab({ kind }) !== null;
+      }
+      // 文件：打开的是**清单 tab**（同一个 kind、没有 file，至多一个），已有就
+      // 只激活它。具体文件走 openFileInPanel（按路径 open-or-activate）。
+      if (kind === "file") {
+        const existing = tabsRef.current.find(
+          (t) => t.kind === "file" && !t.file,
+        );
+        if (existing) {
+          setActiveTabId(existing.id);
+          setPanelExpanded(true);
+          return true;
+        }
+        return addTab({ kind: "file" }) !== null;
       }
       return ensureUniqueTab(kind) !== null;
     },
@@ -5830,32 +5812,26 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     [],
   );
 
-  // Close one tab: removes it from the open set; closing the active tab falls
-  // back to its left neighbor (PreviewPane closeTab convention). Browser-tab
-  // semantics: closing destroys the instance — re-opening via a link or "＋"
-  // creates a fresh one (terminal PTYs / preview guests do not survive close).
-  // Closing the LAST tab takes the slot down with it (spec desktop-right-panel.md
-  // 场景 10: 关闭最后一个 tab 时右侧面板随之一并收起，不显示空态) — the
-  // "expanded but no tabs" empty state is only ever reached by the user
-  // explicitly expanding the panel, never as the leftover of a close.
-  const handleCloseTab = useCallback(
-    (tabId: string) => {
-      const tabs = tabsRef.current;
-      const idx = tabs.findIndex((t) => t.id === tabId);
-      if (idx === -1) return;
-      const closed = tabs[idx];
-      const doClose = () => {
-        // Re-read: the confirm dialog can be answered a tick later, and the
-        // tab list may have moved on meanwhile.
-        const current = tabsRef.current;
-        const at = current.findIndex((t) => t.id === tabId);
-        if (at === -1) return;
-        const removed = current[at];
-        const next = current.filter((t) => t.id !== tabId);
-        setTabs(next);
-        if (activeTabIdRef.current === tabId) {
-          setActiveTabId(next.length ? next[Math.max(0, at - 1)].id : null);
-        }
+  // Close a set of tabs (the × on one tab, and the tab-bar context menu's
+  // 关闭其他 / 关闭右侧 / 全部关闭). Closing the active tab falls back to the
+  // neighbour left of the first closed tab (browser-tab semantics); closing the
+  // LAST tab takes the slot down with it (spec desktop-right-panel.md 场景 10:
+  // 关闭最后一个 tab 时右侧面板随之一并收起，不显示空态). Closing destroys the
+  // instance — re-opening creates a fresh one (terminal PTYs / preview guests do
+  // not survive close).
+  const closeTabs = useCallback(
+    (ids: string[]) => {
+      const idSet = new Set(ids);
+      const current = tabsRef.current;
+      const closing = current.filter((t) => idSet.has(t.id));
+      if (closing.length === 0) return;
+      const at = current.findIndex((t) => idSet.has(t.id));
+      const next = current.filter((t) => !idSet.has(t.id));
+      setTabs(next);
+      if (activeTabIdRef.current && idSet.has(activeTabIdRef.current)) {
+        setActiveTabId(next.length ? next[Math.max(0, at - 1)].id : null);
+      }
+      for (const removed of closing) {
         // Closing a local-.html preview tab releases the pane's re-hosting
         // server reference; with the last reference the host tears the server
         // down (spec desktop-preview.md「本地 HTML 文件预览」 scenario 8). The
@@ -5883,22 +5859,36 @@ export const ChatApp: React.FC<ChatAppProps> = ({
             },
           });
         }
-        if (removed.kind === "preview" || next.length === 0) {
-          setPreviewFullscreen(false);
-        }
-        if (next.length === 0) setPanelExpanded(false);
-      };
-      // 关掉带草稿的 file tab 等于丢弃它名下所有文件的草稿：先问（spec
-      // desktop-file-panel.md「文件面板内编辑与保存」场景 6）。
-      if (openFilesOf(closed).some((f) => isFileViewDirty(f.fileView))) {
-        void askDiscardUnsavedDraft().then((discard) => {
-          if (discard) doClose();
-        });
-        return;
       }
-      doClose();
+      if (closing.some((t) => t.kind === "preview") || next.length === 0) {
+        setPreviewFullscreen(false);
+      }
+      if (next.length === 0) setPanelExpanded(false);
     },
     [postToHost],
+  );
+
+  // 关掉带草稿的 file tab 等于丢弃它的草稿：先问（spec desktop-file-panel.md
+  // 「文件面板内编辑与保存」场景 6）。批量关（关闭其他/右侧/全部）也只问一次。
+  const closeTabsWithConfirm = useCallback(
+    (ids: string[]) => {
+      const dirty = tabsRef.current.some(
+        (t) => ids.includes(t.id) && isFileViewDirty(fileOf(t)?.fileView),
+      );
+      if (!dirty) {
+        closeTabs(ids);
+        return;
+      }
+      void askDiscardUnsavedDraft().then((discard) => {
+        if (discard) closeTabs(ids);
+      });
+    },
+    [closeTabs],
+  );
+
+  const handleCloseTab = useCallback(
+    (tabId: string) => closeTabsWithConfirm([tabId]),
+    [closeTabsWithConfirm],
   );
 
   // Header 面板按钮: expand/collapse the right-hand panel (spec
@@ -5916,61 +5906,55 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     });
   }, []);
 
-  // Clicking a tab: switch the active panel without closing anything.
-  const handleActivatePanel = useCallback((tabId: string) => {
-    setActiveTabId(tabId);
-  }, []);
+  // Clicking a tab: switch the active panel without closing anything. Clicking
+  // the already-active file tab re-reads that file (browser-tab habit, tab
+  // story scenario 12). Switching away from a tab that holds an unsaved draft
+  // asks first (spec「文件面板内编辑与保存」场景 6) — 「继续编辑」cancels the
+  // switch instead of silently dropping the draft.
+  const handleActivatePanel = useCallback(
+    (tabId: string) => {
+      const target = tabsRef.current.find((t) => t.id === tabId);
+      if (!target) return;
+      const activeId = activeTabIdRef.current;
+      if (activeId && activeId !== tabId) {
+        const current = tabsRef.current.find((t) => t.id === activeId);
+        if (isFileViewDirty(fileOf(current)?.fileView)) {
+          void askDiscardUnsavedDraft().then((discard) => {
+            if (!discard) return;
+            discardAllDrafts();
+            setActiveTabId(tabId);
+          });
+          return;
+        }
+      }
+      if (activeId === tabId) {
+        const file = fileOf(target);
+        if (file) openFileInPanelRef.current(file.path);
+        return;
+      }
+      setActiveTabId(tabId);
+    },
+    [discardAllDrafts],
+  );
 
-  // Header 面板 menu (checkbox per kind). Checking a multi-instance kind opens
-  // a fresh tab; unchecking closes ALL tabs of that kind — the checkbox mirrors
-  // "any tab of this kind is open" (a single-instance kind has at most one).
-  // Clearing the last remaining tab this way collapses the slot too (same rule
-  // as the tab close button, spec 场景 10).
+  // Header 面板 menu (checkbox per kind). Checking a kind opens it (preview and
+  // file add / activate their own tab, the rest open-or-activate); unchecking
+  // closes EVERY tab of that kind — the checkbox mirrors "any tab of this kind
+  // is open", so a multi-instance kind (preview / file, list tab included) goes
+  // away entirely. Clearing the last remaining tab this way collapses the slot
+  // too (same rule as the tab close button, spec 场景 10).
   const handleTogglePanel = useCallback(
     (kind: DesktopPanelKind) => {
       if (panelDisabledRef.current.includes(kind)) return;
       if (tabsRef.current.some((t) => t.kind === kind)) {
-        const doClose = () => {
-          const closing = tabsRef.current.filter((t) => t.kind === kind);
-          const next = tabsRef.current.filter((t) => t.kind !== kind);
-          setTabs(next);
-          const active = activeTabIdRef.current;
-          if (active && !next.some((t) => t.id === active)) {
-            setActiveTabId(next.length ? next[next.length - 1].id : null);
-          }
-          if (kind === "preview" || next.length === 0) {
-            setPreviewFullscreen(false);
-          }
-          // Same release as handleCloseTab when the menu closes every preview
-          // tab of the kind (including local-.html preview tabs) — one release
-          // per closed file-previewing tab, keyed by its path.
-          if (kind === "preview") {
-            for (const t of closing) {
-              if (t.kind === "preview" && t.previewFilePath) {
-                pendingPreviewFallbackRef.current.delete(t.id);
-                postToHost({
-                  command: "desktopPreviewFileRelease",
-                  path: t.previewFilePath,
-                });
-              }
-            }
-          }
-          if (next.length === 0) setPanelExpanded(false);
-        };
-        // 取消勾选「文件」会关掉所有 file tab，等于丢弃其中的草稿：先问（spec
-        // desktop-file-panel.md「文件面板内编辑与保存」场景 6）。
-        if (kind === "file" && hasDirtyDraft()) {
-          void askDiscardUnsavedDraft().then((discard) => {
-            if (discard) doClose();
-          });
-          return;
-        }
-        doClose();
-      } else {
-        tryOpenPanel(kind);
+        closeTabsWithConfirm(
+          tabsRef.current.filter((t) => t.kind === kind).map((t) => t.id),
+        );
+        return;
       }
+      tryOpenPanel(kind);
     },
-    [tryOpenPanel, postToHost, hasDirtyDraft],
+    [tryOpenPanel, closeTabsWithConfirm],
   );
 
   useEffect(() => {
@@ -6051,90 +6035,45 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   // The file-panel body of handleOpenFile (no .html routing) — used directly
   // by the preview fallback so a refused preview can never loop back into
   // preview routing.
-  // ---- 标签带（spec「文件面板已打开文件的标签」）----------------------------
-  // 面板是单实例的：第一个 file tab 承载整条标签带（`openFiles` +
-  // `activeFileId` 都在它身上），标签带上的操作也都落在它身上。
-  const genFileId = useCallback((): string => {
-    openFileSeqRef.current += 1;
-    return `f${openFileSeqRef.current}`;
-  }, []);
-
-  const updateFileTab = useCallback(
-    (tabId: string, patch: (t: PanelTab) => PanelTab) => {
-      setTabs((prev) => prev.map((t) => (t.id === tabId ? patch(t) : t)));
-    },
-    [],
-  );
-
+  // ---- 文件 tab（spec desktop-file-panel.md「文件以一级 Tab 排列」）----------
+  // 一个文件一个一级 tab：kind "file" 加它自己的 file。另有一个**清单 tab**（同
+  // 一个 kind、没有 file，至多一个）承载对话文件清单。打开文件是 open-or-activate
+  // —— 同一条路径已经在 tab 栏上就激活并重读，不在就新增一个 tab；路径就是文件的
+  // 身份，所以宿主回包按 path 归属，tab 上没有第二份 id。
   const openFileInPanel = useCallback(
     (path: string, startLine?: number, endLine?: number) => {
-      // 面板内多标签（spec「文件面板已打开文件的标签」）：同一条路径已经在条上
-      // 就激活它并软刷新（旧内容留着直到回包落地，和差异面板同一手感）；不在条
-      // 上就追加一个标签。面板本身是单实例的，所以承载整条标签带的一级 file tab
-      // 只有第一个，不再为每个文件开一级 tab。
-      const existing = tabsRef.current.find((t) => t.kind === "file");
+      const loadingView = (base?: FileViewState): FileViewState => ({
+        ...(base ?? { path, host: effectiveHost }),
+        path,
+        // 重新读一次就把上一次失败的痕迹清掉（「不存在」也在内）：读的过程中既
+        // 不该留着旧错误横幅，也不该留着已删除标记。
+        error: undefined,
+        missing: undefined,
+        loading: true,
+        startLine,
+        endLine,
+      });
+      const existing = tabsRef.current.find((t) => fileOf(t)?.path === path);
       if (existing) {
+        // 已有这个文件的 tab：激活它并软刷新（旧内容留着直到回包落地）。
         setActiveTabId(existing.id);
         setPanelExpanded(true);
-        const already = openFilesOf(existing).find((f) => f.path === path);
-        const fileId = already?.id ?? genFileId();
-        updateFileTab(existing.id, (t) => {
-          const loadingView: FileViewState = {
-            ...(already?.fileView ?? { path, host: effectiveHost }),
-            path,
-            // 重新读一次就把上一次失败的痕迹清掉（「不存在」也在内）：读的过程中
-            // 既不该留着旧错误横幅，也不该留着「已删除」标记。
-            error: undefined,
-            missing: undefined,
-            loading: true,
+        setTabs((prev) =>
+          patchFileByPath(prev, path, (f) => ({
+            ...f,
+            deleted: undefined,
             startLine,
             endLine,
-          };
-          const openFiles = already
-            ? openFilesOf(t).map((f) =>
-                f.id === fileId
-                  ? {
-                      ...f,
-                      deleted: undefined,
-                      startLine,
-                      endLine,
-                      fileView: loadingView,
-                    }
-                  : f,
-              )
-            : [
-                ...openFilesOf(t),
-                { id: fileId, path, startLine, endLine, fileView: loadingView },
-              ];
-          // 新打开的文件一律进入文件视图：这也是同一条 path 被再次点开时视图能
-          // 从列表切回来的唯一开关。
-          return { ...t, listMode: undefined, activeFileId: fileId, openFiles };
-        });
-      } else {
-        const fileId = genFileId();
-        if (
-          addTab({
-            kind: "file",
-            activeFileId: fileId,
-            openFiles: [
-              {
-                id: fileId,
-                path,
-                startLine,
-                endLine,
-                fileView: {
-                  path,
-                  host: effectiveHost,
-                  loading: true,
-                  startLine,
-                  endLine,
-                },
-              },
-            ],
-          }) === null
-        ) {
-          return; // space guard refused — nothing opened
-        }
+            fileView: loadingView(f.fileView),
+          })),
+        );
+      } else if (
+        addTab({
+          kind: "file",
+          file: { path, startLine, endLine, fileView: loadingView() },
+        }) === null
+      ) {
+        return; // space / tab-cap guard refused — nothing opened
       }
       postToHost({
         command: "openFile",
@@ -6144,190 +6083,47 @@ export const ChatApp: React.FC<ChatAppProps> = ({
         endLine,
       });
     },
-    [addTab, effectiveHost, genFileId, postToHost, updateFileTab],
+    [addTab, effectiveHost, postToHost],
   );
   useEffect(() => {
     openFileInPanelRef.current = openFileInPanel;
   }, [openFileInPanel]);
 
-  /** The file tab that owns this open file (undefined = it was closed). */
-  const fileTabOf = useCallback(
-    (fileId: string) =>
-      tabsRef.current.find((t) => openFilesOf(t).some((f) => f.id === fileId)),
-    [],
-  );
-
-  /**
-   * 关掉标签带上的文件（单个 / 其他 / 右侧 / 全部）。带草稿的先问（spec
-   * desktop-file-panel.md「文件面板内编辑与保存」场景 6）——多标签下关一个标签只
-   * 丢它自己的草稿，条上其余文件连同草稿都还在。
-   */
-  const closeFilesByIds = useCallback(
-    (tabId: string, ids: string[]) => {
-      if (ids.length === 0) return;
-      const idset = new Set(ids);
-      const tab = tabsRef.current.find((t) => t.id === tabId);
-      if (!tab) return;
-      const doomed = openFilesOf(tab).filter((f) => idset.has(f.id));
-      if (doomed.length === 0) return;
-      const run = () =>
-        updateFileTab(tabId, (t) => {
-          const all = openFilesOf(t);
-          const openFiles = all.filter((f) => !idset.has(f.id));
-          if (openFiles.length === all.length) return t;
-          // 关掉的正是激活文件时，激活位让给剩下的最后一个；全关光就没有激活
-          // 文件，面板回列表/空态（spec 场景 14）。
-          return {
-            ...t,
-            openFiles,
-            activeFileId: openFiles.some((f) => f.id === t.activeFileId)
-              ? t.activeFileId
-              : openFiles[openFiles.length - 1]?.id,
-          };
-        });
-      if (doomed.some((f) => isFileViewDirty(f.fileView))) {
-        void askDiscardUnsavedDraft().then((discard) => {
-          if (discard) run();
-        });
-        return;
-      }
-      run();
-    },
-    [updateFileTab],
-  );
-
-  /** 点标签：激活；点的就是激活的那个 = 重新读盘（和浏览器标签同一手感）。 */
-  const handleActivateFile = useCallback(
-    (fileId: string) => {
-      const tab = fileTabOf(fileId);
-      if (!tab) return;
-      if (tab.activeFileId === fileId) {
-        const file = openFilesOf(tab).find((f) => f.id === fileId);
-        if (file) openFileInPanelRef.current(file.path);
-        return;
-      }
-      updateFileTab(tab.id, (t) => ({
-        ...t,
-        activeFileId: fileId,
-        listMode: undefined,
-      }));
-    },
-    [fileTabOf, updateFileTab],
-  );
-
-  const handleCloseFile = useCallback(
-    (fileId: string) => {
-      const tab = fileTabOf(fileId);
-      if (tab) closeFilesByIds(tab.id, [fileId]);
-    },
-    [closeFilesByIds, fileTabOf],
-  );
-
-  const handleCloseOtherFiles = useCallback(
-    (fileId: string) => {
-      const tab = fileTabOf(fileId);
-      if (!tab) return;
-      closeFilesByIds(
-        tab.id,
-        openFilesOf(tab)
-          .filter((f) => f.id !== fileId)
-          .map((f) => f.id),
-      );
-    },
-    [closeFilesByIds, fileTabOf],
-  );
-
-  const handleCloseFilesRight = useCallback(
-    (fileId: string) => {
-      const tab = fileTabOf(fileId);
-      if (!tab) return;
-      const files = openFilesOf(tab);
-      const index = files.findIndex((f) => f.id === fileId);
-      if (index < 0) return;
-      closeFilesByIds(
-        tab.id,
-        files.slice(index + 1).map((f) => f.id),
-      );
-    },
-    [closeFilesByIds, fileTabOf],
-  );
-
-  const handleCloseAllFiles = useCallback(() => {
-    const tab = tabsRef.current.find((t) => t.kind === "file");
-    if (!tab) return;
-    closeFilesByIds(
-      tab.id,
-      openFilesOf(tab).map((f) => f.id),
-    );
-  }, [closeFilesByIds]);
-
-  /** 标签重排（Ctrl/Cmd+Shift+←/→）：挪一格，到头就停。 */
-  const handleReorderFile = useCallback(
-    (fileId: string, delta: number) => {
-      const tab = fileTabOf(fileId);
-      if (!tab) return;
-      updateFileTab(tab.id, (t) => {
-        const files = [...openFilesOf(t)];
-        const from = files.findIndex((f) => f.id === fileId);
-        const to = from + delta;
-        if (from < 0 || to < 0 || to >= files.length) return t;
-        const [moved] = files.splice(from, 1);
-        files.splice(to, 0, moved);
-        return { ...t, openFiles: files };
-      });
-    },
-    [fileTabOf, updateFileTab],
-  );
-
-  // 「返回文件列表」：只翻列表标志，文件内容仍留在条上——这样正在飞行的
-  // desktopFileContent 回复（按 path 归到同一个文件）落下来也不会把用户从列表
-  // 拽回文件视图；再次点开同一文件时 openFileInPanel 清掉该标志。
-  const handleFilePaneBackToList = useCallback(() => {
-    setTabs((prev) =>
-      prev.map((t) =>
-        t.kind === "file" && openFilesOf(t).length > 0
-          ? { ...t, listMode: true }
-          : t,
-      ),
-    );
-  }, []);
-
   // ---- 文件面板内编辑（spec desktop-file-panel.md「文件面板内编辑与保存」）------
-  // 草稿落在 `OpenFileTab.fileView.draft` 里，而不是面板组件的内部 state：一级 tab
-  // 切换时面板只是 display:none（组件仍活着），但换会话会把整份 tabs 换掉——草稿
-  // 跟着文件走才谈得上「切回来还在」，也才能被「离开前统一确认」看见。多标签下
-  // 一份草稿只属于它自己的那个文件，切到别的文件不会丢。
+  // 草稿落在文件 tab 自己的 `file.fileView.draft` 里，而不是面板组件的内部
+  // state：切一级 tab 时面板只是 display:none（组件仍活着），但换会话会把整份
+  // tabs 换掉——草稿跟着文件走才谈得上「切回来还在」，也才能被「离开前统一确认」
+  // 看见。一份草稿只属于它自己的那个 tab。
+  /** 保存请求 → 文件路径（回包按它归到那个文件的 tab 上）。 */
   const fileSaveRequestsRef = useRef<Map<string, string>>(new Map());
   const fileSaveSeqRef = useRef(0);
 
-  /** 本 pane 正在看着/编辑的那个文件：编辑类回调都从这里取，没有第二份状态。 */
+  /** 本 pane 激活的那个文件：编辑类回调都从这里取，没有第二份状态。 */
   const activeFileCtx = useCallback(() => {
-    for (const t of tabsRef.current) {
-      const file = activeFileOf(t);
-      if (file) return { tab: t, file };
-    }
-    return null;
+    const tab = tabsRef.current.find((t) => t.id === activeTabIdRef.current);
+    const file = fileOf(tab);
+    return tab && file ? { tab, file } : null;
   }, []);
 
-  /** Patch whichever file the panel is showing (the edit callbacks' target). */
+  /** Patch whichever file the active tab shows (the edit callbacks' target). */
   const patchActiveFile = useCallback(
     (patch: (f: OpenFileTab) => OpenFileTab) => {
       const ctx = activeFileCtx();
       if (!ctx) return;
-      patchFileByIdRef.current(ctx.file.id, patch);
+      patchFileByPathRef.current(ctx.file.path, patch);
     },
     [activeFileCtx],
   );
 
-  /** Patch one open file by id, wherever it lives in this pane's tabs. */
-  const patchFileById = useCallback(
-    (fileId: string, patch: (f: OpenFileTab) => OpenFileTab) => {
-      setTabs((prev) => prev.map((t) => patchOpenFile(t, fileId, patch)));
+  /** Patch one open file by path, wherever its tab sits in this pane's bar. */
+  const patchFileByPathInState = useCallback(
+    (path: string, patch: (f: OpenFileTab) => OpenFileTab) => {
+      setTabs((prev) => patchFileByPath(prev, path, patch));
     },
     [],
   );
-  const patchFileByIdRef = useRef(patchFileById);
-  patchFileByIdRef.current = patchFileById;
+  const patchFileByPathRef = useRef(patchFileByPathInState);
+  patchFileByPathRef.current = patchFileByPathInState;
 
   // 登记给窗口级导航（换会话 / 换工作目录 / 新建 / 删除）做守卫：那些动作的入口
   // 在 DesktopApp / DesktopShell，拿不到本 pane 的 tabs。
@@ -6363,8 +6159,8 @@ export const ChatApp: React.FC<ChatAppProps> = ({
 
   /** 退出编辑态：草稿丢弃，正文回到已读到的 `content`。 */
   const exitFileEdit = useCallback(
-    (fileId: string) => {
-      patchFileById(fileId, (f) =>
+    (path: string) => {
+      patchFileByPathInState(path, (f) =>
         f.fileView
           ? {
               ...f,
@@ -6379,7 +6175,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
           : f,
       );
     },
-    [patchFileById],
+    [patchFileByPathInState],
   );
 
   const handleFileStartEdit = useCallback(() => {
@@ -6413,11 +6209,11 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     const ctx = activeFileCtx();
     if (!ctx) return;
     if (!isFileViewDirty(ctx.file.fileView)) {
-      exitFileEdit(ctx.file.id);
+      exitFileEdit(ctx.file.path);
       return;
     }
     void askDiscardUnsavedDraft().then((discard) => {
-      if (discard) exitFileEdit(ctx.file.id);
+      if (discard) exitFileEdit(ctx.file.path);
     });
   }, [activeFileCtx, exitFileEdit]);
 
@@ -6426,19 +6222,19 @@ export const ChatApp: React.FC<ChatAppProps> = ({
       const ctx = activeFileCtx();
       const fileView = ctx?.file.fileView;
       if (!fileView || fileView.draft === undefined || fileView.saving) return;
-      const fileId = ctx.file.id;
+      const path = ctx.file.path;
       // 与读到的内容一致 = 没做修改：不写盘，直接退出编辑态（场景 4）。磁盘期间
       // 变过的话顺手重读一次，让正文回到磁盘内容。
       if (content === fileView.content) {
         if (fileView.diskChanged) openFileInPanelRef.current(fileView.path);
-        exitFileEdit(fileId);
+        exitFileEdit(path);
         return;
       }
       // 没有哈希就没有乐观并发校验的基准，不能写（可写性由宿主判定，这里只是兜底）。
       if (!fileView.contentHash) return;
       const requestId = `${Date.now()}-${++fileSaveSeqRef.current}`;
-      fileSaveRequestsRef.current.set(requestId, fileId);
-      patchFileById(fileId, (f) =>
+      fileSaveRequestsRef.current.set(requestId, path);
+      patchFileByPathInState(path, (f) =>
         f.fileView
           ? {
               ...f,
@@ -6460,14 +6256,14 @@ export const ChatApp: React.FC<ChatAppProps> = ({
         requestId,
       });
     },
-    [activeFileCtx, exitFileEdit, patchFileById, postToHost],
+    [activeFileCtx, exitFileEdit, patchFileByPathInState, postToHost],
   );
 
   /** 「重新加载」：丢弃草稿并按既有 openFile 链路重读磁盘（场景 7）。 */
   const handleFileReload = useCallback(() => {
     const ctx = activeFileCtx();
     if (!ctx?.file.fileView) return;
-    exitFileEdit(ctx.file.id);
+    exitFileEdit(ctx.file.path);
     openFileInPanelRef.current(ctx.file.fileView.path);
   }, [activeFileCtx, exitFileEdit]);
 
@@ -6484,13 +6280,13 @@ export const ChatApp: React.FC<ChatAppProps> = ({
         openFileInPanelRef.current(path);
         return;
       }
-      patchFileById(hit.id, (f) =>
+      patchFileByPathInState(hit.path, (f) =>
         f.fileView
           ? { ...f, fileView: { ...f.fileView, diskChanged: true } }
           : f,
       );
     },
-    [patchFileById],
+    [patchFileByPathInState],
   );
 
   const handleOpenFile = useCallback(
@@ -6502,38 +6298,23 @@ export const ChatApp: React.FC<ChatAppProps> = ({
       // **相对仓库根**路径，原样交过去只会 stat 到 `app.asar/…` 或另一个仓库，
       // 回包 `missing`，面板于是把刚点开的文件判成「已不存在」。
       const target = toAbsoluteFilePath(path, effectiveWorkdir) ?? path;
-      const run = () => {
-        if (!isDesktop) {
-          vscode.postMessage({
-            command: "openFile",
-            path: target,
-            startLine,
-            endLine,
-          });
-          return;
-        }
-        if (isHtmlPath(target)) {
-          handlePreviewHtmlFile(target);
-          return;
-        }
-        openFileInPanel(target, startLine, endLine);
-      };
-      // 编辑中打开另一个文件不再丢弃任何草稿——面板内多标签后草稿跟着文件走
-      // （spec「文件面板已打开文件的标签」），只有「要打开的正是正在编辑的那个
-      // 文件」这一条还得让 openFileInPanel 走软刷新（它会重读，回包按草稿优先
-      // 处理）。其余情况不需要问。
-      const sameFileBeingEdited = allOpenFiles(tabsRef.current).some(
-        (f) => f.path === target && f.fileView?.draft !== undefined,
-      );
-      if (!isDesktop || sameFileBeingEdited || !hasDirtyDraft()) {
-        run();
+      if (!isDesktop) {
+        vscode.postMessage({
+          command: "openFile",
+          path: target,
+          startLine,
+          endLine,
+        });
         return;
       }
-      void askDiscardUnsavedDraft().then((discard) => {
-        if (!discard) return;
-        discardAllDrafts();
-        run();
-      });
+      if (isHtmlPath(target)) {
+        handlePreviewHtmlFile(target);
+        return;
+      }
+      // 打开另一个文件不会丢草稿：一个文件一个一级 tab，原 tab 连同它的草稿都
+      // 还在条上（spec desktop-file-panel.md「文件以一级 Tab 排列」）。同一条路径
+      // 再点时 openFileInPanel 走软刷新，回包按草稿优先处理。
+      openFileInPanel(target, startLine, endLine);
     },
     [
       isDesktop,
@@ -6541,8 +6322,6 @@ export const ChatApp: React.FC<ChatAppProps> = ({
       effectiveWorkdir,
       handlePreviewHtmlFile,
       openFileInPanel,
-      hasDirtyDraft,
-      discardAllDrafts,
     ],
   );
 
@@ -7126,11 +6905,9 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     if (kind === "file") {
       return (
         <FilePane
-          files={openFilesOf(tab)}
-          activeFileId={tab.activeFileId}
-          listMode={tab.listMode}
+          file={fileOf(tab)}
           conversationFiles={conversationFiles}
-          onBackToList={handleFilePaneBackToList}
+          onBackToList={() => void tryOpenPanel("file")}
           onOpenExternal={handleOpenFileExternal}
           workdir={effectiveWorkdir}
           // The tree is rooted at the session's workspace root (`.wave/rules/
@@ -7144,13 +6921,8 @@ export const ChatApp: React.FC<ChatAppProps> = ({
           paneId={paneId}
           vscode={vscode}
           onOpenFileInPanel={(path) => handleOpenFile(path)}
-          onActivateFile={handleActivateFile}
-          onCloseFile={handleCloseFile}
-          onCloseOtherFiles={handleCloseOtherFiles}
-          onCloseFilesRight={handleCloseFilesRight}
-          onCloseAllFiles={handleCloseAllFiles}
+          onCloseTab={() => handleCloseTab(tab.id)}
           onToast={pushToast}
-          onReorderFile={handleReorderFile}
           onAddComment={handleAddComment}
           onStartEdit={handleFileStartEdit}
           onDraftChange={handleFileDraftChange}
@@ -8707,6 +8479,27 @@ export const ChatApp: React.FC<ChatAppProps> = ({
                     disabled={panelDisabled}
                     onActivate={handleActivatePanel}
                     onClose={handleCloseTab}
+                    onCloseOthers={(tabId) =>
+                      closeTabsWithConfirm(
+                        tabsRef.current
+                          .filter((t) => t.id !== tabId)
+                          .map((t) => t.id),
+                      )
+                    }
+                    onCloseRight={(tabId) => {
+                      const at = tabsRef.current.findIndex(
+                        (t) => t.id === tabId,
+                      );
+                      closeTabsWithConfirm(
+                        at < 0
+                          ? []
+                          : tabsRef.current.slice(at + 1).map((t) => t.id),
+                      );
+                    }}
+                    onCloseAll={() =>
+                      closeTabsWithConfirm(tabsRef.current.map((t) => t.id))
+                    }
+                    workdir={effectiveWorkdir}
                     onAdd={tryOpenPanel}
                     fullscreen={previewFullscreen}
                     onToggleFullscreen={() => setPreviewFullscreen((v) => !v)}

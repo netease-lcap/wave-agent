@@ -2,11 +2,10 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 import React from "react";
 import { ConversationFileList } from "../../src/components/ConversationFileList";
-import { FileTabStrip } from "../../src/components/FileTabStrip";
+import { DesktopPanelTabs } from "../../src/components/DesktopPanelTabs";
 import { DiffFileTree } from "../../src/components/DiffFileTree";
 import type { ConversationFileEntry } from "../../src/utils/conversationFiles";
 import type { WorkspaceDiffFile } from "../../src/components/DiffPane";
-import type { OpenFileTab } from "../../src/types";
 
 /**
  * 文件类型图标的另外三处落点（spec desktop-file-panel.md「文件行按类型显示图标」）：
@@ -107,57 +106,54 @@ describe("插件端：当前对话的文件清单不接这套图标", () => {
   });
 });
 
-// ─── 已打开文件的标签 ─────────────────────────────────────────────────────────
+// ─── 一级面板 tab 上的文件 tab ────────────────────────────────────────────────
+// 已打开的文件现在本身就是一级面板 tab（spec「文件以一级 Tab 排列」），所以这批
+// 图标落在桌面端的 tab 栏上。插件端没有这个 tab 栏，也就不存在「另一端的同一处」。
 
-const tabProps = (files: OpenFileTab[]) => ({
-  files,
-  activeFileId: files[0]?.id,
-  workdir: "/work",
+const tabProps = (paths: string[]) => ({
+  tabs: paths.map((path) => ({
+    id: path,
+    kind: "file" as const,
+    file: { path },
+  })),
+  activeTabId: paths[0] ?? null,
+  disabled: [],
   onActivate: vi.fn(),
   onClose: vi.fn(),
   onCloseOthers: vi.fn(),
   onCloseRight: vi.fn(),
   onCloseAll: vi.fn(),
-  onReorder: vi.fn(),
+  onAdd: vi.fn(() => true),
+  workdir: "/work",
+  fullscreen: false,
+  onToggleFullscreen: vi.fn(),
 });
 
-/** 按顺序取标签带上的图标槽位。 */
+/** 按顺序取 tab 栏上的图标槽位。 */
 const tabIcons = () =>
   screen
-    .getAllByTestId("file-tab")
-    .map((tab) => tab.querySelector(".file-tab-icon"));
+    .getAllByRole("tab")
+    .map((tab) => tab.querySelector(".desktop-panel-tab-icon"));
 
-describe("桌面端：已打开文件的标签按类型取图标", () => {
-  const FILES: OpenFileTab[] = [
-    { id: "f1", path: "/work/src/LoginForm.tsx" },
-    { id: "f2", path: "/work/src/styles/crimson.css" },
-    { id: "f3", path: "/work/README.md" },
+describe("桌面端：文件 tab 按类型取图标", () => {
+  const PATHS = [
+    "/work/src/LoginForm.tsx",
+    "/work/src/styles/crimson.css",
+    "/work/README.md",
   ];
 
-  it("每个标签的图标与文件名类型一致", () => {
+  it("每个 tab 的图标与文件名类型一致", () => {
     window.waveHostType = "desktop";
-    render(<FileTabStrip {...tabProps(FILES)} />);
+    render(<DesktopPanelTabs {...tabProps(PATHS)} />);
     expect(tabIcons().map(iconNameOf)).toEqual(["react", "css", "markdown"]);
   });
 
-  it("图标盒仍是 16px（标签高 24px，行内不产生位移）", () => {
+  it("图标盒仍是 16px（tab 行内不产生位移）", () => {
     window.waveHostType = "desktop";
-    render(<FileTabStrip {...tabProps(FILES)} />);
+    render(<DesktopPanelTabs {...tabProps(PATHS)} />);
     const svg = tabIcons()[0]!;
     expect(svg.getAttribute("width")).toBe("16");
     expect(svg.getAttribute("height")).toBe("16");
-  });
-});
-
-describe("插件端：已打开文件的标签不接这套图标", () => {
-  it("仍是 codicon 字形", () => {
-    render(
-      <FileTabStrip {...tabProps([{ id: "f1", path: "/work/src/app.ts" }])} />,
-    );
-    const slot = tabIcons()[0]!;
-    expect(slot.tagName.toLowerCase()).toBe("i");
-    expect(slot.className).toContain("codicon-file");
-    expect(iconNameOf(slot)).toBeNull();
   });
 });
 

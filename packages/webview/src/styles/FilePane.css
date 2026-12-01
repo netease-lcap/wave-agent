@@ -609,62 +609,7 @@
   opacity: 0.85;
 }
 
-/* ─── 已打开文件的标签带 ─────────────────────────────────────────────────── */
-.file-tab-strip {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 2px;
-  padding: 4px 4px 0;
-  overflow: hidden;
-  border-bottom: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
-}
-
-.file-tab-strip-scroll {
-  display: flex;
-  flex: 1;
-  min-width: 0;
-  gap: 2px;
-  overflow: hidden;
-}
-
-.file-tab {
-  display: flex;
-  flex: 0 1 auto;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  max-width: 180px;
-  height: 24px;
-  padding: 0 4px 0 8px;
-  border: none;
-  border-radius: 4px 4px 0 0;
-  background: transparent;
-  font-family: inherit;
-  font-size: 12px;
-  color: var(--vscode-descriptionForeground, #8b9099);
-  cursor: pointer;
-}
-
-.file-tab:hover {
-  background: var(--vscode-list-hoverBackground, rgba(128, 128, 128, 0.15));
-}
-
-.file-tab--active {
-  background: var(--vscode-editor-background, rgba(128, 128, 128, 0.22));
-  color: var(--vscode-foreground);
-}
-
-.file-tab-icon {
-  flex: none;
-  font-size: 12px;
-}
-
-.file-tab-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+/* ─── 已打开文件的标签（面板一级 tab 里的文件名） ───────────────────────── */
 
 /* 重名才有的区分后缀：跟名字同一行、小一号、灰一档 —— 视线上「名字是主角，
    后缀只是脚注」，截断时也先保住名字这一侧的信息。 */
@@ -687,64 +632,12 @@
   border: 0;
 }
 
-.file-tab--deleted .file-tab-name {
-  text-decoration: line-through;
-}
-
 .file-tab-deleted-tag {
   flex: none;
   font-size: 10px;
   opacity: 0.8;
 }
 
-.file-tab-close {
-  display: flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
-  padding: 0;
-  border: none;
-  border-radius: 3px;
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-  opacity: 0.7;
-}
-
-.file-tab-close:hover {
-  opacity: 1;
-  background: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, 0.25));
-}
-
-/* `.file-tab-close-icon` 的 `font-size: 11px / line-height: 1` 是 codicon 字形
-   时代的遗留（图标曾是字体字形）；自 1029 第五批起两个宿主都用 SVG，字号对它
-   不再起作用 —— 设计师确认「可以清掉」后整条删除。SVG 在 flex 容器里被块级化，
-   行高/字号都不参与布局，删掉后渲染逐像素不变（实测裁切图 diff 0 像素）。 */
-
-.file-tab-more {
-  position: relative;
-  flex: none;
-}
-
-.file-tab-more-trigger {
-  height: 20px;
-  padding: 0 6px;
-  border: none;
-  border-radius: 3px;
-  background: transparent;
-  font-family: inherit;
-  font-size: 11px;
-  color: var(--vscode-descriptionForeground, #8b9099);
-  cursor: pointer;
-}
-
-.file-tab-more-trigger:hover {
-  background: var(--vscode-list-hoverBackground, rgba(128, 128, 128, 0.15));
-}
-
-.file-tab-more-menu,
 .file-tab-menu {
   position: absolute;
   z-index: 20;
@@ -757,15 +650,7 @@
   box-shadow: 0 2px 8px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.4));
 }
 
-.file-tab-more-menu {
-  top: calc(100% + 4px);
-  right: 0;
-  max-height: 240px;
-  overflow: auto;
-}
-
-.file-tab-menu-item,
-.file-tab-more-item {
+.file-tab-menu-item {
   display: block;
   width: 100%;
   padding: 4px 8px;
@@ -782,36 +667,8 @@
   cursor: pointer;
 }
 
-.file-tab-menu-item:hover,
-.file-tab-more-item:hover {
+.file-tab-menu-item:hover {
   background: var(--vscode-list-hoverBackground, rgba(128, 128, 128, 0.15));
-}
-
-/* 「更多文件」每行两排：名字 / 所在目录。菜单是标签被收起后唯一能自证「是哪一个
-   文件」的地方，所以这里比标签带多给一行目录（对齐 Claude 桌面端的溢出菜单）。 */
-.file-tab-more-item {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 1px;
-}
-
-.file-tab-more-item-name,
-.file-tab-more-item-dir {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.file-tab-more-item-dir {
-  font-size: 11px;
-  color: var(--vscode-descriptionForeground, #8b9099);
-}
-
-.file-tab-more-empty {
-  padding: 4px 8px;
-  font-size: 12px;
-  color: var(--vscode-descriptionForeground, #8b9099);
 }
 
 /* ─── 查找条（Ctrl/Cmd+F）与跳行 ─────────────────────────────────────────── */

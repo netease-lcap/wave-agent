@@ -126,11 +126,25 @@
 }
 
 .desktop-panel-tab-label {
+  display: flex;
+  align-items: center;
   flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 文件 tab：名字是主体、同名区分后缀是脚注 —— 截断只吃名字那一侧，后缀不被
+   切掉（后缀与逗号用的是 FilePane.css 里那套 `.file-tab-name-*` class）。 */
+.desktop-panel-tab-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.desktop-panel-tab--deleted .desktop-panel-tab-name {
+  text-decoration: line-through;
 }
 
 .desktop-panel-tabs-add {

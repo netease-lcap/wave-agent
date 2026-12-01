@@ -989,16 +989,14 @@ export type DesktopPanelKind =
   | "mod";
 
 /**
- * One open file inside the file panel's own tab strip (spec
- * desktop-file-panel.md「文件面板已打开文件的标签」). The first-level panel tab
- * stays single-instance (`kind: "file"`); these are the tabs *inside* it.
+ * The file a desktop file **tab** shows (spec desktop-file-panel.md「文件以一级
+ * Tab 排列」). One file per first-level tab: the tab itself is the identity, so
+ * there is no inner tab strip and no inner file id.
  */
 export interface OpenFileTab {
-  /** Stable id within the file panel tab. */
-  id: string;
   path: string;
-  /** Lines to jump to (1-based) from the opener, kept per file so switching
-   *  back restores the same position (tab story scenario 9). */
+  /** Lines to jump to (1-based) from the opener, kept on the tab so re-opening
+   *  it restores the same position (tab story scenario 9). */
   startLine?: number;
   endLine?: number;
   fileView?: FileViewState;
@@ -1028,18 +1026,9 @@ export interface PanelTab {
    *  the identity for same-file tab dedup and the auto-reload match key
    *  (spec desktop-preview.md「本地 HTML 文件预览」). Absent for URL tabs. */
   previewFilePath?: string;
-  /** file tab: the files open in this panel, in tab-strip order. The active one
-   *  is `openFiles.find(f => f.id === activeFileId)`; there is no second
-   *  "current file" field, so the two can never disagree. Empty ⇒ the panel
-   *  shows the conversation file list (or the placeholder). */
-  openFiles?: OpenFileTab[];
-  /** file tab: which of `openFiles` is showing. Undefined with a non-empty
-   *  `openFiles` = 「有标签但都没有激活」 (tab story scenario 14), which is also
-   *  what 「返回文件列表」 produces. */
-  activeFileId?: string;
-  /** file tab: showing the conversation file list (spec desktop-file-panel.md
-   *  「文件面板列出当前对话的文件」). Cleared as soon as a file is activated. */
-  listMode?: boolean;
+  /** file tab: the file this tab shows. Absent ⇒ the file **list** form (at
+   *  most one such tab, labelled 「文件」). */
+  file?: OpenFileTab;
   /** mod tab: the plugin mod that owns this pane (`<plugin>:<stem>`). */
   modId?: string;
   /** mod tab: the mod's own pane id — one mod may open several. */

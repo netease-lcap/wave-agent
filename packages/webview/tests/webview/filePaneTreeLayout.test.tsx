@@ -21,8 +21,7 @@ const fileView = (path: string): FileViewState => ({
   content: "alpha one\nalpha two\n",
 });
 
-const openFile = (id: string, path: string): OpenFileTab => ({
-  id,
+const openFile = (path: string): OpenFileTab => ({
   path,
   fileView: fileView(path),
 });
@@ -43,20 +42,14 @@ const setBodyWidth = (width: number) => {
 
 const renderPane = (props: Partial<FilePaneProps> = {}) => {
   const handlers = {
-    onActivateFile: vi.fn(),
-    onCloseFile: vi.fn(),
-    onCloseOtherFiles: vi.fn(),
-    onCloseFilesRight: vi.fn(),
-    onCloseAllFiles: vi.fn(),
-    onReorderFile: vi.fn(),
     onOpenFileInPanel: vi.fn(),
+    onCloseTab: vi.fn(),
     onTreeVisibleChange: vi.fn(),
     onTreeWidthChange: vi.fn(),
   };
   const view = render(
     <FilePane
-      files={[openFile("f1", "/work/a/src/app.ts")]}
-      activeFileId="f1"
+      file={openFile("/work/a/src/app.ts")}
       width={480}
       workdir={WORKDIR}
       treeRoot={WORKDIR}
@@ -146,7 +139,7 @@ describe("窄面板自动让位（场景 3）", () => {
 
   it("一个文件都没打开时树是主界面，窄也照样显示", () => {
     setBodyWidth(300);
-    renderPane({ files: [], activeFileId: undefined });
+    renderPane({ file: undefined });
     expect(screen.getByTestId("file-pane-tree-col")).toBeInTheDocument();
   });
 

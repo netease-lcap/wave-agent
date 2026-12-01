@@ -6,6 +6,7 @@ import {
   fireEvent,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { VsCodeApi } from "../../src/types";
@@ -236,6 +237,19 @@ export async function scrollRowAboveFold(
  *
  * `root` 只在不走消息链接时才需要：目录树的根，以及各层目录要回哪些条目。
  */
+/** 面板正文里**当前可见**的那一格。
+ *
+ * 多 tab 时每一格的正文都仍然挂载（切回去要保住滚动位置、编辑器草稿、查找条），
+ * 不可见的那些由外层 `.desktop-panel-stack` 的 `display: none` 藏起来，于是同一个
+ * testid（`file-pane` 及其内部那一串）在 DOM 里会出现多次。断言一律限定在可见的
+ * 这一格里 —— 全局 `screen.getByTestId("file-pane")` 会撞上「找到多个」。
+ * 没有可见面板时退回一个游离节点，查询得到 null（负向断言照常成立）。 */
+export const activePanel = () =>
+  within(
+    document.querySelector<HTMLElement>(
+      '.desktop-panel-stack:not([style*="none"])',
+    ) ?? document.createElement("div"),
+  );
 export function openFileInDesktopPanel(
   path: string,
   fileView: Record<string, unknown> = {},
@@ -251,7 +265,7 @@ export function openFileInDesktopPanel(
   } else {
     if (!root)
       throw new Error(`no clickable path for ${path} and no tree root`);
-    if (!screen.queryByTestId("file-pane")) {
+    if (!activePanel().queryByTestId("file-pane")) {
       // 两次点击之间必须让 React 渲染一次：空态入口是展开后才出现的。
       fireEvent.click(screen.getByTestId("panel-toggle-btn"));
       fireEvent.click(screen.getByTestId("panel-empty-item-file"));
@@ -269,7 +283,7 @@ export function openFileInDesktopPanel(
     reply(dir, segments[0], segments.length === 1);
     for (let i = 0; i < segments.length; i++) {
       const isFile = i === segments.length - 1;
-      const row = screen
+      const row = activePanel()
         .getAllByTestId("file-tree-row")
         .find((node) => (node.textContent ?? "").endsWith(segments[i]));
       if (!row) throw new Error(`tree row ${segments[i]} missing`);

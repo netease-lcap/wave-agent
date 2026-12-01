@@ -27,7 +27,6 @@ function entry(name: string, path: string): ConversationFileEntry {
 
 function renderPane(options: {
   fileView?: FileViewState | null;
-  listMode?: boolean;
   conversationFiles?: ConversationFileEntry[];
   onOpenFileInPanel?: (path: string) => void;
   onBackToList?: () => void;
@@ -38,7 +37,6 @@ function renderPane(options: {
       width={420}
       workdir="/work/a"
       conversationFiles={options.conversationFiles}
-      listMode={options.listMode}
       onOpenFileInPanel={options.onOpenFileInPanel}
       onBackToList={options.onBackToList}
     />,
@@ -82,17 +80,14 @@ describe("FilePane conversation file list", () => {
     expect(screen.queryByTestId("file-pane-conversation-files")).toBeNull();
   });
 
-  it("shows the list over a loaded file in list mode, titled 文件", () => {
-    renderPane({
-      fileView: makeFileView(),
-      listMode: true,
-      conversationFiles: FILES,
-      onBackToList: vi.fn(),
-    });
+  // 清单现在是自己的一个 tab（kind 为 file 但没有 file），不再需要「盖住某个
+  // 文件」的模式：没有 file 就是清单，有 file 就是那个文件。
+  it("the list tab shows no path and no way back to itself", () => {
+    renderPane({ conversationFiles: FILES, onBackToList: vi.fn() });
 
     expect(screen.getByTestId("file-pane-conversation-files")).toBeTruthy();
     expect(document.querySelector(".file-pane-code")).toBeNull();
-    // The toolbar drops the path for the plain panel title while listing.
+    // The toolbar drops the path and the back-to-list entry while listing.
     expect(screen.queryByTestId("file-pane-back-to-list")).toBeNull();
     expect(document.querySelector(".file-pane-path")).toBeNull();
   });

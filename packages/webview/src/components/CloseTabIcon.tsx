@@ -2,9 +2,9 @@ import React from "react";
 
 /**
  * 页签关闭的官方矢量（Figma「功能」图标集 13440:12468 的 × 字形，9×9 画板）。
- * 由面板页签 `.desktop-panel-tab .preview-tab-close` 使用；1029 评论第五批要求
- * 文件标签带的关闭图标与之保持一致，故从 `DesktopPanelTabs.tsx` 提出来共用一份
- * （原地的 `CloseTabGlyph` 只是同一段 path，提取后两处逐像素相同）。
+ * 由面板页签（`.desktop-panel-tab .preview-tab-close`，文件 tab 也在用）使用；
+ * 1029 评论第五批要求各处关闭图标的字形一致，故从 `DesktopPanelTabs.tsx` 提出来
+ * 共用一份（原地的 `CloseTabGlyph` 只是同一段 path，提取后逐像素相同）。
  *
  * 颜色一律 currentColor —— 由使用处的按钮色决定（桌面端：常态图标灰
  * #565A60 / #9A9EA5，hover 提到 #1F2329 / #FFFFFF）。

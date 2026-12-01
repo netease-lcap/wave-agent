@@ -11,6 +11,7 @@ import {
   openFileInDesktopPanel,
   sendCommand,
   sendHostMessage,
+  activePanel,
 } from "./test-utils";
 import { fixtures } from "wave-webview-fixtures";
 import type { FileViewState } from "../../src/types";
@@ -191,7 +192,7 @@ function renderDesktop() {
 /** 只读正文的可见文本。CodeMirror 会把一行拆成若干语法 token 的 `<span>`，
  *  而 `getByText` 只拼**直接**文本子节点，所以在正文上读视图自身的文本。 */
 const codeText = () =>
-  (screen.getByTestId("file-pane-viewer").textContent ?? "").trim();
+  (activePanel().getByTestId("file-pane-viewer").textContent ?? "").trim();
 
 /**
  * 打开 app.ts 到面板：走目录树（这条用例的消息里没有它的可点路径），宿主的
@@ -203,8 +204,12 @@ const openAppFile = () => {
     { ...baseFileView() },
     "/work/a",
   );
-  expect(screen.getByTestId("file-pane")).toBeInTheDocument();
+  expect(activePanel().getByTestId("file-pane")).toBeInTheDocument();
 };
+
+/** 一级 tab 栏上的文件 tab（含清单 tab）。 */
+const fileTabs = () =>
+  document.querySelectorAll('[data-panel-tab][data-kind="file"]');
 
 const messagesOf = (
   vscode: ReturnType<typeof createMockVscode>,
@@ -247,8 +252,8 @@ const writeToolMessage = (path: string, stage: string): Message =>
   }) as unknown as Message;
 
 const enterEdit = (draftText: string) => {
-  fireEvent.click(screen.getByTestId("file-pane-edit"));
-  expect(screen.getByTestId("file-pane-editor")).toBeInTheDocument();
+  fireEvent.click(activePanel().getByTestId("file-pane-edit"));
+  expect(activePanel().getByTestId("file-pane-editor")).toBeInTheDocument();
   if (draftText) typeInEditor(draftText);
 };
 
@@ -276,7 +281,7 @@ describe("桌面端面板保存链路", () => {
     expect(codeText()).toBe("alpha one");
 
     enterEdit("alpha two");
-    fireEvent.click(screen.getByTestId("file-pane-edit-save"));
+    fireEvent.click(activePanel().getByTestId("file-pane-edit-save"));
 
     const [save] = messagesOf(vscode, "desktopSaveFile");
     expect(save).toMatchObject({
@@ -293,7 +298,7 @@ describe("桌面端面板保存链路", () => {
       });
     });
 
-    expect(screen.queryByTestId("file-pane-editor")).toBeNull();
+    expect(activePanel().queryByTestId("file-pane-editor")).toBeNull();
     expect(codeText()).toBe("alpha two");
     expect(screen.getByText("已保存")).toBeInTheDocument();
   });
@@ -304,10 +309,10 @@ describe("桌面端面板保存链路", () => {
     openAppFile();
 
     enterEdit("");
-    fireEvent.click(screen.getByTestId("file-pane-edit-save"));
+    fireEvent.click(activePanel().getByTestId("file-pane-edit-save"));
 
     expect(messagesOf(vscode, "desktopSaveFile")).toHaveLength(0);
-    expect(screen.queryByTestId("file-pane-editor")).toBeNull();
+    expect(activePanel().queryByTestId("file-pane-editor")).toBeNull();
   });
 
   it("磁盘被改过：不覆盖，提示后由用户选覆盖或重新加载（场景 7）", () => {
@@ -316,7 +321,7 @@ describe("桌面端面板保存链路", () => {
     openAppFile();
 
     enterEdit("alpha mine");
-    fireEvent.click(screen.getByTestId("file-pane-edit-save"));
+    fireEvent.click(activePanel().getByTestId("file-pane-edit-save"));
     const [save] = messagesOf(vscode, "desktopSaveFile");
 
     act(() => {
@@ -329,11 +334,13 @@ describe("桌面端面板保存链路", () => {
     });
 
     // 草稿还在、仍在编辑态，并给出两个动作。
-    expect(screen.getByTestId("file-pane-editor")).toBeInTheDocument();
-    expect(screen.getByTestId("file-pane-disk-changed")).toBeInTheDocument();
+    expect(activePanel().getByTestId("file-pane-editor")).toBeInTheDocument();
+    expect(
+      activePanel().getByTestId("file-pane-disk-changed"),
+    ).toBeInTheDocument();
 
     // 「覆盖」按回包里的磁盘哈希再写一次。
-    fireEvent.click(screen.getByTestId("file-pane-overwrite"));
+    fireEvent.click(activePanel().getByTestId("file-pane-overwrite"));
     const saves = messagesOf(vscode, "desktopSaveFile");
     expect(saves).toHaveLength(2);
     expect(saves[1]).toMatchObject({
@@ -348,7 +355,7 @@ describe("桌面端面板保存链路", () => {
     openAppFile();
 
     enterEdit("alpha mine");
-    fireEvent.click(screen.getByTestId("file-pane-edit-save"));
+    fireEvent.click(activePanel().getByTestId("file-pane-edit-save"));
     const [save] = messagesOf(vscode, "desktopSaveFile");
 
     act(() => {
@@ -359,18 +366,21 @@ describe("桌面端面板保存链路", () => {
       });
     });
 
-    expect(screen.getByTestId("file-pane-save-error")).toHaveTextContent(
+    expect(activePanel().getByTestId("file-pane-save-error")).toHaveTextContent(
       "保存失败：磁盘空间不足",
     );
     expect(
-      (screen.getByTestId("file-pane-editor-textarea") as HTMLTextAreaElement)
-        .value,
+      (
+        activePanel().getByTestId(
+          "file-pane-editor-textarea",
+        ) as HTMLTextAreaElement
+      ).value,
     ).toBe("alpha mine");
   });
 });
 
 describe("桌面端面板草稿守卫", () => {
-  it("有未保存修改时打开另一个文件先确认；「继续编辑」什么都不变（场景 6）", async () => {
+  it("有未保存修改时点另一个文件不再发问：新开一格，草稿留在自己那格（场景 6）", () => {
     window.waveHostType = "desktop";
     const { vscode } = renderDesktop();
     sendHostMessage(
@@ -389,41 +399,73 @@ describe("桌面端面板草稿守卫", () => {
       );
     });
 
+    // 每个文件一个 tab：开另一个文件碰不到这一格，所以不必问、也不丢草稿。
+    // 此时是三格：清单 tab + app.ts + other.ts。
+    expect(screen.queryByText("放弃未保存的修改？")).toBeNull();
+    expect(messagesOf(vscode, "openFile")).toHaveLength(before + 1);
+    expect(fileTabs()).toHaveLength(3);
+    expect(
+      document.querySelector('[data-file-path="/work/a/src/other.ts"]'),
+    ).not.toBeNull();
+
+    // 切回带草稿的那格：编辑器还在、内容还是草稿。
+    fireEvent.click(
+      document.querySelector(
+        '[data-file-path="/work/a/src/app.ts"]',
+      ) as HTMLElement,
+    );
+    expect(activePanel().getByTestId("file-pane-editor")).toBeInTheDocument();
+  });
+
+  it("切走带草稿的 tab 先确认；「继续编辑」留在原地、「放弃」才切走（场景 5/6）", async () => {
+    window.waveHostType = "desktop";
+    renderDesktop();
+    sendHostMessage(
+      fixtures.setInitialState({
+        messages: [readToolMessage("/work/a/src/other.ts")],
+        workdir: "/work/a",
+      }),
+    );
+    // 先在 app.ts 那格里起草稿，再点消息里的路径开 other.ts 那一格（各占一格、
+    // 互不影响，所以开的时候不问）；随后切回草稿格，再往外切——这时才该问。
+    openAppFile();
+    enterEdit("alpha mine");
+    act(() => {
+      fireEvent.click(
+        document.querySelector(".write-tool-path") as HTMLElement,
+      );
+    });
+
+    const otherTab = () =>
+      document.querySelector(
+        '[data-file-path="/work/a/src/other.ts"]',
+      ) as HTMLElement;
+    const appTab = () =>
+      document.querySelector(
+        '[data-file-path="/work/a/src/app.ts"]',
+      ) as HTMLElement;
+
+    // 开另一个文件时没问过。
+    expect(screen.queryByText("放弃未保存的修改？")).toBeNull();
+    // 回到带草稿的那格：草稿还在。
+    fireEvent.click(appTab());
+    expect(activePanel().getByTestId("file-pane-editor")).toBeInTheDocument();
+
+    fireEvent.click(otherTab());
     expect(screen.getByText("放弃未保存的修改？")).toBeInTheDocument();
-    expect(messagesOf(vscode, "openFile")).toHaveLength(before);
 
     await answerDiscard("继续编辑");
     expect(screen.queryByText("放弃未保存的修改？")).toBeNull();
-    expect(messagesOf(vscode, "openFile")).toHaveLength(before);
-    expect(screen.getByTestId("file-pane-editor")).toBeInTheDocument();
-  });
+    // 还停在带草稿的那格，草稿没丢（「继续编辑」= 取消这次切换）。
+    expect(activePanel().getByTestId("file-pane-editor")).toBeInTheDocument();
 
-  it("确认「放弃」后草稿丢弃、原操作继续执行（场景 5/6）", async () => {
-    window.waveHostType = "desktop";
-    const { vscode } = renderDesktop();
-    sendHostMessage(
-      fixtures.setInitialState({
-        messages: [readToolMessage("/work/a/src/other.ts")],
-        workdir: "/work/a",
-      }),
-    );
-    openAppFile();
-    enterEdit("alpha mine");
-
-    const before = messagesOf(vscode, "openFile").length;
-    act(() => {
-      fireEvent.click(
-        document.querySelector(".write-tool-path") as HTMLElement,
-      );
-    });
+    fireEvent.click(otherTab());
     await answerDiscard("放弃");
-
     await act(async () => {}); // flush the guard's post-dialog continuation
-    const posts = messagesOf(vscode, "openFile");
-    expect(posts).toHaveLength(before + 1);
-    expect(posts[posts.length - 1]).toMatchObject({
-      path: "/work/a/src/other.ts",
-    });
+    expect(screen.queryByText("放弃未保存的修改？")).toBeNull();
+    // 切过去了，编辑态随草稿一起丢掉。
+    expect(activePanel().queryByTestId("file-pane-editor")).toBeNull();
+    expect(activePanel().getByTestId("file-pane")).toBeInTheDocument();
   });
 
   it("清除草稿的取消不弹确认，有修改的取消才弹（场景 5）", async () => {
@@ -432,15 +474,15 @@ describe("桌面端面板草稿守卫", () => {
     openAppFile();
 
     enterEdit("");
-    fireEvent.click(screen.getByTestId("file-pane-edit-cancel"));
+    fireEvent.click(activePanel().getByTestId("file-pane-edit-cancel"));
     expect(screen.queryByText("放弃未保存的修改？")).toBeNull();
-    expect(screen.queryByTestId("file-pane-editor")).toBeNull();
+    expect(activePanel().queryByTestId("file-pane-editor")).toBeNull();
 
     enterEdit("alpha mine");
-    fireEvent.click(screen.getByTestId("file-pane-edit-cancel"));
+    fireEvent.click(activePanel().getByTestId("file-pane-edit-cancel"));
     expect(screen.getByText("放弃未保存的修改？")).toBeInTheDocument();
     await answerDiscard("放弃");
-    expect(screen.queryByTestId("file-pane-editor")).toBeNull();
+    expect(activePanel().queryByTestId("file-pane-editor")).toBeNull();
   });
 
   it("agent 写入时不覆盖草稿，只标「磁盘已更新」（场景 8）", () => {
@@ -471,8 +513,10 @@ describe("桌面端面板草稿守卫", () => {
 
     // 没重读（不会吞掉草稿），只把「磁盘变了」告诉面板。
     expect(messagesOf(vscode, "openFile")).toHaveLength(before);
-    expect(screen.getByTestId("file-pane-disk-changed")).toBeInTheDocument();
-    expect(screen.getByTestId("file-pane-editor")).toBeInTheDocument();
+    expect(
+      activePanel().getByTestId("file-pane-disk-changed"),
+    ).toBeInTheDocument();
+    expect(activePanel().getByTestId("file-pane-editor")).toBeInTheDocument();
   });
   it("多标签下关掉带草稿的那个文件先确认；「继续编辑」标签留着（场景 5/6）", async () => {
     window.waveHostType = "desktop";
@@ -499,7 +543,11 @@ describe("桌面端面板草稿守卫", () => {
         },
       });
     });
-    fireEvent.click(screen.getAllByTestId("file-tab")[0]);
+    fireEvent.click(
+      document.querySelector(
+        '[data-file-path="/work/a/src/app.ts"]',
+      ) as HTMLElement,
+    );
     act(() => {
       sendCommand("desktopFileContent", {
         fileView: {
@@ -512,22 +560,26 @@ describe("桌面端面板草稿守卫", () => {
       });
     });
     enterEdit("alpha mine");
-    const tabsBefore = screen.getAllByTestId("file-tab").length;
+    const appTabClose = () =>
+      document.querySelector(
+        '[data-file-path="/work/a/src/app.ts"] .preview-tab-close',
+      ) as HTMLElement;
+    const tabsBefore = fileTabs().length;
     const openBefore = messagesOf(vscode, "openFile").length;
 
-    fireEvent.click(screen.getAllByTestId("file-tab-close")[0]);
+    fireEvent.click(appTabClose());
     expect(screen.getByText("放弃未保存的修改？")).toBeInTheDocument();
-    expect(screen.getAllByTestId("file-tab")).toHaveLength(tabsBefore);
+    expect(fileTabs()).toHaveLength(tabsBefore);
 
     await answerDiscard("继续编辑");
     expect(screen.queryByText("放弃未保存的修改？")).toBeNull();
-    expect(screen.getAllByTestId("file-tab")).toHaveLength(tabsBefore);
-    expect(screen.getByTestId("file-pane-editor")).toBeInTheDocument();
+    expect(fileTabs()).toHaveLength(tabsBefore);
+    expect(activePanel().getByTestId("file-pane-editor")).toBeInTheDocument();
     expect(messagesOf(vscode, "openFile")).toHaveLength(openBefore);
 
     // 「放弃」才真的关掉那一格。
-    fireEvent.click(screen.getAllByTestId("file-tab-close")[0]);
+    fireEvent.click(appTabClose());
     await answerDiscard("放弃");
-    expect(screen.getAllByTestId("file-tab")).toHaveLength(tabsBefore - 1);
+    expect(fileTabs()).toHaveLength(tabsBefore - 1);
   });
 });

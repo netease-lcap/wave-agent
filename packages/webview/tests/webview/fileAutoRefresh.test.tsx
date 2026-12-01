@@ -13,6 +13,7 @@ import {
   openFileInDesktopPanel,
   sendCommand,
   sendHostMessage,
+  activePanel,
 } from "./test-utils";
 import { fixtures } from "wave-webview-fixtures";
 import {
@@ -63,7 +64,7 @@ const toolParams = (parameters: string) =>
 /** 只读正文的可见文本。行被 CodeMirror 拆成若干语法 token 的 `<span>`，而
  *  `getByText` 只拼**直接**文本子节点，所以正文断言读视图自身的文本。 */
 const codeText = () =>
-  (screen.getByTestId("file-pane-viewer").textContent ?? "").trim();
+  (activePanel().getByTestId("file-pane-viewer").textContent ?? "").trim();
 
 beforeEach(() => {
   prunePanelGroupCache(new Set());
@@ -514,14 +515,14 @@ describe("ChatApp desktop file-panel auto refresh", () => {
     expect(
       screen.getByTestId("panel-toggle-btn").getAttribute("aria-expanded"),
     ).toBe("false");
-    expect(screen.queryByTestId("file-pane")).not.toBeInTheDocument();
+    expect(activePanel().queryByTestId("file-pane")).not.toBeInTheDocument();
     expect(screen.queryByTestId("preview-pane-empty")).not.toBeInTheDocument();
   });
   it("marks the tab unavailable when the host reports the file gone (spec 场景 13)", () => {
     window.waveHostType = "desktop";
     renderDesktop({ workdir: "/work/a" });
     openFileInDesktopPanel("/work/a/src/a.ts", { content: "old" }, "/work/a");
-    expect(screen.queryByTestId("file-pane-deleted")).toBeNull();
+    expect(activePanel().queryByTestId("file-pane-deleted")).toBeNull();
 
     // 宿主把「路径已不在」的读失败标成 missing：面板保留标签、内容区换成
     // 「文件已不存在」+「关闭标签」，而不是一条普通错误横幅。
@@ -534,18 +535,20 @@ describe("ChatApp desktop file-panel auto refresh", () => {
       },
     });
 
-    expect(screen.getByTestId("file-pane-deleted")).toHaveTextContent(
+    expect(activePanel().getByTestId("file-pane-deleted")).toHaveTextContent(
       "文件已不存在",
     );
-    expect(screen.getAllByTestId("file-tab")[0]).toHaveTextContent("已删除");
+    expect(
+      document.querySelector('[data-file-path="/work/a/src/a.ts"]'),
+    ).toHaveTextContent("已删除");
 
     // 再读成功一次，标记与提示一起消失。
     sendCommand("desktopFileContent", {
       fileView: { path: "/work/a/src/a.ts", host: "local", content: "back" },
     });
-    expect(screen.queryByTestId("file-pane-deleted")).toBeNull();
-    expect(screen.getAllByTestId("file-tab")[0]).not.toHaveTextContent(
-      "已删除",
-    );
+    expect(activePanel().queryByTestId("file-pane-deleted")).toBeNull();
+    expect(
+      document.querySelector('[data-file-path="/work/a/src/a.ts"]'),
+    ).not.toHaveTextContent("已删除");
   });
 });
