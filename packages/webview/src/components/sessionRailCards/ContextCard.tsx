@@ -16,9 +16,15 @@ import "../../styles/sessionRailCards/context.css";
  * 卡里放三样：用量条（有构成报告时是分段条）、一行「已用 / 窗口」tokens、以及分类
  * 图例（≤6 行）；卡头只写百分比文字，**不**再配一枚迷你用量指示器 —— 正文那条说的
  * 就是同一个数，卡头再画一遍等于把「42%」表达两次。构成明细只到「分类一行」—— 逐条
- * 清单在右侧面板 / `/context` 浮层，280 宽里摊开清单会把这张卡变成一张吃满整列的
- * 清单卡（见规格「非目标」）。分类的名字与颜色都取自 `utils/contextCategories`，
- * 与浮层同一套。
+ * 清单在 `/context` 浮层，280 宽里摊开清单会把这张卡变成一张吃满整列的清单卡（见
+ * 规格「非目标」）。分类的名字与颜色都取自 `utils/contextCategories`，与浮层同一套。
+ *
+ * 卡头只留折叠开关（spec 场景 83）：卡头**只有一颗箭头**，就是标题旁那颗折叠开关 ——
+ * 不再挂「打开面板」那颗箭头。上下文卡也不是一个右侧面板的入口：那颗箭头按下去打开
+ * 的是输入框上方的「上下文窗口」浮层，与折叠箭头同族并排、落点却不同，用户照着折叠
+ * 去点就被一个浮层挡住（2026-12-01 现场反馈）。卡里也不另放「完整明细」：逐条清单从
+ * 用量环 / `/context` 进 —— CC 桌面端的 rail 卡底也只有「压缩对话」，没有第二个通往
+ * 明细的箭头（同日裁定「CC 没有我们也不要有」）。
  *
  * 卡片自己不取数，只画调用方给的数：用量来自宿主推送的那一份（百分比、条、tokens
  * 行同一来源），构成报告由调用方另取（缺了就退回单色条，见场景 77）。
@@ -34,7 +40,6 @@ export interface ContextCardProps extends SessionRailCardSlots {
   windowTokens?: number;
   /** 宿主算好的构成报告；缺省 = 只画单色用量条 + tokens 行（场景 77）。 */
   breakdown?: ContextBreakdown;
-  onOpenPanel?: () => void; // 面板里有上下文详情
   /** 「压缩对话」：与敲 `/compact`（不带附加指令）发的是同一条请求（场景 79）。 */
   onCompact?: () => void;
 }
@@ -92,7 +97,6 @@ export const ContextCard: React.FC<ContextCardProps> = ({
   usedTokens,
   windowTokens,
   breakdown,
-  onOpenPanel,
   onCompact,
   onHide,
   onMoveUp,
@@ -118,8 +122,6 @@ export const ContextCard: React.FC<ContextCardProps> = ({
       // 就是同一件事，卡头再来一枚只是把同一个百分比画两遍。折叠态也不靠它 ——
       // 那一行字本来就留在卡头上。
       summary={`${formatPercent(usedPercent)} 已用`}
-      onOpenPane={onOpenPanel}
-      openPaneLabel="打开面板"
     >
       {segmented ? (
         <div
@@ -193,6 +195,8 @@ export const ContextCard: React.FC<ContextCardProps> = ({
           ))}
         </div>
       )}
+      {/* 卡底只有「压缩对话」这一颗（场景 79/80/83）：卡里不另放明细入口，逐条清单
+          从用量环 / `/context` 进 —— CC 桌面端的 rail 卡底也是这一颗。 */}
       {onCompact && (
         <button
           type="button"

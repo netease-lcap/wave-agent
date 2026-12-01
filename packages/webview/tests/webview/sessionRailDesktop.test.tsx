@@ -693,6 +693,41 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
     ).toBeNull();
   });
 
+  it("卡头只留折叠箭头：收起只收正文，卡里没有第二个通往明细的入口（场景 83）", async () => {
+    await page.viewport(2100, 900);
+    renderDesktopApp();
+    bootDesktopInSession({});
+    act(() =>
+      sendCommand("contextUsage", {
+        percent: 42,
+        tokens: 84_000,
+        window: 200_000,
+      }),
+    );
+    await twoFrames();
+
+    const card = document.querySelector(CARD) as HTMLElement;
+    const body = () => card.querySelector(".session-rail-card-body");
+    const dialog = () =>
+      document.querySelector('[data-testid="context-dialog"]');
+
+    // 卡头不再挂「打开面板」那颗箭头：它落到的是输入框上方的浮层，与折叠箭头
+    // 同族并排 —— 用户照着折叠去点就被浮层挡住（2026-12-01 现场反馈）。
+    expect(card.querySelector(".session-rail-card-open")).toBeNull();
+    expect(body()).not.toBeNull();
+    expect(dialog()).toBeNull();
+
+    fireEvent.click(card.querySelector(".session-rail-card-toggle") as Element);
+    await twoFrames();
+    expect(body()).toBeNull();
+    // 收起只收正文，浮层不会被顺手打开。
+    expect(dialog()).toBeNull();
+
+    // 卡里也不放「完整明细」：明细从用量环 / `/context` 进（CC 的 rail 卡底同样
+    // 只有「压缩对话」）。
+    expect(screen.queryByTestId("session-rail-context-detail")).toBeNull();
+  });
+
   /** 一份自洽的构成报告：三个 used 分类，够画出分段条与图例。 */
   const BREAKDOWN: ContextBreakdown = {
     model: "test-model",

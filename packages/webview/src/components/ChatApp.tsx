@@ -8432,7 +8432,6 @@ export const ChatApp: React.FC<ChatAppProps> = ({
           ? railContextBreakdown.breakdown
           : undefined
       }
-      onOpenPanel={openContextPanel}
       onCompact={handleCompactSession}
     />,
     <ConnectorsCard

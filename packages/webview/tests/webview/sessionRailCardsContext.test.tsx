@@ -107,17 +107,27 @@ describe("上下文卡", () => {
     ).toBe("100%");
   });
 
-  it("给了 onOpenPanel 才出现「打开面板」按钮，点了回调一次", () => {
-    const onOpenPanel = vi.fn();
-    const { unmount } = render(<ContextCard usedPercent={42} />);
-    expect(
-      screen.queryByRole("button", { name: "打开面板" }),
-    ).not.toBeInTheDocument();
-    unmount();
+  it("卡头只有折叠箭头，卡里没有第二个通往明细的入口（场景 83）", () => {
+    // 上下文卡的明细不是一个右侧面板：卡头那颗箭头按下去开的是输入框上方的浮层，
+    // 与折叠箭头同族并排、落点却不同 —— 照着折叠去点会被浮层挡住（2026-12-01 现场
+    // 反馈）。卡里也不另放「完整明细」：CC 桌面端的 rail 卡底只有「压缩对话」（同日
+    // 裁定「CC 没有我们也不要有」），逐条清单从用量环 / `/context` 进。
+    render(<ContextCard usedPercent={42} onCompact={() => {}} />);
 
-    render(<ContextCard usedPercent={42} onOpenPanel={onOpenPanel} />);
-    fireEvent.click(screen.getByRole("button", { name: "打开面板" }));
-    expect(onOpenPanel).toHaveBeenCalledTimes(1);
+    const card = screen.getByTestId("session-rail-card-context");
+    expect(card.querySelector(".session-rail-card-open")).toBeNull();
+    expect(
+      within(card).queryByRole("button", { name: "打开面板" }),
+    ).not.toBeInTheDocument();
+    // 折叠开关照旧在：卡头唯一那颗箭头。
+    expect(card.querySelector(".session-rail-card-toggle")).not.toBeNull();
+    expect(
+      within(card).queryByRole("button", { name: "完整明细" }),
+    ).not.toBeInTheDocument();
+    // 卡底只剩「压缩对话」。
+    expect(
+      screen.getByTestId("session-rail-context-compact"),
+    ).toBeInTheDocument();
   });
 
   it("缺 tokens / window（老宿主只发 percent）时不画 tokens 行，百分比照常", () => {
