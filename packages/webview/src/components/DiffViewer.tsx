@@ -5,6 +5,8 @@ import {
   transformParametersToChanges,
 } from "../utils/diffTransform";
 import { renderWordLevelDiff } from "../utils/diffHighlight";
+import { parseHunks, type DiffRow } from "../utils/diffHunks";
+import { hunksOf, hunksToUnified } from "../utils/toolPatch";
 import { WRITE_TOOL_NAME, EDIT_TOOL_NAME } from "wave-agent-sdk/constants";
 import type { ToolBlock } from "wave-agent-sdk/types";
 import "../styles/DiffViewer.css";
@@ -43,13 +45,114 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
     }
   }, [toolBlock, toolName, parameters]);
 
+  // The tool result carries the hunks the SDK computed from the whole file
+  // before vs after. It is the only honest source for an overwrite (the
+  // parameters hold just the new content) and for a `replace_all` (the
+  // parameters describe one site, the file may hold N).
+  const patch = useMemo(
+    () => (toolBlock ? hunksOf(toolBlock) : undefined),
+    [toolBlock],
+  );
+
+  const patchRows = useMemo(
+    () => (patch ? parseHunks(hunksToUnified(patch)) : undefined),
+    [patch],
+  );
+
+  const hasPatch = patchRows !== undefined && patchRows.length > 0;
+
   const showDiff =
-    changes.length > 0 &&
+    (changes.length > 0 || hasPatch) &&
     (toolBlock ? ["end"].includes(toolBlock.stage) : true) &&
     (toolBlock?.name || toolName) &&
     [WRITE_TOOL_NAME, EDIT_TOOL_NAME].includes(
       toolBlock?.name || toolName || "",
     );
+
+  /**
+   * Rows straight from the tool result's own hunks. Nothing is re-diffed here:
+   * the SDK already compared the whole file before vs after, so an overwrite and
+   * a replace-all both show every line they really touched.
+   */
+  const renderPatchDiff = () => {
+    if (!patchRows) return null;
+    const elements: React.ReactNode[] = [];
+    patchRows.forEach((row: DiffRow, index: number) => {
+      if (row.kind === "hunk") {
+        elements.push(
+          <div key={`patch-gap-${index}`} className="diff-line-ellipsis">
+            ...
+          </div>,
+        );
+        return;
+      }
+      if (row.kind === "no-newline") return;
+      if (row.kind === "context") {
+        elements.push(
+          <div
+            key={`patch-context-${index}`}
+            className="diff-line diff-line-context"
+          >
+            <span className="diff-prefix"> </span>
+            <span className="diff-content">{row.old?.text ?? ""}</span>
+          </div>,
+        );
+        return;
+      }
+      if (row.kind === "pair") {
+        const { removedParts, addedParts } = renderWordLevelDiff(
+          row.old?.text ?? "",
+          row.new?.text ?? "",
+          `patch-pair-${index}`,
+        );
+        elements.push(
+          <div
+            key={`patch-removed-${index}`}
+            className="diff-line diff-line-removed"
+          >
+            <span className="diff-prefix">-</span>
+            <span className="diff-content">{removedParts}</span>
+          </div>,
+        );
+        elements.push(
+          <div
+            key={`patch-added-${index}`}
+            className="diff-line diff-line-added"
+          >
+            <span className="diff-prefix">+</span>
+            <span className="diff-content">{addedParts}</span>
+          </div>,
+        );
+        return;
+      }
+      if (row.kind === "removed") {
+        elements.push(
+          <div
+            key={`patch-removed-only-${index}`}
+            className="diff-line diff-line-removed"
+          >
+            <span className="diff-prefix">-</span>
+            <span className="diff-content">{row.old?.text ?? ""}</span>
+          </div>,
+        );
+        return;
+      }
+      elements.push(
+        <div
+          key={`patch-added-only-${index}`}
+          className="diff-line diff-line-added"
+        >
+          <span className="diff-prefix">+</span>
+          <span className="diff-content">{row.new?.text ?? ""}</span>
+        </div>,
+      );
+    });
+    return (
+      <div className="diff-changes">
+        <div className="diff-change">{elements}</div>
+      </div>
+    );
+  };
 
   // Render expanded diff display using word-level diff for all scenarios
   const renderExpandedDiff = () => {
@@ -265,8 +368,10 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
   return (
     <div className="diff-viewer-container">
       <div className="diff-viewer-content" tabIndex={0}>
-        {renderExpandedDiff()}
-        {changes.length === 0 && <div className="diff-empty">No changes</div>}
+        {hasPatch ? renderPatchDiff() : renderExpandedDiff()}
+        {!hasPatch && changes.length === 0 && (
+          <div className="diff-empty">No changes</div>
+        )}
       </div>
     </div>
   );

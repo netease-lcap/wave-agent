@@ -9,6 +9,7 @@ import {
 } from "@/tools/resultData/index.js";
 import { TaskManager } from "@/services/taskManager.js";
 import { Container } from "@/utils/container.js";
+import type { FileHunk } from "@/tools/resultData/patch.js";
 import type { ToolContext } from "@/tools/types.js";
 
 /**
@@ -173,13 +174,22 @@ describe("data → 文本渲染器 golden", () => {
       expect(result.content).toBe(
         `The file ${path.resolve("/test/file.js")} has been updated successfully.`,
       );
-      expect(result.data).toEqual({
+      expect(result.data).toMatchObject({
         type: "update",
         filePath: path.resolve("/test/file.js"),
         // 新内容是 2 行，被覆盖的 "old" 是 1 行。
         linesAdded: 2,
         linesRemoved: 1,
       });
+      // 覆盖写带回一份真实差异（"old" 那一行被两行替换）：工具块、改动条与差异
+      // 面板都读它，不再把整份新内容当成「全新增」。
+      const patch = (result.data as { structuredPatch?: FileHunk[] })
+        .structuredPatch;
+      expect(patch).toMatchObject([
+        { oldStart: 1, oldLines: 1, newStart: 1, newLines: 2 },
+      ]);
+      expect(patch?.[0].lines).toContain("-old");
+      expect(patch?.[0].lines).toContain("+line1");
       expectRendersBack("Write", result);
     });
 

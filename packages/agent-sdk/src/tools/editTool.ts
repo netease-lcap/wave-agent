@@ -11,6 +11,7 @@ import {
   renderEditResultData,
   type EditResultData,
 } from "./resultData/edit.js";
+import { buildFileHunks } from "./resultData/patch.js";
 
 /**
  * Format compact parameter display
@@ -325,6 +326,10 @@ Usage:
       const linesAdded = newString.split("\n").length * replacementCount;
       const linesRemoved =
         matchedOldString.split("\n").length * replacementCount;
+      // What actually changed, from the whole file before vs after: this is the
+      // only way a `replace_all` reports all N sites (old_string/new_string
+      // would report one). Rides `data`, so every host diff view reads the
+      // same hunks.
       const data: EditResultData = {
         filePath: resolvedPath,
         userModified: false,
@@ -332,6 +337,11 @@ Usage:
         staleRecovered,
         linesAdded,
         linesRemoved,
+        structuredPatch: buildFileHunks(
+          resolvedPath,
+          normalizedContent,
+          newContent,
+        ),
       };
 
       return {

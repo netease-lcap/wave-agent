@@ -1,9 +1,11 @@
 import React, { useRef } from "react";
 import { ExternalLinkIcon, OpenPreviewArrowIcon } from "./HeaderIcons";
+import { DiffViewer } from "./DiffViewer";
 import { FileToolHeader } from "./FileToolHeader";
 import { Tooltip } from "./Tooltip";
 import type { ToolBlock } from "../types";
 import { toRelativePath } from "../utils/messageUtils";
+import { hunksOf } from "../utils/toolPatch";
 import { isDesktopHost, isRemotePageHost } from "../utils/platform";
 
 interface WriteToolPreviewProps {
@@ -84,6 +86,19 @@ export const WriteToolPreview: React.FC<WriteToolPreviewProps> = ({
 
   if (content === null) {
     return <div className="write-tool-preview">{header}</div>;
+  }
+
+  // An overwrite carries "old vs new" hunks in the result (the SDK diffed the
+  // whole file), so the honest thing to show is what changed — same as Edit.
+  // A newly created file has no hunks: its whole content IS the change, and the
+  // preview below is the right view for it.
+  if (hunksOf(toolBlock)) {
+    return (
+      <div className="write-tool-preview">
+        {header}
+        <DiffViewer toolBlock={toolBlock} />
+      </div>
+    );
   }
 
   return (
