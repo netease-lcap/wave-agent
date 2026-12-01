@@ -233,7 +233,10 @@ const splitRounds = (messages: Message[]): FocusRound[] => {
   const rounds: FocusRound[] = [];
   messages.forEach((message, index) => {
     if (message.role === "user" || rounds.length === 0) {
-      rounds.push({ start: index, end: index, key: `r${index}-${message.id}` });
+      // The key must not carry the position: compaction rebuilds the list as
+      // [summary, ...the last rounds] and every kept round shifts, which would
+      // hand it a fresh key and make the append-only zone print it again.
+      rounds.push({ start: index, end: index, key: message.id });
       return;
     }
     rounds[rounds.length - 1].end = index;

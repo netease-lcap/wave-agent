@@ -149,11 +149,33 @@ export const MessageList = React.memo(
     // Rows can drop — a text block reopens (stage "end" → "streaming") and the
     // projection hands it to the live zone until it ends again — and the
     // committed copy is what keeps the printed history intact through that.
+    // How much of each text row already reached the screen: a reopened block
+    // comes back under the same key with more content, and the printed row has
+    // nowhere to put it.
     const committedFocusRowsRef = useRef(new Map<string, FocusRow>());
+    const committedTextLengthRef = useRef(new Map<string, number>());
     if (focusProjection) {
       for (const row of focusProjection.rows) {
-        if (!committedFocusRowsRef.current.has(row.key)) {
-          committedFocusRowsRef.current.set(row.key, row);
+        const committed = committedFocusRowsRef.current;
+        if (committed.has(row.key)) {
+          if (row.kind !== "text") continue;
+          const printed = committedTextLengthRef.current.get(row.key) ?? 0;
+          if (row.content.length <= printed) continue;
+          // The unprinted tail gets its own row. It lands at the end of the
+          // append-only zone rather than right under the frozen prefix — nothing
+          // can rewrite a printed row, and losing the tail would be worse.
+          const tailKey = `${row.key}#${printed}`;
+          committed.set(tailKey, {
+            ...row,
+            key: tailKey,
+            content: row.content.slice(printed),
+          });
+          committedTextLengthRef.current.set(row.key, row.content.length);
+          continue;
+        }
+        committed.set(row.key, row);
+        if (row.kind === "text") {
+          committedTextLengthRef.current.set(row.key, row.content.length);
         }
       }
     }

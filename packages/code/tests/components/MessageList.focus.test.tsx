@@ -241,6 +241,9 @@ describe("MessageList focus view", () => {
     expect(view.lastFrame()).toContain("is 42");
     view.rerender(<MessageList messages={refinalized} focusView />);
     await view.settle();
+    // 已经打印的行走不了，动态区那一截尾巴在块结束时必须落到屏幕上，
+    // 否则正文就被永久吞掉了。
+    expect(view.lastFrame()).toContain("is 42");
 
     for (const [index, printed] of view.frames.entries()) {
       expect(
@@ -294,5 +297,32 @@ describe("MessageList focus view", () => {
     expect(frame).toContain("第[20]问");
     expect(frame).toContain("答案[20]");
     expect(countOccurrences(frame, `${FOLD_LINE}1 条过程`)).toBe(15);
+  });
+
+  it("does not reprint a round that compaction keeps", async () => {
+    // 自动压缩把列表换成 [摘要, ...最后几轮]：保留的轮次换到了新位置，
+    // 于是「带下标的行 key」会变成新 key，只追加的 <Static> 就会把它们再印一遍。
+    const before = [
+      ...answeredRound(1),
+      ...answeredRound(2),
+      ...answeredRound(3),
+    ];
+    const view = render(<MessageList messages={before} focusView />);
+    await view.settle();
+
+    const compacted = [
+      message("compact-1", "assistant", [
+        { type: "compact", content: "前情摘要" },
+      ]),
+      ...answeredRound(2),
+      ...answeredRound(3),
+    ];
+    view.rerender(<MessageList messages={compacted} focusView />);
+    await view.settle();
+
+    const frame = view.lastFrame() ?? "";
+    expect(countOccurrences(frame, "第[2]问")).toBe(1);
+    expect(countOccurrences(frame, "答案[2]")).toBe(1);
+    expect(countOccurrences(frame, "答案[3]")).toBe(1);
   });
 });
