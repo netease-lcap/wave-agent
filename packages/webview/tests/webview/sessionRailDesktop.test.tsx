@@ -1044,6 +1044,88 @@ describe("对话流本轮的改动条 · 点一行打开差异面板", () => {
     expect(rowIndex(hint)).toBe(rows.length - 2);
     expect(rowIndex(bar)).toBe(rows.length - 1);
   });
+
+  it("本轮里工作区外的文件：整行只作记录，悬停说原因，点下去不发请求", async () => {
+    // 这一轮的条走的是**列表末尾那一行**（tailTurnChanges），与历史轮的条是
+    // 两个渲染点。根目录集合必须两处都传 —— 只传给历史轮那处，本轮的条就仍
+    // 把临时目录的文件当可点的行：点下去面板收到一个 git 树里没有的路径，
+    // 看着像「点了没反应」。
+    await page.viewport(1280, 900);
+    const { vscode } = renderDesktopApp();
+    bootDesktopInSession({
+      workdir: "/work/a",
+      messages: [
+        {
+          id: "u1",
+          role: "user",
+          blocks: [{ type: "text", content: "改一下" }],
+        },
+        {
+          id: "a1",
+          role: "assistant",
+          blocks: [
+            {
+              type: "tool",
+              id: "t1",
+              name: "Edit",
+              stage: "end",
+              success: true,
+              data: { filePath: "src/main.ts", linesAdded: 2, linesRemoved: 1 },
+            },
+            {
+              type: "tool",
+              id: "t2",
+              name: "Write",
+              stage: "end",
+              success: true,
+              data: {
+                filePath: "/tmp/scratch/pairs1.json",
+                linesAdded: 4,
+                linesRemoved: 0,
+                type: "create",
+              },
+            },
+          ],
+        },
+      ],
+    });
+    await twoFrames();
+
+    const bar = screen.getByTestId("turn-changes");
+    // 本轮的条在列表末尾那一行里（不是挂在 a1 的行里）。
+    expect(bar.closest('[data-testid="turn-changes-tail"]')).not.toBeNull();
+
+    const rowOf = (name: string) =>
+      [...bar.querySelectorAll('[data-testid="turn-changes-row"]')].find((el) =>
+        el.textContent?.includes(name),
+      ) as HTMLElement;
+    // 根内的照旧可点，根外那行渲染成静态 div（不给 hover 面、不进 Tab 序列）。
+    expect(rowOf("main.ts").tagName).toBe("BUTTON");
+    const outside = rowOf("pairs1.json");
+    expect(outside.tagName).toBe("DIV");
+    expect(outside).toHaveAttribute("data-outside");
+    // 原因挂在悬停气泡上（不用原生 title：那浮层晚一秒才出、截图拍不到）。
+    // 气泡走 portal 挂在 body 上（卡片是 overflow: hidden、虚拟列表又带 transform），
+    // 所以在整张文档里找，不在条里面找 —— 按行自己的 describedby 认，别按 role 找
+    // （页面上还有别的气泡：信息栏那几张卡都是有说明的）。
+    const describedBy = outside.getAttribute("aria-describedby");
+    expect(describedBy).toBeTruthy();
+    const tooltip = document.getElementById(
+      describedBy as string,
+    ) as HTMLElement;
+    expect(tooltip).toHaveTextContent(
+      "这个文件不在本会话的目录内，无法在这里打开。",
+    );
+    fireEvent.mouseEnter(outside.parentElement as HTMLElement);
+    expect(tooltip.className).toContain("visible");
+    fireEvent.mouseLeave(outside.parentElement as HTMLElement);
+
+    // 点它什么都不发：既不开差异面板要工作区差异，也不开文件。
+    fireEvent.click(outside);
+    await twoFrames();
+    expect(lastSent(vscode, "desktopGetWorkspaceDiff")).toBeUndefined();
+    expect(lastSent(vscode, "openFile")).toBeUndefined();
+  });
 });
 
 /**
