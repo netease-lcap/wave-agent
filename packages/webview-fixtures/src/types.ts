@@ -571,6 +571,128 @@ export interface UpdateWorkflowRunsMessage extends HostToWebviewMessageBase {
   runs: SerializableWorkflowRun[];
 }
 
+// ===== 桌面端开发服务器（docs/specs/desktop/desktop-dev-servers.md）=====
+//
+// 服务状态由宿主托管、按会话工作根归属，webview 只做呈现与转发。三份数据都
+// 走同一条快照/追加通道：devServersChange 整表替换、devServerLogAppend 追加
+// 尾部（晚到 = 新事实，故不进 ReplyAttribution）。
+
+export type DevServerStatus =
+  | "starting"
+  | "running"
+  | "failed"
+  | "exited"
+  | "stopped";
+
+/** 一条 launch.json 配置对应的服务实例。 */
+export interface DevServerEntry {
+  /** 宿主生成的稳定 id（工作根 + 名字），跨重启不变。 */
+  id: string;
+  name: string;
+  /** 会话工作根（不是进程 cwd）——webview 据此只显示本会话的服务。 */
+  workdir: string;
+  status: DevServerStatus;
+  /** 实际监听端口（避让后可能与配置不同）。 */
+  port?: number;
+  /** launch.json 里声明的端口，用于「已改用 5174」这类提示。 */
+  configuredPort?: number;
+  /** 本次启动时刻（毫秒）。 */
+  startedAt?: number;
+  /** 失败原因（人类可读一句话）。 */
+  error?: string;
+}
+
+/** 静态发现给出的候选，尚未写进 launch.json。 */
+export interface DevServerCandidate {
+  name: string;
+  /** 框架标识（next / vite / nuxt / … / unknown）。 */
+  framework: string;
+  port: number;
+  runtimeExecutable: string;
+  runtimeArgs: string[];
+  /** 有值 = 该候选不可用，值是不可用原因码。 */
+  blockedReason?: DevServerBlockedReason;
+}
+
+export type DevServerBlockedReason =
+  | "runner-not-allowed"
+  | "shell-metachar"
+  | "port-out-of-range"
+  | "name-duplicate"
+  | "cwd-outside-workdir";
+
+export interface DevServerLogLine {
+  line: string;
+  stream: "stdout" | "stderr";
+  timestamp: number;
+}
+
+export interface DevServersChangeMessage extends HostToWebviewMessageBase {
+  command: "devServersChange";
+  /** 全部工作根的服务（webview 按 `entry.workdir` 过滤）。 */
+  servers: DevServerEntry[];
+  /** 每个工作根下被跳过的坏配置条目数（卡片底部「N 条配置不可用」）。 */
+  unavailableByWorkdir?: Record<string, number>;
+}
+
+export interface DevServerLogAppendMessage extends HostToWebviewMessageBase {
+  command: "devServerLogAppend";
+  serverId: string;
+  lines: DevServerLogLine[];
+}
+
+export interface DesktopDevServerLogsResultMessage
+  extends HostToWebviewMessageBase {
+  command: "desktopDevServerLogsResult";
+  requestId: string;
+  serverId: string;
+  lines: DevServerLogLine[];
+}
+
+export interface DesktopDevServerStartResultMessage
+  extends HostToWebviewMessageBase {
+  command: "desktopDevServerStartResult";
+  requestId: string;
+  name: string;
+  ok: boolean;
+  error?: string;
+}
+
+export interface DesktopDevServerStopResultMessage
+  extends HostToWebviewMessageBase {
+  command: "desktopDevServerStopResult";
+  requestId: string;
+  id: string;
+  ok: boolean;
+  error?: string;
+}
+
+export interface DesktopDevServerStopAllResultMessage
+  extends HostToWebviewMessageBase {
+  command: "desktopDevServerStopAllResult";
+  requestId: string;
+  ok: boolean;
+  error?: string;
+}
+
+export interface DesktopDevServersDiscoverResultMessage
+  extends HostToWebviewMessageBase {
+  command: "desktopDevServersDiscoverResult";
+  requestId: string;
+  candidates: DevServerCandidate[];
+  /** launch.json 里被跳过的坏条目数（灰字提示用）。 */
+  unavailableCount: number;
+}
+
+export interface DesktopDevServerAddResultMessage
+  extends HostToWebviewMessageBase {
+  command: "desktopDevServerAddResult";
+  requestId: string;
+  name: string;
+  ok: boolean;
+  error?: string;
+}
+
 export interface UpdateSelectionMessage extends HostToWebviewMessageBase {
   command: "updateSelection";
   selection: SelectionInfo;
@@ -2128,6 +2250,14 @@ export type HostToWebviewMessage =
   | UpdatePushStateMessage
   | UpdateBackgroundTasksMessage
   | UpdateWorkflowRunsMessage
+  | DevServersChangeMessage
+  | DevServerLogAppendMessage
+  | DesktopDevServerLogsResultMessage
+  | DesktopDevServerStartResultMessage
+  | DesktopDevServerStopResultMessage
+  | DesktopDevServerStopAllResultMessage
+  | DesktopDevServersDiscoverResultMessage
+  | DesktopDevServerAddResultMessage
   | UpdateSelectionMessage
   | UpdatePermissionModeMessage
   | UpdateWorkdirMessage
@@ -2277,6 +2407,14 @@ type ReplyAttribution = {
   btwError: "question";
   // 一次性查询：请求生成 id，回复原样带回（MessageInput requestIdRef 范例）。
   desktopForwardPortResult: "requestId";
+  // 开发服务器的一次性操作：请求生成 id，回复原样带回（同一服务可反复启停，
+  // 晚到的失败横幅必须落在它那一次请求上）。
+  desktopDevServerStartResult: "requestId";
+  desktopDevServerStopResult: "requestId";
+  desktopDevServerStopAllResult: "requestId";
+  desktopDevServerLogsResult: "requestId";
+  desktopDevServersDiscoverResult: "requestId";
+  desktopDevServerAddResult: "requestId";
   // 手机页上滑翻更早：请求生成 id，回复原样带回。用户在顶部停留会连续请求多页，
   // 且「翻更早」与「重连补差」共用同一条会话列表，晚到的旧页必须按 requestId 丢弃
   // （否则会把上一页 prepend 到已经翻走的位置上）。
@@ -2405,6 +2543,12 @@ export const replyAttributionLocked = {
   btwResponse: true,
   btwError: true,
   desktopForwardPortResult: true,
+  desktopDevServerStartResult: true,
+  desktopDevServerStopResult: true,
+  desktopDevServerStopAllResult: true,
+  desktopDevServerLogsResult: true,
+  desktopDevServersDiscoverResult: true,
+  desktopDevServerAddResult: true,
   desktopPreviewFileResult: true,
   desktopPreviewSourceResult: true,
   desktopFileSaveResult: true,

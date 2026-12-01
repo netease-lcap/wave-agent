@@ -1,0 +1,216 @@
+/* 预览面板空页里的「发现区」（spec desktop/desktop-dev-servers.md 场景 19-23）。
+   它落在空页那块居中提示下面，所以自己是标题左对齐的局部区域，不参与空页的
+   垂直居中 —— 发现结果可能有好几行，居中会让它随行数上下跳。
+   颜色沿用面板既有令牌（--vscode-* 为底，桌面端 --cc-* 覆盖），不引入新色系。 */
+
+.dev-servers-start {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  max-width: 560px;
+  box-sizing: border-box;
+  /* 顶部一条分隔线：把「空页提示」与「发现结果」分开，否则两段文字会读成一段。 */
+  padding-top: 12px;
+  border-top: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.2));
+  text-align: left;
+}
+
+.dev-servers-start-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.dev-servers-start-title {
+  flex-shrink: 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 20px;
+  color: var(--vscode-foreground);
+}
+
+/* 进行态压在标题右侧同一行：它只在识别的那几十毫秒里存在，占独立一行会让整块
+   区域先跳一下再跳回来。 */
+.dev-servers-start-loading {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 20px;
+  color: var(--vscode-descriptionForeground, #8b8b8b);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dev-servers-start-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* 一条候选：左边信息、右边「用这个」。整行是一块可读的卡片而不是可点热区 ——
+   唯一的动作是那颗按钮，点别处什么都不会发生（与「不可用候选没有按钮」同一
+   条原则：能点的东西只出现在真能点的地方）。 */
+.dev-servers-start-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.2));
+  border-radius: 8px;
+  background: var(
+    --cc-bg-code,
+    var(--vscode-textCodeBlock-background, transparent)
+  );
+}
+
+.dev-servers-start-row-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.dev-servers-start-row-head {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--vscode-foreground);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dev-servers-start-row-name {
+  font-weight: 600;
+}
+
+/* 框架与端口是补充信息，压到次要色：三段的层级靠浓度差，不靠字号差 —— 13px 再
+   拆一档就太小了（面板正文最小 12，再往下读不清）。 */
+.dev-servers-start-row-meta {
+  color: var(--vscode-descriptionForeground, #8b8b8b);
+}
+
+/* 将执行的命令：等宽、单行省略。命令可能很长（npm run dev -- --port 5173 …），
+   折行会把一行候选撑成三四行；完整命令收在 title 里，标题行才是用户扫读的东西。 */
+.dev-servers-start-row-command {
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--vscode-editor-font-family, monospace);
+  font-size: var(--vscode-editor-font-size, 12px);
+  line-height: 18px;
+  color: var(--vscode-descriptionForeground, #8b8b8b);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 不可用原因：红字。这一行同时承担「为什么没有按钮」的解释责任，所以用错误色而
+   不是更淡的灰 —— 灰会读成「一句备注」，而它是「这条用不了」。 */
+.dev-servers-start-row-blocked {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--cc-state-failed, var(--vscode-errorForeground, #d92d20));
+}
+
+/* 「用这个」与已配置行的「运行」：实底主按钮（都是「让这个服务跑起来」，同一件
+   事的两种入口，重量必须一致）。配色走产品层主按钮令牌，插件端回落宿主 button 色。 */
+.dev-servers-start-use,
+.dev-servers-start-run {
+  flex-shrink: 0;
+  height: 26px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 6px;
+  background: var(
+    --cc-action-primary,
+    var(--vscode-button-background, #0e639c)
+  );
+  color: var(
+    --cc-action-primary-text,
+    var(--vscode-button-foreground, #ffffff)
+  );
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* 正在起的条目「运行」置灰：点下去不会有第二个进程，但让人以为能点更糟（场景 6）。 */
+.dev-servers-start-run:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.dev-servers-start-use:hover,
+.dev-servers-start-run:hover:not(:disabled) {
+  background: var(
+    --cc-action-primary-hover,
+    var(
+      --vscode-button-hoverBackground,
+      var(--vscode-button-background, #0e639c)
+    )
+  );
+}
+
+.dev-servers-start-use:focus-visible,
+.dev-servers-start-run:focus-visible,
+.dev-servers-start-open:focus-visible,
+.dev-servers-start-ask-ai:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder, #007fd4);
+  outline-offset: 2px;
+}
+
+/* 「让 AI 识别」与「打开」：描边款。前者通向一次模型调用、后者只是把预览指向已经在
+   跑的地址，都不该和「用这个」/「运行」（本地写文件 + 起进程）用同一个重量。 */
+/* 有配置的形态没有空态那一块，「让 AI 识别」就压在标题行右端（场景 19 两种形态
+   都要有它）。 */
+.dev-servers-start-ask-ai--head {
+  margin-left: auto;
+}
+
+.dev-servers-start-empty {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.dev-servers-start-empty-text {
+  min-width: 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--vscode-descriptionForeground, #8b8b8b);
+}
+
+.dev-servers-start-ask-ai,
+.dev-servers-start-open {
+  flex-shrink: 0;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid
+    var(
+      --cc-border-light,
+      var(--vscode-button-border, rgba(128, 128, 128, 0.4))
+    );
+  border-radius: 6px;
+  background: transparent;
+  color: var(--vscode-foreground);
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.dev-servers-start-ask-ai:hover,
+.dev-servers-start-open:hover {
+  background: var(--vscode-list-hoverBackground);
+}
+
+/* 坏条目计数：纯灰字、无边框 —— 它是脚注，不是告警（场景 4 的口径）。 */
+.dev-servers-start-unavailable {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--vscode-descriptionForeground, #8b8b8b);
+}

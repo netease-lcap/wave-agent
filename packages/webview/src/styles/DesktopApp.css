@@ -1900,8 +1900,13 @@ body.is-panel-resizing webview {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  /* `safe`: 空页里接的静态发现区（spec desktop-dev-servers.md 场景 19-23）可能比
+     面板高，普通 center 会把超出部分裁在顶部、且滚不到。 */
+  justify-content: safe center;
   gap: 12px;
+  padding: 24px 16px;
+  box-sizing: border-box;
+  overflow-y: auto;
   font-size: 14px;
   color: var(--vscode-descriptionForeground, #999);
   background: var(--vscode-editor-background);
@@ -2038,6 +2043,10 @@ body.is-panel-resizing webview {
   position: relative;
   flex: 1;
   min-height: 0;
+  /* 纵向列：底部的服务日志区（spec desktop-dev-servers.md 场景 15）是正常流子元素，
+     它占多少高度，访客页就让出多少 —— 用绝对定位盖在 guest 上会挡住页面底部。 */
+  display: flex;
+  flex-direction: column;
 }
 
 /* 底色跟面板同源（设计师 1110 评论，深色档）：「深色模式在预览网址输入后…这里会闪一下
@@ -2050,7 +2059,10 @@ body.is-panel-resizing webview {
    本轮只改这一层，那一层留到 beta 上实测确认后再决定要不要加遮板。 */
 .preview-pane-webview {
   width: 100%;
-  height: 100%;
+  /* 不再写 height: 100%：body 是 flex 列，百分比高度会忽略底部日志区，把它盖住。
+     flex 拉伸到剩余空间，没有日志区时行为与 height: 100% 完全一致。 */
+  flex: 1 1 auto;
+  min-height: 0;
   border: none;
   background: var(--vscode-panel-background);
 }
