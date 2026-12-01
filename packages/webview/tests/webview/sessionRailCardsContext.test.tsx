@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { ContextBreakdown, ContextCategory } from "wave-agent-sdk/types";
 import { fireEvent, render, screen, within } from "./test-utils";
 import { ContextCard } from "../../src/components/sessionRailCards/ContextCard";
+import { formatClock } from "../../src/utils/formatClock";
 
 /**
  * 对话信息栏「上下文」卡的展示口径（spec desktop-session-rail.md「列里的一张卡」
@@ -227,6 +228,9 @@ describe("上下文卡", () => {
 
   it("报告那行写明「最后更新 {time}」与下次刷新时机（场景 86）", () => {
     const at = new Date(2026, 11, 1, 9, 7).getTime();
+    // 时钟按浏览器 locale 渲染（CI 的 Chromium 是 en-US，写出来是 09:07 AM；
+    // 本机中文环境是 09:07），所以期望值取同一个格式化函数，不写字面量。
+    const clock = formatClock(new Date(at));
     const { unmount } = render(
       <ContextCard
         usedPercent={42}
@@ -241,7 +245,7 @@ describe("上下文卡", () => {
     // 空闲：这一行说「发一条消息即可刷新」，时间取与 /context 浮层同一套格式。
     expect(
       screen.getByTestId("session-rail-context-updated"),
-    ).toHaveTextContent("最后更新 09:07。发一条消息即可刷新。");
+    ).toHaveTextContent(`最后更新 ${clock}。发一条消息即可刷新。`);
     unmount();
 
     // 这一轮还在跑：同一行改说「本轮结束后自动刷新」。
@@ -255,7 +259,7 @@ describe("上下文卡", () => {
     );
     expect(
       screen.getByTestId("session-rail-context-updated"),
-    ).toHaveTextContent("最后更新 09:07。本轮结束后自动刷新。");
+    ).toHaveTextContent(`最后更新 ${clock}。本轮结束后自动刷新。`);
   });
 
   it("没有取数时刻（老调用方）时不画那一行，也不编一个时间", () => {
