@@ -100,7 +100,7 @@ import {
   type ModPaneLayout,
   type ModPaneViewPayload,
   type ModSurfaceMetrics,
-  execFileSyncHidden,
+  execFileAsyncHidden,
 } from "wave-agent-sdk";
 import {
   type ClientNotificationMethod,
@@ -729,6 +729,18 @@ export class AgentBridge {
         return this.getPermissionMode(sessionId);
       case "getPlanFile":
         return this.getPlanFile(sessionId);
+      // 会话的附加目录 = CLI `/add-dir` 那条链路的读写面（spec
+      // desktop/desktop-session-rail.md「环境卡的各行」）：读是给环境卡列行，
+      // 写是把用户选中的目录加进本会话的安全区与系统提示词。写走
+      // `Agent.addAdditionalDirectory`（与 `/add-dir` 同一个方法，不另写判定），
+      // 不加 `remember` —— 会话级生效，不落 `.wave/settings.local.json`。
+      case "getAdditionalDirectories":
+        return { directories: this.getAdditionalDirectories(sessionId) };
+      case "addAdditionalDirectory":
+        return this.addAdditionalDirectory(
+          typeof p.directory === "string" ? p.directory : "",
+          sessionId,
+        );
       // 远控页按需取图（spec「点消息里的图片路径看原图」）：路径来自消息正文、
       // 由用户在页面上点出来。会话在这里只用来确认调用方已经握手到某条活会话；
       // 判型（按解码后的真实容器）与压到单帧预算内都在 `imagePreview.ts` 里做，
@@ -1927,15 +1939,23 @@ export class AgentBridge {
     };
   }
 
-  private listGitBranches(workdir?: string): {
+  private async listGitBranches(workdir?: string): Promise<{
     branches: string[];
     current: string | null;
-  } {
+  }> {
     if (!workdir) {
       throw new RpcError(PROTOCOL_INTERNAL_ERROR, "workdir is required");
     }
-    // `windowsHide` is forced by `execFileSyncHidden`; `stdio[0] = "ignore"`
+    // `windowsHide` is forced by `execFileAsyncHidden`; `stdio[0] = "ignore"`
     // stays here because it is this call site's choice (no one writes stdin).
+    //
+    // Async on purpose — same rule as `utils/workspaceDiff.ts`: never
+    // execFileSync in this process. It is the shared `wave --stdio` server for
+    // every session on this host, so one synchronous `git` holds the event loop
+    // and every RPC behind it. Measured here: the query itself 363ms, and a
+    // `getMessages` issued alongside it went from ~10ms to ~400ms — a rail card
+    // asking for the branch must not delay the transcript (desktop-session-rail
+    // loads after the first screen, not in front of it).
     const gitOpts = {
       cwd: workdir,
       encoding: "utf8" as const,
@@ -1943,11 +1963,13 @@ export class AgentBridge {
     };
     let branchesRaw: string;
     try {
-      branchesRaw = execFileSyncHidden(
-        "git",
-        ["for-each-ref", "--format=%(refname:short)", "refs/heads"],
-        gitOpts,
-      ).trim();
+      branchesRaw = (
+        await execFileAsyncHidden(
+          "git",
+          ["for-each-ref", "--format=%(refname:short)", "refs/heads"],
+          gitOpts,
+        )
+      ).stdout.trim();
     } catch {
       throw new RpcError(
         PROTOCOL_INTERNAL_ERROR,
@@ -1962,11 +1984,13 @@ export class AgentBridge {
       : [];
     let current: string | null = null;
     try {
-      const head = execFileSyncHidden(
-        "git",
-        ["rev-parse", "--abbrev-ref", "HEAD"],
-        gitOpts,
-      ).trim();
+      const head = (
+        await execFileAsyncHidden(
+          "git",
+          ["rev-parse", "--abbrev-ref", "HEAD"],
+          gitOpts,
+        )
+      ).stdout.trim();
       // Detached HEAD prints "HEAD" — treat as no current branch.
       current = head && head !== "HEAD" ? head : null;
     } catch {
@@ -2772,6 +2796,35 @@ export class AgentBridge {
   private getPermissionMode(sessionId?: string): { mode: PermissionMode } {
     const entry = this.requireSessionForRead(sessionId);
     return { mode: entry.agent.getPermissionMode() };
+  }
+
+  /**
+   * 本会话此刻生效的附加目录（配置里的 `permissions.additionalDirectories` 与
+   * `/add-dir` 加进来的合并去重，正是系统提示词里列出的那一份）。只读快照，
+   * 不触发模型请求 —— `Agent.getAdditionalDirectories()` 已经是这个口径。
+   */
+  private getAdditionalDirectories(sessionId?: string): string[] {
+    const entry = this.requireSessionForRead(sessionId);
+    return entry.agent.getAdditionalDirectories();
+  }
+
+  /**
+   * 把一个目录加进本会话的安全区与系统提示词（CLI `/add-dir` 的同一条链路：
+   * `Agent.addAdditionalDirectory` → `PermissionManager.addInstanceAdditionalDirectory`）。
+   * 会话级生效、不写配置文件（`remember` 只有 CLI 的 `--remember` 才带）。
+   *
+   * 回包带**加完之后**的整份列表：调用方（桌面端环境卡）拿它直接画，不必再问一次。
+   */
+  private async addAdditionalDirectory(
+    directory: string,
+    sessionId?: string,
+  ): Promise<{ directories: string[] }> {
+    const entry = this.requireSession(sessionId);
+    if (!directory) {
+      throw new Error("addAdditionalDirectory: directory is required");
+    }
+    await entry.agent.addAdditionalDirectory(directory);
+    return { directories: entry.agent.getAdditionalDirectories() };
   }
 
   /**

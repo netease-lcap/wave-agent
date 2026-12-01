@@ -3,7 +3,11 @@ import { render, screen } from "@testing-library/react";
 import React from "react";
 import { DesktopApp } from "../../src/components/DesktopApp";
 import { prunePanelGroupCache } from "../../src/components/ChatApp";
-import { WRITE_TOOL_NAME, EDIT_TOOL_NAME } from "wave-agent-sdk/constants";
+import {
+  WRITE_TOOL_NAME,
+  EDIT_TOOL_NAME,
+  REPL_TOOL_NAME,
+} from "wave-agent-sdk/constants";
 import {
   createMockVscode,
   openFileInDesktopPanel,
@@ -12,7 +16,7 @@ import {
 } from "./test-utils";
 import { fixtures } from "wave-webview-fixtures";
 import {
-  collectWriteEditBlocks,
+  collectWriteBlocks,
   extractToolTargetPath,
   pathsMatch,
 } from "../../src/utils/fileAutoRefresh";
@@ -70,7 +74,7 @@ afterEach(() => {
 });
 
 describe("fileAutoRefresh utils", () => {
-  it("collectWriteEditBlocks returns Write/Edit blocks with stage, success and target path", () => {
+  it("collectWriteBlocks returns write blocks with settled state and target paths", () => {
     const messages = [
       messageWithTool("m1", {
         id: "t1",
@@ -85,19 +89,22 @@ describe("fileAutoRefresh utils", () => {
         stage: "running",
       }),
     ];
-    const refs = collectWriteEditBlocks(messages);
+    const refs = collectWriteBlocks(messages);
     expect(refs).toHaveLength(2);
     expect(refs[0]).toMatchObject({
       messageId: "m1",
       blockId: "t1",
-      stage: "end",
-      success: true,
-      targetPath: "/work/a/src/a.ts",
+      settled: true,
+      targetPaths: ["/work/a/src/a.ts"],
     });
-    expect(refs[1]).toMatchObject({ blockId: "t2", stage: "running" });
+    expect(refs[1]).toMatchObject({
+      blockId: "t2",
+      settled: false,
+      targetPaths: [],
+    });
   });
 
-  it("collectWriteEditBlocks skips non-Write/Edit tools and id-less blocks", () => {
+  it("collectWriteBlocks skips non-writer tools and id-less blocks", () => {
     const messages = [
       messageWithTool("m1", {
         id: "t1",
@@ -118,7 +125,7 @@ describe("fileAutoRefresh utils", () => {
         ],
       },
     ] as unknown as Message[];
-    expect(collectWriteEditBlocks(messages)).toHaveLength(0);
+    expect(collectWriteBlocks(messages)).toHaveLength(0);
   });
 
   it("extractToolTargetPath parses file_path and tolerates bad JSON", () => {
@@ -211,6 +218,63 @@ describe("ChatApp desktop file-panel auto refresh", () => {
     });
     // Soft refresh: old content stays until the host reply lands.
     expect(codeText()).toBe("old content");
+  });
+
+  // 核心工具收进 REPL（`enableReplCoreTools`）之后写文件只发生在脚本里：面板必须
+  // 跟着 `REPL` 块的结束刷新，否则改完文件右侧还是旧内容。
+  it("re-reads the panel's file when a REPL block that wrote it completes", () => {
+    window.waveHostType = "desktop";
+    const { vscode } = renderDesktop({ workdir: "/work/a" });
+    sendHostMessage(
+      fixtures.setInitialState({
+        messages: [
+          messageWithTool("m1", {
+            id: "t1",
+            name: REPL_TOOL_NAME,
+            stage: "running",
+          }),
+        ],
+        workdir: "/work/a",
+      }),
+    );
+    openFileInDesktopPanel(
+      "/work/a/src/a.ts",
+      { content: "old content" },
+      "/work/a",
+    );
+    expect(codeText()).toBe("old content");
+    const before = openFilePosts(vscode).length;
+
+    sendCommand("updateToolBlock", {
+      params: {
+        messageId: "m1",
+        id: "t1",
+        name: REPL_TOOL_NAME,
+        stage: "end",
+        success: true,
+        data: {
+          ok: true,
+          stdout: [],
+          fileOps: [
+            { kind: "read", path: "/work/a/src/b.ts", tool: "Read" },
+            {
+              kind: "write",
+              path: "/work/a/src/a.ts",
+              tool: EDIT_TOOL_NAME,
+              additions: 2,
+              deletions: 0,
+            },
+          ],
+        },
+      },
+    });
+
+    const posts = openFilePosts(vscode);
+    expect(posts).toHaveLength(before + 1);
+    expect(posts[before]).toMatchObject({
+      command: "openFile",
+      path: "/work/a/src/a.ts",
+    });
   });
 
   it("matches a relative tool path against the absolute panel path via workdir", () => {

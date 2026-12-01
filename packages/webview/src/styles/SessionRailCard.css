@@ -21,104 +21,6 @@
   padding-top: 10px;
 }
 
-/* ── 图标条档（spec desktop-session-rail.md 场景 45/46）──────────────────
-   61px 里画不出标题行与正文：卡片收成一枚 36px 的方形标识（标题首字），点开才把
-   这张卡摊成浮层。几何上还有一处必须一起改——卡与卡之间的分隔线与 10px 前导空白
-   在图标条里会变成一排栅栏，一并去掉。 */
-.session-rail-card[data-compact="true"] {
-  position: relative;
-  display: flex;
-  justify-content: center;
-  gap: 0;
-}
-
-.session-rail-card[data-compact="true"]
-  + .session-rail-card[data-compact="true"] {
-  border-top: none;
-  padding-top: 0;
-}
-
-.session-rail-strip-button {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: 36px;
-  padding: 0;
-  border: none;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--vscode-foreground);
-  cursor: pointer;
-}
-
-/* 悬停/展开态与卡头那两颗图标按钮同一套令牌（静止透明、悬停铺
-   `--cc-fill-hover` 并提亮墨色，深色取 8% 白那一档），不另立一套观感。 */
-.session-rail-strip-button:hover,
-.session-rail-strip-button[aria-expanded="true"] {
-  background: var(--cc-fill-hover, #eef0f3);
-  color: #1f2329;
-}
-
-[data-theme="dark"] .session-rail-strip-button:hover,
-[data-theme="dark"] .session-rail-strip-button[aria-expanded="true"] {
-  background: rgba(255, 255, 255, 0.08);
-  color: #ffffff;
-}
-
-.session-rail-strip-button:focus-visible {
-  outline: 1px solid var(--vscode-focusBorder, #007fd4);
-  outline-offset: 2px;
-}
-
-/* 图标条里的那枚标识：原先是标题首字（13/600），现在换成 16px 图标（见
-   `SessionRailStripIcons.tsx` 的选件表）。盒子钉成 16×16 居中，图标自己的视框
-   就是 16，摆进来不需要再借字体行高去对位；字号的声明留着，是给「没登记的卡
-   退回首字」那一路用的。 */
-.session-rail-strip-glyph {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 1;
-  color: inherit;
-}
-
-/* 图标一律吃按钮的字色（静止是 `--vscode-foreground`，悬停/摊开时按钮自己提亮），
-   不在这里另设一档。 */
-.session-rail-strip-glyph svg {
-  display: block;
-  color: inherit;
-}
-
-/* 摊开的那张卡：浮在对话列之上（往左探出 252px），列宽一点不动 —— 降级的意义
-   就是「窄的时候不挤别人」，所以摊开也不许把对话列压窄。壳子四件套与「⋯」浮层
-   同档（bg-overlay + 1px border + 12px radius + shadow-popover）。 */
-.session-rail-strip-flyout {
-  position: absolute;
-  top: 0;
-  right: calc(100% + 8px);
-  z-index: 30;
-  width: 244px;
-  max-height: min(60vh, 420px);
-  overflow-y: auto;
-  padding: 10px 12px 12px;
-  border: 1px solid
-    var(
-      --cc-border-lighter,
-      var(--vscode-menu-border, rgba(128, 128, 128, 0.28))
-    );
-  border-radius: var(--cc-radius-lg, 12px);
-  background: var(
-    --cc-bg-overlay,
-    var(--vscode-menu-background, var(--vscode-panel-background))
-  );
-  box-shadow: var(--cc-shadow-popover, 0 0 12px rgba(0, 0, 0, 0.12));
-}
-
 .session-rail-card-header {
   display: flex;
   align-items: center;
@@ -193,14 +95,6 @@
    尾部按钮组无条件贴右缘：撑开剩余空间的 `.session-rail-card-summary` 是可选
    prop（`summary?`），没有它时卡头里就没有别的 flex 项能吸收剩余空间，两颗
    按钮就会贴着标题。 */
-/* 这两颗图标按钮现在各自套在 `Tooltip` 的包裹层里（图标按钮必须带气泡提示，
-   见 `common-components.md`：图标按钮 = 可及名 + 共享 Tooltip），所以卡头的
-   flex 项是 `.tooltip-container` 而不是按钮本身。贴右缘的 `margin-left: auto`
-   只能挂在包裹层上 —— 按钮在定宽包裹层里已没有自由空间可吸。 */
-.session-rail-card-open-tip {
-  margin-left: auto;
-}
-
 .session-rail-card-open {
   display: flex;
   align-items: center;
@@ -208,6 +102,7 @@
   flex-shrink: 0;
   width: 22px;
   height: 22px;
+  margin-left: auto;
   padding: 0;
   border: none;
   border-radius: 8px;
@@ -322,6 +217,35 @@
   color: var(--vscode-descriptionForeground, #999);
 }
 
+/* 「还有 N 个」/「收起」那一行：它不只是提示，是折起来的行唯一的入口。
+   几何与 .session-rail-empty 逐值相同（同一内衬与负外边距，字落在标题那条线
+   上），只多出可点的样子：悬停底色 + 焦点环。 */
+.session-rail-expander {
+  box-sizing: content-box;
+  width: 100%;
+  margin: 0 -4px;
+  padding: 2px 4px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--vscode-descriptionForeground, #999);
+  font: inherit;
+  font-size: 12px;
+  line-height: 20px;
+  text-align: left;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+
+.session-rail-expander:hover {
+  background: var(--vscode-list-hoverBackground, rgba(128, 128, 128, 0.14));
+}
+
+.session-rail-expander:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder, #1676d2);
+  outline-offset: -1px;
+}
+
 /* ── 卡片「⋯」浮层与列底部「已隐藏 N 张 · 恢复」 ──────────────────────────
    「卡片的顺序与隐藏」这条能力的样式统一落在本文件（SessionRail.css 只放列的
    骨架几何，不再往里混卡片级视觉）。 */
@@ -329,13 +253,13 @@
 .session-rail-card-menu-wrap {
   position: relative;
   flex-shrink: 0;
-  /* 与 `.session-rail-card-open-tip` 同一条规则：尾部按钮组自己贴右缘，不靠摘要
+  /* 与 `.session-rail-card-open` 同一条规则：尾部按钮组自己贴右缘，不靠摘要
      撑开。两颗并排时只有前一颗吸收剩余空间 —— 两条 `margin-left: auto` 会平分
      自由空间，把「打开面板」推到行中间。 */
   margin-left: auto;
 }
 
-.session-rail-card-open-tip + .session-rail-card-menu-wrap {
+.session-rail-card-open + .session-rail-card-menu-wrap {
   margin-left: 0;
 }
 
@@ -363,13 +287,11 @@
   outline-offset: -1px;
 }
 
-/* 浮层贴在「⋯」下方 4px、右对齐。**挂在 body 上**（`--fixed` 那个修饰类，坐标由
-   SessionRailCard 的 placeMenu 按「⋯」的视口坐标算）：宽列档 `.session-rail-body`
-   是 `overflow-y: auto`、图标条档 `.session-rail-strip-flyout` 也是
-   `overflow-y: auto` + `max-height`，留在卡片里就会被这两个裁剪盒切断 ——
-   卡片贴着列体底缘时三条只露得出一两条（1201 评论「下拉列表被切断」）。
-   与文件标签的「更多文件」菜单同一套做法：`position: fixed` + 视口坐标，
-   下方放不下时翻到「⋯」上方。
+/* 浮层贴在「⋯」下方 4px、右对齐，但**挂在 body 上**（`--fixed` 那个修饰类，坐标由
+   SessionRailCard 的 placeMenu 按「⋯」的视口坐标算）：列体 `.session-rail-body` 是
+   `overflow-y: auto`，留在卡片里就会被这个裁剪盒切断 —— 卡片贴着列体底缘时三条只
+   露得出一两条（1201 评论「下拉列表被切断」）。与文件标签的「更多文件」菜单同一套
+   做法：`position: fixed` + 视口坐标，下方放不下时翻到「⋯」上方。
 
    几何按 `common-components.md` 的菜单契约：浮层 12px 圆角 + 8px 内衬、与触发器
    间距 4px（`design-system.md`「Menu gap defaults to 4px without an arrow」）；
@@ -402,8 +324,7 @@
 }
 
 /* 挂到 body 的那一支：坐标走内联样式，这里只把定位方式与层级换掉。
-   60 压在列的所有层之上（摊开卡 30 / 选中项 21 / 吸顶用户话 20），
-   又低于 Tooltip 的 10000。 */
+   60 压在列的所有层之上（摊开卡 30 / 吸顶用户话 20），又低于 Tooltip 的 10000。 */
 .session-rail-card-menu--fixed {
   position: fixed;
   top: auto;

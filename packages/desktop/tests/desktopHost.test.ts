@@ -5,6 +5,7 @@ import * as path from "path";
 import { createHash } from "crypto";
 import { BASH_TOOL_NAME, MESSAGE_PAGE_SIZE } from "wave-agent-sdk/constants";
 import { fixtures, type HostToWebviewMessage } from "wave-webview-fixtures";
+import { DevServerManager } from "../src/main/devServers/manager";
 
 // ---------------------------------------------------------------------------
 // fs mock — ConfigStore persistence + desktopHost's tmpdir/artifact helpers
@@ -15,6 +16,11 @@ const h = vi.hoisted(() => ({
   existingPaths: new Set<string>(),
   // Paths that exist but are directories (file panel local reads).
   dirPaths: new Set<string>(),
+  // fs.watchFile / unwatchFile calls — the dev-server config hot-reload poller.
+  // The fs mock had neither, so the desktopHost suite could not reach any code
+  // path that loads launch.json before this was added.
+  watchFileCalls: [] as string[],
+  unwatchFileCalls: [] as string[],
   // realpath overrides: a path that is a symlink to somewhere else (the file
   // panel's workdir containment check resolves both ends).
   realpaths: new Map<string, string>(),
@@ -301,6 +307,12 @@ vi.mock("fs", () => ({
   }),
   mkdirSync: vi.fn(),
   existsSync: vi.fn((p: string) => h.existingPaths.has(p)),
+  watchFile: vi.fn((p: string) => {
+    h.watchFileCalls.push(p);
+  }),
+  unwatchFile: vi.fn((p: string) => {
+    h.unwatchFileCalls.push(p);
+  }),
   promises: {
     mkdir: vi.fn(async () => undefined),
     writeFile: vi.fn(async (p: string, data: string | Buffer) => {
@@ -609,6 +621,11 @@ vi.mock("wave-agent-sdk/host", async (importOriginal) => ({
     stopBackgroundTask = vi.fn(async () => true);
     getWorkflowRuns = vi.fn(async () => []);
     getMcpServers = vi.fn(async () => []);
+    // 会话的附加目录（CLI `/add-dir` 那一条）：环境卡上的「+」走这两个方法。
+    // 加目录是**幂等**的（SDK 那边去重），所以重复添加时长度不变 —— 宿主就是
+    // 靠前后长度差判断「这次真加进去了没有」。
+    getAdditionalDirectories = vi.fn(async () => [] as string[]);
+    addAdditionalDirectory = vi.fn(async (directory: string) => [directory]);
     connectMcpServer = vi.fn(async () => true);
     disconnectMcpServer = vi.fn(async () => true);
     // 弹窗那批命令由服务端组装：SDK 那一半 + 本入口（`surface: "desktop"`）的
@@ -1102,6 +1119,8 @@ type MockAgent = {
   stopBackgroundTask: ReturnType<typeof vi.fn>;
   getWorkflowRuns: ReturnType<typeof vi.fn>;
   getMcpServers: ReturnType<typeof vi.fn>;
+  getAdditionalDirectories: ReturnType<typeof vi.fn>;
+  addAdditionalDirectory: ReturnType<typeof vi.fn>;
   connectMcpServer: ReturnType<typeof vi.fn>;
   disconnectMcpServer: ReturnType<typeof vi.fn>;
   removeMcpServer: ReturnType<typeof vi.fn>;
@@ -1204,6 +1223,8 @@ beforeEach(() => {
   h.files.clear();
   h.existingPaths.clear();
   h.dirPaths.clear();
+  h.watchFileCalls.length = 0;
+  h.unwatchFileCalls.length = 0;
   h.realpaths.clear();
   h.writeFileError = null;
   h.writeFileSyncError = null;
@@ -7926,6 +7947,311 @@ describe("misc commands", () => {
     const { host } = await readyHost();
     await host.dispose();
     expect(lastAgent().destroy).toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// dev servers (desktop-dev-servers.md)
+// ---------------------------------------------------------------------------
+
+describe("dev servers (desktop-dev-servers.md)", () => {
+  /** launch.json 的落盘位置：宿主与 launchConfig 都用 path.resolve 后的绝对路径。 */
+  const launchFileOf = (workdir: string) =>
+    path.join(path.resolve(workdir), ".wave", "launch.json");
+
+  /** 往 mock 的 fs 文件表里塞一份 launch.json。 */
+  const seedLaunchConfig = (workdir: string, configurations: unknown[]) => {
+    h.files.set(
+      launchFileOf(workdir),
+      JSON.stringify({ configurations }, null, 2),
+    );
+  };
+
+  /**
+   * 一条会话索引。worktree 会话的两个目录是不同的：cwd 是工作树，workdir 是
+   * 侧边栏分组用的原仓库根，所以两者都要能单独指定。
+   */
+  const indexEntry = (sessionId: string, cwd: string, workdir = cwd) => ({
+    sessionId,
+    title: sessionId,
+    host: "local",
+    workdir,
+    cwd,
+    createdAt: 1,
+    lastActiveAt: 1,
+  });
+
+  it("desktopDevServersSync 广播整表：条目带绝对 workdir，坏条目计入 unavailableByWorkdir", async () => {
+    const { host, sent } = createHost();
+    const workdir = path.resolve("/work/a");
+    seedLaunchConfig("/work/a", [
+      { name: "web", runtimeExecutable: "npm", runtimeArgs: ["run", "dev"] },
+      // 缺 runtimeExecutable：launchConfig 跳过这一条并计数（场景 4），
+      // 卡片底部靠这个数字显示「N 条配置不可用」。
+      { name: "broken", runtimeArgs: ["run", "start"] },
+    ]);
+
+    await host.handleWebviewMessage({
+      command: "desktopDevServersSync",
+      workdir: "/work/a",
+    });
+
+    const change = sent("devServersChange").at(-1);
+    expect(change?.servers).toEqual([
+      { id: `${workdir}::web`, name: "web", workdir, status: "stopped" },
+    ]);
+    // 坏条目数按工作根下发（卡片底部「1 条配置不可用」）；键是宿主的绝对
+    // 路径，不是 webview 传进来的原始字符串（归一由下一条用例钉）。
+    expect(change?.unavailableByWorkdir).toEqual({ [workdir]: 1 });
+  });
+
+  it("同一服务名重复 sync 不重复出现，坏条目计数也不累加", async () => {
+    const { host, sent } = createHost();
+    const workdir = path.resolve("/work/a");
+    seedLaunchConfig("/work/a", [
+      { name: "web", runtimeExecutable: "npm", runtimeArgs: ["run", "dev"] },
+    ]);
+
+    for (let i = 0; i < 3; i += 1) {
+      await host.handleWebviewMessage({
+        command: "desktopDevServersSync",
+        workdir: "/work/a",
+      });
+    }
+
+    // 同一个工作根的另一种写法（webview 的 sessionCwd 可能带尾部分隔符）：
+    // 归一之后必须落到同一条记录、同一张 map 键上，否则卡片按自己那份
+    // 绝对路径查不到条目。
+    await host.handleWebviewMessage({
+      command: "desktopDevServersSync",
+      workdir: "/work/a/.",
+    });
+
+    const change = sent("devServersChange").at(-1);
+    // 记录按 id（工作根 + 名字）去重：换成「每次 sync 追加一条」就是两行同名卡。
+    expect(change?.servers).toHaveLength(1);
+    expect(change?.servers[0]?.name).toBe("web");
+    // 每轮都重新读盘，计数是「这一份文件里坏了几条」而不是累计值；
+    // 键也只有一个，说明两次 sync 落在同一个工作根上。
+    expect(change?.unavailableByWorkdir).toEqual({ [workdir]: 0 });
+  });
+
+  it("desktopDevServerLogs 用请求里的 id 查日志，回包字段叫 serverId", async () => {
+    const { host, sent } = createHost();
+    const id = `${path.resolve("/work/a")}::web`;
+
+    await host.handleWebviewMessage({
+      command: "desktopDevServerLogs",
+      id,
+      requestId: "logs-1",
+    });
+
+    // 请求带 id、回包带 serverId（契约两侧字段名不同）；把 id 原样回成 id
+    // 会让 webview 认不出这份历史属于哪个服务。
+    expect(sent("desktopDevServerLogsResult")).toEqual([
+      {
+        command: "desktopDevServerLogsResult",
+        paneId: "pane-1",
+        requestId: "logs-1",
+        serverId: id,
+        lines: [],
+      },
+    ]);
+  });
+
+  it("desktopDevServerAdd 拒绝不可用候选：ok=false 且不写 launch.json", async () => {
+    const { host, sent } = createHost();
+    // 这一笔不该走到启动；桩上只为「万一走到了，断言能抓住」。
+    const startSpy = vi.spyOn(DevServerManager.prototype, "start");
+    try {
+      await host.handleWebviewMessage({
+        command: "desktopDevServerAdd",
+        workdir: "/work/a",
+        requestId: "add-1",
+        candidate: {
+          name: "dev",
+          framework: "unknown",
+          port: 3000,
+          // 白名单外的 runner：静态发现会标 runner-not-allowed，宿主落盘前
+          // 还要自己再验一遍（候选来自页面，不能信）。
+          runtimeExecutable: "cargo",
+          runtimeArgs: ["run"],
+          blockedReason: "runner-not-allowed",
+        },
+      });
+
+      expect(sent("desktopDevServerAddResult")).toEqual([
+        {
+          command: "desktopDevServerAddResult",
+          paneId: "pane-1",
+          requestId: "add-1",
+          name: "dev",
+          ok: false,
+          error: "这条候选不可用：runner-not-allowed",
+        },
+      ]);
+      // 不写盘、不启动：不可用的候选一律不能一键落成配置。
+      expect(h.files.has(launchFileOf("/work/a"))).toBe(false);
+      expect(startSpy).not.toHaveBeenCalled();
+    } finally {
+      // 断言必须赶在 mockRestore 之前 —— restore 会连带清空调用记录。
+      startSpy.mockRestore();
+    }
+  });
+
+  it("desktopDevServerAdd 接受合法候选：ok=true、launch.json 追加一条、立刻交给 manager 启动", async () => {
+    const { host, sent } = createHost();
+    const workdir = path.resolve("/work/a");
+    const launchFile = launchFileOf("/work/a");
+    h.existingPaths.add(workdir);
+    seedLaunchConfig("/work/a", [
+      { name: "web", runtimeExecutable: "npm", runtimeArgs: ["run", "dev"] },
+    ]);
+    // 启动那一步会真的 spawn 一个 npm，这一笔只钉「落盘 + 交给 manager 启动」；
+    // 进程托管本身由 devServers.manager.test.ts 用注入的 spawn 覆盖。
+    const startSpy = vi
+      .spyOn(DevServerManager.prototype, "start")
+      .mockResolvedValue({ ok: true });
+    try {
+      await host.handleWebviewMessage({
+        command: "desktopDevServerAdd",
+        workdir: "/work/a",
+        requestId: "add-2",
+        candidate: {
+          name: "vite",
+          framework: "vite",
+          port: 5173,
+          runtimeExecutable: "npm",
+          runtimeArgs: ["run", "vite"],
+        },
+      });
+
+      expect(sent("desktopDevServerAddResult")).toEqual([
+        {
+          command: "desktopDevServerAddResult",
+          paneId: "pane-1",
+          requestId: "add-2",
+          name: "vite",
+          ok: true,
+        },
+      ]);
+      const written = JSON.parse(String(h.files.get(launchFile))) as {
+        configurations: unknown[];
+      };
+      // 追加而不是覆盖：用户原有的那条必须原样留着（写坏了等于删配置）。
+      expect(written.configurations).toEqual([
+        { name: "web", runtimeExecutable: "npm", runtimeArgs: ["run", "dev"] },
+        {
+          name: "vite",
+          runtimeExecutable: "npm",
+          runtimeArgs: ["run", "vite"],
+          port: 5173,
+        },
+      ]);
+      // 落盘之后必须接着启动：配置写好了不启动，用户还要自己点一次「启动」。
+      expect(startSpy).toHaveBeenCalledWith(workdir, "vite");
+    } finally {
+      startSpy.mockRestore();
+    }
+  });
+
+  it("desktopDevServerStopAll 没有运行中的服务时回 ok=true", async () => {
+    const { host, sent } = createHost();
+
+    await host.handleWebviewMessage({
+      command: "desktopDevServerStopAll",
+      workdir: "/work/a",
+      requestId: "stop-all-1",
+    });
+
+    expect(sent("desktopDevServerStopAllResult")).toEqual([
+      {
+        command: "desktopDevServerStopAllResult",
+        paneId: "pane-1",
+        requestId: "stop-all-1",
+        ok: true,
+      },
+    ]);
+  });
+
+  it("删会话时该工作根上再无别的会话，才停这个根上的服务（场景 27）", async () => {
+    const { host, store } = await readyHost();
+    // worktree 会话：停的是工作树（cwd），不是侧边栏分组用的原仓库根（workdir）。
+    store.upsertSession(indexEntry("del-1", "/work/solo", "/work/repo"));
+    const stopSpy = vi
+      .spyOn(DevServerManager.prototype, "stopForWorkdir")
+      .mockResolvedValue(undefined);
+    try {
+      await host.handleWebviewMessage({
+        command: "desktopDeleteSession",
+        sessionId: "del-1",
+      });
+
+      // 停的是**归一后的绝对路径**：宿主把索引里的 cwd 直接 path.resolve 后传下去。
+      expect(stopSpy).toHaveBeenCalledTimes(1);
+      expect(stopSpy).toHaveBeenCalledWith(path.resolve("/work/solo"));
+    } finally {
+      stopSpy.mockRestore();
+    }
+  });
+
+  it("同一工作根下还有别的会话时，删会话不停服务", async () => {
+    const { host, store } = await readyHost();
+    store.upsertSession(indexEntry("del-1", "/work/shared"));
+    store.upsertSession(indexEntry("keep-1", "/work/shared"));
+    const stopSpy = vi
+      .spyOn(DevServerManager.prototype, "stopForWorkdir")
+      .mockResolvedValue(undefined);
+    try {
+      await host.handleWebviewMessage({
+        command: "desktopDeleteSession",
+        sessionId: "del-1",
+      });
+
+      // 服务按工作根归属、不是按会话：同目录还有会话就一条都不能停。
+      expect(stopSpy).not.toHaveBeenCalled();
+    } finally {
+      stopSpy.mockRestore();
+    }
+  });
+
+  it("dispose() 收回 launch.json 的轮询并正常返回", async () => {
+    const { host } = createHost();
+    seedLaunchConfig("/work/a", []);
+    await host.handleWebviewMessage({
+      command: "desktopDevServersSync",
+      workdir: "/work/a",
+    });
+    const watched = h.watchFileCalls.slice();
+    expect(watched).toEqual([
+      path.join(path.resolve("/work/a"), ".wave", "launch.json"),
+      path.join(path.resolve("/work/a"), ".claude", "launch.json"),
+    ]);
+
+    await expect(host.dispose()).resolves.toBeUndefined();
+
+    // 漏掉 unwatchFile 的轮询会在窗口销毁后继续读盘（Electron 退出前还会
+    // 触发一次 refresh，对着已经没了的 webContents 推消息）。
+    expect(h.unwatchFileCalls.slice().sort()).toEqual(watched.slice().sort());
+  });
+
+  it("manager 的 dispose 卡住时，宿主退出仍在上限内返回（4s 上限）", async () => {
+    const { host } = createHost();
+    // 模拟一棵杀不干净的进程树：manager.dispose() 永不 resolve。
+    const hang = vi
+      .spyOn(DevServerManager.prototype, "dispose")
+      .mockReturnValue(new Promise<void>(() => {}));
+    vi.useFakeTimers();
+    try {
+      const disposed = host.dispose();
+      // 退出总预算只有 5s（quitHandler 的 SHUTDOWN_TIMEOUT_MS），disposeDevServers
+      // 用 Promise.race 把等待截到 4s：时钟推过去之后退出必须已经完成。
+      await vi.advanceTimersByTimeAsync(4000);
+      await expect(disposed).resolves.toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+      hang.mockRestore();
+    }
   });
 });
 
@@ -18032,5 +18358,117 @@ describe("desktopExportSessionTranscript", () => {
 
     expect(dialog.showSaveDialog).not.toHaveBeenCalled();
     expect(sent("showToast").at(-1)?.toast.message).toBe("没有可导出的会话");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 环境卡上的「+ 添加目录」
+// ---------------------------------------------------------------------------
+
+/**
+ * spec desktop/desktop-session-rail.md「环境卡的各行」场景 66–72。
+ *
+ * 语义照 CLI 的 `/add-dir`：加进来即进本会话的安全区与系统提示词，会话级生效、
+ * 不落配置文件。宿主这一侧的职责只有三件 —— 弹系统目录选择器、把路径交给 agent、
+ * 把**新的**列表推回界面（行由那份列表画，宿主和前端都不乐观造行）。「这次到底
+ * 加进去了没有」也交给 agent（它幂等），宿主只看前后长度。
+ */
+describe("环境卡「+ 添加目录」", () => {
+  const PICKED = path.resolve("/work/shared");
+  type OpenResult = Awaited<ReturnType<typeof dialog.showOpenDialog>>;
+
+  /** 让系统目录选择器答一次「用户选了 picked」。 */
+  function pickDirectory(picked: string): void {
+    vi.mocked(dialog.showOpenDialog).mockImplementationOnce(
+      async () =>
+        ({ canceled: false, filePaths: [picked] }) as unknown as OpenResult,
+    );
+  }
+
+  it("选中目录就加进这个会话，并把新列表推回界面", async () => {
+    const { host, sent } = await readyHost();
+    const agent = lastAgent();
+    // 第一次读 = 加之前（一条）；加完之后宿主会再读一次推给界面（两条）。
+    agent.getAdditionalDirectories
+      .mockResolvedValueOnce(["/work/a-shared"])
+      .mockResolvedValue(["/work/a-shared", PICKED]);
+    agent.addAdditionalDirectory.mockResolvedValue(["/work/a-shared", PICKED]);
+    pickDirectory(PICKED);
+
+    await host.handleWebviewMessage({
+      command: "desktopAddAdditionalDirectory",
+    });
+
+    // 弹的是系统目录选择器（只能选目录），选完把绝对路径交给 SDK —— 判定与去重
+    // 都在那边，宿主不另写一套。
+    expect(dialog.showOpenDialog).toHaveBeenCalledTimes(1);
+    // 与 `messageBoxMessage` 同一个坑：electron 的类型只把单参数重载留给
+    // `mock.calls`，第二个实参在类型上不存在。
+    const openCall = vi.mocked(dialog.showOpenDialog).mock
+      .calls[0] as unknown as [unknown, { properties?: string[] }];
+    expect(openCall[1].properties).toEqual(["openDirectory"]);
+    expect(agent.addAdditionalDirectory).toHaveBeenCalledWith(PICKED);
+
+    // 界面那一行只认推过去的列表：加完必须带着新列表再推一次。
+    await vi.waitFor(() => {
+      expect(sent("desktopAdditionalDirectories").at(-1)?.directories).toEqual([
+        "/work/a-shared",
+        PICKED,
+      ]);
+    });
+    expect(sent("showToast").at(-1)?.toast.message).toBe(
+      `已把 ${path.basename(PICKED)} 加进本会话的安全区`,
+    );
+  });
+
+  it("用户取消选择器：什么都不加、不推、不弹提示", async () => {
+    const { host, sent } = await readyHost();
+    const agent = lastAgent();
+    // 开机时压过了几份列表（挂载 / 推会话状态各一次），只比「这次点完有没有新的」。
+    const pushes = sent("desktopAdditionalDirectories").length;
+
+    await host.handleWebviewMessage({
+      command: "desktopAddAdditionalDirectory",
+    });
+
+    // 默认 mock 就是 canceled —— 取消是他自己关掉了弹窗，不需要再解释一遍。
+    expect(agent.addAdditionalDirectory).not.toHaveBeenCalled();
+    expect(sent("desktopAdditionalDirectories")).toHaveLength(pushes);
+    expect(sent("showToast")).toHaveLength(0);
+  });
+
+  it("目录本来就在会话里：照样推列表，提示改成「已经能用」", async () => {
+    const { host, sent } = await readyHost();
+    const agent = lastAgent();
+    // 幂等：加完还是这一份，长度没变。
+    agent.getAdditionalDirectories.mockResolvedValue([PICKED]);
+    agent.addAdditionalDirectory.mockResolvedValue([PICKED]);
+    pickDirectory(PICKED);
+
+    await host.handleWebviewMessage({
+      command: "desktopAddAdditionalDirectory",
+    });
+
+    await vi.waitFor(() => {
+      expect(sent("desktopAdditionalDirectories").at(-1)?.directories).toEqual([
+        PICKED,
+      ]);
+    });
+    expect(sent("showToast").at(-1)?.toast.message).toBe(
+      `这个会话已经能用 ${PICKED} 了`,
+    );
+  });
+
+  it("这个分屏还没有会话：说明先发一条消息，不弹选择器", async () => {
+    const { host, sent } = createHost();
+
+    await host.handleWebviewMessage({
+      command: "desktopAddAdditionalDirectory",
+    });
+
+    expect(dialog.showOpenDialog).not.toHaveBeenCalled();
+    expect(sent("showToast").at(-1)?.toast.message).toBe(
+      "这个分屏还没有会话，先发一条消息再添加目录",
+    );
   });
 });

@@ -78,7 +78,6 @@ describe("对话信息栏 · 进度卡", () => {
       "session-rail-progress-row--in_progress",
     );
     expect(rows[4].className).toContain("session-rail-progress-row--pending");
-    expect(within(card).queryByTestId("session-rail-progress-more")).toBeNull();
   });
 
   it("待办为空时返回 null，整卡不占位", () => {
@@ -86,7 +85,9 @@ describe("对话信息栏 · 进度卡", () => {
     expect(container.innerHTML).toBe("");
   });
 
-  it("默认最多 6 行，多出来的报「还有 N 项」", () => {
+  it("待办再多也全部列出，不折行", () => {
+    // 参考 Claude Code 桌面端：进度卡是把 steps 全列，没有条数上限，
+    // 也就没有「还有 N 项」这类折叠出口。
     const todos = Array.from({ length: 8 }, (_, index) => ({
       content: `第 ${index + 1} 条待办`,
       status: index < 2 ? ("completed" as const) : ("pending" as const),
@@ -97,33 +98,14 @@ describe("对话信息栏 · 进度卡", () => {
     expect(within(card).getByText("2/8")).toBeTruthy();
     expect(
       within(card).getAllByTestId("session-rail-progress-row"),
-    ).toHaveLength(6);
-    expect(within(card).getByText("第 6 条待办")).toBeTruthy();
-    expect(within(card).queryByText("第 7 条待办")).toBeNull();
-    expect(
-      within(card).getByTestId("session-rail-progress-more").textContent,
-    ).toBe("还有 2 项");
-  });
-
-  it("给了 maxRows 就按它截断", () => {
-    const todos = Array.from({ length: 5 }, (_, index) => ({
-      content: `第 ${index + 1} 条待办`,
-      status: "pending" as const,
-    }));
-    render(<ProgressCard todos={todos} maxRows={2} />);
-
-    const card = screen.getByTestId("session-rail-card-progress");
-    expect(
-      within(card).getAllByTestId("session-rail-progress-row"),
-    ).toHaveLength(2);
-    expect(
-      within(card).getByTestId("session-rail-progress-more").textContent,
-    ).toBe("还有 3 项");
+    ).toHaveLength(8);
+    expect(within(card).getByText("第 8 条待办")).toBeTruthy();
+    expect(within(card).queryByTestId("session-rail-progress-more")).toBeNull();
   });
 });
 
 describe("对话信息栏 · 后台任务卡", () => {
-  it("正常渲染：摘要给运行中数量，每行描述 + 状态字，只有运行中的行带圆点", () => {
+  it("正常渲染：摘要给运行中数量，每行描述 + 状态字，行首没有状态标记", () => {
     render(<BackgroundTasksCard tasks={tasks} />);
 
     const card = screen.getByTestId("session-rail-card-backgroundTasks");
@@ -141,15 +123,11 @@ describe("对话信息栏 · 后台任务卡", () => {
     expect(within(rows[1]).getByText("已完成")).toBeTruthy();
     expect(within(rows[2]).getByText("失败")).toBeTruthy();
 
-    expect(
-      within(rows[0]).getByTestId("session-rail-background-task-dot"),
-    ).toBeTruthy();
-    expect(
-      within(rows[1]).queryByTestId("session-rail-background-task-dot"),
-    ).toBeNull();
-    expect(
-      within(rows[2]).queryByTestId("session-rail-background-task-dot"),
-    ).toBeNull();
+    // 行首不放状态标记（圆点只在运行中行有，就会把任务名整体推右 12px，同一张卡
+    // 里对不齐）：每一行的第一个子元素都是任务名本身。
+    for (const row of rows) {
+      expect(row.firstElementChild?.className).toBe("session-rail-row-primary");
+    }
   });
 
   it("任务为空时返回 null，整卡不占位", () => {
@@ -180,6 +158,71 @@ describe("对话信息栏 · 后台任务卡", () => {
     expect(
       within(card).getByTestId("session-rail-background-task-more").textContent,
     ).toBe("还有 2 个");
+
+    // 折起来的任务得有出路：那一行是按钮，点一次全展开、再点收起。
+    const more = within(card).getByTestId("session-rail-background-task-more");
+    expect(more.tagName).toBe("BUTTON");
+    fireEvent.click(more);
+    expect(
+      within(card).getAllByTestId("session-rail-background-task-row"),
+    ).toHaveLength(6);
+    expect(within(card).getByText("sleep 6")).toBeTruthy();
+    expect(more).toHaveTextContent("收起");
+    fireEvent.click(more);
+    expect(
+      within(card).getAllByTestId("session-rail-background-task-row"),
+    ).toHaveLength(4);
+    expect(within(card).queryByText("sleep 5")).toBeNull();
+  });
+
+  it("运行中的行有「停止」，点击走 onStop，stoppingId 命中的那条转圈并禁用", () => {
+    const onStop = vi.fn();
+    const { unmount } = render(
+      <BackgroundTasksCard tasks={tasks} onStop={onStop} stoppingId={null} />,
+    );
+
+    const rows = screen.getAllByTestId("session-rail-background-task-row");
+    // 只有运行中那条有得停：已完成 / 失败的行右侧只有状态字。
+    const stop = within(rows[0]).getByTestId(
+      "session-rail-background-task-stop",
+    );
+    expect(stop.getAttribute("aria-label")).toBe("停止任务");
+    expect(
+      within(rows[1]).queryByTestId("session-rail-background-task-stop"),
+    ).toBeNull();
+    expect(
+      within(rows[2]).queryByTestId("session-rail-background-task-stop"),
+    ).toBeNull();
+
+    // 状态字与行右缘之间是**定宽槽**：停不了的行也占同一个槽，右端才不会一
+    // 行一个位置（对齐由构造保证，不看按钮文案多宽）。
+    for (const row of rows) {
+      expect(row.querySelector(".session-rail-task-slot")).not.toBeNull();
+    }
+
+    fireEvent.click(stop);
+    expect(onStop).toHaveBeenCalledWith("t1");
+
+    unmount();
+
+    // 命令已发出、回执未到：图标换转圈并禁用（spec 场景 54）。
+    render(
+      <BackgroundTasksCard tasks={tasks} onStop={onStop} stoppingId="t1" />,
+    );
+    const stopping = screen.getByTestId("session-rail-background-task-stop");
+    expect(stopping.getAttribute("data-stopping")).toBe("true");
+    expect(stopping.getAttribute("aria-label")).toBe("正在停止任务");
+    expect(
+      within(stopping).getByTestId("session-rail-background-task-stop-spinner"),
+    ).not.toBeNull();
+    expect(stopping.hasAttribute("disabled")).toBe(true);
+  });
+
+  it("不给 onStop 就不渲染停止按钮（纯摘要视图）", () => {
+    render(<BackgroundTasksCard tasks={tasks} />);
+    expect(
+      screen.queryByTestId("session-rail-background-task-stop"),
+    ).toBeNull();
   });
 
   it("给了 onOpen 才有打开箭头，点击走回调", () => {

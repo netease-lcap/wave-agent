@@ -1,0 +1,60 @@
+/* 对话信息栏「服务」卡（spec desktop/desktop-dev-servers.md 场景 1/8/12）。
+   行本身复用 SessionRailCard.css 的 .session-rail-row 系列（主文案省略、次要信息
+   12px），这里只补这一卡独有的三样：失败态的红色状态字、行尾那颗「停止」文字钮、
+   以及可点行的焦点环。颜色只取 vscode 主题变量与卡片壳同款 `--cc-*` 令牌，不另立
+   一套观感。 */
+
+/* 行是 role="button" 的 div（行尾还要放一颗真按钮，button 不能套 button），
+   卡片壳那套 .session-rail-row 已经给了 cursor: pointer 与 hover 底，这里只
+   补键盘焦点环：负 inset 让轮廓落在行的内衬上，不外扩 4px 的 hover 底色边界。 */
+.session-rail-servers-row:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder, #007fd4);
+  outline-offset: -1px;
+}
+
+/* 失败是这一列里唯一需要用户动手的信号，单独染红（与连接器卡的失败态同色同源）。 */
+.session-rail-servers-row[data-status="failed"] .session-rail-servers-status {
+  color: var(--vscode-errorForeground, #f14c4c);
+}
+
+/* 已退出 / 未运行的行把服务名压成次要色：这两档是「现在没它什么事」，不该和跑着的
+   服务抢同一档亮度。启动失败**不**压暗 —— 它恰恰要看。 */
+.session-rail-servers-row[data-status="exited"] .session-rail-row-primary,
+.session-rail-servers-row[data-status="stopped"] .session-rail-row-primary {
+  color: var(--vscode-descriptionForeground, #999);
+}
+
+/* 行尾「停止」：22px 热区装 12px 文字，与卡头那组图标按钮同一套四档色（静止
+   `--cc-composer-icon`、hover 铺 `--cc-fill-hover` 并把墨色提亮），只是把 22px 的
+   方框换成文字宽度。18px 高比行内容高（20px）矮 2px，不会把行撑出 24px。 */
+.session-rail-servers-stop {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  height: 18px;
+  padding: 0 6px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--cc-composer-icon, #565a60);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.session-rail-servers-stop:hover {
+  background: var(--cc-fill-hover, #eef0f3);
+  color: #1f2329;
+}
+
+[data-theme="dark"] .session-rail-servers-stop:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+}
+
+.session-rail-servers-stop:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder, #007fd4);
+  outline-offset: -1px;
+}

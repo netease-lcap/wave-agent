@@ -1,6 +1,9 @@
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { SEND_USER_FILE_TOOL_NAME } from "wave-agent-sdk/constants";
+import {
+  ASK_USER_QUESTION_TOOL_NAME,
+  SEND_USER_FILE_TOOL_NAME,
+} from "wave-agent-sdk/constants";
 import type { Message, MessageBlock } from "wave-agent-sdk/types";
 import { buildFocusItems } from "../../src/utils/focusItems";
 
@@ -58,6 +61,19 @@ const delivery = (
       ],
     },
     ...extra,
+  }) as unknown as MessageBlock;
+
+/** 一次 `AskUserQuestion` 调用：待答时 stage 还没到 end。 */
+const question = (
+  id: string,
+  stage: "streaming" | "end" = "streaming",
+): MessageBlock =>
+  ({
+    type: "tool",
+    id,
+    name: ASK_USER_QUESTION_TOOL_NAME,
+    stage,
+    data: { questions: [] },
   }) as unknown as MessageBlock;
 
 const foldOf = (items: ReturnType<typeof buildFocusItems>["items"]) =>
@@ -742,5 +758,109 @@ describe("buildFocusItems", () => {
     const card = items[1];
     if (card.kind !== "message") throw new Error("expected message");
     expect(card.message.id).toBe("a1");
+  });
+
+  it("提问待答时，同一条消息的正文临时留卡外（思考仍收着）", () => {
+    // 真实形状：模型先说一句、再调 `AskUserQuestion`。待答期间用户要读上面那段
+    // 说明才能回答，所以正文临时留卡外（spec 场景 10）；思考不算，仍折在卡里。
+    const messages = [
+      user("u1"),
+      assistant("a1", [tool("t1", "end")]),
+      assistant("a2", [
+        { type: "reasoning", content: "想一想", stage: "end" },
+        { type: "text", content: "我建议先做 A，因为……", stage: "end" },
+        question("q1"),
+      ]),
+    ];
+    const { items, rowIndexByMessageIndex, processRowByMessageIndex } =
+      buildFocusItems(messages, true, true);
+
+    expect(items.map((item) => item.kind)).toEqual([
+      "message",
+      "fold",
+      "message",
+    ]);
+    const fold = items[1];
+    if (fold.kind !== "fold") throw new Error("expected fold");
+    expect(fold.live).toBe(true);
+    // 卡内是过程半：思考 + 那句还没结束的提问调用。
+    expect(fold.messages.map((message) => message.id)).toEqual([
+      "a1",
+      "a2:process",
+    ]);
+    expect(fold.messages[1].blocks.map((block) => block.type)).toEqual([
+      "reasoning",
+      "tool",
+    ]);
+    // 卡外那半只有正文。
+    const kept = items[2];
+    if (kept.kind !== "message") throw new Error("expected message");
+    expect(kept.message.id).toBe("a2:kept");
+    expect(kept.message.blocks.map((block) => block.type)).toEqual(["text"]);
+    expect(rowIndexByMessageIndex).toEqual([0, 1, 2]);
+    expect(processRowByMessageIndex).toEqual([-1, -1, 1]);
+  });
+
+  it("答完这一轮继续跑时，那段正文收回卡内", () => {
+    // 用户答完、模型接着干活（末条又调了工具）：待答信号消失，正文回到卡里。
+    const messages = [
+      user("u1"),
+      assistant("a1", [tool("t1", "end")]),
+      assistant("a2", [text("我建议先做 A，因为……"), question("q1", "end")]),
+      assistant("a3", [tool("t2", "streaming")]),
+    ];
+    const { items } = buildFocusItems(messages, true, true);
+
+    expect(items.map((item) => item.kind)).toEqual(["message", "fold"]);
+    const fold = items[1];
+    if (fold.kind !== "fold") throw new Error("expected fold");
+    expect(fold.messages.map((message) => message.id)).toEqual([
+      "a1",
+      "a2",
+      "a3",
+    ]);
+    expect(fold.messages[1].blocks.map((block) => block.type)).toEqual([
+      "text",
+      "tool",
+    ]);
+  });
+
+  it("待答时展开这一轮，正文仍在卡外、卡内只放过程半", () => {
+    const messages = [
+      user("u1"),
+      assistant("a1", [tool("t1", "end")]),
+      assistant("a2", [text("我建议先做 A，因为……"), question("q1")]),
+    ];
+    const { items } = buildFocusItems(
+      messages,
+      true,
+      true,
+      new Set(["focus-fold:u1"]),
+    );
+
+    expect(items.map((item) => item.kind)).toEqual([
+      "message",
+      "fold",
+      "message",
+      "message",
+      "message",
+    ]);
+    // 展开只放出这一轮的过程（a1 与 a2 的思考 + 提问调用），正文仍在卡外。
+    expect(items[2].kind === "message" && items[2].message.id).toBe("a1");
+    expect(items[3].kind === "message" && items[3].message.id).toBe(
+      "a2:process",
+    );
+    expect(items[4].kind === "message" && items[4].message.id).toBe("a2:kept");
+  });
+
+  it("待答但这条消息没有正文时不多出一行", () => {
+    const messages = [
+      user("u1"),
+      assistant("a1", [tool("t1", "end")]),
+      assistant("a2", [question("q1")]),
+    ];
+    const { items } = buildFocusItems(messages, true, true);
+
+    expect(items.map((item) => item.kind)).toEqual(["message", "fold"]);
   });
 });

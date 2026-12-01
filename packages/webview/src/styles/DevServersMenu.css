@@ -1,0 +1,268 @@
+/* 预览面板头部的「服务」下拉（spec desktop/desktop-dev-servers.md 场景 9、14）。
+   视觉沿用仓库既有菜单族的配方（MoreMenu / PanelToggleMenu 那套：12px 字号、
+   24~28px 条目、8px 面板圆角、`--vscode-menu-*` 与 `--cc-*` 两层令牌），不引入
+   新的颜色体系。两层令牌的写法与 PreviewPane / BackgroundTasksPane 一致：
+   桌面端取产品层的 `--cc-*`，插件端回落宿主注入的 `--vscode-*`。 */
+
+/* 锚点容器：只用来把触发按钮放进工具条的 flex 行里，并给它一个定位上下文
+   （菜单本身是 fixed 锚定的，见 utils/anchoredMenu）。 */
+.dev-servers-menu-anchor {
+  position: relative;
+  display: flex;
+  flex-shrink: 0;
+}
+
+/* 触发按钮：形制照预览工具条那套「带文字的工具条按钮」—— 24 高、圆角 6、
+   透明底 + hover 铺底。它比同排的 24×24 图标键宽（要放「服务」二字 + 角标），
+   所以宽度自适应，高度与图标键对齐，工具条不会因此长高。 */
+.dev-servers-menu-trigger {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 6px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--vscode-foreground);
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.dev-servers-menu-trigger:hover {
+  background: var(--vscode-list-hoverBackground);
+}
+
+/* 展开态给个常驻底色：菜单开着时用户要能看出「是这个按钮开的」，否则鼠标一移开
+   就没有任何线索（气泡按钮族同款处理）。 */
+.dev-servers-menu-trigger[data-open="true"] {
+  background: var(--vscode-list-hoverBackground);
+}
+
+.dev-servers-menu-trigger:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder, #007fd4);
+  outline-offset: -1px;
+}
+
+/* 运行中计数角标：底色走状态语义层（running = 蓝，与工具块/任务列表同源），
+   数字用白色 —— 它是「有几个进程正在我这台机器上跑」，用弱化的灰会读成注释。 */
+.dev-servers-menu-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 4px;
+  box-sizing: border-box;
+  border-radius: 7px;
+  background: var(--cc-state-running, #2f5edb);
+  color: #ffffff;
+  font-size: 10px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 浮层：位置（fixed / top / left / maxHeight）由 useAnchoredMenuStyle 内联给出，
+   这里只管外观。`box-sizing` 必须给 —— 内联 width 260 加上左右内衬与描边，
+   不开 border-box 会撑到 262+。 */
+.dev-servers-menu-popup {
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  box-sizing: border-box;
+  padding: 6px;
+  background: var(--cc-bg-overlay, var(--vscode-menu-background, #252526));
+  border: 1px solid
+    var(
+      --cc-border-lighter,
+      var(--vscode-widget-border, rgba(128, 128, 128, 0.35))
+    );
+  border-radius: 8px;
+  box-shadow: var(--cc-shadow-popover, 0 4px 16px rgba(0, 0, 0, 0.36));
+  color: var(--vscode-foreground);
+  font-size: 12px;
+}
+
+.dev-servers-menu-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dev-servers-menu-empty {
+  padding: 8px 6px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--vscode-descriptionForeground, #8b8b8b);
+}
+
+/* 一条服务：左边「名字 + 状态」占满剩余宽度、右边两颗动作。
+   行本身不是按钮（里面还要放按钮，button 不能套 button），整行只做布局。 */
+.dev-servers-menu-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  padding: 0 4px 0 6px;
+  border-radius: 4px;
+}
+
+.dev-servers-menu-row:hover {
+  background: var(--vscode-list-hoverBackground);
+}
+
+/* 名字 + 状态竖排：菜单只有 264 宽，横排会把 `localhost:5173` 挤成省略号；
+   竖排两行都在，且名字过长时只省略名字那一行。 */
+.dev-servers-menu-row-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  flex: 1;
+  min-width: 0;
+}
+
+.dev-servers-menu-row-name {
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dev-servers-menu-row-status {
+  overflow: hidden;
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--vscode-descriptionForeground, #8b8b8b);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 失败是这一档里唯一需要用户动手的信号，单独染红（与信息栏那张卡、连接器卡同色）。
+   运行中用状态绿点不了字 —— 名字已经说明是哪条，再把整行染绿反而抢注意力。 */
+.dev-servers-menu-row[data-status="failed"] .dev-servers-menu-row-status {
+  color: var(--cc-state-failed, var(--vscode-errorForeground, #d92d20));
+}
+
+/* 已退出 / 未运行：名字压成次要色（这两档「现在没它什么事」），启动失败**不**压暗
+   —— 它恰恰要看。 */
+.dev-servers-menu-row[data-status="exited"] .dev-servers-menu-row-name,
+.dev-servers-menu-row[data-status="stopped"] .dev-servers-menu-row-name {
+  color: var(--vscode-descriptionForeground, #8b8b8b);
+}
+
+.dev-servers-menu-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+/* 行内动作（运行 / 停止）：22 高热区 + 6 圆角，hover 铺底。禁用态只降墨色、
+   保留可读性 —— 它是「正在跑所以不能点」，不是这条不存在。 */
+.dev-servers-menu-action {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  padding: 0 6px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--vscode-foreground);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.dev-servers-menu-action:hover {
+  background: var(--vscode-list-hoverBackground);
+}
+
+.dev-servers-menu-action:disabled {
+  color: var(--vscode-disabledForeground, var(--cc-text-disabled, #8b8b8b));
+  cursor: default;
+}
+
+/* hover 规则对禁用元素照样命中，不显式压回就会出现「灰着但一亮一亮」。 */
+.dev-servers-menu-action:disabled,
+.dev-servers-menu-action:disabled:hover {
+  background: transparent;
+}
+
+.dev-servers-menu-action:focus-visible,
+.dev-servers-menu-item:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder, #007fd4);
+  outline-offset: -1px;
+}
+
+/* 「全部停止」确认态里那两颗：确认键走危险色（要杀进程），取消键保持中性。 */
+.dev-servers-menu-action--danger {
+  color: var(--cc-state-failed, var(--vscode-errorForeground, #d92d20));
+  font-weight: 500;
+}
+
+/* 菜单级的整行动作（全部停止 / 显示服务日志 / 让 AI 识别）：与行内动作同高，
+   但占满整行宽度，左对齐 —— 它们不是某一条服务的属性。 */
+.dev-servers-menu-item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  box-sizing: border-box;
+  height: 28px;
+  padding: 0 6px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--vscode-foreground);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dev-servers-menu-item:hover {
+  background: var(--vscode-list-hoverBackground);
+}
+
+.dev-servers-menu-separator {
+  height: 1px;
+  margin: 4px 2px;
+  background: var(
+    --vscode-menu-separatorBackground,
+    var(--cc-border-lighter, rgba(128, 128, 128, 0.3))
+  );
+}
+
+/* 两段式确认块：整块换掉「全部停止」那一行，提示语 + 确认 / 取消。提示语
+   压成次要色 —— 它是一句话，不是可点的东西。 */
+.dev-servers-menu-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 2px 0;
+}
+
+.dev-servers-menu-confirm-text {
+  padding: 2px 6px;
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--vscode-descriptionForeground, #8b8b8b);
+}
+
+.dev-servers-menu-confirm .dev-servers-menu-action {
+  justify-content: flex-start;
+  width: 100%;
+  height: 26px;
+  box-sizing: border-box;
+  font-weight: 400;
+  text-align: left;
+}

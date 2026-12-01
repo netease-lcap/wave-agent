@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import mermaid from "mermaid";
 import { Tooltip } from "./Tooltip";
+import { ZoomPanViewer } from "./ZoomPanViewer";
 import { MaximizeIcon } from "./HeaderIcons";
 import { isDarkTheme } from "../utils/theme";
 import { isDesktopHost } from "../utils/platform";
@@ -9,13 +10,6 @@ import "../styles/MermaidRenderer.css";
 interface MermaidRendererProps {
   content: string;
   className?: string;
-}
-
-interface FullscreenModalProps {
-  isOpen: boolean;
-  onClose: () => void;
-  svgContent: string;
-  originalContent: string;
 }
 
 let currentMermaidTheme: "default" | "dark" | null = null;
@@ -83,132 +77,6 @@ const cleanMermaidSyntax = (content: string): string => {
       .replace(/\r\n/g, "\n")
       // Remove extra whitespace
       .replace(/\s+$/gm, "")
-  );
-};
-
-const FullscreenModal: React.FC<FullscreenModalProps> = ({
-  isOpen,
-  onClose,
-  svgContent,
-}) => {
-  const [scale, setScale] = useState(1);
-  const [position, setPosition] = useState({ x: 0, y: 0 });
-  const [isDragging, setIsDragging] = useState(false);
-  const [dragStart, setDragStart] = useState({ x: 0, y: 0 });
-  const modalRef = useRef<HTMLDivElement>(null);
-  const contentRef = useRef<HTMLDivElement>(null);
-
-  // 关窗时把缩放与位移复位（下次打开从 100%、居中开始）。复位在 render 期做完：
-  // isOpen 翻成 false 的同一帧状态就归位，不必再等一次 effect 提交。
-  const [wasOpen, setWasOpen] = useState(isOpen);
-  if (wasOpen !== isOpen) {
-    setWasOpen(isOpen);
-    if (!isOpen) {
-      setScale(1);
-      setPosition({ x: 0, y: 0 });
-    }
-  }
-
-  const handleWheel = useCallback((e: WheelEvent) => {
-    e.preventDefault();
-    const delta = e.deltaY > 0 ? -0.1 : 0.1;
-    setScale((prevScale) => Math.max(0.1, Math.min(5, prevScale + delta)));
-  }, []);
-
-  const handleMouseDown = useCallback(
-    (e: React.MouseEvent) => {
-      setIsDragging(true);
-      setDragStart({ x: e.clientX - position.x, y: e.clientY - position.y });
-    },
-    [position],
-  );
-
-  const handleMouseMove = useCallback(
-    (e: MouseEvent) => {
-      if (isDragging) {
-        setPosition({
-          x: e.clientX - dragStart.x,
-          y: e.clientY - dragStart.y,
-        });
-      }
-    },
-    [isDragging, dragStart],
-  );
-
-  const handleMouseUp = useCallback(() => {
-    setIsDragging(false);
-  }, []);
-
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        onClose();
-      }
-    };
-
-    if (isOpen) {
-      document.addEventListener("keydown", handleKeyDown);
-      document.addEventListener("mousemove", handleMouseMove);
-      document.addEventListener("mouseup", handleMouseUp);
-      const contentEl = contentRef.current;
-      if (contentEl) {
-        contentEl.addEventListener("wheel", handleWheel, { passive: false });
-      }
-
-      return () => {
-        document.removeEventListener("keydown", handleKeyDown);
-        document.removeEventListener("mousemove", handleMouseMove);
-        document.removeEventListener("mouseup", handleMouseUp);
-        if (contentEl) {
-          contentEl.removeEventListener("wheel", handleWheel);
-        }
-      };
-    }
-  }, [isOpen, handleWheel, handleMouseMove, handleMouseUp, onClose]);
-
-  const resetView = () => {
-    setScale(1);
-    setPosition({ x: 0, y: 0 });
-  };
-
-  if (!isOpen) return null;
-
-  return (
-    <div
-      className="mermaid-fullscreen-modal"
-      ref={modalRef}
-      onClick={(e) => e.target === modalRef.current && onClose()}
-    >
-      <div className="fullscreen-header">
-        <div className="fullscreen-controls">
-          <button onClick={resetView} className="control-btn" title="重置视图">
-            <i className="codicon codicon-refresh"></i> 重置
-          </button>
-          <span className="zoom-info">{Math.round(scale * 100)}%</span>
-        </div>
-        <button onClick={onClose} className="close-btn" title="关闭 (ESC)">
-          ✕
-        </button>
-      </div>
-
-      <div
-        className="fullscreen-content"
-        ref={contentRef}
-        onMouseDown={handleMouseDown}
-        style={{ cursor: isDragging ? "grabbing" : "grab" }}
-      >
-        <div
-          className="fullscreen-diagram"
-          style={{
-            transform: `translate(${position.x}px, ${position.y}px) scale(${scale})`,
-            transformOrigin: "center center",
-          }}
-          dangerouslySetInnerHTML={{ __html: svgContent }}
-        />
-      </div>
-
-      <div className="fullscreen-help">滚轮缩放 | 拖拽移动 | ESC关闭</div>
-    </div>
   );
 };
 
@@ -510,12 +378,16 @@ export const MermaidRenderer: React.FC<MermaidRendererProps> = ({
         </div>
       </div>
 
-      <FullscreenModal
+      <ZoomPanViewer
         isOpen={isFullscreen}
         onClose={() => setIsFullscreen(false)}
-        svgContent={svgContent}
-        originalContent={content}
-      />
+        label="图表"
+      >
+        <div
+          className="mermaid-fullscreen-svg"
+          dangerouslySetInnerHTML={{ __html: svgContent }}
+        />
+      </ZoomPanViewer>
     </>
   );
 };

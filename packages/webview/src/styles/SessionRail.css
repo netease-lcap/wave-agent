@@ -4,8 +4,8 @@
    只兜住「内容不许反向撑宽」。 */
 
 .session-rail {
-  /* 宽度按 inline 给的 280 算总数（含左侧 1px 分隔线）：阈值 640/842 是按 280 推的，
-     多出来的 1px 会让「刚好放得下」的档位差一像素。 */
+  /* 宽度按 inline 给的 280 算总数（含左侧 1px 分隔线）：两条阈值 640 / 900 都是按
+     280 推的，多出来的 1px 会让「刚好放得下」的那一档差一像素。 */
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
@@ -29,51 +29,6 @@
   margin-top: var(--desktop-panel-top-offset, 45px);
   align-self: stretch;
   height: auto;
-}
-
-/* ── 图标条档（spec desktop-session-rail.md 场景 45/46）──────────────────
-   列宽 61：每张卡收成一枚首字标识（卡片自己的样式在 SessionRailCard.css），栏标题
-   与「已隐藏 N 张 · 恢复」那行由组件直接不渲染。这里只改几何。
-
-   `overflow` 从 hidden 改成 visible 是必须的：卡片摊开的浮层要往左探出列外，被这
-   一层裁掉就只剩一条 61px 的窄缝。放心交给外层 `.desktop-chat-body`（它本来就是
-   overflow:hidden）：浮层只在行内展开，不会盖到窗口外面。 */
-.session-rail--compact {
-  /* 浮层要盖在对话列之上：列是这一行的最后一个子元素，一个 z-index 就够。
-     取 3 而不是 1：右边的面板槽位里有一层 `.preview-guest-layer`（浏览器预览的
-     常驻 webview，`position:absolute; inset:0; z-index:2`，见 DesktopApp.css），
-     它铺满整个 `.desktop-chat-body`、盖到这一列头上。列压在 1 时，列自己的
-     摊开卡（z-index 30）和 hover 气泡（z-index 10000）都被锁在这一列里，
-     整体只能排在 2 之下 —— 预览 / 差异面板一起开着时气泡被预览页盖住、连轨道条
-     都点不到。抬到 3 = 压过预览常驻层，同时仍低于分屏拖拽浮层（5/6/7）、
-     欢迎页浮层顶栏（5）与面板左缘拖拽把手（10），那些照旧盖在这一列上面。 */
-  position: relative;
-  z-index: 3;
-  overflow: visible;
-}
-
-/* 摊开卡开着的那一刻，这一列要压过对话流里「悬浮展示的用户消息」：
-   `.sticky-user-wrapper` / `.sticky-user-message` 是 z-index 20（见
-   MessageList.css），而这一列整体被锁在 3 —— 摊开卡自己写的是 30，但它在
-   这一列的层叠上下文里，跟外面的 20 比的是 3，于是卡片被那张吸顶的用户
-   弹层压住（1201 评论：「对话流中用户的话悬浮展示时，卡片的层级也要高于
-   用户的话」）。
-
-   只在摊开卡存在时抬高（`:has` 命中，卡片是 `stripOpen` 才挂载的），平时
-   仍是 3：上面那段注释里让给分屏拖拽浮层（5/6/7）、欢迎页浮层顶栏（5）、
-   面板左缘拖拽把手（10）的关系一条不变。开着卡再去拖分屏是互斥操作，
-   21 也不必为此让步。 */
-.session-rail--compact:has(.session-rail-strip-flyout) {
-  z-index: 21;
-}
-
-.session-rail--compact .session-rail-body {
-  align-items: center;
-  gap: 2px;
-  /* 280 档的 12px 左右内衬在这里没有意义（内容只有 36px 的方块），上下留 8px
-     让第一枚标识离栏顶有一点呼吸。 */
-  padding: 8px 0;
-  overflow: visible;
 }
 
 .session-rail-header {

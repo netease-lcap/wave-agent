@@ -333,6 +333,7 @@ monorepo 场景里，子系统/子包会自带技能（`packages/api/.wave/skill
 4. **假设**给出 `--add-dir <dir>`，**当**会话启动时，**则**额外扫描 `<dir>/.wave/skills`、`<dir>/.claude/skills`、`<dir>/.agents/skills`（存在才扫），加载到的技能按项目级归类——因此 `--skills-sources project` 也管得住它们。
 5. **假设**给出了 `--skills-sources` 里不认识的值（如 `foo`），**当**启动时，**则**直接报错退出并列出合法值 `user, project`，不静默忽略（与 Claude Code `Invalid setting source: … Valid options are: …` 的口径一致）。
 6. **假设**某来源被关掉，**当**热加载监视建立时，**则**这些目录不被监视（关掉的来源新装技能不会触发重扫，也不需要立刻生效）。
+7. **假设**会话进行中用户执行 `/add-dir &lt;dir&gt;`（无论带不带 `--remember`），**当**该目录下存在技能目录时，**则**这些技能在当前会话立即可用——模型技能清单与 `/` 建议同时更新，无需重启；热加载监视也随之覆盖该目录。
 
 ---
 

@@ -20,6 +20,8 @@ function entry(name: string, path: string): ConversationFileEntry {
     path,
     name,
     displayPath: name,
+    // 文件面板的清单不看「写过没有」（产出卡才看），这里给最普通的一种。
+    written: false,
   };
 }
 

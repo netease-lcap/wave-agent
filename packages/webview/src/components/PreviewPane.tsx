@@ -277,6 +277,22 @@ export interface PreviewPaneProps {
   filePath?: string;
   /** 读源码文本。桌面端由 ChatApp 绑到宿主通道（补 paneId，本地/远程同一套）。 */
   onReadSource?: (path: string) => Promise<PreviewSourceOutcome>;
+  /**
+   * 工具条右端的额外内容（spec desktop-dev-servers.md 场景 14：桌面端的「服务」
+   * 下拉）。做成插槽而不是把服务逻辑搬进预览面板 —— 面板只管「显示一个 URL」，
+   * 服务状态归 ChatApp 与宿主，两者之间只走这一句 props。
+   */
+  toolbarExtra?: React.ReactNode;
+  /**
+   * body 底部的额外内容（场景 15-18：服务日志区）。它是 body 的**正常流**子元素
+   * 而不是浮层：日志区占多少高度，访客页就让出多少，不与页面内容互相遮挡。
+   */
+  footer?: React.ReactNode;
+  /**
+   * 空页（还没有地址）里的额外内容（场景 19-23：静态发现区）。有它时它接在原有
+   * 提示文案下面，空页整体可滚动 —— 候选多的时候不至于被裁掉。
+   */
+  emptyContent?: React.ReactNode;
 }
 
 /** 源码视图的三态（读盘是一笔异步请求，翻到源码的瞬间还没有内容）。 */
@@ -297,6 +313,9 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
   parked = false,
   filePath,
   onReadSource,
+  toolbarExtra,
+  footer,
+  emptyContent,
 }) => {
   // URL the address bar shows — "" while empty (blank pane awaiting an
   // address); follows in-guest navigation via did-navigate.
@@ -945,6 +964,7 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
               <OpenBrowserIcon className="preview-pane-icon" />
             </button>
           </Tooltip>
+          {toolbarExtra}
         </>
       }
       betweenToolbarAndBody={
@@ -1016,6 +1036,9 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
             className="preview-tab-new-icon"
           />
           <span>在上方地址栏输入网址开始预览</span>
+          {/* 空页发现区（场景 19）：只有桌面端会把这块递进来；插件端/无服务
+              配置时保持原来那一行提示，一个像素都不变。 */}
+          {emptyContent}
         </div>
       )}
       {loadError && !sourceMode && (
@@ -1033,6 +1056,7 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
           </button>
         </div>
       )}
+      {footer}
     </PaneShell>
   );
 };

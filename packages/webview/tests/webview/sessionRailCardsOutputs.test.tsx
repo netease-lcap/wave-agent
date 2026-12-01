@@ -10,6 +10,10 @@ import type { Message, ToolBlock } from "../../src/types";
  * 对话信息栏的「产出」卡与「连接器」卡（spec desktop-session-rail.md「列里首批承载
  * 的卡片」）。两张卡都是纯展示：这里只钉「画出来的字/色对不对」「空数组整卡不渲染」
  * 与「回调给了才可点」三件事，取数不在这一层。
+ *
+ * 产出卡的行只有一种内容 —— 本会话**写出**过的文件（读过的文件不进这张卡，那条
+ * 口径在 `conversationFiles` 的派生里筛，见 conversationFiles.test.ts 与
+ * sessionRailDesktop.test.tsx 的装配用例）；行尾是这次会话写它时的 `+N −M`。
  */
 
 /** Windows 路径的反斜杠按码点拼，免得测试源码里出现层层转义。 */
@@ -34,16 +38,17 @@ function touched(name: string, filePath: string): Message {
 
 describe("对话信息栏「产出」卡", () => {
   const ITEMS = [
-    { path: "/repo/src/app.ts" },
-    { path: "/repo/src/util.ts", kind: "diff" as const },
+    { path: "/repo/src/app.ts", lines: { additions: 12, deletions: 3 } },
+    // 删 0 行也照画（两个数是一起给的，行与行之间不跳）。
+    { path: "/repo/src/util.ts", lines: { additions: 4, deletions: 0 } },
     {
       path: "/repo/pages/index.html",
-      kind: "artifact" as const,
+      lines: { additions: 40, deletions: 12 },
       label: "运营活动原型",
     },
   ];
 
-  it("逐行列出末段文件名：完整路径进 title、名称走等宽字体、kind 各给前缀", () => {
+  it("逐行列出末段文件名：完整路径进 title、名称等宽、行尾给 +N −M", () => {
     render(<OutputsCard items={ITEMS} />);
 
     // 标题与摘要（摘要给总数，折叠起来也能看到）。
@@ -55,23 +60,33 @@ describe("对话信息栏「产出」卡", () => {
     const rows = screen.getAllByTestId(/^outputs-row-/);
     expect(rows).toHaveLength(3);
     expect(rows[0].getAttribute("title")).toBe("/repo/src/app.ts");
-    expect(rows[0].textContent).toBe("app.ts");
+    expect(rows[0].textContent).toBe("app.ts+12−3");
     expect(screen.queryByText("/repo/src/app.ts")).toBeNull();
 
     // 文件名等宽（从 CSS 取，路径要能对齐看）。
     const name = rows[0].querySelector(".session-rail-output-name")!;
     expect(getComputedStyle(name).fontFamily).toContain("monospace");
 
-    // kind 前缀：file 不给、diff 给增删号、artifact 给「作」字。
-    expect(rows[0].querySelector(".session-rail-output-prefix")).toBeNull();
-    expect(
-      rows[1].querySelector(".session-rail-output-prefix")?.textContent,
-    ).toBe("+/−");
-    expect(
-      rows[2].querySelector(".session-rail-output-prefix")?.textContent,
-    ).toBe("作");
-    // label 落在右侧次要信息位，行文案仍是文件名。
-    expect(rows[2].textContent).toBe("作index.html运营活动原型");
+    // 行尾增删数：增绿删红（outputs.css 里与改动条同一组 gitDecoration token）。
+    const add = rows[0].querySelector(".session-rail-output-add")!;
+    const del = rows[0].querySelector(".session-rail-output-del")!;
+    expect(add.textContent).toBe("+12");
+    expect(del.textContent).toBe("−3");
+    expect(getComputedStyle(add).color).toBe("rgb(115, 201, 145)");
+    expect(getComputedStyle(del).color).toBe("rgb(248, 81, 73)");
+    // 删 0 行照旧画（少一半也是「不知道」，与缺数不是一回事）。
+    expect(rows[1].textContent).toBe("util.ts+4−0");
+    // label 落在右侧次要信息位（在增删数之前），行文案仍以文件名为首。
+    expect(rows[2].textContent).toBe("index.html运营活动原型+40−12");
+  });
+
+  it("没有增删行数时不画（「不知道」不是「0 行」）", () => {
+    render(<OutputsCard items={[{ path: "/repo/src/a.ts" }]} />);
+
+    const row = screen.getByTestId("outputs-row-0");
+    expect(row.querySelector(".session-rail-output-counts")).toBeNull();
+    // 行本身照常显示文件名：写出过、只是不知道改了多少行。
+    expect(row.textContent).toBe("a.ts");
   });
 
   it("拆不出目录段的 label（展示名）整条作为次要信息，不参与路径消歧", () => {
@@ -155,6 +170,69 @@ describe("对话信息栏「产出」卡", () => {
 
     expect(screen.getAllByTestId(/^outputs-row-/)).toHaveLength(5);
     expect(screen.getByText("还有 1 个")).toBeInTheDocument();
+  });
+
+  it("「还有 N 个」是按钮：点一次全展开，再点「收起」收回", () => {
+    // 折起来的行不该是死信息 —— 折进「还有 N 个」的那几条在列里没有别的入口，
+    // 这一行不可点就等于看不到（对标 CC rail 的 Show more / Show less）。
+    const six = Array.from({ length: 6 }, (_, i) => ({
+      path: `/repo/f${i}.ts`,
+    }));
+    render(<OutputsCard items={six} />);
+
+    const more = screen.getByTestId("outputs-more");
+    expect(more.tagName).toBe("BUTTON");
+    expect(more).toHaveAttribute("aria-expanded", "false");
+
+    fireEvent.click(more);
+    expect(screen.getAllByTestId(/^outputs-row-/)).toHaveLength(6);
+    expect(more).toHaveTextContent("收起");
+    expect(more).toHaveAttribute("aria-expanded", "true");
+
+    fireEvent.click(more);
+    expect(screen.getAllByTestId(/^outputs-row-/)).toHaveLength(5);
+    expect(more).toHaveTextContent("还有 1 个");
+    expect(more).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("折起来的项没了就自动收回，再涨回上限以上仍是收起态", () => {
+    // 对齐 CC rail 折叠列表的重置口径（`u > 0 && !p && d(0)`）：不收回的话，卡会
+    // 一直保持展开，下次文件数涨过 5 就直接顶满整列。
+    const six = Array.from({ length: 6 }, (_, i) => ({
+      path: `/repo/f${i}.ts`,
+    }));
+    const three = six.slice(0, 3);
+    const { rerender } = render(<OutputsCard items={six} />);
+
+    fireEvent.click(screen.getByTestId("outputs-more"));
+    expect(screen.getAllByTestId(/^outputs-row-/)).toHaveLength(6);
+
+    // 列表缩到放得下：折叠行消失，展开态跟着归零。
+    rerender(<OutputsCard items={three} />);
+    expect(screen.queryByTestId("outputs-more")).toBeNull();
+
+    // 再涨回去：回到默认的 5 行 + 「还有 N 个」，不会直接全展开。
+    rerender(<OutputsCard items={six} />);
+    expect(screen.getAllByTestId(/^outputs-row-/)).toHaveLength(5);
+    expect(screen.getByTestId("outputs-more")).toHaveTextContent("还有 1 个");
+  });
+
+  it("展开态下文件又多了几个：保持展开，只有折项归零才收回", () => {
+    // CC 的重置只看「还有没有折项」（`!p`），列表涨长不算：用户点开的是「全部」，
+    // agent 再写几个文件也不该把它收回去。
+    const six = Array.from({ length: 6 }, (_, i) => ({
+      path: `/repo/f${i}.ts`,
+    }));
+    const eight = Array.from({ length: 8 }, (_, i) => ({
+      path: `/repo/f${i}.ts`,
+    }));
+    const { rerender } = render(<OutputsCard items={six} />);
+
+    fireEvent.click(screen.getByTestId("outputs-more"));
+    rerender(<OutputsCard items={eight} />);
+
+    expect(screen.getAllByTestId(/^outputs-row-/)).toHaveLength(8);
+    expect(screen.getByTestId("outputs-more")).toHaveTextContent("收起");
   });
 
   it("maxRows 由调用方给时按它折，且刚好放得下时不显示「还有」", () => {
@@ -265,5 +343,37 @@ describe("对话信息栏「连接器」卡", () => {
 
     render(<ConnectorsCard servers={SERVERS} />);
     expect(screen.queryByRole("button", { name: "管理连接器" })).toBeNull();
+  });
+
+  it("超过 3 个折成「还有 N 个」，点它展开、再点收起", () => {
+    // 参考 Claude Code 桌面端：连接器卡 limit: 3。
+    const many = Array.from({ length: 5 }, (_, i) => ({
+      name: `server-${i}`,
+      status: "connected" as const,
+    }));
+    render(<ConnectorsCard servers={many} />);
+
+    expect(screen.getAllByTestId(/^connectors-row-/)).toHaveLength(3);
+    expect(screen.queryByTestId("connectors-row-3")).toBeNull();
+
+    const more = screen.getByTestId("connectors-more");
+    expect(more.tagName).toBe("BUTTON");
+    expect(more).toHaveTextContent("还有 2 个");
+    expect(more).toHaveAttribute("aria-expanded", "false");
+
+    fireEvent.click(more);
+    expect(screen.getAllByTestId(/^connectors-row-/)).toHaveLength(5);
+    expect(screen.getByTestId("connectors-row-4")).toBeTruthy();
+    expect(more).toHaveAttribute("aria-expanded", "true");
+    expect(more).toHaveTextContent("收起");
+
+    fireEvent.click(more);
+    expect(screen.getAllByTestId(/^connectors-row-/)).toHaveLength(3);
+    expect(more).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("正好 3 个时不出现折叠行", () => {
+    render(<ConnectorsCard servers={SERVERS} />);
+    expect(screen.queryByTestId("connectors-more")).toBeNull();
   });
 });

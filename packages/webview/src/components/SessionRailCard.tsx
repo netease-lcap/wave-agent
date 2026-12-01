@@ -1,7 +1,5 @@
 import React, {
-  createContext,
   useCallback,
-  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -12,7 +10,6 @@ import React, {
 import { createPortal } from "react-dom";
 import { ChevronIcon } from "./ChevronIcon";
 import { MoreIcon } from "./HeaderIcons";
-import { SessionRailStripGlyph } from "./SessionRailStripIcons";
 import { Tooltip } from "./Tooltip";
 import { useClickOutside } from "../utils/useClickOutside";
 import "../styles/SessionRailCard.css";
@@ -70,17 +67,6 @@ export interface SessionRailCardSlots
   id?: string;
 }
 
-/**
- * 列此刻的形态（spec desktop-session-rail.md「窄态三档降级」场景 45/46）。
- *
- * 由列（`SessionRail`）给值，卡片自己只读：**什么时候**降级是列按行宽算的，卡片
- * 不需要知道；它只需要知道「现在是不是图标条档」，好把标题行换成图标条上的一枚
- * 标识。默认 `full` —— 单独渲染一张卡（单测、别处复用）时形态与改造前完全一致。
- */
-export const SessionRailCardModeContext = createContext<"full" | "compact">(
-  "full",
-);
-
 export const SessionRailCard: React.FC<SessionRailCardProps> = ({
   id,
   title,
@@ -96,7 +82,6 @@ export const SessionRailCard: React.FC<SessionRailCardProps> = ({
   onMoveDown,
 }) => {
   const bodyId = useId();
-  const stripFlyoutId = useId();
   const [selfCollapsed, setSelfCollapsed] = useState(defaultCollapsed);
   const isCollapsed = collapsed ?? selfCollapsed;
 
@@ -108,11 +93,10 @@ export const SessionRailCard: React.FC<SessionRailCardProps> = ({
   const hasActions = Boolean(onHide || onMoveUp || onMoveDown);
   const closeMenu = useCallback(() => setMenuOpen(false), []);
 
-  // 「⋯」浮层挂在 body 上（`position: fixed`）：它下沿一超出列体/摊开卡的滚动盒就
-  // 被裁掉 —— 宽列档 `.session-rail-body` 是 `overflow-y: auto`，图标条档
-  // `.session-rail-strip-flyout` 还是 `overflow-y: auto` + `max-height`，
-  // 两处都是裁剪容器（1201 评论：「这种状态下，下拉列表被切断」）。挂在 body 上
-  // 之后位置按「⋯」的视口坐标算，跟文件标签的「更多文件」菜单同一套做法。
+  // 「⋯」浮层挂在 body 上（`position: fixed`）：它下沿一超出列体的滚动盒就被裁掉
+  // —— `.session-rail-body` 是 `overflow-y: auto`（1201 评论：「这种状态下，下拉
+  // 列表被切断」）。挂在 body 上之后位置按「⋯」的视口坐标算，跟文件标签的
+  // 「更多文件」菜单同一套做法。
   //
   // 落位规则：默认贴「⋯」下方 4px、右对齐；下方放不下就翻到上方；四边各留 8px。
   // 菜单高度恒为三条（110，见 `.session-rail-card-menu`），但首帧还没挂载、
@@ -203,45 +187,6 @@ export const SessionRailCard: React.FC<SessionRailCardProps> = ({
     onCollapsedChange?.(next);
   };
 
-  // ── 图标条档（spec desktop-session-rail.md 场景 45/46）─────────────
-  // 61px 里画不出标题行与正文，卡片收成一枚首字标识（标题的第一个字，
-  // 「环境 → 环」）：它是这张卡在窄列里唯一的落点，悬停给完整标题，点它摊开
-  // 这张卡自己的浮层。标题不是字符串（理论上别的调用方可以传节点）时退到「•」，
-  // 宁可少一个可读的字，也不画一个空按钮。
-  const compact = useContext(SessionRailCardModeContext) === "compact";
-  const [stripOpen, setStripOpen] = useState(false);
-  const stripButtonRef = useRef<HTMLButtonElement>(null);
-  const flyoutRef = useRef<HTMLDivElement>(null);
-  const closeStrip = useCallback(() => setStripOpen(false), []);
-
-  // 与「⋯」同一套关闭口径：点浮层外面、按 ESC 都收起，ESC 关掉后焦点回到那枚
-  // 标识上（键盘用户不至于丢掉落点）。
-  //
-  // ⚠️ 必须把 `menuRef` 也算进来：卡片菜单挂在 body 上（不是浮层的后代），
-  // 点菜单项的那次 mousedown 若被当成「点了浮层外面」，浮层会先收起、菜单跟着
-  // 卸载，动作就跑不掉了。
-  useClickOutside({
-    refs: [flyoutRef, stripButtonRef, menuRef],
-    onClickOutside: closeStrip,
-    enabled: compact && stripOpen,
-  });
-  useEffect(() => {
-    if (!compact || !stripOpen) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      // 先关菜单、后关浮层：一次 ESC 只收一层（菜单自己的 ESC 在下面那份 effect 里）。
-      if (menuOpen) return;
-      setStripOpen(false);
-      stripButtonRef.current?.focus();
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [compact, stripOpen, menuOpen]);
-
-  const stripLabel = typeof title === "string" ? title : "卡片";
-
-  // 卡片本体：完整档直接画，图标条档摊在浮层里 —— 两种形态是同一份东西（标题行 +
-  // 正文 + 「⋯」），只有外层壳不同。
   const card = (
     <>
       <div className="session-rail-card-header">
@@ -352,44 +297,6 @@ export const SessionRailCard: React.FC<SessionRailCardProps> = ({
     </>
   );
 
-  if (compact) {
-    return (
-      <section
-        className="session-rail-card"
-        data-rail-section={id}
-        data-compact="true"
-        data-testid={`session-rail-card-${id}`}
-      >
-        <Tooltip text={stripLabel} position="bottom">
-          <button
-            type="button"
-            ref={stripButtonRef}
-            className="session-rail-strip-button"
-            data-testid={`session-rail-strip-${id}`}
-            aria-label={stripLabel}
-            aria-expanded={stripOpen}
-            aria-controls={stripFlyoutId}
-            onClick={() => setStripOpen((open) => !open)}
-          >
-            <span className="session-rail-strip-glyph" aria-hidden="true">
-              <SessionRailStripGlyph id={id} title={title} />
-            </span>
-          </button>
-        </Tooltip>
-        {stripOpen && (
-          <div
-            ref={flyoutRef}
-            id={stripFlyoutId}
-            className="session-rail-strip-flyout"
-            data-testid={`session-rail-strip-flyout-${id}`}
-          >
-            {card}
-          </div>
-        )}
-      </section>
-    );
-  }
-
   return (
     <section
       className="session-rail-card"
@@ -400,3 +307,62 @@ export const SessionRailCard: React.FC<SessionRailCardProps> = ({
     </section>
   );
 };
+
+/**
+ * 「还有 N 个」那一行背后的展开状态与开合动作：卡不用各写一份 useState。
+ *
+ * 折起来的项没了（列表变短、换会话带来另一份数据）就自动回到收起 —— 与 CC rail
+ * 那个 `nc` 组件同一口径（`u > 0 && !p && d(0)`）。不收回的话，下次列表再涨过
+ * 上限时卡会保持展开、直接把整列顶满，「卡不该被一张列表占满」这条就失效了。
+ */
+export function useRailExpansion(hiddenCount: number): [boolean, () => void] {
+  const [expanded, setExpanded] = useState(false);
+  // 入参变了就在渲染期把状态调回来（React 官方「adjusting state when a prop
+  // changes」那条路）。不塞进 effect：effect 里同步 setState 会多跑一轮渲染，
+  // lint 的 `react(set-state-in-effect)` 也挡。
+  const [lastHiddenCount, setLastHiddenCount] = useState(hiddenCount);
+  if (lastHiddenCount !== hiddenCount) {
+    setLastHiddenCount(hiddenCount);
+    if (hiddenCount === 0 && expanded) setExpanded(false);
+  }
+
+  const toggle = useCallback(() => setExpanded((prev) => !prev), []);
+  return [expanded, toggle];
+}
+
+export interface SessionRailExpanderProps {
+  /** 当前是否已展开：文案与 `aria-expanded` 都看它。 */
+  expanded: boolean;
+  /** 折起来的条数（收起态文案里的数字）；展开态不再用它。 */
+  hiddenCount: number;
+  /** 计数单位：卡里的东西按「个」还是按「项」数。 */
+  unit?: string;
+  onToggle: () => void;
+  testId?: string;
+}
+
+/**
+ * 卡正文末尾那行「还有 N 个」/「收起」。
+ *
+ * 这一行必须是按钮：折起来的行在列里没有第二个入口（列只有 280px，也没有悬停
+ * 浮层），做成纯文字就等于那几条永远看不到。点一次把折起来的全展开，再点收回
+ * —— 与对话流改动条（`turn-changes-more`）同一套口径与文案，界面上说中文，
+ * 不搬 CC 的 `Show more / Show less`。
+ */
+export const SessionRailExpander: React.FC<SessionRailExpanderProps> = ({
+  expanded,
+  hiddenCount,
+  unit = "个",
+  onToggle,
+  testId,
+}) => (
+  <button
+    type="button"
+    className="session-rail-expander"
+    aria-expanded={expanded}
+    data-testid={testId}
+    onClick={onToggle}
+  >
+    {expanded ? "收起" : `还有 ${hiddenCount} ${unit}`}
+  </button>
+);

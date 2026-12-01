@@ -22,6 +22,7 @@ import {
 import { useRovingMenu } from "../utils/useRovingMenu";
 import { useClickOutside } from "../utils/useClickOutside";
 import { useAnchoredMenuStyle } from "../utils/anchoredMenu";
+import { resolveCredentialKind } from "../utils/credential";
 import { useHostMessage } from "../utils/useHostMessage";
 import type { SessionContentMatch } from "wave-webview-fixtures";
 import {
@@ -367,6 +368,17 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
   artifactsActive = false,
   onToggleArtifacts,
 }) => {
+  // 「创作集」入口的可见性（spec desktop/desktop-artifacts.md 场景 14）：创作集
+  // 是账号级整页，未登录企业账号时入口不出现 —— 判据与账户卡片上的「登录 /
+  // 退出登录」按钮同源（去 utils/credential 里归一，不在这里另立一套）。
+  // 只配了自定义网关（WAVE_API_KEY）而没登录企业账号时同样不出现：列表接口
+  // 要的是账号凭据，进去也只会停在「请先登录」。宿主尚未推送账户快照
+  //（account 为 null）时按未登录处理，避免先闪出一个点不开的入口。
+  const artifactsEntryVisible =
+    resolveCredentialKind(
+      account?.credential,
+      account?.isAuthenticated === true,
+    ) === "sso";
   // 窗口级 chrome 状态（收起/全屏/目录分组折叠）单一权威在
   // DesktopChromeContext —— 任何渲染路径（root 单布局 / DesktopShell）的侧边栏
   // 都同源读取，不再 props 下行。
@@ -1103,7 +1115,7 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
           <span>插件市场</span>
         </button>
       )}
-      {onToggleArtifacts && (
+      {onToggleArtifacts && artifactsEntryVisible && (
         <button
           className={`desktop-sidebar-new-chat${artifactsActive ? " is-active" : ""}`}
           onClick={onToggleArtifacts}

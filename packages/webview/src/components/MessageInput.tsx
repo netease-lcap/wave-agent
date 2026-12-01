@@ -47,16 +47,16 @@ import { SlashCommandsPopup, orderSlashCommands } from "./SlashCommandsPopup";
 import { HistorySearchPopup } from "./HistorySearchPopup";
 import { ModelPicker } from "./ModelPicker";
 import {
+  PermissionModePicker,
+  permissionModeLabel,
+  type PermissionModePickerHandle,
+} from "./PermissionModePicker";
+import {
   PlusIcon,
   SlashBoxIcon,
   DesktopComposerPlusIcon,
   DesktopComposerSlashIcon,
   SendArrowIcon,
-  PermCaretIcon,
-  PermModeAskIcon,
-  PermModeAcceptIcon,
-  PermModeBypassIcon,
-  PermModePlanIcon,
 } from "./HeaderIcons";
 import "../styles/MessageInput.css";
 
@@ -187,32 +187,6 @@ function textOffsetOf(container: Node, node: Node, offset: number): number {
   }
   return acc;
 }
-
-// Permission mode options rendered in the custom dropdown. A custom dropdown is used
-// instead of a native <select> so the option list can be forced to expand upward
-// (bottom:100%): the native <select> popup expands downward by default and gets
-// clipped at the bottom of the webview viewport in JCEF.
-const PERMISSION_MODES: { value: PermissionMode; label: string }[] = [
-  { value: "default", label: "修改前询问" },
-  { value: "acceptEdits", label: "自动接受修改" },
-  { value: "plan", label: "计划模式" },
-  { value: "bypassPermissions", label: "跳过权限确认" },
-];
-export const permissionModeLabel = (m?: PermissionMode): string =>
-  PERMISSION_MODES.find((x) => x.value === m)?.label ?? "修改前询问";
-
-const permissionModeIcon = (m?: PermissionMode): React.ReactNode => {
-  switch (m) {
-    case "acceptEdits":
-      return <PermModeAcceptIcon className="permission-mode-icon" />;
-    case "bypassPermissions":
-      return <PermModeBypassIcon className="permission-mode-icon" />;
-    case "plan":
-      return <PermModePlanIcon className="permission-mode-icon" />;
-    default:
-      return <PermModeAskIcon className="permission-mode-icon" />;
-  }
-};
 
 /**
  * 一次拖放的内容：要上传的文件，加上拖进来的文件夹名。
@@ -464,31 +438,9 @@ export const MessageInput = forwardRef<
     };
   }, [contextRingRef]);
 
-  // Permission mode custom dropdown (roving-tabindex listbox shared with
-  // the "+" menu via useRovingMenu; Escape returns to the trigger, Tab
-  // leaves without changing the mode).
-  const permMenuRef = useRef<HTMLDivElement>(null);
-  const permMenuButtonRef = useRef<HTMLButtonElement>(null);
-
-  const selectedPermissionIndex = Math.max(
-    0,
-    PERMISSION_MODES.findIndex(
-      (m) => m.value === (permissionMode || "default"),
-    ),
-  );
-
-  const permMenu = useRovingMenu(permMenuRef, {
-    itemSelector: ".permission-mode-item",
-    itemCount: PERMISSION_MODES.length,
-    triggerRef: permMenuButtonRef,
-    closeOnActivate: true,
-    onActivate: (i) => {
-      vscode.postMessage({
-        command: "setPermissionMode",
-        mode: PERMISSION_MODES[i].value,
-      });
-    },
-  });
+  // 权限模式下拉的实现搬到了 `PermissionModePicker`（与对话信息栏「设置」卡的那一行
+  // 共用同一份实现，spec desktop-session-rail.md 场景 57），这里只留一个 ref 给快捷键。
+  const permPickerRef = useRef<PermissionModePickerHandle>(null);
 
   // Open the permission-mode dropdown. Shared by the in-DOM Cmd/Ctrl+Shift+M
   // handler (VS Code / desktop when the key reaches the DOM) and the
@@ -498,10 +450,15 @@ export const MessageInput = forwardRef<
   // confirm and Escape closes without routing focus back through the
   // textarea first.
   const openPermissionModeMenu = useCallback(() => {
-    permMenu.openMenu(selectedPermissionIndex);
-  }, [permMenu, selectedPermissionIndex]);
+    permPickerRef.current?.openMenu();
+  }, []);
 
-  const { open: permMenuOpen } = permMenu;
+  const handlePermissionModeChange = useCallback(
+    (mode: PermissionMode) => {
+      vscode.postMessage({ command: "setPermissionMode", mode });
+    },
+    [vscode],
+  );
 
   const [atMention, setAtMention] = useState<AtMentionState>({
     isActive: false,
@@ -2704,32 +2661,8 @@ export const MessageInput = forwardRef<
       ? commandArgumentHint.hint
       : null;
 
-  // 权限模式按钮：图标档（`.is-compact`）里只剩左边的模式图标，文案靠
-  // `.permission-mode-label` 藏掉（裸文本节点 CSS 藏不掉，所以文案单独成 span）。
-  const permTriggerButton = (
-    <button
-      type="button"
-      ref={permMenuButtonRef}
-      className={`permission-mode-select mode-${permissionMode || "default"}`}
-      aria-label="权限模式"
-      aria-haspopup="listbox"
-      aria-expanded={permMenuOpen}
-      disabled={disabled}
-      onClick={() => {
-        if (permMenu.open) {
-          permMenu.closeMenu();
-        } else {
-          openPermissionModeMenu();
-        }
-      }}
-    >
-      {permissionModeIcon(permissionMode)}
-      <span className="permission-mode-label">
-        {permissionModeLabel(permissionMode)}
-      </span>
-      <PermCaretIcon className="permission-mode-caret" />
-    </button>
-  );
+  // 权限模式下拉本体在 `PermissionModePicker` 里（与对话信息栏「设置」卡共用同一份实现，
+  // spec desktop-session-rail.md 场景 57），这里只剩快捷键打开它这一件事。
 
   return (
     <div className="input-container" data-testid="input-container">
@@ -2941,37 +2874,18 @@ export const MessageInput = forwardRef<
               </Tooltip>
             )}
 
-            <div className="permission-mode-container" ref={permMenuRef}>
-              {/* 图标档只剩盾牌，含义不直观 → 挂可见气泡；文字档不包（保持零位移） */}
-              {compactRow ? (
-                <Tooltip
-                  text={`权限：${permissionModeLabel(permissionMode)}`}
-                  position="top"
-                  keyboardFocusOnly
-                >
-                  {permTriggerButton}
-                </Tooltip>
-              ) : (
-                permTriggerButton
-              )}
-              {permMenuOpen && (
-                <ul className="permission-mode-menu" role="listbox">
-                  {PERMISSION_MODES.map((m, i) => (
-                    <li
-                      key={m.value}
-                      role="option"
-                      data-value={m.value}
-                      aria-selected={m.value === (permissionMode || "default")}
-                      className={`permission-mode-item mode-${m.value}${m.value === (permissionMode || "default") ? " selected" : ""}`}
-                      {...permMenu.getItemProps(i)}
-                    >
-                      {permissionModeIcon(m.value)}
-                      {m.label}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
+            {/* 图标档只剩盾牌，含义不直观 → 挂可见气泡；文字档不包（保持零位移） */}
+            <PermissionModePicker
+              ref={permPickerRef}
+              permissionMode={permissionMode}
+              disabled={disabled}
+              onChange={handlePermissionModeChange}
+              triggerTooltip={
+                compactRow
+                  ? `权限：${permissionModeLabel(permissionMode)}`
+                  : undefined
+              }
+            />
 
             {isStreaming ? (
               <Tooltip text="停止" position="top">

@@ -60,6 +60,33 @@
   height: 14px;
 }
 
+/* 值那一格：末段名 + 紧跟其后的复制键。照 CC 的槽位分工 —— 复制键在名字之后的
+   `after` 槽、行尾 `trailing` 槽只放「+」——所以这一格的宽度由内容决定（`0 1
+   auto`），不把行里的剩余空间全吃掉。沿用 `.session-rail-row-primary` 的默认
+   `flex: 1 1 auto` 会让复制键跟着「+」一起贴到行尾：文件夹行比工作树行多一颗
+   「+」，它的复制键就要偏离工作树行一整颗键的位置（22px 键 + 6px 间距）。 */
+.session-rail-row-primary.session-rail-env-row-value {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 1 auto;
+}
+
+/* 名字缩、复制键不缩：目录名再长也只把文字切掉，复制键始终完整（`48px` 的
+   `min-width` 仍来自 `.session-rail-row-primary`，够放下那颗 22px 的键）。 */
+.session-rail-env-row-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 「+」留在行尾（CC 的 `trailing` 槽）：用 auto 外边距吃掉剩余空间，不靠主文案
+   撑开 —— 目录名很短时「+」也仍贴着右缘。 */
+.session-rail-env-trailing {
+  margin-left: auto;
+}
+
 /* 每行左端的小字 label（主机 / 文件夹 / 工作树 / 分支）。照 CC 的 Session info 卡
    —— 那张卡的行里没有类别图标，只有左侧一枚弱化小字和右侧的值。墨色取次要信息那
    一路（`.session-rail-row-secondary` 用同一枚令牌），字号也同档 12px，不当主文案

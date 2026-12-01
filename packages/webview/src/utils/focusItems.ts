@@ -1,4 +1,7 @@
-import { SEND_USER_FILE_TOOL_NAME } from "wave-agent-sdk/constants";
+import {
+  ASK_USER_QUESTION_TOOL_NAME,
+  SEND_USER_FILE_TOOL_NAME,
+} from "wave-agent-sdk/constants";
 import type { Message, MessageBlock } from "../types";
 import { readDeliveredFiles } from "./deliveredFiles";
 
@@ -125,6 +128,27 @@ function isDeliveredFileBlock(block: MessageBlock): boolean {
     return false;
   }
   return readDeliveredFiles(block).files.length > 0;
+}
+
+/**
+ * 这条消息里的提问工具还在等用户回答（spec ui/focus-view.md 场景 10）。
+ *
+ * 判据只认**消息形状**：这条消息里有未结束的 `AskUserQuestion` 工具块。不看确认
+ * 弹窗开没开 —— 弹窗是页面级状态，布局层只有消息；而且用户把弹窗收起来看一眼
+ * 上面的流时，那段正文照样该在。
+ *
+ * 它买到的是「临时展示」这一条：待答期间，同一条消息里的正文留在卡外，答完
+ * （工具调用结束）自动收回。之所以值得为提问破一次例，是因为回答提问常常要引用
+ * 模型刚写的那段说明（「上面这三个方案你选哪个」）—— 那段话一被折走就只剩弹窗。
+ * 权限确认不这么做：确认弹窗里本身就带着要执行的工具与参数。
+ */
+function hasPendingQuestionBlock(message: Message): boolean {
+  return (message.blocks ?? []).some(
+    (block) =>
+      block.type === "tool" &&
+      block.name === ASK_USER_QUESTION_TOOL_NAME &&
+      block.stage !== "end",
+  );
 }
 
 /** 这一轮里还能被折起来的工具块 —— 已经交付成功的文件卡片不算。 */
@@ -272,11 +296,12 @@ interface TurnSplit {
 /**
  * 把一轮拆成「卡内」与「卡外」两半（spec ui/focus-view.md 场景 2 +「交付内容」）。
  *
- * 三类块留卡外：**轮尾答复段**（末条消息里从 `tailStart` 起的块）、**已经交付成功
- * 的文件卡片**（`isDeliveredFileBlock`）与**通知行**（`notice`）。其余进卡。后两类
- * 都不受 `tailStart` 约束 —— 它们可能出现在轮中间：交付卡片交付完就该让用户看到，
- * 而不是等这一轮结束（模型交付完常常还会接着干活）；通知行是「这一轮为什么变成
- * 现在这样」里属于结果的那一条（失败 / 中断的收尾提示）。
+ * 四类块留卡外：**轮尾答复段**（末条消息里从 `tailStart` 起的块）、**已经交付成功
+ * 的文件卡片**（`isDeliveredFileBlock`）、**通知行**（`notice`）与**待答提问那条
+ * 消息的正文**（`hasPendingQuestionBlock`）。其余进卡。后三类都不受 `tailStart`
+ * 约束 —— 它们可能出现在轮中间：交付卡片交付完就该让用户看到，而不是等这一轮结束
+ * （模型交付完常常还会接着干活）；通知行是「这一轮为什么变成现在这样」里属于结果
+ * 的那一条（失败 / 中断的收尾提示）；待答正文是「临时展示」，答完回到通常规则。
  *
  * **压缩块（`compact`）与工具块一致，进卡。** 压缩落在这一轮内部时，它只是过程里的
  * 一步，不需要为它让出一行。参考实现同样把它当可卷起的项（Claude 桌面端 6.28899.6
@@ -305,12 +330,24 @@ function splitTurn(
     const isTail = offset === run.length - 1;
     const foldedBlocks: MessageBlock[] = [];
     const keptBlocks: MessageBlock[] = [];
+    // 提问还在等用户回答（spec ui/focus-view.md 场景 10）时，这条消息的正文临时
+    // 留卡外：回答弹窗里的问题常常要读上面那段说明，折走就只剩弹窗。只留非空
+    // 正文 —— 思考与工具活动照旧折在卡里，卡头仍是收起的一行；工具调用结束
+    // （用户答完 / 中断）后这段正文自动收回卡内。
+    const pendingQuestion = hasPendingQuestionBlock(message);
     (message.blocks ?? []).forEach((block, blockIndex) => {
       const inTailReply = isTail && tailStart >= 0 && blockIndex >= tailStart;
       // 通知行是「这一轮为什么变成现在这样」的说明，一律留卡外（spec「压缩块与
       // 通知行」）；压缩块不进这个分支 —— 它跟工具块一样是过程，折进这一轮。
       const isKeptNotice = block.type === "notice";
-      if (inTailReply || isKeptNotice || isDeliveredFileBlock(block)) {
+      const isPendingQuestionText =
+        pendingQuestion && block.type === "text" && !!block.content?.trim();
+      if (
+        inTailReply ||
+        isKeptNotice ||
+        isDeliveredFileBlock(block) ||
+        isPendingQuestionText
+      ) {
         keptBlocks.push(block);
       } else {
         foldedBlocks.push(block);
@@ -371,6 +408,9 @@ function hasReasoningBlock(messages: Message[]): boolean {
  * 留在卡外，排在它前面的块（思考等）仍进摘要；这条消息没有
  * 任何可留卡外的块（纯思考收尾），或这一轮还在跑 / 最后一次响应又调了工具时，
  * 整轮进摘要，卡外没有答复文本。
+ *
+ * **提问待答是唯一的临时例外**（spec ui/focus-view.md 场景 10）：这条消息里有未结束
+ * 的 `AskUserQuestion` 时，它自己的正文留卡外，直到用户答完（工具调用结束）。
  *
  * **交付内容不参与折叠**：成功交付的文件卡片不管落在哪条消息、哪个位置，都留在
  * 卡外（spec「交付内容」）—— 它是「结果」，折进去用户就点不到了。

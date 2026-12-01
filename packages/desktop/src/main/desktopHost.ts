@@ -148,7 +148,18 @@ import type {
   ArtifactShareMode,
   DesktopHostOption,
   FileTreeEntry,
+  DevServerCandidate,
+  DevServerEntry,
 } from "wave-webview-fixtures";
+import { DevServerManager } from "./devServers/manager";
+import {
+  appendDevServerConfig,
+  readDevServersConfig,
+} from "./devServers/launchConfig";
+import {
+  discoverDevServers,
+  validateDevServerCandidate,
+} from "./devServers/discovery";
 import { type ChildProcess } from "child_process";
 import { execFileAsyncHidden } from "wave-agent-sdk/host";
 
@@ -885,6 +896,21 @@ export class DesktopHost {
       this.postMessage({ command: "desktopTerminalExit", termId, ...info }),
   });
 
+  /**
+   * 开发服务器（spec desktop/desktop-dev-servers.md）：进程托管在本机、按会话工作
+   * 根归属。状态与日志都**广播**给所有 pane（不带 paneId）—— 每个 webview 按
+   * `entry.workdir` 自己过滤，宿主不需要维护 pane→工作根的反查表。
+   */
+  private devServers = new DevServerManager({
+    onServersChange: (servers) => this.pushDevServers(servers),
+    onLogAppend: (serverId, lines) =>
+      this.postMessage({ command: "devServerLogAppend", serverId, lines }),
+  });
+  /** 工作根 → 被跳过的坏配置条目数（随快照下发，卡片底部灰字）。 */
+  private devServerUnavailable = new Map<string, number>();
+  /** 工作根 → 停止轮询配置文件（场景 24 热更新：改完 launch.json 自动生效）。 */
+  private devServerWatchers = new Map<string, () => void>();
+
   /** SSH tunnels serving remote preview URLs, refcounted per (host, remote port). */
   private portForwardManager = new PortForwardManager();
 
@@ -1239,6 +1265,140 @@ export class DesktopHost {
     return stats;
   }
 
+  // ------------------------------------------------------------------
+  // Dev servers (spec desktop/desktop-dev-servers.md)
+  // ------------------------------------------------------------------
+
+  /**
+   * 快照广播。**不带 paneId** —— 每个 webview 只留 `entry.workdir` 等于自己工作根
+   * 的那几条，所以多分屏各自看各自的，宿主不需要 pane→工作根反查表。
+   */
+  private pushDevServers(servers: DevServerEntry[]): void {
+    this.postMessage({
+      command: "devServersChange",
+      servers,
+      unavailableByWorkdir: Object.fromEntries(this.devServerUnavailable),
+    });
+  }
+
+  /**
+   * webview 送来的工作根归一成绝对路径。manager 内部也 `path.resolve`，两边的 key
+   * 必须是同一个字符串，否则卡片按 workdir 过滤会拿到空数组。
+   */
+  private devServerWorkdirOf(value: unknown): string | undefined {
+    return typeof value === "string" && value !== ""
+      ? path.resolve(value)
+      : undefined;
+  }
+
+  /** 读一次配置 → 记下不可用条数 → 挂上文件轮询（第一次问某个工作根时顺手做掉）。 */
+  private async refreshDevServers(workdir: string): Promise<void> {
+    let unavailableCount = 0;
+    try {
+      const snapshot = await this.devServers.refresh(workdir);
+      unavailableCount = snapshot.unavailableCount;
+    } catch (error) {
+      hostLog.warn("[desktop] dev servers refresh failed:", error);
+    }
+    this.devServerUnavailable.set(workdir, unavailableCount);
+    this.watchDevServerConfig(workdir);
+    // manager.refresh 自己已经推过一次，但它推的时候这个 map 还是旧值；再推一次把
+    // `N 条配置不可用` 带下去。两次内容几乎总是相同，webview 收到即整表覆盖。
+    this.pushDevServers(this.devServers.listAll());
+  }
+
+  /**
+   * 配置文件热更新（场景 24）：用户在编辑器里改完 launch.json 保存，卡片与下拉要
+   * 自己跟上；正在跑的服务不受影响（manager 按 name 沿用运行态）。
+   *
+   * 用 `fs.watchFile` 轮询而不看目录：`.wave/` 此刻可能还不存在（用户第一次点
+   * 「用这个」之前），watchFile 对「之后才出现的文件」同样生效；目录级 watch 在
+   * Windows 上还会因为权限和整棵子树扫描报错。
+   */
+  private watchDevServerConfig(workdir: string): void {
+    if (this.devServerWatchers.has(workdir)) return;
+    const files = [".wave/launch.json", ".claude/launch.json"].map((rel) =>
+      path.join(workdir, rel),
+    );
+    const reload = (): void => {
+      void this.refreshDevServers(workdir);
+    };
+    for (const file of files) fs.watchFile(file, { interval: 1000 }, reload);
+    this.devServerWatchers.set(workdir, () => {
+      for (const file of files) fs.unwatchFile(file, reload);
+    });
+  }
+
+  /** 某个工作根不再有用它的会话了：把 1s 轮询收掉（否则访问过 N 个项目就有 N 组）。 */
+  private unwatchDevServerConfig(workdir: string): void {
+    this.devServerWatchers.get(workdir)?.();
+    this.devServerWatchers.delete(workdir);
+    this.devServerUnavailable.delete(workdir);
+  }
+
+  /** 退出/更新重启时的收尾：SIGTERM 整棵进程树，宽限期后 SIGKILL（场景 26）。 */
+  private async disposeDevServers(): Promise<void> {
+    for (const stopWatching of this.devServerWatchers.values()) stopWatching();
+    this.devServerWatchers.clear();
+    // 退出流程总共只有 5 秒预算（quitHandler 的 SHUTDOWN_TIMEOUT_MS），manager 的
+    // 宽限期是 3 秒，不能让它把整个退出拖爆：信号已经全部发出，这里只等有限时间，
+    // 剩下的交给已经排好的 SIGKILL 计时器。
+    await Promise.race([
+      this.devServers.dispose(),
+      new Promise<void>((resolve) => setTimeout(resolve, 4000)),
+    ]);
+  }
+
+  /** 「用这个」：校验候选 → 追加进 .wave/launch.json → 立刻启动（场景 20/22）。 */
+  private async handleDevServerAdd(
+    workdir: string | undefined,
+    raw: DevServerCandidate | undefined,
+    paneId: string,
+    requestId: string,
+  ): Promise<void> {
+    const name = raw?.name ?? "";
+    let ok = false;
+    let error: string | undefined;
+    if (workdir === undefined || raw === undefined) {
+      error = "缺少工作根或候选";
+    } else if (validateDevServerCandidate(raw).blockedReason !== undefined) {
+      // 候选来自页面，落盘前必须自己再验一遍：不可用的候选绝不能一键启动，
+      // 也不能写进配置文件。
+      error =
+        "这条候选不可用：" + validateDevServerCandidate(raw).blockedReason;
+    } else {
+      const candidate = validateDevServerCandidate(raw);
+      const appended = await appendDevServerConfig(workdir, {
+        name: candidate.name,
+        runtimeExecutable: candidate.runtimeExecutable,
+        runtimeArgs: candidate.runtimeArgs,
+        port: candidate.port,
+      });
+      if (!appended.ok) {
+        error = appended.error;
+      } else {
+        ok = true;
+        await this.refreshDevServers(workdir);
+        // 写进配置就立刻启动。启动失败不算这一笔失败（配置已经写好了）：卡片会
+        // 显示「启动失败」并自动展开日志，用户改配置即可。
+        const started = await this.devServers.start(workdir, candidate.name);
+        if (!started.ok) {
+          hostLog.warn(
+            "[desktop] dev server start after add failed:",
+            started.error,
+          );
+        }
+      }
+    }
+    this.postMessage({
+      command: "desktopDevServerAddResult",
+      paneId,
+      requestId,
+      name,
+      ok,
+      ...(error === undefined ? {} : { error }),
+    });
+  }
   /** Graceful shutdown for app quit (FR-015): destroy every live agent. */
   async dispose(): Promise<void> {
     nativeTheme.off("updated", this.onNativeThemeUpdated);
@@ -1253,6 +1413,9 @@ export class DesktopHost {
     this.terminalManager.killAll();
     this.portForwardManager.dispose();
     this.htmlPreviewServer.dispose();
+    // 开发服务器是**托管进程**：退出必须先收（场景 26），否则窗口没了、端口还
+    // 占着。放在 agent 销毁之前 —— 它只跟 launch.json 和工作根有关，不依赖会话。
+    await this.disposeDevServers();
     for (const t of this.paneThrottles.values()) {
       for (const timer of [
         t.streamingContentTimer,
@@ -4893,6 +5056,10 @@ export class DesktopHost {
     if (agent) {
       void this.refreshWorkflowRuns(paneId);
     }
+    // 环境卡的附加目录同样是「这条会话的事实」，与工作流运行一起在换会话时补一次。
+    // 它自带 sessionId 归属键，晚到的旧列表会被渲染端丢掉，所以不必等它、也不占
+    // 首屏那一次推送（spec desktop-session-rail.md「环境卡的各行」）。
+    void this.refreshAdditionalDirectories(paneId);
     // 现取首屏那一页（spec ui/message-rendering-system.md「首屏一页，上翻按需
     // 取更早」）——回包直接进快照，宿主不留引用。更早的历史由用户上翻时按游标
     // 再来要（`loadEarlierMessages`）。
@@ -5478,6 +5645,22 @@ export class DesktopHost {
     // Update the sidebar right away — the worktree cleanup below runs in the
     // background and must not hold back the tree refresh.
     this.refreshSessionTree();
+    // 删会话顺手停掉它在**这个工作根**上起的服务（场景 27）。服务按工作根归属、
+    // 不是按会话，所以同目录下还有别的会话就一条都不能停。工作根取索引里的
+    // `cwd`（worktree 会话就是工作树路径），与卡片按会话工作根过滤的口径一致；
+    // 会话中途 EnterWorktree 搬过家的，索引不追这个转变，那种情况留给退出时收尾。
+    const devServerRoot = entry?.cwd;
+    if (
+      devServerRoot !== undefined &&
+      !this.configStore
+        .getSessionIndex()
+        .some((e) => e.sessionId !== sessionId && e.cwd === devServerRoot)
+    ) {
+      void this.devServers.stopForWorkdir(path.resolve(devServerRoot));
+      // 这个工作根已经没有会话在用了：连 1s 的配置文件轮询一起收掉，否则浏览过
+      // 的每个项目都会永久挂一组轮询（下次该目录再有会话时 sync 会重新挂上）。
+      this.unwatchDevServerConfig(path.resolve(devServerRoot));
+    }
 
     if (resetSolePane) {
       let repoRootExists = false;
@@ -6220,6 +6403,41 @@ export class DesktopHost {
     this.postMessage({ command: "updateWorkflowRuns", paneId, runs });
   }
 
+  /**
+   * 回推一个分屏会话的附加目录（环境卡「附加目录」那些行）。
+   *
+   * 单独一条推送、不塞进 `setInitialState`：用户点「+」加完目录时，界面要当场多一
+   * 行，为这个还得把整份会话快照再发一遍才夸张。归属键带 `sessionId` —— 加目录 /
+   * 拉列表途中分屏可能换了会话，晚到的旧列表按会话号在渲染期被丢掉，不会被画到
+   * 新会话上（与 `desktopGitBranches` 按 workdir 过滤同一条做法）。
+   *
+   * 失败就什么都不推：留着上一次的列表比推一份空列表诚实（空列表会被读成「这个
+   * 会话没有附加目录」）。
+   */
+  private async refreshAdditionalDirectories(paneId: string): Promise<void> {
+    const agent = this.agentForPane(paneId);
+    const sessionId = agent?.sessionId;
+    if (!agent || !sessionId) return;
+    let directories: string[];
+    try {
+      directories = await agent.getAdditionalDirectories();
+    } catch (error) {
+      // 与 `refreshWorkflowRuns` 同理：两个调用点都是不 await 地发出去的，
+      // 这里不吞掉就会变成未处理的 Promise 拒绝。
+      console.warn("[DesktopHost] 获取附加目录失败:", error);
+      return;
+    }
+    // 分屏可能在 RPC 途中换绑（切会话 / 恢复落地）：按会话号再核一次，
+    // 旧会话的列表不许落到新会话上。
+    if (this.agentForPane(paneId)?.sessionId !== sessionId) return;
+    this.postMessage({
+      command: "desktopAdditionalDirectories",
+      paneId,
+      sessionId,
+      directories,
+    });
+  }
+
   // ------------------------------------------------------------------
   // Webview message handling
   // ------------------------------------------------------------------
@@ -6229,6 +6447,110 @@ export class DesktopHost {
     // Pane the webview command targets (defaults to the focused pane).
     const pid = (msg.paneId as string) || this.focusedPaneId;
     switch (msg.command as string) {
+      // -- dev servers (spec desktop/desktop-dev-servers.md) -------------
+      // 全部 `desktop*` 前缀：契约审计判为桌面专属，插件端两套 switch 不必登记。
+      // webview 每次带上自己的**会话工作根**（不是会随 `cd` 漂的 workdir），宿主
+      // 只做归一 + 转发，不维护 pane→目录的反查表。
+      case "desktopDevServersSync": {
+        const workdir = this.devServerWorkdirOf(msg.workdir);
+        if (workdir !== undefined) await this.refreshDevServers(workdir);
+        break;
+      }
+
+      case "desktopDevServersDiscover": {
+        const workdir = this.devServerWorkdirOf(msg.workdir);
+        let candidates: DevServerCandidate[] = [];
+        let unavailableCount = 0;
+        if (workdir !== undefined) {
+          try {
+            candidates = await discoverDevServers(workdir);
+            // 现有配置文件里被跳过的坏条目数：空页发现区也要如实提示，否则用户
+            // 会以为「没扫到」而不是「写了但写坏了」。
+            const snapshot = await readDevServersConfig(workdir);
+            unavailableCount = snapshot.unavailableCount;
+            this.devServerUnavailable.set(workdir, unavailableCount);
+            this.watchDevServerConfig(workdir);
+          } catch (error) {
+            hostLog.warn("[desktop] dev servers discover failed:", error);
+          }
+        }
+        this.postMessage({
+          command: "desktopDevServersDiscoverResult",
+          paneId: pid,
+          requestId: msg.requestId,
+          candidates,
+          unavailableCount,
+        });
+        break;
+      }
+
+      case "desktopDevServerAdd":
+        await this.handleDevServerAdd(
+          this.devServerWorkdirOf(msg.workdir),
+          msg.candidate as DevServerCandidate | undefined,
+          pid,
+          msg.requestId as string,
+        );
+        break;
+
+      case "desktopDevServerStart": {
+        const workdir = this.devServerWorkdirOf(msg.workdir);
+        const name = msg.name as string;
+        const result =
+          workdir === undefined
+            ? { ok: false, error: "缺少工作根" }
+            : await this.devServers.start(workdir, name);
+        this.postMessage({
+          command: "desktopDevServerStartResult",
+          paneId: pid,
+          requestId: msg.requestId,
+          name,
+          ...result,
+        });
+        break;
+      }
+
+      case "desktopDevServerStop": {
+        const id = msg.id as string;
+        const result = await this.devServers.stop(id);
+        this.postMessage({
+          command: "desktopDevServerStopResult",
+          paneId: pid,
+          requestId: msg.requestId,
+          id,
+          ...result,
+        });
+        break;
+      }
+
+      case "desktopDevServerStopAll": {
+        const workdir = this.devServerWorkdirOf(msg.workdir);
+        const result =
+          workdir === undefined
+            ? { ok: false, error: "缺少工作根" }
+            : await this.devServers.stopAll(workdir);
+        this.postMessage({
+          command: "desktopDevServerStopAllResult",
+          paneId: pid,
+          requestId: msg.requestId,
+          ...result,
+        });
+        break;
+      }
+
+      case "desktopDevServerLogs": {
+        // 打开日志区时补的那份历史：整份替换（这里给的就是当前环形缓冲）。
+        const serverId = msg.id as string;
+        this.postMessage({
+          command: "desktopDevServerLogsResult",
+          paneId: pid,
+          requestId: msg.requestId,
+          serverId,
+          lines: this.devServers.logs(serverId),
+        });
+        break;
+      }
+
       // -- desktop lifecycle & workdir management (FR-001/002/003) -----
       case "desktopReady":
         // The welcome / empty state lives inside the split layout now (spec
@@ -6242,6 +6564,13 @@ export class DesktopHost {
 
       case "desktopSelectWorkdir":
         await this.handleSelectWorkdir();
+        break;
+
+      // 环境卡「附加目录」那一行尾的「+」：弹系统目录选择器，把选中的目录加进
+      // 这个分屏的会话（spec desktop/desktop-session-rail.md「环境卡的各行」）。
+      // 结果一律以宿主回推的 `desktopAdditionalDirectories` 为准，前端不自己攒。
+      case "desktopAddAdditionalDirectory":
+        await this.handleAddAdditionalDirectory(pid);
         break;
 
       case "desktopSelectHost":
@@ -8359,6 +8688,77 @@ export class DesktopHost {
         error: error instanceof Error ? error.message : String(error),
       });
     }
+  }
+
+  /**
+   * 环境卡「附加目录」行的「+」：弹系统目录选择器，把选中的目录加进这个分屏的
+   * 会话（spec desktop/desktop-session-rail.md「环境卡的各行」）——语义与 CLI 的
+   * `/add-dir` 完全相同：加进来即进本会话的安全区与系统提示词，会话级生效、
+   * 不写 `.wave/settings.local.json`。
+   *
+   * 加成功后回推整份新列表（`desktopAdditionalDirectories`）；拿不到目录清单、
+   * 目录已在会话里、远端会话都走全局 toast —— 用户点了「+」不能什么都没发生。
+   * 只有用户自己取消选择器时是静默的：那是他把弹窗关掉了，不需要再解释一遍
+   * （与 `handleSelectWorkdir` 同一口径）。
+   */
+  private async handleAddAdditionalDirectory(paneId: string): Promise<void> {
+    const agent = this.agentForPane(paneId);
+    if (!agent) {
+      this.showToast({
+        message: "这个分屏还没有会话，先发一条消息再添加目录",
+        type: "error",
+      });
+      return;
+    }
+    // 系统目录选择器只能选本机目录。远端会话（SSH / WSL）的安全区在远端，得用
+    // 远端那套目录浏览器 —— 这一版没接，明说而不是让用户选完一个本机路径后
+    // 在远端找不到它。
+    if (this.hostForAgent(agent) !== LOCAL_HOST) {
+      this.showToast({
+        message: "远端会话的附加目录暂不支持在环境卡里添加",
+        type: "error",
+      });
+      return;
+    }
+    if (!this.mainWindow) return;
+    const result = await dialog.showOpenDialog(this.mainWindow, {
+      title: "添加目录到本会话",
+      properties: ["openDirectory"],
+    });
+    if (result.canceled || result.filePaths.length === 0) return;
+    const directory = result.filePaths[0];
+    // 弹窗是模态的，但会话仍可能在它开着的时候被换掉（侧栏点另一条会话）。加目录
+    // 只认**这一刻**绑在这个分屏上的 agent，加错了会话比多加一次更难收场。
+    const target = this.agentForPane(paneId);
+    if (!target) {
+      this.showToast({
+        message: "这个分屏还没有会话，先发一条消息再添加目录",
+        type: "error",
+      });
+      return;
+    }
+    // 去重交给 SDK 自己（`addInstanceAdditionalDirectory` 是幂等的），这里只比
+    // 前后列表的长度判断「这次是真加进去了还是本来就有」—— 不另写一套路径判定。
+    let before: string[];
+    let after: string[];
+    try {
+      before = await target.getAdditionalDirectories();
+      after = await target.addAdditionalDirectory(directory);
+    } catch (error) {
+      this.showToast({
+        message: `添加目录失败：${error instanceof Error ? error.message : String(error)}`,
+        type: "error",
+      });
+      return;
+    }
+    void this.refreshAdditionalDirectories(paneId);
+    this.showToast({
+      message:
+        after.length > before.length
+          ? `已把 ${path.basename(directory) || directory} 加进本会话的安全区`
+          : `这个会话已经能用 ${directory} 了`,
+      type: "info",
+    });
   }
 
   private async handleSelectWorkdir(): Promise<void> {

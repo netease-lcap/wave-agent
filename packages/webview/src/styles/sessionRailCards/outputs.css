@@ -1,16 +1,26 @@
 /* 对话信息栏「产出」卡（spec desktop-session-rail.md 列里承载的卡片）。
    行本身复用 SessionRailCard.css 的 .session-rail-row 系列（主文案省略、次要信息
-   12px），这里只补两处：kind 的小前缀，以及文件名的等宽字体（路径要能对齐看）。
+   12px），这里只补两处：行尾的增删行数，以及文件名的等宽字体（路径要能对齐看）。
    颜色只取 vscode 主题变量。 */
 
-.session-rail-output-prefix {
-  flex-shrink: 0;
-  min-width: 14px;
+/* 行尾的「+N −M」：与对话流改动条同一个来源、同一组增删色（gitDecoration 的
+   added / deleted，DiffPane / DiffViewer / TodoList 也是这两个 token）。列只有
+   280 宽，两个数等宽占位，行与行之间不跳。 */
+.session-rail-output-counts {
+  display: flex;
+  flex: none;
+  gap: 4px;
   font-size: 12px;
   line-height: 20px;
-  color: var(--vscode-descriptionForeground, #999);
   font-variant-numeric: tabular-nums;
-  text-align: center;
+}
+
+.session-rail-output-add {
+  color: var(--vscode-gitDecoration-addedResourceForeground, #73c991);
+}
+
+.session-rail-output-del {
+  color: var(--vscode-gitDecoration-deletedResourceForeground, #f85149);
 }
 
 .session-rail-output-name {

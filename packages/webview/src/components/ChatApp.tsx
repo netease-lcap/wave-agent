@@ -8,7 +8,12 @@ import React, {
   useSyncExternalStore,
 } from "react";
 import { MessageList } from "./MessageList";
-import { MessageInput, permissionModeLabel } from "./MessageInput";
+import { MessageInput } from "./MessageInput";
+import { ModelPicker } from "./ModelPicker";
+import {
+  PermissionModePicker,
+  permissionModeLabel,
+} from "./PermissionModePicker";
 import type { MessageInputHandle } from "./MessageInput";
 import { ChatHeader } from "./ChatHeader";
 import { Tooltip } from "./Tooltip";
@@ -33,12 +38,14 @@ import QuickStartTemplates from "./QuickStartTemplates";
 import LoadingLogo from "./LoadingLogo";
 import { SidebarExpandIcon, CloseIcon } from "./HeaderIcons";
 import { useDesktopChrome } from "./DesktopChromeContext";
+import { useBackgroundTaskStop } from "../utils/useBackgroundTaskStop";
 import { useHostMessage } from "../utils/useHostMessage";
 import type { MenuAnchorRect } from "../utils/anchoredMenu";
 import {
   credentialAfterLogin,
   credentialAfterLogout,
   hasUsableCredential,
+  resolveCredentialKind,
 } from "../utils/credential";
 import { useSessionRename } from "../utils/useSessionRename";
 import { DesktopHostSelector } from "./DesktopHostSelector";
@@ -62,11 +69,7 @@ import { FilePane } from "./FilePane";
 import { PlanPane } from "./PlanPane";
 import { DesktopPanelTabs } from "./DesktopPanelTabs";
 import { PanelEmptyState } from "./PanelEmptyState";
-import {
-  SessionRail,
-  isSessionRailVisible,
-  sessionRailWidthMode,
-} from "./SessionRail";
+import { SessionRail, isSessionRailVisible } from "./SessionRail";
 import { EnvironmentCard } from "./sessionRailCards/EnvironmentCard";
 import { SettingsCard } from "./sessionRailCards/SettingsCard";
 import { ProgressCard } from "./sessionRailCards/ProgressCard";
@@ -74,6 +77,10 @@ import { BackgroundTasksCard } from "./sessionRailCards/BackgroundTasksCard";
 import { OutputsCard } from "./sessionRailCards/OutputsCard";
 import { ContextCard } from "./sessionRailCards/ContextCard";
 import { ConnectorsCard } from "./sessionRailCards/ConnectorsCard";
+import { ServersCard } from "./sessionRailCards/ServersCard";
+import { DevServersMenu } from "./devServers/DevServersMenu";
+import { DevServersStartPage } from "./devServers/DevServersStartPage";
+import { DevServerLogs } from "./devServers/DevServerLogs";
 import { ModPanelRenderer } from "./ModPanelRenderer";
 import { ModIdePanes, type ModIdePaneFrame } from "./ModIdePanes";
 import {
@@ -101,14 +108,17 @@ import type {
   NotificationSound,
   OpenFileTab,
   PanelTab,
+  PermissionMode,
   PrefillDraftRequest,
   PushNotificationControl,
   ThemeSource,
   ToastKind,
-  ToolBlock,
   ToolBlockUpdateCallbackParams,
   UpdateChannel,
   UpdateToast,
+  DevServerCandidate,
+  DevServerEntry,
+  DevServerLogLine,
 } from "../types";
 import { EXIT_PLAN_MODE_TOOL_NAME } from "wave-agent-sdk/constants";
 import type {
@@ -134,7 +144,7 @@ import type { ModSurfaceMetrics } from "wave-agent-sdk/types";
 // part of the host → webview contract (fixtures defines `PushState`), and the
 // import is erased so nothing runtime-bound survives.
 import type { ConfiguredModel, PushState } from "wave-webview-fixtures";
-import { collectWriteEditBlocks, pathsMatch } from "../utils/fileAutoRefresh";
+import { collectWriteBlocks, pathsMatch } from "../utils/fileAutoRefresh";
 import {
   activeFileOf,
   allOpenFiles,
@@ -579,6 +589,9 @@ const SidebarExpandButton: React.FC<{ onClick: () => void }> = ({
   </Tooltip>
 );
 
+/** 空候选表（模块级常量）：换成字面量 `[]` 会让依赖它的渲染每次拿到新引用。 */
+const EMPTY_DEV_SERVER_CANDIDATES: DevServerCandidate[] = [];
+
 export const ChatApp: React.FC<ChatAppProps> = ({
   vscode,
   host,
@@ -596,6 +609,47 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   // In-app toasts (VS Code-style, bottom-right). Desktop host only: pushed via
   // `showToast` (update announcements), acknowledged via `toastAction`.
   const [toasts, setToasts] = useState<UpdateToast[]>([]);
+
+  // ---- 开发服务器（spec desktop/desktop-dev-servers.md）------------------------
+  // 宿主是这些事实的真源：`devServers` 是无 paneId 的广播快照（每个工作根各自按
+  // `entry.workdir` 过滤），日志追加同样广播、靠 `serverId` 归属。这里只留渲染需要
+  // 的那一份，不做任何进程判断。
+  const [devServers, setDevServers] = useState<DevServerEntry[]>([]);
+  /** 工作根 → 被跳过的坏配置条目数（卡片底部灰字，场景 4）。 */
+  const [devServerUnavailable, setDevServerUnavailable] = useState<
+    Record<string, number>
+  >({});
+  // 候选连同它属于哪个工作根一起存：切了会话就不该再显示上一个项目的发现结果。
+  // 放成 `{ workdir, list }` 而不是在换工作根时清空 —— 那条「清空」会落在 effect
+  // 里，等于 effect 里同步 setState。
+  const [devServerCandidates, setDevServerCandidates] = useState<{
+    workdir: string;
+    list: DevServerCandidate[];
+  } | null>(null);
+  /** 在途的发现请求：回包只有 requestId，靠它反查这条结果属于哪个工作根。 */
+  const devServerDiscoverTargetRef = useRef<{
+    requestId: string;
+    workdir: string;
+  } | null>(null);
+
+  /** serverId → 日志尾部（宿主已切行/截断，这里只留最近 1000 行做渲染兜底）。 */
+  const [devServerLogs, setDevServerLogs] = useState<
+    Record<string, DevServerLogLine[]>
+  >({});
+  /** 日志区当前显示哪个服务；null = 收起（场景 15：同一时刻只显示一个）。 */
+  const [devServerLogsOpenId, setDevServerLogsOpenId] = useState<string | null>(
+    null,
+  );
+  /** 上一份快照：用来识别「这一拍才变 failed」与「这一拍新起了一轮」。 */
+  const devServersPrevRef = useRef<DevServerEntry[]>([]);
+  /** 一次性请求号（start/stop/logs/discover/add 都带，晚到回复据此丢弃）。 */
+  const devServerRequestRef = useRef(0);
+  /** 本地 toast 序号（渲染进程自己发起的那几条，同 pushToast 的口径）。 */
+  const devServerToastRef = useRef(0);
+  /** 「用这个」之后要自动打开预览的服务名：等它真的 running 了再开。 */
+  const devServerPendingPreviewRef = useRef<string | null>(null);
+  /** 本实例当前会话工作根的镜像（消息处理器与回调都要用，避免闭包过期）。 */
+  const devServerWorkdirRef = useRef<string | undefined>(undefined);
   // 桌面侧边栏账户卡片快照（desktopAccountInfo push，窗口级）。null = 宿主尚未推送
   //（此时不渲染卡片）；已登录态由 host 逐主机维护（跟随聚焦分屏）。
   const [accountInfo, setAccountInfo] = useState<AccountCardAccount | null>(
@@ -754,6 +808,14 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   const branchQueryTimerRef = useRef<{
     workdir: string;
     timer: ReturnType<typeof setTimeout>;
+  } | null>(null);
+  // 环境卡「附加目录」行的宿主回推值（消息 `desktopAdditionalDirectories`）。按
+  // **会话**归属：只认本分屏此刻绑定的那个会话推回来的那份，切走再切回来时别人的
+  // 列表不会画到这里。前端不攒自己的列表 —— 点「+」之后也不乐观造行，加成功的
+  // 唯一凭据是宿主随后推回来的这份（spec desktop-session-rail.md 环境卡各行）。
+  const [paneAdditionalDirectories, setPaneAdditionalDirectories] = useState<{
+    sessionId: string;
+    directories: string[];
   } | null>(null);
   // 聚焦视图开关（spec ui/focus-view.md 场景 1）：纯显示偏好，按端落
   // localStorage —— 不进 settings，就不用同步四端白名单与内置 settings 技能。
@@ -1025,6 +1087,28 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   // `hasWorktree` —— 那是会话列表的字段，两者在 ExitWorktree 之后会不一致。
   // 起点首取宿主随 pane 下发的 `repoRoot`：勾 worktree 新建/恢复的会话，CLI 起手
   // 就在工作树里（会话目录 == 工作根），主仓只有这一条能认出来（spec 场景 35）。
+  // 开发服务器挂在**会话工作根**上（spec 场景 13、28）：worktree 会话就是工作树目录，
+  // 与文件面板/差异面板同一个根（`workspaceRootForPane`），不是会随 `cd` 漂的那个。
+  // 插件端（含远端页）根本没有这张卡，这里给 undefined 让所有下游直接短路。
+  const devServerWorkdir = isDesktop ? workspaceRootForPane : undefined;
+  // 过滤结果要**稳定**：它会进三个 hook 的依赖（发现闸、待开预览、下拉的选择
+  // 规则），每次渲染都新建数组会让那几处依赖恒变。
+  const devServersForWorkdir = useMemo(
+    () =>
+      devServerWorkdir === undefined
+        ? []
+        : devServers.filter((entry) => entry.workdir === devServerWorkdir),
+    [devServerWorkdir, devServers],
+  );
+  // 日志区只认**本工作根**的服务：切了会话，上一个项目的 id 在这里查不到，
+  // 「日志开着吗」自然变假、footer 也不渲染（id 里带工作根，查不到就是换项目了）。
+  const devServerLogsEntry =
+    devServerLogsOpenId === null
+      ? undefined
+      : devServersForWorkdir.find((entry) => entry.id === devServerLogsOpenId);
+  // 回调里要读最新一份（用户的点击晚于某次推送时，闭包里的 state 可能还是旧的）。
+  const devServersRef = useRef<DevServerEntry[]>(devServers);
+  devServersRef.current = devServers;
   const { folder: paneSessionRoot, worktree: paneWorktreePath } =
     environmentCardPaths({
       repoRoot: paneForRoot?.repoRoot,
@@ -1074,6 +1158,13 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   const paneHasContent = paneId
     ? host?.panes?.find((p) => p.paneId === paneId)?.hasContent
     : undefined;
+  // 环境卡「附加目录」行的数据：宿主推回来的那份列表，按会话归属。会话还没绑定
+  // （新对话）或对不上时视作「没有」—— 不拿上一个会话的列表充数。
+  const additionalDirectories =
+    boundSessionId !== undefined &&
+    paneAdditionalDirectories?.sessionId === boundSessionId
+      ? paneAdditionalDirectories.directories
+      : undefined;
   const groupKey = paneId ? (boundSessionId ?? `new:${paneId}`) : undefined;
   const groupKeyRef = useRef(groupKey);
   const paneHasContentRef = useRef(paneHasContent);
@@ -1454,8 +1545,9 @@ export const ChatApp: React.FC<ChatAppProps> = ({
    * 按它在算」的错档。预览全屏时对话列缩成浮动对话框，列没有落脚处，一并收起。
    *
    * 面板优先：面板按用户拖出的宽度占位，列在扣掉面板之后剩下的行宽里再要自己的
-   * 640（正文 360 + 列 280）—— 反过来「列在屏上就把面板压窄 280」会把面板压到
-   * 380，它的文件树按自己的宽度规则收起，用户拖好的宽度白丢。所以这里排在
+   * 位置（面板开着时要 900 = 正文舒适宽 620 + 列 280，面板关着时要 640 = 正文最小
+   * 360 + 列 280）—— 反过来「列在屏上就把面板压窄 280」会把面板压到 380，它的
+   * 文件树按自己的宽度规则收起，用户拖好的宽度白丢。所以这里排在
    * `effectivePanelWidth` 之后算。
    */
   const sessionRailPanelOpen = panelExpanded || tabs.length > 0;
@@ -1477,23 +1569,21 @@ export const ChatApp: React.FC<ChatAppProps> = ({
    * —— 桌面端不画对话列的那个实例永远量不到，会一路放行。取数的闸门因此还要求
    * 这个实例真量到过行宽（见下）。
    */
+  // 这一列在「新对话页」上整块不出现（spec desktop-session-rail.md 场景 51）：
+  // 判据与欢迎页同一条 —— 还没有任何可见消息时不渲染、也不取数。界面上不渲染的
+  // 隐藏 meta 用户消息（SessionStart hook 的 additionalContext，`isMeta: true`）
+  // 不算消息。定义放在这里，是因为下面三处都要用它：取数闸门、列本身、顶栏 ⓘ。
+  const hasVisibleMessages = state.messages.some(
+    (m) => !(m.role === "user" && m.isMeta),
+  );
+  const showWelcome = !hasVisibleMessages;
+
   const sessionRailFits = isSessionRailVisible({
     enabled: sessionRailEnabled,
     rowWidth: chatRowWidth,
     panelOpen: sessionRailPanelOpen,
     panelWidth: effectivePanelWidth,
   });
-  /**
-   * 这一列此刻画成什么样（spec desktop-session-rail.md 场景 44–47）：剩余行宽够
-   * 900 → 280 的完整卡；640–900 → 61 的图标条；不到 640 → 不渲染（`showSessionRail`
-   * 那边已经由 `sessionRailFits` 拦掉）。三档都只由几何决定，不改用户偏好。
-   */
-  const sessionRailCompact =
-    sessionRailWidthMode({
-      rowWidth: chatRowWidth,
-      panelOpen: sessionRailPanelOpen,
-      panelWidth: effectivePanelWidth,
-    }) === "compact";
   /**
    * 宿主侧已有数据里，这一列有没有东西可摆（不含两条 RPC 的产物）：它决定这一列
    * 画不画（`showSessionRail`）。不作为取数闸门 —— 两条 RPC 自己的产物也算内容，
@@ -1506,6 +1596,8 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     state.tasks.length > 0 ||
     state.backgroundTasks.length > 0 ||
     conversationFiles.length > 0 ||
+    // 服务卡只列「当前会话工作根声明过的服务」，运行状态由宿主推（场景 1/13）。
+    devServersForWorkdir.length > 0 ||
     // 压缩刚结束那一段宿主推的是 0（＝还没有实测用量），不算「这一列有东西」：
     // 否则列会为一张不渲染的上下文卡留着位置（spec 场景 8「不占位」）。
     (contextUsage?.percent ?? 0) > 0;
@@ -1513,13 +1605,14 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   // —— 列收起 / 让位时不该有 git 读取或 RPC 往返；生成结束时再取一次，这一轮的改动
   // 是那时才定下来的。
   //
-  // 「真在屏上」= 偏好开着 + 行宽放得下 + **这个实例真的量到过行宽**。最后一条不能
+  // 「真在屏上」= 会话已经开始（新对话页整列不出现，spec 场景 51）+ 偏好开着 +
+  // 行宽放得下 + **这个实例真的量到过行宽**。最后一条不能
   // 省：行宽是 `.chat-container` 的实测值，量不到就说明这个实例压根没挂对话列（桌面端
   // root 实例只画 DesktopShell、握手期只画占位），而几何判据把「还没量到」当成放得下
   // （首帧先画出来的取舍）。少了它，每切一次会话宿主就多收一轮 git 读取和一次
   // getMcpServers，屏幕上的列却只有一份（#3206）。
   const sessionRailDataEnabled =
-    isDesktop && sessionRailFits && chatRowWidth !== null;
+    isDesktop && !showWelcome && sessionRailFits && chatRowWidth !== null;
   const sessionRailConnectors = useSessionRailConnectors(
     sessionRailDataEnabled,
     vscode,
@@ -2315,6 +2408,128 @@ export const ChatApp: React.FC<ChatAppProps> = ({
         if (!forThisPane(message)) break;
         dispatch({ type: "SET_WORKFLOW_RUNS", payload: message.runs });
         break;
+      // ---- 开发服务器（spec desktop/desktop-dev-servers.md）----------------------
+      // 快照与日志都是**广播**（不带 requestId）：晚到 = 新事实，收到就覆盖/追加。
+      // pane 归属不在这里判 —— 每个工作根各自按 `entry.workdir` 过滤，多分屏里
+      // 各看各的会话。
+      case "devServersChange": {
+        const servers = (message.servers ?? []) as DevServerEntry[];
+        const prev = devServersPrevRef.current;
+        devServersPrevRef.current = servers;
+        setDevServers(servers);
+        if (message.unavailableByWorkdir) {
+          setDevServerUnavailable(
+            message.unavailableByWorkdir as Record<string, number>,
+          );
+        }
+        // 新一轮（starting）清掉上一轮日志（场景 18：重跑即清空）。宿主的环形缓冲
+        // 已经换了，这里不跟着丢的话，先打开的日志区会一直显示上一次运行的内容。
+        const restarted = servers.filter(
+          (entry) =>
+            entry.status === "starting" &&
+            prev.find((p) => p.id === entry.id)?.status !== "starting",
+        );
+        if (restarted.length > 0) {
+          setDevServerLogs((cur) => {
+            let changed = false;
+            const next = { ...cur };
+            for (const entry of restarted) {
+              if (next[entry.id] !== undefined) {
+                delete next[entry.id];
+                changed = true;
+              }
+            }
+            return changed ? next : cur;
+          });
+        }
+        // 失败自动展开日志（场景 8）：先补一份历史缓冲 —— 失败通常发生在用户打开
+        // 面板之前，只靠随后的追加只能看到半截。
+        // 根实例与每个 pane 实例都会收到这条广播（它没有 paneId 可归属）。快照各自
+        // 留一份是必须的，但「自动展开日志区 + 补拉历史」是**可见副作用**，只能由
+        // 当前真正在显示界面的那个实例做，判据与 forThisPane 注释里的
+        // rowsVisibleRef 同源（pane 行可见时根实例是隐藏的）。
+        const visibleInstance = myPane !== undefined || !rowsVisibleRef.current;
+        const newlyFailed = visibleInstance
+          ? servers.find(
+              (entry) =>
+                entry.status === "failed" &&
+                prev.find((p) => p.id === entry.id)?.status !== "failed",
+            )
+          : undefined;
+        if (newlyFailed) {
+          setDevServerLogsOpenId(newlyFailed.id);
+          devServerRequestRef.current += 1;
+          vscode.postMessage({
+            command: "desktopDevServerLogs",
+            ...(paneIdRef.current ? { paneId: paneIdRef.current } : {}),
+            id: newlyFailed.id,
+            requestId: `dev-server-${devServerRequestRef.current}`,
+          });
+        }
+        break;
+      }
+      case "devServerLogAppend": {
+        // 广播、带 serverId 不带 paneId：按 id 落进各自的缓冲即可，晚到即新事实。
+        const serverId = message.serverId as string;
+        const lines = (message.lines ?? []) as DevServerLogLine[];
+        if (lines.length === 0) break;
+        setDevServerLogs((cur) => {
+          const merged = [...(cur[serverId] ?? []), ...lines];
+          // 宿主已按 1000 行切过环；这里再兜一层，防止一次晚到的追加把渲染量推爆。
+          return {
+            ...cur,
+            [serverId]:
+              merged.length > 1000
+                ? merged.slice(merged.length - 1000)
+                : merged,
+          };
+        });
+        break;
+      }
+      case "desktopDevServerLogsResult": {
+        // 回包带 paneId（宿主原样回带请求的那个）⇒ 按归属过滤，别让别的分屏的
+        // 日志落进来。
+        if (!forThisPane(message)) break;
+        // 打开日志区时补的那份历史：整份替换（宿主给的就是当前环形缓冲）。
+        const serverId = message.serverId as string;
+        setDevServerLogs((cur) => ({
+          ...cur,
+          [serverId]: (message.lines ?? []) as DevServerLogLine[],
+        }));
+        break;
+      }
+      case "desktopDevServerStartResult":
+      case "desktopDevServerStopResult":
+      case "desktopDevServerStopAllResult":
+      case "desktopDevServerAddResult": {
+        if (!forThisPane(message)) break;
+        // 这几种动作只可能由用户当面触发，失败必须给一句 top toast —— 静默失败读
+        // 起来就是「点了没反应」（场景 8/21 的提示都从这里出口）。
+        if (message.ok === false) {
+          devServerToastRef.current += 1;
+          setToasts((prev) => [
+            ...prev,
+            {
+              id: `dev-server-toast-${devServerToastRef.current}`,
+              message: (message.error as string) || "操作失败",
+              type: "error",
+            },
+          ]);
+        }
+        break;
+      }
+      case "desktopDevServersDiscoverResult": {
+        if (!forThisPane(message)) break;
+        const target = devServerDiscoverTargetRef.current;
+        // 晚到的旧请求（用户已经切走再进来）直接丢：它也带着自己的 requestId。
+        if (target === null || target.requestId !== message.requestId) break;
+        devServerDiscoverTargetRef.current = null;
+        setDevServerCandidates({
+          workdir: target.workdir,
+          list: (message.candidates ?? []) as DevServerCandidate[],
+        });
+        break;
+      }
       case "updateSelection":
         if (!forThisPane(message)) break;
         dispatch({ type: "UPDATE_SELECTION", payload: message.selection });
@@ -2356,6 +2571,16 @@ export const ChatApp: React.FC<ChatAppProps> = ({
           clearTimeout(pendingQuery.timer);
           branchQueryTimerRef.current = null;
         }
+        break;
+      case "desktopAdditionalDirectories":
+        // 本会话的附加目录（CLI `/add-dir` 那一份）。按 paneId 归本分屏、按 sessionId
+        // 归会话：晚到的回复落不到已经换掉的会话上（渲染期还会再校一次，见
+        // `additionalDirectories`）。
+        if (!forThisPane(message)) break;
+        setPaneAdditionalDirectories({
+          sessionId: message.sessionId,
+          directories: message.directories,
+        });
         break;
       case "desktopWorktreeCreated":
         // Worktree creation finished (success or failure) — clear the
@@ -3384,6 +3609,18 @@ export const ChatApp: React.FC<ChatAppProps> = ({
         // Sidebar account card — window-global like showToast (the sidebar
         // renders on the root instance only), so pane instances ignore it.
         if (myPane !== undefined) break;
+        // 创作集入口只对已登录企业账号的侧栏出现（spec desktop/desktop-artifacts.md
+        // 场景 14）：快照落到「没有企业账号」时（退出登录 / 换到网关凭据 / token
+        // 失效），正开着的整页要一起关掉 —— 入口随即消失，停在「请先登录」会让
+        // 返回路径和侧栏对不上。判据读这条快照本身，不等 setAccountInfo 之后的值。
+        if (
+          resolveCredentialKind(
+            message.credential,
+            message.isAuthenticated === true,
+          ) !== "sso"
+        ) {
+          setArtifactsOpen(false);
+        }
         setAccountInfo({
           isAuthenticated: message.isAuthenticated === true,
           credential: message.credential,
@@ -3692,6 +3929,10 @@ export const ChatApp: React.FC<ChatAppProps> = ({
           // 名字」的空壳（spec「认证方式」场景 4：不经过无凭据中间态）。
           const nextCredential = credentialAfterLogout(state.credential);
           dispatch({ type: "SET_CREDENTIAL", payload: nextCredential });
+          // 创作集入口随登录态消失（spec desktop/desktop-artifacts.md 场景 14）：
+          // 退出登录那一刻就把整页收回会话视图，不等宿主推送的账户快照 —— 否则
+          // 中间那几帧会出现「入口已消失、页面还停在创作集」的错位。
+          setArtifactsOpen(false);
           // 登出即清空用量 —— host 随后会推 desktopAccountInfo 全量快照。
           setAccountInfo({
             isAuthenticated: false,
@@ -4770,18 +5011,11 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     [vscode, effectiveWorkdir],
   );
 
-  // A message counts as chat content only when the UI renders it — hidden meta
-  // user messages (e.g. SessionStart hook additionalContext, isMeta: true) do
-  // not, so they must not suppress the welcome page, the desktop new-session
-  // pickers, or the desktop worktree trigger.
-  const hasVisibleMessages = state.messages.some(
-    (m) => !(m.role === "user" && m.isMeta),
-  );
-
   // Welcome page shows only when there are no visible messages yet. An
   // unauthenticated user who sends a message must still see the chat, not the
-  // welcome page.
-  const showWelcome = !hasVisibleMessages;
+  // welcome page.（`hasVisibleMessages` / `showWelcome` 定义在上面那一列几何判据
+  // 之前：这条判据同时管着欢迎页、桌面端新会话的目录选择器与工作树触发，以及
+  // 对话信息栏的显隐。）
   // Withhold the welcome page until the initial state (incl. auth status) has
   // arrived, otherwise logged-in users see the login CTA flash before
   // setInitialState updates isAuthenticated to true.
@@ -5097,6 +5331,22 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     },
     [isRemotePage, postToHost],
   );
+
+  // 对话信息栏「设置」卡里权限模式那一行（spec desktop-session-rail.md 场景 57–60）：
+  // 与底栏那颗是同一个组件、同一条宿主命令。改完两边一起变，因为读的是同一份
+  // `state.permissionMode`（宿主用 `updatePermissionMode` 回推，不在本地各存一份）。
+  const handlePermissionModeChange = useCallback(
+    (mode: PermissionMode) => {
+      vscode.postMessage({ command: "setPermissionMode", mode });
+    },
+    [vscode],
+  );
+
+  // 对话信息栏「后台任务」卡行内那颗「停止」：与右侧面板同一个 hook —— 同一条命令、
+  // 同一套「停止中...」的置位与解除（spec 场景 53–56）。通道走 `postToHost`（带
+  // `paneId`，多窗格时这条会话级别的命令要落到本窗格的那个 agent 上）。
+  const { stoppingId: stoppingTaskId, handleStop: handleStopBackgroundTask } =
+    useBackgroundTaskStop({ tasks: state.backgroundTasks, post: postToHost });
 
   // 关闭（关闭按钮 / Esc）= 丢弃这一段侧聊（spec「侧聊分段与上下文冻结」场景 6）：
   // 轮次清空、宿主侧释放冻结的父对话前缀并中止在途的那一轮。此后迟到的回包按
@@ -6235,7 +6485,8 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   }, [handleOpenFile]);
 
   // Desktop file panel auto-refresh (spec: 文件面板自动刷新): when the agent
-  // finishes a Write/Edit on the file currently shown, re-read it (soft refresh
+  // finishes writing the file currently shown (top-level `Write` / `Edit`, or a
+  // `REPL` block whose script wrote it), re-read it (soft refresh
   // via the same openFile → desktopFileContent chain, so the host resolves the
   // path and the panel keeps its old content until the reply lands). Only the
   // FIRST observation of a block's completion triggers a refresh: each block's
@@ -6245,7 +6496,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   // Local .html preview tabs reload through the same trigger (spec
   // desktop-preview.md「本地 HTML 文件预览」 scenario 5): the matching tab
   // re-requests its URL and remounts, so the pane shows the new bytes.
-  const fileToolStagesRef = useRef<Map<string, ToolBlock["stage"]>>(new Map());
+  const fileToolStagesRef = useRef<Map<string, boolean>>(new Map());
   useEffect(() => {
     if (!isDesktop) return;
     // 条上每个已打开文件都要重新读一遍（多标签后一次写盘可能命中条上多个文件）。
@@ -6256,35 +6507,36 @@ export const ChatApp: React.FC<ChatAppProps> = ({
       .filter((p): p is string => p !== undefined);
     const workdir = effectiveWorkdirRef.current;
     const stages = fileToolStagesRef.current;
-    for (const ref of collectWriteEditBlocks(state.messages)) {
+    for (const ref of collectWriteBlocks(state.messages)) {
       const key = `${ref.messageId}:${ref.blockId}`;
       const prev = stages.get(key);
-      const completed = ref.stage === "end" && ref.success === true;
       if (prev === undefined) {
         // First observation (history loaded via setInitialState/SET_MESSAGES or
         // the block's earlier stages arrived): record, never fire for a block
         // that is already completed on arrival.
-        stages.set(key, ref.stage);
+        stages.set(key, ref.settled);
         continue;
       }
-      if (prev !== "end" && completed && ref.targetPath) {
-        // Re-read every open file tab the block touched. A tab with an unsaved
-        // draft is not re-read — that would swallow the user's edits (spec
-        // desktop-file-panel.md「文件面板内编辑与保存」场景 8); it only gets the
-        // 「磁盘变了」marker instead.
-        for (const path of filePaths) {
-          if (pathsMatch(ref.targetPath, path, workdir)) {
-            handleFileAutoRefresh(path);
+      if (!prev && ref.settled) {
+        // Re-read every open file tab the block touched — a REPL block may have
+        // written several. A tab with an unsaved draft is not re-read — that
+        // would swallow the user's edits (spec desktop-file-panel.md「文件面板内
+        // 编辑与保存」场景 8); it only gets the 「磁盘变了」marker instead.
+        for (const targetPath of ref.targetPaths) {
+          for (const path of filePaths) {
+            if (pathsMatch(targetPath, path, workdir)) {
+              handleFileAutoRefresh(path);
+            }
           }
-        }
-        // Reload every preview tab previewing that .html file.
-        for (const path of previewFilePaths) {
-          if (pathsMatch(ref.targetPath, path, workdir)) {
-            handlePreviewHtmlFile(path);
+          // Reload every preview tab previewing that .html file.
+          for (const path of previewFilePaths) {
+            if (pathsMatch(targetPath, path, workdir)) {
+              handlePreviewHtmlFile(path);
+            }
           }
         }
       }
-      stages.set(key, ref.stage);
+      stages.set(key, ref.settled);
     }
   }, [state.messages, isDesktop, handleFileAutoRefresh, handlePreviewHtmlFile]);
 
@@ -6371,6 +6623,192 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     },
     [addTab],
   );
+
+  // ---- 开发服务器：命令出口与动作（spec desktop/desktop-dev-servers.md）--------
+  // 命令统一 `desktop*` 前缀 ⇒ 契约审计判为桌面专属，插件端两套 switch 不需要登记
+  // （那两端也拿不到这张卡，结构上不存在）。
+  // 载荷整条传入（而不是「命令名 + 额外字段」两参）：命令字面量必须留在调用点，
+  // 否则 `scripts/audit-webview-commands.mjs` 扫不到发送点，这七条全部被它判成
+  // 宿主侧死注册（它只认 `command: "X"` 这个形状）。
+  const sendDevServerMessage = useCallback(
+    (message: Record<string, unknown> & { command: string }) => {
+      const workdir = devServerWorkdirRef.current;
+      if (workdir === undefined) return undefined;
+      devServerRequestRef.current += 1;
+      const requestId = `dev-server-${devServerRequestRef.current}`;
+      postToHost({ ...message, workdir, requestId });
+      return requestId;
+    },
+    [postToHost],
+  );
+
+  // 打开日志区：先要一份历史缓冲（场景 15/18）。同一时刻只显示一个服务的日志，
+  // 点另一行即切换。
+  const requestDevServerLogs = useCallback(
+    (id: string) => {
+      setDevServerLogsOpenId(id);
+      sendDevServerMessage({ command: "desktopDevServerLogs", id });
+    },
+    [sendDevServerMessage],
+  );
+
+  const openDevServerPane = useCallback(() => {
+    // 卡标题与下拉只**开面板**：不新建 tab、不启动任何进程（场景 10/14）。
+    const existing = tabsRef.current.find((tab) => tab.kind === "preview");
+    if (existing) {
+      setActiveTabId(existing.id);
+      setPanelExpanded(true);
+      return;
+    }
+    addTab({ kind: "preview" });
+  }, [addTab]);
+
+  const handleOpenDevServerLogs = useCallback(
+    (id: string) => {
+      const entry = devServersRef.current.find((item) => item.id === id);
+      requestDevServerLogs(id);
+      // 运行中的行：开面板并加载 `localhost:<端口>`（场景 10）。未运行的行只开面板
+      // —— 点一下绝不等于启动，启动只在下拉里由用户点。
+      if (entry?.status === "running" && entry.port !== undefined) {
+        handleOpenPreview(`http://localhost:${entry.port}`);
+        return;
+      }
+      openDevServerPane();
+    },
+    [handleOpenPreview, openDevServerPane, requestDevServerLogs],
+  );
+
+  // 点「运行」= 启动 + 打开预览，是**一个**动作（场景 5）。地址要等它真的 running
+  // 才定得下来（端口可能被避让过），所以这里只登记名字，由下面那条 effect 导航。
+  const handleStartDevServer = useCallback(
+    (name: string) => {
+      devServerPendingPreviewRef.current = name;
+      sendDevServerMessage({ command: "desktopDevServerStart", name });
+    },
+    [sendDevServerMessage],
+  );
+
+  /** 空页里运行中的配置行点「打开」：口径同卡片行，按**实际端口**开预览（场景 10）。 */
+  const handleOpenDevServerPort = useCallback(
+    (port: number) => {
+      handleOpenPreview(`http://localhost:${port}`);
+    },
+    [handleOpenPreview],
+  );
+
+  const handleStopDevServer = useCallback(
+    (id: string) => {
+      sendDevServerMessage({ command: "desktopDevServerStop", id });
+    },
+    [sendDevServerMessage],
+  );
+
+  const handleStopAllDevServers = useCallback(() => {
+    sendDevServerMessage({ command: "desktopDevServerStopAll" });
+  }, [sendDevServerMessage]);
+
+  const handleUseDevServerCandidate = useCallback(
+    (candidate: DevServerCandidate) => {
+      // 「用这个」= 追加到 configurations 末尾并立刻启动（场景 20）；等它真的 running
+      // 了再打开预览（端口可能被避让过，猜测地址会指错），见下面那条 effect。
+      devServerPendingPreviewRef.current = candidate.name;
+      sendDevServerMessage({ command: "desktopDevServerAdd", candidate });
+    },
+    [sendDevServerMessage],
+  );
+
+  const handleToggleDevServerLogs = useCallback(() => {
+    if (devServerLogsEntry !== undefined) {
+      setDevServerLogsOpenId(null);
+      return;
+    }
+    const pick =
+      devServersForWorkdir.find((entry) => entry.status === "running") ??
+      devServersForWorkdir[0];
+    if (pick !== undefined) requestDevServerLogs(pick.id);
+  }, [devServerLogsEntry, devServersForWorkdir, requestDevServerLogs]);
+
+  // 场景 23：只把提示词**追加到输入框**，由用户自己确认发送 —— 不直接发、不在后台
+  // 静默起一轮模型调用，也不替用户写文件。
+  const handleAskAiForDevServers = useCallback(() => {
+    const prompt = [
+      "帮我找出这个项目里的开发服务器：读项目根的 package.json（以及各子包的",
+      " package.json 和框架配置），把每条服务的 name、runtimeExecutable、",
+      "runtimeArgs、cwd、port 写进 .wave/launch.json 的 configurations 数组；",
+      "文件不存在就新建，已经有的条目不要改动。",
+    ].join("");
+    messageInputRef.current?.appendText(prompt);
+    messageInputRef.current?.focus();
+  }, []);
+
+  // 每次换工作根（首次挂载 / 切会话 / EnterWorktree）都向宿主重取一次：卡片跟着
+  // 当前会话走（场景 13）。上一个会话的服务照旧由宿主托管，切回来时它的状态原样
+  // 回到快照里。
+  const devServerDiscoverKeyRef = useRef<string | null>(null);
+  // 这里只做两件事：镜像工作根（回调要用）与向宿主重取快照。**不清任何 UI 状态**
+  // ——「切了会话」由渲染期派生表达：卡片按 `entry.workdir` 过滤、候选带自己的
+  // 工作根、日志区按 id 在当前工作根的列表里查（查不到就不渲染）。
+  useEffect(() => {
+    devServerWorkdirRef.current = devServerWorkdir;
+    devServerDiscoverKeyRef.current = null;
+    if (devServerWorkdir === undefined) return;
+    sendDevServerMessage({ command: "desktopDevServersSync" });
+  }, [devServerWorkdir, sendDevServerMessage]);
+
+  // 场景 19：静态发现只在「预览面板空页 + 配置为空」时自动跑 —— 纯本地读文件，
+  // 不调模型、不进对话、不需要用户点。**结果不缓存**（规格「静态发现」第 5 条）：
+  // 每次重新进入空页都重扫一次，因为用户可能在两次之间才把启动脚本写好。
+  const activePanelTab = tabs.find((tab) => tab.id === activeTabId);
+  const blankPreviewOpen =
+    devServerWorkdir !== undefined &&
+    activePanelTab?.kind === "preview" &&
+    !activePanelTab.previewUrl;
+  // 「这一趟空页扫过了」的闸，键 = 工作根 + 当前预览 tab：同一趟里
+  // `setDevServersDiscovering(false)` 会让 effect 重跑，没有它就会变成
+  // 发现→回复→再发现的自激循环；换一个**新的**空页就是新的一趟 ⇒ 再扫一次
+  // （上面的第 5 条：用户完全可能在两次之间才把启动脚本写好）。
+  const devServerDiscoverKey =
+    blankPreviewOpen && activePanelTab
+      ? `${devServerWorkdir}|${activePanelTab.id}`
+      : null;
+  useEffect(() => {
+    if (devServerDiscoverKey === null) return;
+    if (devServersForWorkdir.length > 0) return;
+    if (devServerDiscoverKeyRef.current === devServerDiscoverKey) return;
+    devServerDiscoverKeyRef.current = devServerDiscoverKey;
+    if (devServerWorkdir === undefined) return;
+    const requestId = sendDevServerMessage({
+      command: "desktopDevServersDiscover",
+    });
+    // 回包只有 requestId：记下这条结果该落到哪个工作根（用户可能在飞回来的
+    // 路上切了会话，凭「当前工作根」落会落错）。
+    devServerDiscoverTargetRef.current =
+      requestId === undefined || devServerWorkdir === undefined
+        ? null
+        : { requestId, workdir: devServerWorkdir };
+  }, [
+    devServerDiscoverKey,
+    devServerWorkdir,
+    devServersForWorkdir.length,
+    sendDevServerMessage,
+  ]);
+
+  // 「用这个」之后要等的那个服务真的 running 了再打开预览：端口可能被避让过，
+  // 按「配置端口」猜地址会指到别人的服务上（场景 12/20）。
+  useEffect(() => {
+    const pending = devServerPendingPreviewRef.current;
+    if (pending === null) return;
+    const entry = devServersForWorkdir.find((item) => item.name === pending);
+    if (entry === undefined) return;
+    if (entry.status === "running" && entry.port !== undefined) {
+      devServerPendingPreviewRef.current = null;
+      handleOpenPreview(`http://localhost:${entry.port}`);
+      return;
+    }
+    if (entry.status === "failed" || entry.status === "exited") {
+      devServerPendingPreviewRef.current = null;
+    }
+  }, [devServersForWorkdir, handleOpenPreview]);
 
   // Remote localhost link handler: open a NEW preview tab and forward. The same
   // URL — under any loopback/all-interfaces host spelling — with the tunnel
@@ -6730,6 +7168,11 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     onReadSource?: PreviewPaneProps["onReadSource"];
     /** 停靠：保活但不显示（非激活一级 tab / 面板折叠 / 已切走的会话）。 */
     parked: boolean;
+    /** 面板级插槽（spec desktop-dev-servers.md）：只有活着的 guest 才接 —— 停靠的
+     *  guest 用户点不到，接上去只会让隐藏的 DOM 里多一套按钮。 */
+    toolbarExtra?: React.ReactNode;
+    footer?: React.ReactNode;
+    emptyContent?: React.ReactNode;
   };
 
   /** 停靠组的事件回落：它的 tab 状态不在本组 state 里（state 已是新会话的），
@@ -6779,6 +7222,59 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     [patchCachedPreviewTab],
   );
 
+  // ---- 预览面板里的三块服务 UI（spec desktop-dev-servers.md 故事 2/3）--------
+  // 做成 props 插槽递进 PreviewPane：面板本身只管「显示一个 URL」，服务状态归这里与
+  // 宿主，两者之间只走这三句 props。
+  const devServerCandidatesSeen =
+    devServerCandidates !== null &&
+    devServerCandidates.workdir === devServerWorkdir;
+  const devServerCandidatesForWorkdir = devServerCandidatesSeen
+    ? (devServerCandidates?.list ?? EMPTY_DEV_SERVER_CANDIDATES)
+    : EMPTY_DEV_SERVER_CANDIDATES;
+  // 「识别中」是**派生**的，不进 state：空页 + 本工作根还没有任何服务 + 这个工作根
+  // 还没收到过发现结果。写成 state 就得在那条 effect 里同步 setState，等于让一次
+  // 渲染连锁出第二次渲染（oxlint 的 react/set-state-in-effect 正是拦这个）。
+  const devServersDiscovering =
+    blankPreviewOpen &&
+    devServersForWorkdir.length === 0 &&
+    !devServerCandidatesSeen;
+  const devServersMenuNode = (
+    <DevServersMenu
+      servers={devServersForWorkdir}
+      logsVisible={
+        devServerLogsEntry !== undefined && devServerLogsOpenId !== null
+      }
+      onStart={handleStartDevServer}
+      onStop={handleStopDevServer}
+      onStopAll={handleStopAllDevServers}
+      onToggleLogs={handleToggleDevServerLogs}
+      onAskAi={handleAskAiForDevServers}
+    />
+  );
+  const devServersStartPageNode = (
+    <DevServersStartPage
+      candidates={devServerCandidatesForWorkdir}
+      servers={devServersForWorkdir}
+      loading={devServersDiscovering}
+      unavailableCount={
+        devServerWorkdir === undefined
+          ? 0
+          : (devServerUnavailable[devServerWorkdir] ?? 0)
+      }
+      onUse={handleUseDevServerCandidate}
+      onStart={handleStartDevServer}
+      onOpen={handleOpenDevServerPort}
+      onAskAi={handleAskAiForDevServers}
+    />
+  );
+  const devServerLogsNode =
+    devServerLogsEntry === undefined ? undefined : (
+      <DevServerLogs
+        server={devServerLogsEntry}
+        lines={devServerLogs[devServerLogsEntry.id] ?? []}
+        onClose={() => setDevServerLogsOpenId(null)}
+      />
+    );
   const previewGuestEntries = (() => {
     const entries: PreviewGuestEntry[] = [];
     const push = (
@@ -6818,6 +7314,12 @@ export const ChatApp: React.FC<ChatAppProps> = ({
             ? handleReadPreviewSource
             : undefined,
         parked: opts.parked,
+        // 三块服务 UI 只挂在活着的 guest 上；停靠态一律不接（同 onAddComment 的理由）。
+        toolbarExtra:
+          opts.live && !opts.parked ? devServersMenuNode : undefined,
+        footer: opts.live && !opts.parked ? devServerLogsNode : undefined,
+        emptyContent:
+          opts.live && !opts.parked ? devServersStartPageNode : undefined,
       });
     };
     // 当前 state 所属会话的 preview tabs：活动的那个显示，其余停靠（切一级 tab
@@ -7730,6 +8232,20 @@ export const ChatApp: React.FC<ChatAppProps> = ({
       hostLabel={effectiveHostLabel}
       worktree={paneWorktreePath}
       branch={sessionBranch}
+      additionalDirectories={additionalDirectories}
+      // 「+」只在桌面端的**本地**会话给：加目录 = 往这台机器上这个会话的安全区里
+      // 加一条，选择器是宿主的系统对话框、加进安全区也在宿主那边。远端会话（SSH /
+      // WSL）的安全区在远端，宿主那边不支持（它会回一条 toast）；插件宿主与远控页
+      // 没有这条命令，连按钮都不该出现。判据与卡里「只画本地会话的附加目录」同源。
+      onAddDirectory={
+        isDesktop &&
+        (effectiveHostKind ?? "local") === "local" &&
+        boundSessionId
+          ? () => {
+              postToHost({ command: "desktopAddAdditionalDirectory" });
+            }
+          : undefined
+      }
       onCopyPath={
         paneSessionRoot
           ? () => {
@@ -7749,10 +8265,33 @@ export const ChatApp: React.FC<ChatAppProps> = ({
       key="settings"
       id="settings"
       rows={[
-        { label: "模型", value: currentModel ?? "默认" },
+        {
+          label: "模型",
+          // 就地改（spec desktop-session-rail.md 场景 57–60）：控件就是底栏那颗
+          // `ModelPicker` —— 同一份清单、同一份当前值、同一条 `setModel`。清单还没
+          // 回来时它自己不渲染（场景 59），这一行退回显示当前模型名的纯文本。
+          value: currentModel ?? "默认",
+          control:
+            configuredModels.length > 0 ? (
+              <ModelPicker
+                models={configuredModels}
+                currentModel={currentModel}
+                disabled={inputDisabled}
+                onSelect={handleModelSelect}
+              />
+            ) : undefined,
+        },
         {
           label: "权限模式",
+          // 同上：与底栏共用 `PermissionModePicker`，改完两边一起变。
           value: permissionModeLabel(state.permissionMode),
+          control: (
+            <PermissionModePicker
+              permissionMode={state.permissionMode}
+              disabled={inputDisabled}
+              onChange={handlePermissionModeChange}
+            />
+          ),
         },
       ]}
     />,
@@ -7766,14 +8305,35 @@ export const ChatApp: React.FC<ChatAppProps> = ({
       key="backgroundTasks"
       tasks={state.backgroundTasks}
       onOpen={() => openTasksSurface()}
+      onStop={handleStopBackgroundTask}
+      stoppingId={stoppingTaskId}
+    />,
+    <ServersCard
+      id="servers"
+      key="servers"
+      // 已按当前会话工作根过滤（场景 13）：切会话时卡片跟着换，别的会话的
+      // 服务不会混进来；它们照旧在跑，切回时状态原样出现。
+      servers={devServersForWorkdir}
+      unavailableCount={
+        devServerWorkdir === undefined
+          ? 0
+          : (devServerUnavailable[devServerWorkdir] ?? 0)
+      }
+      // 标题/摘要只开面板；行尾只有停止；点行才开日志（场景 1/10/14）。
+      onOpenPane={openDevServerPane}
+      onOpenLogs={handleOpenDevServerLogs}
+      onStop={handleStopDevServer}
     />,
     <OutputsCard
       id="outputs"
       key="outputs"
-      items={conversationFiles.map((file) => ({
-        path: file.path,
-        label: file.name,
-      }))}
+      items={conversationFiles
+        .filter((file) => file.written)
+        .map((file) => ({
+          path: file.path,
+          label: file.name,
+          lines: file.lines,
+        }))}
       onOpen={handleOpenFile}
     />,
     <ContextCard
@@ -7796,7 +8356,10 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     />,
   ];
   const showSessionRail =
-    !previewFullscreen && sessionRailHasContent && sessionRailFits;
+    !previewFullscreen &&
+    !showWelcome &&
+    sessionRailHasContent &&
+    sessionRailFits;
   const chatContainer = (
     <div
       className={`chat-container${
@@ -7910,9 +8473,11 @@ export const ChatApp: React.FC<ChatAppProps> = ({
             : undefined
         }
         // 对话信息栏的开/关：紧跟面板那颗（右起第二颗），位置与屏幕上的顺序一致
-        // （面板在列左边）。只在桌面端 —— 插件端与远控页没有这一列。
+        // （面板在列左边）。只在桌面端 —— 插件端与远控页没有这一列；新对话页
+        // （还没有可见消息）这颗也不挂：列此刻不可能出现，留着就是一颗点下去没
+        // 任何变化的按钮（spec 场景 51）。
         railToggle={
-          isDesktop
+          isDesktop && !showWelcome
             ? {
                 expanded: sessionRailEnabled,
                 onToggle: handleToggleSessionRail,
@@ -8000,6 +8565,9 @@ export const ChatApp: React.FC<ChatAppProps> = ({
                     onReadSource={entry.onReadSource}
                     parked={entry.parked}
                     width={entry.width}
+                    toolbarExtra={entry.toolbarExtra}
+                    footer={entry.footer}
+                    emptyContent={entry.emptyContent}
                   />
                 </div>
               ))}
@@ -8062,11 +8630,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
           {/* 对话信息栏（spec desktop-session-rail.md）：常驻在面板槽位右侧 —— 面板
               开着时它在最右，面板关掉时顶到行右缘。八张卡在 `sessionRailChildren`
               里装配（各自判空），列本身只管宽度、滚动与收起。 */}
-          {showSessionRail && (
-            <SessionRail compact={sessionRailCompact}>
-              {sessionRailChildren}
-            </SessionRail>
-          )}
+          {showSessionRail && <SessionRail>{sessionRailChildren}</SessionRail>}
         </div>
       ) : (
         // plugin hosts: the chat body always renders inside two flex wrappers.

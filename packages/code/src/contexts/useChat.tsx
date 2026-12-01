@@ -39,6 +39,7 @@ import type {
   ModPaneLayout,
   ModPanelScrollRequest,
   TranscriptExportStats,
+  AddDirectoryResult,
 } from "wave-agent-sdk";
 import {
   Agent,
@@ -69,7 +70,7 @@ import {
 import { remoteNotifications } from "../remote/remoteNotifications.js";
 import type { RemoteNotify } from "../remote/remoteNotifications.js";
 import { readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { BaseAppProps } from "../types.js";
 
@@ -573,6 +574,32 @@ const appendBlockToLastAssistant = (
     },
   ];
 };
+
+/**
+ * `/add-dir` 的台词：成功与四类拒绝一一对应。判定在 SDK 侧
+ * （`validateAdditionalDirectory`），这里只管措辞。
+ */
+function formatAddDirectoryResult(
+  result: AddDirectoryResult,
+  remember: boolean,
+): string {
+  switch (result.resultType) {
+    case "success":
+      return `Added ${result.absolutePath} to the session Safe Zone${remember ? " (remembered)" : ""}.`;
+    case "emptyPath":
+      return "Usage: /add-dir <path> [--remember]";
+    case "pathNotFound":
+      return `Path ${result.absolutePath} was not found.`;
+    case "notADirectory":
+      return `${result.directoryPath} is not a directory. Did you mean to add the parent directory ${dirname(result.absolutePath)}?`;
+    case "alreadyInWorkingDirectory":
+      return `${result.directoryPath} is already accessible within the working directory ${result.workingDir}.`;
+    default: {
+      const unhandled: never = result;
+      throw new Error(`Unhandled add-dir result: ${String(unhandled)}`);
+    }
+  }
+}
 
 export const ChatProvider: React.FC<ChatProviderProps> = ({
   children,
@@ -1546,10 +1573,8 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({
       return;
     }
 
-    await agent.addAdditionalDirectory(dir, { remember });
-    showResult(
-      `Added ${dir} to the session Safe Zone${remember ? " (remembered)" : ""}.`,
-    );
+    const result = await agent.addAdditionalDirectory(dir, { remember });
+    showResult(formatAddDirectoryResult(result, remember));
   }, []);
 
   // /rename: set the current conversation's custom title. The title is stored

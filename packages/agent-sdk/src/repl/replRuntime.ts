@@ -47,6 +47,7 @@ import {
 import { BASH_DEFAULT_TIMEOUT_MS } from "../tools/bashTool.js";
 import { POWERSHELL_DEFAULT_TIMEOUT_MS } from "../tools/powershellTool/prompt.js";
 import { fallbackInterpretation } from "../tools/shellExitCode.js";
+import type { ReplFileOpData } from "../tools/resultData/repl.js";
 import type { ToolContext, ToolResult } from "../tools/types.js";
 import { logger } from "../utils/globalLogger.js";
 import { parsePersistedOutput } from "../utils/toolResultStorage.js";
@@ -141,6 +142,13 @@ export interface ReplRunResult {
   toolsUsed?: string[];
   /** Calls a permission rule, a hook or the call limit refused. */
   refusedCalls?: string[];
+  /**
+   * Files the script read or wrote, in call order (see `ReplFileOpData` in
+   * `tools/resultData/repl.ts`). Collected from the nested calls' own results,
+   * so a script that throws after three successful writes still reports all
+   * three.
+   */
+  fileOps?: ReplFileOpData[];
   images: Array<{ data: string; mediaType?: string }>;
   /**
    * Set = this call answered with a receipt instead of a result (the script is
@@ -202,6 +210,8 @@ interface ReplFrame {
   toolCalls: number;
   toolsUsed: string[];
   refused: string[];
+  /** Files the nested calls touched, in call order (survives a later throw). */
+  fileOps: ReplFileOpData[];
   /** Host notes for `stderr`: nothing a `self.log` could have said. */
   notes: string[];
   logs: string[];
@@ -940,6 +950,51 @@ async function callMcpTool(
 }
 
 /**
+ * Remember the file a nested call just touched.
+ *
+ * The judgment is the shape of the tool's own result, not its name: `read` needs a
+ * text read (`file.filePath`), `write` needs `filePath` + `linesAdded` +
+ * `linesRemoved`. That is the same pair the host-side readers use
+ * (`utils/toolFileOps.ts`), and it is why an MCP writer reporting the same fields
+ * lands here too. A failed call carries `error` and is skipped — it changed
+ * nothing — and a read of the same path again is not recorded twice (a script
+ * that reads one file in a loop should not grow the result by 200 entries);
+ * writes keep every occurrence, because each carries its own line counts.
+ *
+ * Collected per call rather than at the end: a script that throws after three
+ * successful writes still reports all three, which is exactly what the user sees
+ * on disk.
+ */
+function recordFileOp(frame: ReplFrame, name: string, output: unknown): void {
+  if (typeof output !== "object" || output === null) return;
+  const data = output as Record<string, unknown>;
+  if ("error" in data) return;
+  const write =
+    typeof data.filePath === "string" &&
+    data.filePath.length > 0 &&
+    typeof data.linesAdded === "number" &&
+    typeof data.linesRemoved === "number";
+  if (write) {
+    frame.fileOps.push({
+      kind: "write",
+      path: data.filePath as string,
+      tool: name,
+      additions: data.linesAdded as number,
+      deletions: data.linesRemoved as number,
+    });
+    return;
+  }
+  const file = data.file;
+  if (typeof file !== "object" || file === null) return;
+  const filePath = (file as Record<string, unknown>).filePath;
+  if (typeof filePath !== "string" || filePath.length === 0) return;
+  if (frame.fileOps.some((op) => op.kind === "read" && op.path === filePath)) {
+    return;
+  }
+  frame.fileOps.push({ kind: "read", path: filePath, tool: name });
+}
+
+/**
  * Answer one nested call, or decline to.
  *
  * The order of the gates is the contract:
@@ -1005,6 +1060,10 @@ async function answerToolCall(
       : watchdogFor(name, nativeTimeoutMs),
     name,
   );
+  // Every nested call is one `tools[]`-less hop for the host-side "what did this
+  // script touch" views: recorded here, on the frame, so the REPL block can carry
+  // it (see `ReplFileOpData`).
+  recordFileOp(frame, name, outcome.output);
   return withPlaceholders(outcome.output, hoistImages(frame, outcome.images));
 }
 
@@ -1564,6 +1623,9 @@ function buildResult(
   if (fields.error !== undefined) result.error = fields.error;
   if (frame.toolsUsed.length > 0) result.toolsUsed = [...frame.toolsUsed];
   if (frame.refused.length > 0) result.refusedCalls = [...frame.refused];
+  if (frame.fileOps.length > 0) {
+    result.fileOps = frame.fileOps.map((op) => ({ ...op }));
+  }
   if (frame.notes.length > 0) result.stderr = [...frame.notes];
   if (fields.contextReset === true) result.contextReset = true;
   return result;
@@ -1779,6 +1841,7 @@ export function runReplScript(options: RunReplOptions): Promise<ReplRunResult> {
     toolCalls: 0,
     toolsUsed: [],
     refused: [],
+    fileOps: [],
     notes: [],
     logs: [],
     images: [],

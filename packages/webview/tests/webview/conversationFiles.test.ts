@@ -21,6 +21,16 @@ function toolBlock(
   };
 }
 
+/** 一次写文件调用的结构化结果（data；形状见 SDK 的 tools/resultData/{edit,write}.ts）。 */
+function writeResult(
+  filePath: string,
+  linesAdded: number,
+  linesRemoved: number,
+  type?: "create" | "update",
+) {
+  return { filePath, linesAdded, linesRemoved, ...(type ? { type } : {}) };
+}
+
 let seq = 0;
 function message(...blocks: MessageBlock[]): Message {
   seq += 1;
@@ -58,6 +68,44 @@ describe("collectConversationFiles", () => {
       "src/c.ts",
       "src/b.ts",
       "src/a.ts",
+    ]);
+  });
+
+  // 核心工具收进 REPL（`enableReplCoreTools`）之后，读/写都只发生在脚本里，顶层
+  // 只有一个 `REPL` 块。列表（以及吃它的产出卡）必须从 `data.fileOps` 展开，
+  // 否则整个列表恒为空、产出卡整卡不出现。
+  it("lists files touched by a REPL script's nested calls", () => {
+    const files = collectConversationFiles(
+      [
+        message(toolBlock("Read", "src/old.ts")),
+        message({
+          type: "tool",
+          name: "REPL",
+          stage: "end",
+          success: true,
+          data: {
+            ok: true,
+            stdout: [],
+            fileOps: [
+              { kind: "read", path: "/work/project/src/a.ts", tool: "Read" },
+              {
+                kind: "write",
+                path: "/work/project/src/b.ts",
+                tool: "Edit",
+                additions: 3,
+                deletions: 1,
+              },
+            ],
+          },
+        }),
+      ],
+      WORKDIR,
+    );
+
+    expect(files.map((f) => f.path)).toEqual([
+      "/work/project/src/b.ts",
+      "/work/project/src/a.ts",
+      "src/old.ts",
     ]);
   });
 
@@ -122,6 +170,106 @@ describe("collectConversationFiles", () => {
     );
 
     expect(files).toEqual([]);
+  });
+
+  it("marks only the files this conversation wrote, and sums their line counts", () => {
+    const files = collectConversationFiles(
+      [
+        message(toolBlock("Read", "src/read-only.ts")),
+        message(
+          toolBlock("Write", "src/main.ts", {
+            data: writeResult("src/main.ts", 12, 0, "create"),
+          }),
+        ),
+        message(
+          toolBlock("Edit", "src/main.ts", {
+            data: writeResult("src/main.ts", 3, 1),
+          }),
+        ),
+      ],
+      WORKDIR,
+    );
+
+    const byName = new Map(files.map((f) => [f.name, f]));
+    // 读过的文件仍在清单里（文件面板的口径不变），只是不算本会话的产出。
+    expect(byName.get("read-only.ts")).toMatchObject({
+      written: false,
+      lines: undefined,
+    });
+    // 同一路径写两次：一次 Write、一次 Edit，增删数是两次的合计。
+    expect(byName.get("main.ts")).toMatchObject({
+      written: true,
+      lines: { additions: 15, deletions: 1 },
+    });
+  });
+
+  it("a Write starts the counts over; edits after it keep adding up", () => {
+    const files = collectConversationFiles(
+      [
+        message(
+          toolBlock("Edit", "src/a.ts", {
+            data: writeResult("src/a.ts", 4, 2),
+          }),
+        ),
+        message(
+          toolBlock("Write", "src/a.ts", {
+            data: writeResult("src/a.ts", 10, 7, "update"),
+          }),
+        ),
+        message(
+          toolBlock("Edit", "src/a.ts", {
+            data: writeResult("src/a.ts", 1, 0),
+          }),
+        ),
+      ],
+      WORKDIR,
+    );
+
+    expect(files).toHaveLength(1);
+    // Write 报的是整份文件的增量：覆盖掉此前两次编辑的累计，之后继续累加
+    // （与对话流改动条同一条判据，spec 场景 63）。
+    expect(files[0]).toMatchObject({
+      written: true,
+      lines: { additions: 11, deletions: 7 },
+    });
+  });
+
+  it("keeps the counts unknown when the write reported none", () => {
+    // 老形态 / 形状对不上的工具结果：文件确实写出来了，但不知道改了多少行。
+    const files = collectConversationFiles(
+      [message(toolBlock("Write", "src/a.ts"))],
+      WORKDIR,
+    );
+
+    expect(files[0].written).toBe(true);
+    expect(files[0].lines).toBeUndefined();
+  });
+
+  it("does not count a write that failed or is still running", () => {
+    const files = collectConversationFiles(
+      [
+        message(
+          toolBlock("Write", "src/a.ts", {
+            stage: "running",
+            data: writeResult("src/a.ts", 9, 0, "create"),
+          }),
+        ),
+        message(
+          toolBlock("Edit", "src/a.ts", {
+            success: false,
+            data: writeResult("src/a.ts", 9, 0),
+          }),
+        ),
+        message(toolBlock("Read", "src/a.ts")),
+      ],
+      WORKDIR,
+    );
+
+    expect(files).toHaveLength(1);
+    expect(files[0]).toMatchObject({
+      written: false,
+      lines: undefined,
+    });
   });
 
   it("shows the relative path when two files share a name", () => {
