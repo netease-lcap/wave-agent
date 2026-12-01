@@ -363,8 +363,13 @@
   outline-offset: -1px;
 }
 
-/* 浮层贴在「⋯」下方右对齐；列 body 自身可滚，卡片贴着底时它会被裁一点，但这一列
-   只有八张卡、且浮层只有三条，不为此引入 portal（与 ChatHeader 的小菜单同档）。
+/* 浮层贴在「⋯」下方 4px、右对齐。**挂在 body 上**（`--fixed` 那个修饰类，坐标由
+   SessionRailCard 的 placeMenu 按「⋯」的视口坐标算）：宽列档 `.session-rail-body`
+   是 `overflow-y: auto`、图标条档 `.session-rail-strip-flyout` 也是
+   `overflow-y: auto` + `max-height`，留在卡片里就会被这两个裁剪盒切断 ——
+   卡片贴着列体底缘时三条只露得出一两条（1201 评论「下拉列表被切断」）。
+   与文件标签的「更多文件」菜单同一套做法：`position: fixed` + 视口坐标，
+   下方放不下时翻到「⋯」上方。
 
    几何按 `common-components.md` 的菜单契约：浮层 12px 圆角 + 8px 内衬、与触发器
    间距 4px（`design-system.md`「Menu gap defaults to 4px without an arrow」）；
@@ -394,6 +399,16 @@
     var(--vscode-menu-background, var(--vscode-panel-background))
   );
   box-shadow: var(--cc-shadow-popover, 0 0 12px rgba(0, 0, 0, 0.12));
+}
+
+/* 挂到 body 的那一支：坐标走内联样式，这里只把定位方式与层级换掉。
+   60 压在列的所有层之上（摊开卡 30 / 选中项 21 / 吸顶用户话 20），
+   又低于 Tooltip 的 10000。 */
+.session-rail-card-menu--fixed {
+  position: fixed;
+  top: auto;
+  right: auto;
+  z-index: 60;
 }
 
 .session-rail-card-menu-item {
