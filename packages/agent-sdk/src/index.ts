@@ -84,6 +84,7 @@ export {
 } from "./utils/execFileHidden.js";
 export * from "./utils/nameGenerator.js";
 export * from "./utils/pathEncoder.js";
+export * from "./utils/additionalDirectoryValidation.js";
 export {
   MAX_RECENT_WORKDIRS,
   forgetRecentWorkdir,

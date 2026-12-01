@@ -424,7 +424,7 @@ wave --add-dir /data/exports
 /add-dir --remember /data/exports
 ```
 
-无参数执行 `/add-dir` 显示用法及当前会话的附加目录列表。此功能为 CLI 专属入口；配置键 `permissions.additionalDirectories` 为通用配置，各端（CLI、VS Code 等）均生效。
+无参数执行 `/add-dir` 显示用法及当前会话的附加目录列表。路径为空、不存在、指向文件、或本就在安全区域内时不会加入：命令回一句原因（例如 `Path /data/missing was not found.`），安全区域与配置文件都不动。加入成功时该目录下的项目技能立即对本会话可用，无需重启。此功能为 CLI 专属入口；配置键 `permissions.additionalDirectories` 为通用配置，各端（CLI、VS Code 等）均生效。
 
 ### 7.14 Token 用量统计 {#token-stats}
 
