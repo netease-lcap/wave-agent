@@ -24,8 +24,7 @@ import "../../styles/sessionRailCards/environment.css";
  * 摘要（折叠态那一行）就是地点行的文字：折叠起来先回答「在哪台机器上」。目录行与
  * 工作树行都只展示末段、完整路径进 `title`：列只有 280 宽，长路径整条挤进来会把
  * 用户真正在看的目录名挤掉（CC 靠 `~` 缩写 + `truncate`，它的卡是 360 宽，我们这
- * 280 宽照搬会把末段也切掉）。父目录不另占一段。复制按钮与「切换目录」由调用方
- * 决定给不给。
+ * 280 宽照搬会把末段也切掉）。父目录不另占一段。复制按钮由调用方决定给不给。
  */
 export interface EnvironmentCardProps extends SessionRailCardSlots {
   /** 会话**起点目录**的绝对路径，展示时取末段做 label，完整路径进 title 属性。 */
@@ -41,8 +40,6 @@ export interface EnvironmentCardProps extends SessionRailCardSlots {
    */
   worktree?: string;
   branch?: string;
-  /** 有则在下方给一行「切换目录」。 */
-  onChooseFolder?: () => void;
   /** 有则在文件夹行右侧给复制按钮。 */
   onCopyPath?: () => void;
   /** 有则在工作树行右侧也给复制按钮（复制工作树完整路径）。 */
@@ -78,7 +75,6 @@ export const EnvironmentCard: React.FC<EnvironmentCardProps> = ({
   hostLabel,
   worktree,
   branch,
-  onChooseFolder,
   onCopyPath,
   onCopyWorktreePath,
   onHide,
@@ -97,8 +93,7 @@ export const EnvironmentCard: React.FC<EnvironmentCardProps> = ({
   const hasBranch = branchName !== undefined;
 
   // 一行正文都没有就不发卡片（复制按钮挂在目录行上，单独给不构成一行）。
-  if (!hasDirectory && !hasWorktree && !hasBranch && !onChooseFolder)
-    return null;
+  if (!hasDirectory && !hasWorktree && !hasBranch) return null;
 
   // 地点行同时是摘要：折叠起来先回答「在哪台机器上」。
   const place = placeText(hostKind, hostLabel);
@@ -174,16 +169,6 @@ export const EnvironmentCard: React.FC<EnvironmentCardProps> = ({
           <span className="session-rail-env-row-label">分支</span>
           <span className="session-rail-row-primary">{branchName}</span>
         </div>
-      )}
-      {onChooseFolder && (
-        <button
-          type="button"
-          className="session-rail-row"
-          data-testid="environment-row-choose-folder"
-          onClick={onChooseFolder}
-        >
-          <span className="session-rail-row-primary">切换目录</span>
-        </button>
       )}
     </SessionRailCard>
   );

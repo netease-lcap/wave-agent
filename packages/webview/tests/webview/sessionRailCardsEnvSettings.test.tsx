@@ -51,15 +51,14 @@ describe("对话信息栏 · 环境卡", () => {
     expect(onCopyPath).toHaveBeenCalledTimes(1);
   });
 
-  it("复制按钮与图标都不撑高行：四行同高 24px、热区仍是 22×22", () => {
-    // 文件夹行带复制键、其余行带 12px 小字 label、「切换目录」本身就是一颗按钮：
-    // 这几种行混在一张卡里，盒高必须一致（22px 热区不许外扩行高）。
+  it("复制按钮与图标都不撑高行：三行同高 24px、热区仍是 22×22", () => {
+    // 文件夹行带复制键、其余行带 12px 小字 label：这几种行混在一张卡里，盒高
+    // 必须一致（22px 热区不许外扩行高）。
     render(
       <EnvironmentCard
         workdir="/home/dev/wave-agent"
         branch="feat/rail"
         onCopyPath={vi.fn()}
-        onChooseFolder={vi.fn()}
       />,
     );
 
@@ -69,8 +68,7 @@ describe("对话信息栏 · 环境卡", () => {
       height("environment-row-place"),
       height("environment-row-directory"),
       height("environment-row-branch"),
-      height("environment-row-choose-folder"),
-    ]).toEqual([24, 24, 24, 24]);
+    ]).toEqual([24, 24, 24]);
 
     // 行高不外扩不能靠缩热区换来：复制键仍是 22×22（真 Chromium 量出来的盒）。
     const copy = screen
@@ -89,11 +87,10 @@ describe("对话信息栏 · 环境卡", () => {
     expect(dirPrimary?.getAttribute("title")).toBe(workdir);
   });
 
-  it("缺字段的行整行不渲染（只剩地点行与文件夹行时没有分支、切换目录、复制按钮）", () => {
+  it("缺字段的行整行不渲染（只剩地点行与文件夹行时没有分支、复制按钮）", () => {
     render(<EnvironmentCard workdir="/home/dev/wave-agent" />);
 
     expect(screen.queryByTestId("environment-row-branch")).toBeNull();
-    expect(screen.queryByTestId("environment-row-choose-folder")).toBeNull();
     expect(screen.queryByTestId("environment-copy-path")).toBeNull();
     // hostKind 省略 = local。摘要与地点行的**值**同文字（摘要 = 地点行），
     // 所以锚 primary 而不锚整行：整行还带着左端那枚「主机」label。
@@ -215,22 +212,6 @@ describe("对话信息栏 · 环境卡", () => {
         .querySelector(".session-rail-row-primary")?.textContent,
     ).toBe("build-01");
     expect(screen.queryByTestId("environment-row-worktree")).toBeNull();
-  });
-
-  it("给了 onChooseFolder 才有「切换目录」行，点了回调一次", () => {
-    const onChooseFolder = vi.fn();
-    render(
-      <EnvironmentCard
-        workdir="/home/dev/wave-agent"
-        onChooseFolder={onChooseFolder}
-      />,
-    );
-
-    const row = screen.getByTestId("environment-row-choose-folder");
-    expect(row.tagName).toBe("BUTTON");
-    expect(row.textContent).toBe("切换目录");
-    fireEvent.click(row);
-    expect(onChooseFolder).toHaveBeenCalledTimes(1);
   });
 
   it("四行都是「小字 label + 值」：label 文本各就各位、值不跟着 label 走", () => {
