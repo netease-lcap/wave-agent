@@ -22,6 +22,20 @@
   font-size: 13px;
 }
 
+/* 本轮的改动条在对话流末尾自成一行（spec desktop/desktop-session-rail.md
+   场景 34）：行高按 border box 量，卡片自己的 margin 不计入账本，所以卡片上方
+   那 12px 改成这一行的 padding-top。历史轮次的条仍挂在轮尾行里，走上面那条
+   margin（两者视觉间距同档）。
+   类名刻意不叫 .turn-changes-row —— 那是卡片里「一个文件一行」的类，套在外层
+   会把文件行的 10px 左右内衬叠到整行上，卡片左缘比正文缩进多出 10px。 */
+.turn-changes-tail {
+  padding-top: 12px;
+}
+
+.turn-changes-tail > .turn-changes {
+  margin-top: 0;
+}
+
 /* 聚焦视图里时间线节点不画了、消息顶到左边，这条也跟着对齐（含卡内那一行）。 */
 .messages-container[data-focus-view="true"] .turn-changes {
   margin-left: 0;

@@ -867,7 +867,7 @@ describe("对话流本轮的改动条 · 点一行打开差异面板", () => {
     expect(expandedOf("main.ts")).toBe("true");
     expect(expandedOf("other.ts")).toBe("false");
   });
-  it("历史轮次各自的条留在自己那一轮末尾", async () => {
+  it("历史轮的条留在自己那一轮里，本轮的条自成列表最后一行", async () => {
     await page.viewport(1280, 900);
     renderDesktopApp();
     bootDesktopInSession({
@@ -927,18 +927,30 @@ describe("对话流本轮的改动条 · 点一行打开差异面板", () => {
 
     const bars = [...document.querySelectorAll('[data-testid="turn-changes"]')];
     expect(bars).toHaveLength(2);
-    // 每一条都落在**那一轮最后一条助手消息**的虚拟行里（a2 是第一轮的轮尾，
-    // a3 是第二轮唯一的助手消息）。
+    // 历史轮（第一轮）的条仍挂在**那一轮最后一条助手消息**（a2）的虚拟行里 ——
+    // 它跟着那一轮的消息一起滚。
     expect(
-      bars.map((bar) =>
-        bar.closest(".virtual-row")?.getAttribute("data-measured-message-id"),
-      ),
-    ).toEqual(["a2", "a3"]);
+      bars[0].closest(".virtual-row")?.getAttribute("data-measured-message-id"),
+    ).toBe("a2");
+    // 本轮（第二轮）的条不挂 a3 的行，而是自成一行排在列表最末（spec 场景 34）：
+    // 本轮之后出现的行（压缩提示、摘要块）不会再被它顶到下面。
+    const rows = [...document.querySelectorAll(".virtual-row")];
+    const rowIndex = (el: Element | null | undefined) =>
+      el ? rows.indexOf(el.closest(".virtual-row") as Element) : -1;
+    const tailRow = bars[1].closest(".virtual-row");
+    expect(tailRow?.getAttribute("data-measured-message-id")).toBeNull();
+    expect(
+      tailRow?.querySelector('[data-testid="turn-changes-tail"]'),
+    ).not.toBeNull();
+    expect(rowIndex(bars[1])).toBe(rows.length - 1);
+    expect(rowIndex(bars[1])).toBeGreaterThan(
+      rowIndex(document.querySelector('[data-measured-message-id="a3"]')),
+    );
     expect(bars[0]).toHaveTextContent("old.ts");
     expect(bars[1]).toHaveTextContent("new.ts");
   });
 
-  it("聚焦视图收起态：条挂在整张折叠卡的末尾", async () => {
+  it("聚焦视图收起态：本轮的条自成列表最后一行（不并进折叠卡）", async () => {
     // 聚焦视图把这一轮的工具活动收成一行卡头；这一轮没有轮尾答复，整轮进卡。
     window.localStorage.setItem("wave.chat.focusView", "1");
     await page.viewport(1280, 900);
@@ -971,10 +983,60 @@ describe("对话流本轮的改动条 · 点一行打开差异面板", () => {
 
     const bar = screen.getByTestId("turn-changes");
     const row = bar.closest(".virtual-row");
-    expect(row?.querySelector('[data-testid="focus-fold"]')).not.toBeNull();
-    // 卡头行不是某一条消息的行（卡里那一轮的消息都没有独立行）——条的落点由
-    // 这一轮最后一条助手消息的行坐标翻译过来，正好是卡头那一行。
+    const rows = [...document.querySelectorAll(".virtual-row")];
+    // 条不并进折叠卡：它是列表独立的最后一行，排在卡头那一行之后（spec 场景 34）。
+    // 卡头行不是某一条消息的行，条这一行也不是 —— 两者靠行序区分。
+    expect(row?.querySelector('[data-testid="focus-fold"]')).toBeNull();
     expect(row?.getAttribute("data-measured-message-id")).toBeNull();
+    expect(rows.indexOf(row as Element)).toBe(rows.length - 1);
+    const foldRow = document
+      .querySelector('[data-testid="focus-fold"]')
+      ?.closest(".virtual-row");
+    expect(rows.indexOf(foldRow as Element)).toBeLessThan(
+      rows.indexOf(row as Element),
+    );
+  });
+
+  it("压缩进行中：本轮的条排在「正在压缩对话」这一行之下", async () => {
+    await page.viewport(1280, 900);
+    renderDesktopApp();
+    bootDesktopInSession({
+      workdir: "/work/a",
+      messages: [
+        {
+          id: "u1",
+          role: "user",
+          blocks: [{ type: "text", content: "改一下" }],
+        },
+        {
+          id: "a1",
+          role: "assistant",
+          blocks: [
+            {
+              type: "tool",
+              id: "t1",
+              name: "Edit",
+              stage: "end",
+              success: true,
+              data: { filePath: "src/main.ts", linesAdded: 2, linesRemoved: 1 },
+            },
+          ],
+        },
+      ],
+    });
+    sendCommand("compactionStateChange", { isCompacting: true });
+    await twoFrames();
+
+    const hint = screen.getByTestId("compaction-hint");
+    const bar = screen.getByTestId("turn-changes");
+    const rows = [...document.querySelectorAll(".virtual-row")];
+    const rowIndex = (el: Element) =>
+      rows.indexOf(el.closest(".virtual-row") as Element);
+    // 压缩提示是「这一轮还在继续」的那一行：条退到它下面当最后一行，卡片不再
+    // 夹在轮尾正文与提示之间（夹在中间时卡片占住的那段高度没有竖线，视觉上
+    // 时间线在卡片处断开）。
+    expect(rowIndex(hint)).toBe(rows.length - 2);
+    expect(rowIndex(bar)).toBe(rows.length - 1);
   });
 });
 
