@@ -1655,3 +1655,87 @@ describe("对话信息栏 · 附加目录的接线", () => {
     expect(screen.queryByTestId("environment-add-directory")).toBeNull();
   });
 });
+/**
+ * 改动条在聚焦视图里的左缘（用户报「改动卡片左边的缩进没有了，跟其他的消息
+ * 对不齐」）。
+ *
+ * 聚焦视图把**卡外**那一行的左内衬收掉了（消息贴到最左、节点不画），但展开的
+ * 折叠卡里那些活动行仍是普通视图那一套 —— 节点与竖线留在它们左边，那 20px 的
+ * 内衬照旧。改动条一律贴左的话，跟在卡内活动行下面时就比上面那一行少缩进一截。
+ * 判据写在 tail 行的 `data-fold-indent` 上（上一行是不是卡内活动行），CSS 按它
+ * 让出时间线那一栏；跟在卡头或卡外轮尾答复下面的条仍然贴左 —— 那两者本身就在
+ * 最左。
+ */
+describe("改动条 · 聚焦视图里的左内衬", () => {
+  type SessionMessages = NonNullable<
+    Parameters<typeof bootDesktopInSession>[0]
+  >["messages"];
+
+  const toolTurn: SessionMessages = [
+    { id: "u1", role: "user", blocks: [{ type: "text", content: "改一下" }] },
+    {
+      id: "a1",
+      role: "assistant",
+      blocks: [
+        {
+          type: "tool",
+          id: "t1",
+          name: "Edit",
+          stage: "end",
+          success: true,
+          data: { filePath: "src/a.ts", linesAdded: 2, linesRemoved: 1 },
+        },
+      ],
+    },
+  ];
+
+  /** 同样的工具调用，轮尾再多一条纯答复：它会留在卡外（spec 场景 2）。 */
+  const toolTurnWithReply: SessionMessages = [
+    ...toolTurn,
+    {
+      id: "a2",
+      role: "assistant",
+      blocks: [{ type: "text", content: "改好了" }],
+    },
+  ];
+
+  const bar = () => screen.getByTestId("turn-changes");
+  const tailRow = () => bar().closest('[data-testid="turn-changes-tail"]');
+  const indentOfBar = () => getComputedStyle(bar()).marginLeft;
+
+  async function openFocusTurn(messages: SessionMessages) {
+    window.localStorage.setItem("wave.chat.focusView", "1");
+    renderDesktopApp();
+    bootDesktopInSession({ workdir: "/work/a", messages });
+    await twoFrames();
+  }
+
+  it("卡收起时贴着最左", async () => {
+    await openFocusTurn(toolTurn);
+
+    expect(tailRow()).not.toHaveAttribute("data-fold-indent");
+    expect(indentOfBar()).toBe("0px");
+  });
+
+  it("卡展开、条紧跟在卡内活动行下面：让出时间线那一栏", async () => {
+    await openFocusTurn(toolTurn);
+
+    fireEvent.click(screen.getByTestId("focus-fold-head"));
+    await twoFrames();
+
+    expect(tailRow()).toHaveAttribute("data-fold-indent");
+    expect(indentOfBar()).toBe("20px");
+  });
+
+  it("卡展开、但轮尾答复留在卡外：条跟着答复贴左", async () => {
+    await openFocusTurn(toolTurnWithReply);
+
+    fireEvent.click(screen.getByTestId("focus-fold-head"));
+    await twoFrames();
+
+    // 卡内活动行排在答复之前，答复那行才是改动条上面那一行 —— 它没有内衬，
+    // 条也就跟着贴左，两行左缘落在同一条线上。
+    expect(tailRow()).not.toHaveAttribute("data-fold-indent");
+    expect(indentOfBar()).toBe("0px");
+  });
+});

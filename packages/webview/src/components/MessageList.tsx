@@ -140,6 +140,22 @@ function timelineDotCount(message: MessageType): number {
   return countTimelineBlocks(message.blocks ?? []);
 }
 
+/**
+ * 这一行前面那一行是不是「展开卡里的活动行」。
+ *
+ * 聚焦视图里折叠卡展开后，卡内的活动行各自成行、带 `foldKey`，节点与竖线还在
+ * 它们左边（卡外的行不画节点、内衬归零，见 MessageList.css 的「聚焦视图：节点只在
+ * 展开的折叠卡里」）。本轮改动条紧跟在卡内活动行下面时，也要跟着让出时间线那一栏，
+ * 否则比它上面那行少缩进一截；跟在卡头或卡外轮尾答复下面时仍然贴左（那两者本身
+ * 就在最左）。
+ */
+const followsFoldActivity = (items: FocusItem[], index: number): boolean => {
+  const prev = items[index - 1];
+  if (!prev) return false;
+  if (prev.kind !== "message" && prev.kind !== "compaction") return false;
+  return prev.foldKey !== undefined;
+};
+
 /** 一轮结束后到下一轮之间的留白（见 `timelineRuns` 的墨迹口径说明）。 */
 const AFTER_TURN_GAP = 29;
 
@@ -1875,6 +1891,9 @@ export const MessageList = forwardRef<
                       <div
                         className="turn-changes-tail"
                         data-testid="turn-changes-tail"
+                        data-fold-indent={
+                          followsFoldActivity(items, row.index) ? "" : undefined
+                        }
                       >
                         <TurnChanges
                           changes={item.changes}
