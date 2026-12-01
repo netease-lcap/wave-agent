@@ -4,6 +4,7 @@ import {
 } from "wave-agent-sdk/constants";
 import type { Message, MessageBlock } from "../types";
 import { readDeliveredFiles } from "./deliveredFiles";
+import type { TurnChange } from "./turnChanges";
 
 /**
  * Focus 视图的布局项。
@@ -86,11 +87,30 @@ export interface FocusCompactionItem {
   foldKey?: string;
 }
 
+/**
+ * 本轮的改动条（spec desktop/desktop-session-rail.md「对话流本轮的改动条」）。
+ *
+ * 它不是这一轮正文的一部分，而是这一轮的**结果汇总**，因此固定排在列表最后一行
+ * —— 「正在压缩对话」这类不属于该轮、却在轮后出现的进行态行都排在它之上。它要是
+ * 并进轮尾正文那一行，卡片所在的那段高度就没有时间线竖线（卡片不在
+ * `.timeline-row` 里），后面的行还会被它顶到下面。
+ *
+ * 历史轮次的条不走这里：那些条挂在自己那一轮的行内（见 MessageList 的
+ * turnChangesByRow），跟着消息一起滚。
+ */
+export interface FocusTurnChangesItem {
+  kind: "turn-changes";
+  /** 虚拟列表的行 key：全局只有一个这一行。 */
+  key: string;
+  changes: TurnChange[];
+}
+
 export type FocusItem =
   | FocusFoldItem
   | FocusMessageItem
   | FocusNoticeItem
-  | FocusCompactionItem;
+  | FocusCompactionItem
+  | FocusTurnChangesItem;
 
 export interface FocusItems {
   items: FocusItem[];
