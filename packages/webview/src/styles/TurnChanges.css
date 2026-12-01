@@ -4,7 +4,34 @@
    它挂在每一轮最后一条助手消息下面、在同一个虚拟行里，所以左缘跟着正文那一列
    走：普通视图与时间线行同一条内衬线（12 / 桌面 20），聚焦视图里时间线节点被
    关掉，卡片本身也顶到左边，这条跟着归零。不参与 `.message` 的布局，正文与
-   动作按钮的样式一概不受影响。 */
+   动作按钮的样式一概不受影响。
+
+   ── 2026-12-01 规范走查（设计师评论锚点 `div.turn-changes`）─────────────
+   契约里没有「改动条」这一节，落法退回角色/档位通用条款：
+   · 内容全是代码角色 —— 文件名、父目录是等宽路径，+N/−N 是 diff 计数
+     （conversation-typography.md:33「行内代码、命令、代码块、diff … 13 / 20」），
+     所以整条走 13/20。面色第一轮按「代码/路径/diff 的专属语义面」取了
+     `--cc-bg-code`，第二轮设计师点名参照对话流里的 Bash 命令块
+     （`.bash-command-unified`）后改成「灰头 + 白/深内容」（见下方 2026-12-01
+     第二轮那段注释）。改前面色是宿主的 editorWidget 面（浅 #FAFAFD /
+     深 #202020）、描边取 `--cc-border-light`（面板分隔档）—— 都不是语义档。
+   · 标题「本轮改动 N 个文件」是中文 UI 文字，不是代码，13px 属于把代码档字号
+     用在 UI 文字上（TXT-02）⇒ 桌面端按「状态/小节标题」14/22（工具名、思考
+     标题同一档，host-desktop.css:5207），字重沿用已批准的 500。
+   · 行高全部落到角色档：12/20（辅助）、13/20（代码）、14/22（标题）。
+     改前 18px 不在任何一档上（13/18、12/18 都取不到角色）。
+   · 文件行与「还有 N 个文件」走紧凑 inline 列表档 28 高 + 6px 圆角 + hover
+     `--cc-fill-hover`（design-system.md:156/161）。改前 26 高、hover 是方角
+     通栏：单文件形态下 hover 面会顶进容器的圆角里被裁出一个缺口。
+     左右各内缩 4px、内距 8px 后，文字左缘 = 边框 1 + 4 + 8 = 13，与标题带
+     的内衬 12（+1 边框）落在同一条竖线。
+   · 「撤销」是文字按钮：盒高落到紧凑控件档 24、圆角随「操作按钮统一 8px」
+     （0916 裁决，host-desktop.css:3113）、字色取 Figma 链接蓝 `--cc-text-link`
+     （同 `.write-tool-path` 那一族，改前是宿主蓝 #0069CC）。改前 20 高 / r4。
+   · +/− 计数改绑 diff 语义色（skill tokens.css:189-192 / desktop-colors.css:217，
+     本仓在 host-desktop.css 的桌面 token 块里补了这两枚）。改前用宿主 git 装饰
+     色：深色档 − 只有 3.55:1（13px 正文要求 4.5:1），换成 diff-removed-text 后
+     深色 7.95:1、浅色 7.11:1。 */
 
 .turn-changes {
   margin: 6px 0 0 12px;
@@ -12,14 +39,39 @@
   border-radius: 8px;
   background: var(--vscode-editorWidget-background, rgba(128, 128, 128, 0.06));
   color: var(--vscode-foreground);
+  /* 辅助档 12/20（时间、数量等辅助信息）。 */
   font-size: 12px;
-  line-height: 18px;
+  line-height: 20px;
   overflow: hidden;
+  /* 末行与下边框之间留 4px：行 hover 面内缩后不该贴住容器圆角。 */
+  padding-bottom: 4px;
 }
 
+/* ── 2026-12-01 第二轮（设计师：「应该参考这种的头部、圆角、配色、等等」，
+   参照物 = 对话流里的 Bash 命令块 `.bash-command-unified`）─────────────
+   参照物实测（会话流内、双主题）：容器 r12 + 描边（浅 #DCDFE6 / 深 #34393C）、
+   头部带是灰面 `--cc-fill`（浅 #F0F2F5 / 深 #25292B）、内容区是画布白 / 深色
+   代码面 `--cc-bg-code` #1B1D1E、两段之间**没有分隔线**（它自己也不画线，
+   只靠底色分层）。改动条按同一套落：
+   · 圆角 8 → 12、描边从「细边档」提到「强边界档」；
+   · 标题行从「同色 + 1px 分隔线」改成「灰面带 + 无分隔线」，与命令区同一块面；
+   · 内容区浅色由 #F7F8FA 改成画布白（与命令块输出去白底同法），深色仍取代码面。 */
 [data-host="desktop"] .turn-changes {
   margin-left: 20px;
+  /* 代码档 13/20：路径与 diff 计数。 */
   font-size: 13px;
+  border-radius: 12px;
+  border-color: var(--cc-border);
+  color: var(--cc-text-primary);
+}
+
+[data-host="desktop"][data-theme="light"] .turn-changes {
+  background: var(--cc-bg-conversation);
+}
+
+[data-host="desktop"][data-theme="dark"] .turn-changes {
+  background: var(--cc-bg-code);
+  border-color: var(--cc-border-light);
 }
 
 /* 聚焦视图里时间线节点不画了、消息顶到左边，这条也跟着对齐（含卡内那一行）。 */
@@ -27,21 +79,37 @@
   margin-left: 0;
 }
 
-/* 标题行：文件数 + 合计增删 + 右侧「撤销」。一个文件时不渲染这一行。 */
+/* 标题行：文件数 + 合计增删 + 右侧「撤销」。一个文件时不渲染这一行。
+   净高 32 = 内容（24 高的撤销键） + 上下 3 + 1px 分隔线：标准动作那一档的盒高。 */
 .turn-changes-head {
   display: flex;
   align-items: center;
   gap: 8px;
   box-sizing: border-box;
-  min-height: 30px;
-  padding: 4px 10px;
+  min-height: 32px;
+  padding: 3px 10px;
   border-bottom: 1px solid
     var(--vscode-widget-border, rgba(128, 128, 128, 0.18));
+}
+
+[data-host="desktop"] .turn-changes-head {
+  /* 头部改成参照物那一段灰面：命令区 32 高（13/20 + 8 + 4），这里放一颗 24 的
+     撤销键，取上下各 4 → 同样 32 高、同一条底色；分隔线去掉，靠底色分层。 */
+  min-height: 32px;
+  padding: 4px 12px;
+  background: var(--cc-fill);
+  border-bottom: 0;
 }
 
 .turn-changes-title {
   flex: none;
   font-weight: 500;
+}
+
+/* 标题是 UI 文字，不走代码字号：桌面端取「状态/小节标题」14/22。 */
+[data-host="desktop"] .turn-changes-title {
+  font-size: var(--cc-font-size-md, 14px);
+  line-height: var(--cc-line-height-md, 22px);
 }
 
 .turn-changes-totals {
@@ -50,6 +118,10 @@
   gap: 4px;
   color: var(--vscode-descriptionForeground, #999);
   font-variant-numeric: tabular-nums;
+}
+
+[data-host="desktop"] .turn-changes-totals {
+  color: var(--cc-text-secondary);
 }
 
 .turn-changes-add {
@@ -62,16 +134,31 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* 一行文件：文件名（等宽，末段之间宽度不跳） + 父目录（灰、可截断） + 增删。 */
+/* diff 计数用 diff 语义色（不是宿主的 git 文件树装饰色）：深色档宿主的红
+   只有 3.55:1，不达 13px 的 4.5:1。 */
+[data-host="desktop"] .turn-changes-add {
+  color: var(--cc-diff-added-text);
+}
+
+[data-host="desktop"] .turn-changes-del {
+  color: var(--cc-diff-removed-text);
+}
+
+/* 一行文件：文件名（等宽，末段之间宽度不跳） + 父目录（灰、可截断） + 增删。
+   紧凑 inline 列表行：28 高 / 6px 圆角 / hover --cc-fill-hover，左右各内缩
+   4px 让 hover 面不咬容器圆角（文字左缘 = 边框 1 + 内缩 4 + 内距 8 = 13，
+   与标题带的 12 内衬落在同一条竖线）。 */
 .turn-changes-row {
   display: flex;
   align-items: center;
   gap: 6px;
   box-sizing: border-box;
-  width: 100%;
-  min-height: 26px;
-  padding: 2px 10px;
+  width: calc(100% - 8px);
+  margin: 0 4px;
+  min-height: 28px;
+  padding: 0 8px;
   border: 0;
+  border-radius: 6px;
   background: transparent;
   color: inherit;
   font: inherit;
@@ -108,17 +195,24 @@ button.turn-changes-row:hover {
   text-align: left;
 }
 
+[data-host="desktop"] .turn-changes-dir {
+  color: var(--cc-text-secondary);
+}
+
 .turn-changes-diff {
   display: flex;
   flex: none;
   gap: 4px;
   margin-left: auto;
+  font-variant-numeric: tabular-nums;
 }
 
-/* 单文件形态：文件行 + 同一行右侧的「撤销」。 */
+/* 单文件形态：文件行 + 同一行右侧的「撤销」。没有标题行，所以行上方补 4px，
+   让 hover 面同样不贴容器圆角。 */
 .turn-changes-single {
   display: flex;
   align-items: center;
+  padding-top: 4px;
 }
 
 .turn-changes-single .turn-changes-row {
@@ -128,20 +222,23 @@ button.turn-changes-row:hover {
 }
 
 .turn-changes-single .turn-changes-undo {
-  margin: 0 8px 0 0;
+  margin: 0 4px 0 0;
 }
 
-/* 「还有 N 个文件」/「收起」：整行可点，次要信息一档灰度。 */
+/* 「还有 N 个文件」/「收起」：与文件行同一档盒（28/r6/内缩 4/内距 8），字是 12/20 辅助档。 */
 .turn-changes-more {
   box-sizing: border-box;
-  width: 100%;
-  min-height: 26px;
-  padding: 2px 10px;
+  width: calc(100% - 8px);
+  margin: 0 4px;
+  min-height: 28px;
+  padding: 0 8px;
   border: 0;
+  border-radius: 6px;
   background: transparent;
   color: var(--vscode-descriptionForeground, #999);
   font: inherit;
   font-size: 12px;
+  line-height: 20px;
   text-align: left;
   cursor: pointer;
   font-variant-numeric: tabular-nums;
@@ -151,24 +248,50 @@ button.turn-changes-row:hover {
   background: var(--vscode-list-hoverBackground, rgba(128, 128, 128, 0.12));
 }
 
-/* 撤销：文字按钮，右对齐；它不是危险动作（发一条消息给模型，不改磁盘），
-   所以用链接色而不是红色。 */
+[data-host="desktop"] .turn-changes-more {
+  color: var(--cc-text-secondary);
+}
+
+/* 撤销：右对齐的文字按钮（base 档=移动端，24 高 / 内衬 0 8 / r8，字取宿主链接色）；
+   它不是危险动作（发一条消息给模型，不改磁盘），所以不用红色。
+   桌面端在其后改成正牌「线性按钮」（22 高 + 1px 描边 + 1 级文字色）。 */
 .turn-changes-undo {
   flex: none;
   margin-left: auto;
-  padding: 0 6px;
-  height: 20px;
+  height: 24px;
+  padding: 0 8px;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--cc-radius-md, 8px);
   background: transparent;
   color: var(--vscode-textLink-foreground, #1676d2);
   font: inherit;
   font-size: 12px;
+  line-height: 20px;
   cursor: pointer;
 }
 
 .turn-changes-undo:hover {
   background: var(--vscode-list-hoverBackground, rgba(128, 128, 128, 0.12));
+}
+
+/* 线性（次要）按钮的字色按 `common-components.md:19 / :136` 走 1 级文字
+   `--cc-text-primary`（浅 #1F2329 / 深 #E5E7E8）；链接蓝只属于正文里的链接，
+   不是按钮字色（改前 #2F5EDB / #4DAAFC 是 `.write-tool-path` 那一族链接用的）。 */
+[data-host="desktop"] .turn-changes-undo {
+  box-sizing: border-box;
+  /* 桌面端降到 22：比紧凑控件档（24）再小一档，与「线性按钮」的细描边成比例。 */
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid var(--cc-border);
+  color: var(--cc-text-primary);
+}
+
+/* 撤销键现在站在头部那块灰面（`--cc-fill`）上：
+   · 浅色 `--cc-fill-hover` #EEF0F3 比灰面还亮（对底 1.02），hover 等于没反应
+     ⇒ 取「叠在灰面上再深一档」的 `--cc-fill-pressed` #E7E9ED（1.08）；
+   · 深色 `--cc-fill-hover` #303436 本来就比 #25292B 亮一档（1.17），照旧。 */
+[data-host="desktop"][data-theme="light"] .turn-changes-undo:hover {
+  background: var(--cc-fill-pressed);
 }
 
 .turn-changes-row:focus-visible,

@@ -52,6 +52,11 @@
   --cc-text-secondary: #6c7076; /* 次要说明 */
   --cc-text-placeholder: #8b8f95; /* 占位 */
   --cc-text-disabled: #bec1c6; /* 禁用 */
+  /* diff 计数文字色：skill tokens/tokens.css:189-192（浅）。此前仓库没有这两枚，
+     改动条的 +N/−N 只能借宿主的 gitDecoration（文件树装饰色）——两个不同语义。
+     深色档见 dark 块（宿主的 gitDecoration 红在 #202020 上只有 3.55:1）。 */
+  --cc-diff-added-text: #356b22;
+  --cc-diff-removed-text: #a31f24;
   /* 中性填充 */
   --cc-fill: #f0f2f5; /* 用户气泡 */
   --cc-fill-hover: #eef0f3; /* hover 面 */
@@ -208,6 +213,10 @@
   --cc-text-secondary: #a0a5a8;
   --cc-text-placeholder: #858b8f;
   --cc-text-disabled: #62686b;
+  /* diff 计数文字色深色档：skill theme/desktop-colors.css:217（同
+     build_desktop_dark.py 的 derived 值）。浅色档注记见 light 块。 */
+  --cc-diff-added-text: #83d6a0;
+  --cc-diff-removed-text: #f19b95;
   /* 中性填充 —— hover/pressed user-approved，fill derived */
   --cc-fill: #25292b; /* derived：气泡面（codex 效果 = 浮层面一档） */
   --cc-fill-hover: #303436;
