@@ -17,7 +17,14 @@
   gap: 6px;
   width: 100%;
   min-height: 30px;
-  padding: 4px 8px 4px 0;
+  /* 上内衬 10 / 下内衬 0：跟正文行同一档（`Message.css` 的 `.timeline-row` 是
+     `padding-top: 10px` —— 那是给时间线节点让位的内衬，卡头没有节点，但它在
+     一列行里占的同样是「一行」的位置）。卡头一度是上下各 4px 的独立内衬，于是
+     同一道缝在它两侧不一样宽：「正文 → 卡头」只吃到 4、「卡头 → 正文」还要加
+     正文行自己的 10，差出 10px（2026-12-04 用户报障「这个折叠卡片的上下间距
+     怎么不一致」）。跟着正文行的内衬走之后，它上下缝和「正文与正文之间」是
+     同一个数，不需要按行类型另补。 */
+  padding: 10px 8px 0 0;
   background: transparent;
   border: 0;
   border-radius: 4px;
