@@ -282,7 +282,7 @@ describe("remote page service worker", () => {
     });
   });
 
-  it("reuses the open window on tap and navigates it to the session", async () => {
+  it("hands a tapped notification to the open window instead of reloading it", async () => {
     const log = empty();
     const worker = loadWorker({
       list: [
@@ -295,7 +295,11 @@ describe("remote page service worker", () => {
     await worker.fire("notificationclick", {
       notification: {
         close: () => (log.closed += 1),
-        data: { url: "/remote/?host=h-1&session=s-1" },
+        data: {
+          url: "/remote/?host=h-1&session=s-1",
+          hostId: "h-1",
+          sessionId: "s-1",
+        },
       },
     });
 
@@ -305,7 +309,19 @@ describe("remote page service worker", () => {
     expect(log.closed).toBe(1);
     expect(worker.opened).toEqual([]);
     expect(log.focused).toBe(1);
-    expect(log.navigated).toEqual(["/remote/?host=h-1&session=s-1"]);
+    // The tap is handed over, not navigated: a navigation would cold-start the
+    // window for a switch the page makes in one round trip (场景 5). `url` goes
+    // along for the cases the page cannot reach on its own (another machine, a
+    // session its list no longer holds).
+    expect(log.navigated).toEqual([]);
+    expect(log.messages).toEqual([
+      {
+        type: "wave-open-session",
+        hostId: "h-1",
+        sessionId: "s-1",
+        url: "/remote/?host=h-1&session=s-1",
+      },
+    ]);
   });
 
   it("opens a window when there is none to reuse", async () => {

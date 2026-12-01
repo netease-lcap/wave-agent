@@ -175,6 +175,36 @@ function startPage(search: string, handshake = true) {
   }
 }
 
+/**
+ * Give the page a service-worker container, so the worker's two messages can be
+ * delivered to it. jsdom has none, which would leave the shim's
+ * `navigator.serviceWorker` branch dead in this file — and that branch is what
+ * carries a tapped notification (spec remote-pwa 场景 5).
+ */
+let workerStub: { value: unknown; configurable: true } | undefined;
+
+function installWorker() {
+  let handler: ((event: MessageEvent) => void) | undefined;
+  const value = {
+    register: () => Promise.resolve({}),
+    addEventListener: (type: string, fn: (event: MessageEvent) => void) => {
+      if (type === "message") handler = fn;
+    },
+  };
+  Object.defineProperty(window.navigator, "serviceWorker", {
+    value,
+    configurable: true,
+  });
+  workerStub = { value, configurable: true };
+  return {
+    deliver(data: unknown) {
+      if (!handler)
+        throw new Error("the page never listened for worker messages");
+      handler({ data } as MessageEvent);
+    },
+  };
+}
+
 /** Let the promises inside the shim settle. */
 async function flush() {
   await vi.advanceTimersByTimeAsync(0);
@@ -344,6 +374,12 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   window.localStorage.clear();
+  // The one stub this file installs by hand: a page load that has no worker
+  // container must not inherit one from the test before it.
+  if (workerStub) {
+    Reflect.deleteProperty(window.navigator, "serviceWorker");
+    workerStub = undefined;
+  }
 });
 
 describe("remote page shim", () => {
@@ -1075,6 +1111,57 @@ describe("remote page shim", () => {
       messages: [{ id: "m9" }],
     });
     expect(settled.isRestoring).toBeUndefined();
+  });
+
+  /**
+   * 点通知的落点（spec remote-pwa 场景 5）：worker 不导航这一页，而是把这一拍
+   * 交给它（`wave-open-session`），页面再走会话列表点一行那条同一个切换路径——
+   * 所以从通知进来与从列表进来是同一张画面，且没有整页重载（重载等于 PWA 冷启动
+   * 一次，屏上一切都得重来）。真去导航的话 jsdom 会留下 `Not implemented:
+   * navigation` 的噪音，这套用例静默通过本身就是「没走路由重载」的证据。
+   */
+  test("a tapped notification switches the page to its session without a reload", async () => {
+    const worker = installWorker();
+    const { page } = await openPage();
+
+    // 打开时落在 s-new（最近活跃那条），而通知来自 s-old。
+    const pulls = page.requests("getMessages");
+    worker.deliver({
+      type: "wave-open-session",
+      hostId: "h-1",
+      sessionId: "s-old",
+      url: "/remote/?host=h-1&session=s-old",
+    });
+    await flush();
+
+    // 当场换上目标会话的占位：与列表点一行同一份骨架，一个回包都还没有。
+    expect(lastPosted(page)).toMatchObject({
+      command: "setInitialState",
+      messages: [],
+      isRestoring: true,
+      currentSession: { id: "s-old" },
+    });
+
+    // 目标在这台机器上本来就活着，所以仍然是自己读，不叫机器换会话。
+    expect(page.requests("restoreSession")).toBe(0);
+    await page.answer("listDaemonSessions", { sessions: SESSIONS });
+    await page.answer("getSessionInfo", {
+      sessionId: "s-old",
+      permissionMode: "default",
+    });
+    const pull = await page.answer("getMessages", {
+      messages: [{ id: "old-1", role: "user", blocks: [] }],
+    });
+    expect(pull.sessionId).toBe("s-old");
+    expect(pull.params).toEqual({ limit: PAGE_LIMIT });
+    await page.answer("listPendingPermissions", { requests: [] });
+
+    expect(page.requests("getMessages")).toBe(pulls + 1);
+    expect(lastPosted(page)).toMatchObject({
+      command: "setInitialState",
+      messages: [{ id: "old-1" }],
+      currentSession: { id: "s-old" },
+    });
   });
 
   test("a session that is no longer running is refused, not silently opened", async () => {
