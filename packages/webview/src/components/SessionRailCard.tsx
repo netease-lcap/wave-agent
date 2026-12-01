@@ -2,12 +2,15 @@ import React, {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import { ChevronIcon } from "./ChevronIcon";
 import { MoreIcon } from "./HeaderIcons";
+import { Tooltip } from "./Tooltip";
 import { useClickOutside } from "../utils/useClickOutside";
 import "../styles/SessionRailCard.css";
 
@@ -90,6 +93,69 @@ export const SessionRailCard: React.FC<SessionRailCardProps> = ({
   const hasActions = Boolean(onHide || onMoveUp || onMoveDown);
   const closeMenu = useCallback(() => setMenuOpen(false), []);
 
+  // 「⋯」浮层挂在 body 上（`position: fixed`）：它下沿一超出列体的滚动盒就被裁掉
+  // —— `.session-rail-body` 是 `overflow-y: auto`（1201 评论：「这种状态下，下拉
+  // 列表被切断」）。挂在 body 上之后位置按「⋯」的视口坐标算，跟文件标签的
+  // 「更多文件」菜单同一套做法。
+  //
+  // 落位规则：默认贴「⋯」下方 4px、右对齐；下方放不下就翻到上方；四边各留 8px。
+  // 菜单高度恒为三条（110，见 `.session-rail-card-menu`），但首帧还没挂载、
+  // 量不到，所以先用这个兜底值摆一次，挂载后由 `useLayoutEffect` 用真实尺寸校正
+  // （在浏览器绘制前完成，不会看到跳动）。
+  const [menuPos, setMenuPos] = useState<{ left: number; top: number } | null>(
+    null,
+  );
+  const placeMenu = useCallback(() => {
+    const button = moreButtonRef.current;
+    if (!button) return;
+    const anchor = button.getBoundingClientRect();
+    const gap = 4;
+    const margin = 8;
+    const width = menuRef.current?.offsetWidth || 186;
+    const height = menuRef.current?.offsetHeight || 110;
+    let top = anchor.bottom + gap;
+    if (top + height > window.innerHeight - margin) {
+      top = anchor.top - gap - height;
+    }
+    top = Math.max(margin, Math.min(top, window.innerHeight - height - margin));
+    const left = Math.max(
+      margin,
+      Math.min(anchor.right - width, window.innerWidth - width - margin),
+    );
+    setMenuPos((prev) =>
+      prev && prev.left === left && prev.top === top ? prev : { left, top },
+    );
+  }, []);
+
+  const toggleMenu = () => {
+    if (menuOpen) {
+      setMenuOpen(false);
+      return;
+    }
+    placeMenu();
+    setMenuOpen(true);
+  };
+
+  // 收起时不用把 menuPos 清掉：这个坐标只在 menuOpen 为真时才渲染，下一次打开
+  // 会由 toggleMenu / 这份 effect 重新算过（清空反倒要在 effect 里同步 setState）。
+  useLayoutEffect(() => {
+    if (!menuOpen) return;
+    placeMenu();
+  }, [menuOpen, placeMenu]);
+
+  // 浮层是视口定位的：容器一滚（列体、摊开卡自己的滚动盒）或窗口一变，锚点就
+  // 对不上了，直接收起 —— 比让它飘在原地更省事，也和系统菜单的行为一致。
+  useEffect(() => {
+    if (!menuOpen) return;
+    const close = () => setMenuOpen(false);
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("resize", close);
+    return () => {
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("resize", close);
+    };
+  }, [menuOpen]);
+
   useClickOutside({
     refs: [menuRef, moreButtonRef],
     onClickOutside: closeMenu,
@@ -146,70 +212,80 @@ export const SessionRailCard: React.FC<SessionRailCardProps> = ({
           <span className="session-rail-card-summary">{summary}</span>
         )}
         {onOpenPane && (
-          <button
-            type="button"
-            className="session-rail-card-open"
-            aria-label={openPaneLabel}
-            title={openPaneLabel}
-            onClick={onOpenPane}
+          <Tooltip
+            text={openPaneLabel}
+            position="bottom"
+            className="session-rail-card-open-tip"
           >
-            <ChevronIcon expanded={false} size={14} />
-          </button>
+            <button
+              type="button"
+              className="session-rail-card-open"
+              aria-label={openPaneLabel}
+              onClick={onOpenPane}
+            >
+              <ChevronIcon expanded={false} size={14} />
+            </button>
+          </Tooltip>
         )}
         {hasActions && (
           <div className="session-rail-card-menu-wrap">
-            <button
-              type="button"
-              ref={moreButtonRef}
-              className="session-rail-card-more"
-              aria-label="卡片操作"
-              title="卡片操作"
-              aria-haspopup="menu"
-              aria-expanded={menuOpen}
-              data-testid={`session-rail-card-${id}-more`}
-              onClick={() => setMenuOpen((open) => !open)}
-            >
-              <MoreIcon className="session-rail-card-more-icon" />
-            </button>
-            {menuOpen && (
-              <div
-                ref={menuRef}
-                className="session-rail-card-menu"
-                role="menu"
-                data-testid={`session-rail-card-${id}-menu`}
+            <Tooltip text="卡片操作" position="bottom" disabled={menuOpen}>
+              <button
+                type="button"
+                ref={moreButtonRef}
+                className="session-rail-card-more"
+                aria-label="卡片操作"
+                aria-haspopup="menu"
+                aria-expanded={menuOpen}
+                data-testid={`session-rail-card-${id}-more`}
+                onClick={toggleMenu}
               >
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="session-rail-card-menu-item"
-                  disabled={!onHide}
-                  data-testid={`session-rail-card-${id}-hide`}
-                  onClick={() => runAction(onHide)}
+                <MoreIcon className="session-rail-card-more-icon" />
+              </button>
+            </Tooltip>
+            {menuOpen &&
+              menuPos &&
+              createPortal(
+                <div
+                  ref={menuRef}
+                  className="session-rail-card-menu session-rail-card-menu--fixed"
+                  role="menu"
+                  data-testid={`session-rail-card-${id}-menu`}
+                  style={{ left: menuPos.left, top: menuPos.top }}
                 >
-                  隐藏这张卡
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="session-rail-card-menu-item"
-                  disabled={!onMoveUp}
-                  data-testid={`session-rail-card-${id}-move-up`}
-                  onClick={() => runAction(onMoveUp)}
-                >
-                  上移
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="session-rail-card-menu-item"
-                  disabled={!onMoveDown}
-                  data-testid={`session-rail-card-${id}-move-down`}
-                  onClick={() => runAction(onMoveDown)}
-                >
-                  下移
-                </button>
-              </div>
-            )}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="session-rail-card-menu-item"
+                    disabled={!onHide}
+                    data-testid={`session-rail-card-${id}-hide`}
+                    onClick={() => runAction(onHide)}
+                  >
+                    隐藏这张卡
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="session-rail-card-menu-item"
+                    disabled={!onMoveUp}
+                    data-testid={`session-rail-card-${id}-move-up`}
+                    onClick={() => runAction(onMoveUp)}
+                  >
+                    上移
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="session-rail-card-menu-item"
+                    disabled={!onMoveDown}
+                    data-testid={`session-rail-card-${id}-move-down`}
+                    onClick={() => runAction(onMoveDown)}
+                  >
+                    下移
+                  </button>
+                </div>,
+                document.body,
+              )}
           </div>
         )}
       </div>

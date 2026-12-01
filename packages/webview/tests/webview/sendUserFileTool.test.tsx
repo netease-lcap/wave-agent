@@ -89,9 +89,12 @@ describe("SendUserFile delivered paths", () => {
     });
 
     // Label is the base name (CC's delivered-file card shape); the absolute
-    // path is what the tooltip and the click carry.
-    expect(paths[0].textContent).toBe("report.md");
-    expect(paths[1].textContent).toBe("chart.png");
+    // path is what the tooltip and the click carry. 卡片还常驻一段悬停提示
+    // （`.delivered-file-hint`「打开」，aria-hidden），所以名字取名字那一段。
+    const nameOf = (row: Element) =>
+      row.querySelector(".delivered-file-name")?.textContent;
+    expect(nameOf(paths[0])).toBe("report.md");
+    expect(nameOf(paths[1])).toBe("chart.png");
     // One file-type icon per card, from the file-tree icon set.
     expect(paths[0].querySelector("[data-file-type-icon]")).not.toBeNull();
     expect(paths[0].getAttribute("title")).toBe("/home/user/project/report.md");

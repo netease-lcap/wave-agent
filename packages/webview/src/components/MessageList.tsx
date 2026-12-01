@@ -10,6 +10,7 @@ import React, {
 } from "react";
 import { Message } from "./Message";
 import { DelegatedTooltip } from "./DelegatedTooltip";
+import { Tooltip } from "./Tooltip";
 import { ScrollToBottomArrowIcon } from "./HeaderIcons";
 import { isDesktopHost } from "../utils/platform";
 import { TranscriptOutline } from "./TranscriptOutline";
@@ -1724,13 +1725,26 @@ export const MessageList = forwardRef<
           {stickyMessage && (
             <div className="sticky-user-wrapper">
               <div className="sticky-user-cap" />
-              <div
-                className="sticky-user-message"
-                data-testid="sticky-user-message"
-                onClick={() => scrollToMessage(stickyMessage.id)}
+              {/* 吸顶的这条只是「你问的那句话」的替身：截断着显示、点一下滚回它的原位。
+                  指针用户看得出能点（`cursor: pointer` + hover 底），但「点了会发生什么」
+                  只靠气泡说。文案取动作名，与仓库其余气泡同口径（不写「点击」）。
+                  ⚠️ 包裹层是 `inline-flex`（见 `Tooltip.css`），直接套进来会把这张通栏卡
+                  收成内容宽度 ⇒ `.sticky-user-message-tip` 撑回 block，几何见 MessageList.css。 */}
+              <Tooltip
+                text="跳转到这条消息"
+                position="bottom"
+                className="sticky-user-message-tip"
               >
-                <div className="sticky-user-content">{stickyMessage.text}</div>
-              </div>
+                <div
+                  className="sticky-user-message"
+                  data-testid="sticky-user-message"
+                  onClick={() => scrollToMessage(stickyMessage.id)}
+                >
+                  <div className="sticky-user-content">
+                    {stickyMessage.text}
+                  </div>
+                </div>
+              </Tooltip>
               <div className="sticky-user-scrim" />
             </div>
           )}

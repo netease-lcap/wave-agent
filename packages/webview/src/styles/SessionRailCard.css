@@ -102,13 +102,23 @@
   flex-shrink: 0;
   width: 22px;
   height: 22px;
-  margin-left: auto;
   padding: 0;
   border: none;
   border-radius: 8px;
   background: transparent;
   color: var(--cc-composer-icon, #565a60);
   cursor: pointer;
+}
+
+/* 「打开面板」包在 Tooltip 里之后，卡头的 flex 项是包裹层而不是按钮，贴右缘的
+   `margin-left: auto` 得落在包裹层上（留在按钮里是行内 auto，没有自由空间可吃）。 */
+.session-rail-card-open-tip {
+  margin-left: auto;
+}
+
+/* 紧邻「⋯」时这一颗归零：两条 auto 会平分自由空间，把「打开面板」推到行中间。 */
+.session-rail-card-open-tip + .session-rail-card-menu-wrap {
+  margin-left: 0;
 }
 
 /* 卡头的两颗图标按钮（外链 / ⋯）整套状态对齐 `.preview-pane-button`
@@ -253,14 +263,10 @@
 .session-rail-card-menu-wrap {
   position: relative;
   flex-shrink: 0;
-  /* 与 `.session-rail-card-open` 同一条规则：尾部按钮组自己贴右缘，不靠摘要
-     撑开。两颗并排时只有前一颗吸收剩余空间 —— 两条 `margin-left: auto` 会平分
-     自由空间，把「打开面板」推到行中间。 */
+  /* 与 `.session-rail-card-open-tip`（「打开面板」的 Tooltip 包裹层）同一条规则：
+     尾部按钮组自己贴右缘，不靠摘要撑开。两颗并排时只有前一颗吸收剩余空间 ——
+     两条 `margin-left: auto` 会平分自由空间，把「打开面板」推到行中间。 */
   margin-left: auto;
-}
-
-.session-rail-card-open + .session-rail-card-menu-wrap {
-  margin-left: 0;
 }
 
 .session-rail-card-more {
@@ -287,8 +293,11 @@
   outline-offset: -1px;
 }
 
-/* 浮层贴在「⋯」下方右对齐；列 body 自身可滚，卡片贴着底时它会被裁一点，但这一列
-   只有八张卡、且浮层只有三条，不为此引入 portal（与 ChatHeader 的小菜单同档）。
+/* 浮层贴在「⋯」下方 4px、右对齐，但**挂在 body 上**（`--fixed` 那个修饰类，坐标由
+   SessionRailCard 的 placeMenu 按「⋯」的视口坐标算）：列体 `.session-rail-body` 是
+   `overflow-y: auto`，留在卡片里就会被这个裁剪盒切断 —— 卡片贴着列体底缘时三条只
+   露得出一两条（1201 评论「下拉列表被切断」）。与文件标签的「更多文件」菜单同一套
+   做法：`position: fixed` + 视口坐标，下方放不下时翻到「⋯」上方。
 
    几何按 `common-components.md` 的菜单契约：浮层 12px 圆角 + 8px 内衬、与触发器
    间距 4px（`design-system.md`「Menu gap defaults to 4px without an arrow」）；
@@ -318,6 +327,15 @@
     var(--vscode-menu-background, var(--vscode-panel-background))
   );
   box-shadow: var(--cc-shadow-popover, 0 0 12px rgba(0, 0, 0, 0.12));
+}
+
+/* 挂到 body 的那一支：坐标走内联样式，这里只把定位方式与层级换掉。
+   60 压在列的所有层之上（摊开卡 30 / 吸顶用户话 20），又低于 Tooltip 的 10000。 */
+.session-rail-card-menu--fixed {
+  position: fixed;
+  top: auto;
+  right: auto;
+  z-index: 60;
 }
 
 .session-rail-card-menu-item {

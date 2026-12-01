@@ -22,10 +22,13 @@ export const TURN_CHANGES_MAX_ROWS = 3;
 /** 工作区外的文件打不开：原因挂在悬停 tooltip 上（口径同 CC 桌面端，文案用中文）。 */
 const OUTSIDE_TOOLTIP = "这个文件不在本会话的目录内，无法在这里打开。";
 
-const ROW_HEIGHT_PX = 26;
-const HEADER_HEIGHT_PX = 30;
+const ROW_HEIGHT_PX = 28;
+const HEADER_HEIGHT_PX = 32;
 const BORDER_PX = 2;
 const GAP_PX = 6;
+/** 条底内衬（末行不贴下边框）与单文件形态的行上内衬（没有标题行）。 */
+const BOTTOM_PAD_PX = 4;
+const SINGLE_TOP_PAD_PX = 4;
 
 /**
  * 改动条的估高（虚拟列表用，实测由 `measureRow` 校正）：只算**收起态**，
@@ -34,9 +37,11 @@ const GAP_PX = 6;
 export function estimateTurnChangesHeight(fileCount: number): number {
   if (fileCount <= 0) return 0;
   const rows = Math.min(fileCount, TURN_CHANGES_MAX_ROWS);
-  const header = fileCount > 1 ? HEADER_HEIGHT_PX : 0;
+  const header = fileCount > 1 ? HEADER_HEIGHT_PX : SINGLE_TOP_PAD_PX;
   const more = fileCount > TURN_CHANGES_MAX_ROWS ? ROW_HEIGHT_PX : 0;
-  return GAP_PX + BORDER_PX + header + rows * ROW_HEIGHT_PX + more;
+  return (
+    GAP_PX + BORDER_PX + header + rows * ROW_HEIGHT_PX + more + BOTTOM_PAD_PX
+  );
 }
 
 /** 路径末段：`src/a/b.ts` → `b.ts`（两种分隔符都认，Windows 路径也走这里）。 */

@@ -42,7 +42,11 @@ describe("对话信息栏 · 环境卡", () => {
 
     const dirRow = screen.getByTestId("environment-row-directory");
     const dirPrimary = dirRow.querySelector(".session-rail-row-primary");
-    expect(dirPrimary?.textContent).toBe("wave-agent");
+    // 名字取 `.session-rail-env-row-text` 那一段：复制键包着 Tooltip，气泡文案
+    // （「复制路径」）常驻 DOM，读整格 textContent 会把它一起算进来。
+    expect(
+      dirRow.querySelector(".session-rail-env-row-text")?.textContent,
+    ).toBe("wave-agent");
     expect(dirPrimary?.getAttribute("title")).toBe("/home/dev/wave-agent");
     // 文件夹行只有末段 + 完整路径进 title：父目录不另占一段。
     expect(dirRow.querySelector(".session-rail-row-secondary")).toBeNull();
@@ -179,11 +183,13 @@ describe("对话信息栏 · 环境卡", () => {
     expect(
       screen
         .getByTestId("environment-row-directory")
-        .querySelector(".session-rail-row-primary")?.textContent,
+        .querySelector(".session-rail-env-row-text")?.textContent,
     ).toBe("wave-agent");
     const row = screen.getByTestId("environment-row-worktree");
     const primary = row.querySelector(".session-rail-row-primary");
-    expect(primary?.textContent).toBe("feat-rail");
+    expect(row.querySelector(".session-rail-env-row-text")?.textContent).toBe(
+      "feat-rail",
+    );
     expect(primary?.getAttribute("title")).toBe(worktree);
 
     fireEvent.click(screen.getByTestId("environment-copy-worktree"));
