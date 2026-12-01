@@ -571,6 +571,8 @@ export const MessageList = forwardRef<
     // 收起时上下抖一下。拆开之后同一帧就是对的。
     pads: timelineRuns.paddings,
     originOffsetPx: COLUMN_PADDING_PX,
+    // 列的 padding 是均匀的 10px：底部那一圈也要算进内容底，否则贴底永远少滚 10px。
+    bottomOffsetPx: COLUMN_PADDING_PX,
     canvasRef,
   });
   const {
