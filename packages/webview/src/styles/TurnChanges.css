@@ -147,6 +147,20 @@ button.turn-changes-row:hover {
   min-width: 0;
 }
 
+/* 工作区外那行外面多一层 tooltip 容器（悬停说「为什么打不开」）。容器默认是
+   `inline-flex` + `flex-shrink: 0`，这里让回原来那行占的宽度：多文件时满宽，
+   单文件形态跟右侧的「撤销」挤一行。多一个类名压过 Tooltip 自己的规则。 */
+.tooltip-container.turn-changes-row-wrap {
+  display: flex;
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+}
+
+.turn-changes-single .tooltip-container.turn-changes-row-wrap {
+  width: auto;
+}
+
 .turn-changes-single .turn-changes-undo {
   margin: 0 8px 0 0;
 }

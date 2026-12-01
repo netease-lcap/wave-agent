@@ -1182,6 +1182,17 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     paneAdditionalDirectories?.sessionId === boundSessionId
       ? paneAdditionalDirectories.directories
       : undefined;
+  // 改动条判「这一行点不点得开」用的根目录集合：工作目录 + 附加目录，与文件面板、
+  // 差异面板同一个根。工作区外的文件在差异面板的 git 树里没有位置，那几行在改动
+  // 条里就只作记录（spec desktop/desktop-session-rail.md 场景 34，口径同 CC 桌面
+  // 端）。一个根都没有时给 undefined —— 改动条整条不判，宁可多给入口也不误封。
+  const turnChangesRoots = useMemo(() => {
+    const roots = [
+      workspaceRootForPane,
+      ...(additionalDirectories ?? []),
+    ].filter((root): root is string => typeof root === "string" && root !== "");
+    return roots.length > 0 ? roots : undefined;
+  }, [workspaceRootForPane, additionalDirectories]);
   const groupKey = paneId ? (boundSessionId ?? `new:${paneId}`) : undefined;
   const groupKeyRef = useRef(groupKey);
   const paneHasContentRef = useRef(paneHasContent);
@@ -7674,6 +7685,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
           // 看不到 diff，两端整条不出现。
           showTurnChanges={isDesktop}
           onOpenTurnChangesFile={handleOpenTurnChangesFile}
+          turnChangesRoots={turnChangesRoots}
           // 侧栏「内容命中」点进来：只有种子属于这个实例正在看的会话才交下去，
           // 否则会拿别人的关键词在本会话里搜一遍（宿主的种子是窗口级的）。
           initialFind={

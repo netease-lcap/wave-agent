@@ -770,6 +770,14 @@ export interface MessageListProps {
    */
   onOpenTurnChangesFile?: (path: string) => void;
   /**
+   * 改动条用来判「这个文件在不在会话的目录里」的根目录集合（工作目录 + 附加
+   * 目录，工作目录在第一个）。不在里面的行只作记录、不给点击入口：差异面板走
+   * git 树，工作区外的文件在那棵树里没有位置（spec
+   * desktop/desktop-session-rail.md 场景 34，口径同 CC 桌面端）。
+   * 缺席或空数组 = 不判，每一行都可点。
+   */
+  turnChangesRoots?: readonly string[];
+  /**
    * 渲染「对话流本轮的改动条」：**只在桌面端为真**（spec desktop/desktop-session-rail.md
    * 场景 23–32 的「仅桌面端」）——插件端 IDE 自带 diff 视图、远控页看不到 diff，
    * 这两端整条不出现，也不占高度。缺席 = 不渲染。 */
