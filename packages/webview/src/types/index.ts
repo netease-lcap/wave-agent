@@ -52,6 +52,16 @@ import type { ConfiguredModel, PushState } from "wave-webview-fixtures";
 // from here) never becomes a runtime import.
 import type { NavKey } from "../components/SettingsPage";
 
+// 桌面端开发服务器的载荷类型：契约层（webview-fixtures）是唯一来源，这里只转出
+// 给组件用，避免每个组件各自 `import from "wave-webview-fixtures"`。
+export type {
+  DevServerBlockedReason,
+  DevServerCandidate,
+  DevServerEntry,
+  DevServerLogLine,
+  DevServerStatus,
+} from "wave-webview-fixtures";
+
 export type {
   Message,
   MessageBlock,
