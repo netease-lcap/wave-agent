@@ -87,7 +87,12 @@ button.turn-changes-row:hover {
 }
 
 .turn-changes-name {
-  flex: 0 1 auto;
+  /* 文件名不参与收缩：收缩的只有下面那段路径（CC 桌面端把「名字 + 目录」放进同
+     一个 truncate 文本流，唯一可缩的就是它，名字因此总是完整的）。按比例收缩时
+     目录的 flex-basis 很长，会把名字一起拖成省略号（estimateRowHeight.ts 只有 19
+     个字符也被截），看起来像名字特别长。 */
+  flex: 0 0 auto;
+  max-width: 100%;
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
@@ -96,7 +101,8 @@ button.turn-changes-row:hover {
 }
 
 .turn-changes-dir {
-  flex: 1 1 auto;
+  /* 从 0 长到剩余宽度：路径是唯一可被压缩的那一段（前省略留住离文件近的部分）。 */
+  flex: 1 1 0%;
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
