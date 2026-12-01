@@ -1,6 +1,7 @@
 import React from "react";
 import { SessionRailCard, type SessionRailCardSlots } from "../SessionRailCard";
 import { CopyPathIcon } from "../FilePaneToolbarIcons";
+import { SettingsAddIcon } from "../HeaderIcons";
 import "../../styles/sessionRailCards/environment.css";
 
 /**
@@ -10,8 +11,9 @@ import "../../styles/sessionRailCards/environment.css";
  * 改在哪个工作树里跑（工作树行，只有工作树会话才有）、哪个分支（分支行）。与
  * Claude Code 的 Session info 卡同构——它也是 `Folder` 行给会话起点（`originCwd`）、
  * `Worktree` 行另起一行给工作树（`workingDir`），主机是 `Host` 行、从不带目录名；
- * 一张行同时说两个事实，就会出现「地点行和目录行同名」这种重复。CC 那张卡还有附加
- * 目录与 Remote Control 两行，我方没有数据源，这里**留空**——不铺假数据也不放占位。
+ * 一张行同时说两个事实，就会出现「地点行和目录行同名」这种重复。附加目录（会话的
+ * `/add-dir` 那份）挨着文件夹行往下排，数据只认宿主推回来的那一份；Remote Control
+ * 那行我方没有数据源，**留空**——不铺假数据也不放占位。
  *
  * 每一行也是照 CC 摆的：左端一枚弱化小字 label（主机 / 文件夹 / 工作树 / 分支），
  * 右边是值。CC 的行没有类别图标——它的行渲染里只有 label 与 value（附加一个只有
@@ -44,6 +46,19 @@ export interface EnvironmentCardProps extends SessionRailCardSlots {
   onCopyPath?: () => void;
   /** 有则在工作树行右侧也给复制按钮（复制工作树完整路径）。 */
   onCopyWorktreePath?: () => void;
+  /**
+   * 本会话的附加目录（CLI 的 `/add-dir`、桌面环境卡上的「+」加进来的那些）。
+   * 每个目录一行，紧跟在文件夹行后面，最多显示 `maxRows` 行。
+   */
+  additionalDirectories?: string[];
+  /**
+   * 有则在文件夹行右侧给一颗「+」：点它由**调用方**去要一个目录（桌面端是宿主弹
+   * 系统选择器），本卡不弹任何东西、也不自己往列表里加行 —— 加成功后以宿主回推的
+   * `additionalDirectories` 为准。
+   */
+  onAddDirectory?: () => void;
+  /** 附加目录最多画几行，其余折成「还有 N 个」。默认 5（与产出卡同一上限）。 */
+  maxRows?: number;
 }
 
 /**
@@ -68,6 +83,9 @@ function placeText(
   return "本地";
 }
 
+/** 附加目录默认画几行，其余折成「还有 N 个」（与产出卡同一上限）。 */
+const DEFAULT_MAX_ROWS = 5;
+
 export const EnvironmentCard: React.FC<EnvironmentCardProps> = ({
   id = "environment",
   workdir,
@@ -77,6 +95,9 @@ export const EnvironmentCard: React.FC<EnvironmentCardProps> = ({
   branch,
   onCopyPath,
   onCopyWorktreePath,
+  additionalDirectories,
+  onAddDirectory,
+  maxRows = DEFAULT_MAX_ROWS,
   onHide,
   onMoveUp,
   onMoveDown,
@@ -87,13 +108,28 @@ export const EnvironmentCard: React.FC<EnvironmentCardProps> = ({
   // 工作树行只在本地会话里露（远端会话的工作树不在本机）。
   const worktreePath =
     hostKind === "local" ? worktree?.trim() || undefined : undefined;
+  // 附加目录：同样把空串当「没给」。远端会话也照画（它们是那边的路径，仍然说明
+  // 「这个会话还能碰哪些目录」）；能不能在这里**加**由调用方决定给不给「+」。
+  const extraFolders = (additionalDirectories ?? [])
+    .map((dir) => dir.trim())
+    .filter((dir) => dir.length > 0);
+  const limit = Math.max(1, Math.floor(maxRows));
+  const shownExtraFolders = extraFolders.slice(0, limit);
+  const restExtraFolders = extraFolders.length - shownExtraFolders.length;
 
   const hasDirectory = path.length > 0;
   const hasWorktree = worktreePath !== undefined;
   const hasBranch = branchName !== undefined;
 
   // 一行正文都没有就不发卡片（复制按钮挂在目录行上，单独给不构成一行）。
-  if (!hasDirectory && !hasWorktree && !hasBranch) return null;
+  if (
+    !hasDirectory &&
+    extraFolders.length === 0 &&
+    !hasWorktree &&
+    !hasBranch
+  ) {
+    return null;
+  }
 
   // 地点行同时是摘要：折叠起来先回答「在哪台机器上」。
   const place = placeText(hostKind, hostLabel);
@@ -136,6 +172,43 @@ export const EnvironmentCard: React.FC<EnvironmentCardProps> = ({
               <CopyPathIcon className="session-rail-env-copy-icon" />
             </button>
           )}
+          {/* 「+」：照 CC 把添加键挂在文件夹行尾（它的 `addFolder.picker` 就在这一行）。
+              点它只发一个意图，目录选择器与「加进安全区」都在宿主那边；这里既不弹
+              窗也不往列表里塞行 —— 加成功的唯一凭据是宿主回推的那份列表。 */}
+          {onAddDirectory && (
+            <button
+              type="button"
+              className="session-rail-env-copy"
+              aria-label="添加目录"
+              title="添加目录到本会话"
+              data-testid="environment-add-directory"
+              onClick={onAddDirectory}
+            >
+              <SettingsAddIcon className="session-rail-env-copy-icon" />
+            </button>
+          )}
+        </div>
+      )}
+      {/* 附加目录：一个目录一行，紧跟在文件夹行后面。与文件夹 / 工作树行同一档位，
+          只是不占 label（空 label 位保住左侧对齐）。末段名做文案、完整路径进 title。 */}
+      {shownExtraFolders.map((directory, index) => (
+        <div
+          key={directory}
+          className="session-rail-row session-rail-row--static"
+          data-testid={`environment-row-extra-folder-${index}`}
+        >
+          <span className="session-rail-env-row-label" aria-hidden="true" />
+          <span className="session-rail-row-primary" title={directory}>
+            {lastPathSegment(directory)}
+          </span>
+        </div>
+      ))}
+      {restExtraFolders > 0 && (
+        <div
+          className="session-rail-empty"
+          data-testid="environment-extra-folders-more"
+        >
+          还有 {restExtraFolders} 个
         </div>
       )}
       {worktreePath !== undefined && (

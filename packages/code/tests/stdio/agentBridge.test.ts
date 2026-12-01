@@ -168,6 +168,10 @@ function createMockAgent(overrides: Record<string, unknown> = {}) {
     compact: vi.fn().mockResolvedValue(undefined),
     getPermissionMode: vi.fn().mockReturnValue("default"),
     setPermissionMode: vi.fn(),
+    // 本会话的附加目录（CLI 的 `/add-dir`）：环境卡读它、并让用户从卡上加一条。
+    // 桥只负责把这两个方法递出去 —— 去重与「会话级生效」都在 SDK 里。
+    getAdditionalDirectories: vi.fn().mockReturnValue([]),
+    addAdditionalDirectory: vi.fn().mockResolvedValue(undefined),
     getMcpServers: vi.fn().mockReturnValue([]),
     connectMcpServer: vi.fn().mockResolvedValue(true),
     disconnectMcpServer: vi.fn().mockResolvedValue(true),
@@ -1856,6 +1860,63 @@ test("getPermissionMode returns current mode", async () => {
   const r = await bridge.handleRequest("getPermissionMode", {}, sessionId);
 
   expect(r).toEqual({ mode: "default" });
+});
+
+test("getAdditionalDirectories returns the session list", async () => {
+  const { bridge } = createBridge();
+  const directories = ["/work/a", "/work/shared"];
+  vi.mocked(Agent.create).mockResolvedValue(
+    createMockAgent({
+      getAdditionalDirectories: vi.fn().mockReturnValue(directories),
+    }),
+  );
+
+  const result = await bridge.handleRequest("initialize", {});
+  const sessionId = (result as { sessionId: string }).sessionId;
+  const r = await bridge.handleRequest(
+    "getAdditionalDirectories",
+    {},
+    sessionId,
+  );
+
+  expect(r).toEqual({ directories });
+});
+
+test("addAdditionalDirectory adds to the session and answers with the new list", async () => {
+  const { bridge } = createBridge();
+  const mockAgent = createMockAgent({
+    getAdditionalDirectories: vi.fn().mockReturnValue(["/work/shared"]),
+  });
+  vi.mocked(Agent.create).mockResolvedValue(mockAgent);
+
+  const result = await bridge.handleRequest("initialize", {});
+  const sessionId = (result as { sessionId: string }).sessionId;
+  const r = await bridge.handleRequest(
+    "addAdditionalDirectory",
+    { directory: "/work/shared" },
+    sessionId,
+  );
+
+  // 加进会话 = 交给 SDK 那个方法（安全区 / 系统提示词 / 子代理继承都由它负责），
+  // 回包是**加完之后**的整份列表 —— 界面照它画，不再自己问一次。
+  expect(mockAgent.addAdditionalDirectory).toHaveBeenCalledWith("/work/shared");
+  expect(r).toEqual({ directories: ["/work/shared"] });
+});
+
+test("addAdditionalDirectory without a directory is rejected", async () => {
+  const { bridge } = createBridge();
+  vi.mocked(Agent.create).mockResolvedValue(createMockAgent());
+
+  const result = await bridge.handleRequest("initialize", {});
+  const sessionId = (result as { sessionId: string }).sessionId;
+
+  await expect(
+    bridge.handleRequest(
+      "addAdditionalDirectory",
+      { directory: "" },
+      sessionId,
+    ),
+  ).rejects.toThrow("directory is required");
 });
 
 test("getMcpServers returns server list", async () => {

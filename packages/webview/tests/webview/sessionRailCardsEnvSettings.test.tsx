@@ -329,3 +329,144 @@ describe("对话信息栏 · 设置卡", () => {
     expect(container.innerHTML).toBe("");
   });
 });
+
+/**
+ * 环境卡的附加目录段（spec desktop-session-rail.md「环境卡的各行」场景 66–72）。
+ *
+ * 数据只有一种来源：宿主推来的那份列表（消息 `desktopAdditionalDirectories`）。
+ * 这一组钉卡自己的行为 —— 一个目录一行、超过 5 个折叠、没有列表就整段不出现，
+ * 以及行尾那颗「+」只把**意图**交出去：点完卡里一行都不许多出来。
+ */
+describe("对话信息栏 · 环境卡的附加目录", () => {
+  /** 行主文案（末段名）与它的 `title`（完整路径）。 */
+  const primaryOf = (testid: string) => {
+    const primary = document.querySelector(
+      `[data-testid="${testid}"] .session-rail-row-primary`,
+    );
+    return {
+      text: primary?.textContent?.trim(),
+      title: primary?.getAttribute("title"),
+    };
+  };
+
+  it("一个目录一行：末段做文案、完整路径进 title、label 位留空但照样占宽", () => {
+    const dirs = [
+      "/home/dev/notes",
+      "/home/dev/datasets/covid",
+      String.raw`D:\work\shared`,
+    ];
+    render(
+      <EnvironmentCard
+        workdir="/home/dev/wave-agent"
+        additionalDirectories={dirs}
+      />,
+    );
+
+    expect(primaryOf("environment-row-extra-folder-0")).toEqual({
+      text: "notes",
+      title: "/home/dev/notes",
+    });
+    expect(primaryOf("environment-row-extra-folder-1")).toEqual({
+      text: "covid",
+      title: "/home/dev/datasets/covid",
+    });
+    // Windows 路径同样只取末段（桌面端在 Windows 上给的就是反斜杠）。
+    expect(primaryOf("environment-row-extra-folder-2")).toEqual({
+      text: "shared",
+      title: String.raw`D:\work\shared`,
+    });
+
+    // label 位只留空壳、不写类别字：值那一列的左缘才与主机 / 文件夹 / 分支行齐平。
+    const label = document.querySelector(
+      '[data-testid="environment-row-extra-folder-0"] .session-rail-env-row-label',
+    );
+    expect(label?.textContent).toBe("");
+  });
+
+  it("附加目录行与其它行同高（24px），图标按钮不撑破行盒", () => {
+    render(
+      <EnvironmentCard
+        workdir="/home/dev/wave-agent"
+        branch="main"
+        additionalDirectories={["/home/dev/notes"]}
+        onCopyPath={vi.fn()}
+        onAddDirectory={vi.fn()}
+      />,
+    );
+
+    const height = (testid: string) =>
+      screen.getByTestId(testid).getBoundingClientRect().height;
+    expect([
+      height("environment-row-directory"),
+      height("environment-row-extra-folder-0"),
+      height("environment-row-branch"),
+    ]).toEqual([24, 24, 24]);
+  });
+
+  it("超过 5 个折叠成「还有 N 个」，第 6 个起不渲染", () => {
+    const dirs = Array.from({ length: 8 }, (_, i) => `/home/dev/dir-${i}`);
+    render(
+      <EnvironmentCard
+        workdir="/home/dev/wave-agent"
+        additionalDirectories={dirs}
+      />,
+    );
+
+    expect(primaryOf("environment-row-extra-folder-4").text).toBe("dir-4");
+    expect(screen.queryByTestId("environment-row-extra-folder-5")).toBeNull();
+    expect(
+      screen.getByTestId("environment-extra-folders-more").textContent,
+    ).toBe("还有 3 个");
+  });
+
+  it("没有附加目录就整段不出现（也不留「0 个」这种占位）", () => {
+    render(
+      <EnvironmentCard
+        workdir="/home/dev/wave-agent"
+        additionalDirectories={[]}
+      />,
+    );
+
+    expect(screen.queryByTestId("environment-row-extra-folder-0")).toBeNull();
+    expect(screen.queryByTestId("environment-extra-folders-more")).toBeNull();
+    // 卡本身照旧：文件夹行还在。
+    expect(screen.getByTestId("environment-row-directory")).toBeTruthy();
+  });
+
+  it("空白目录名按「没给」处理，不占一行", () => {
+    render(
+      <EnvironmentCard
+        workdir="/home/dev/wave-agent"
+        additionalDirectories={["", "   ", "/home/dev/notes"]}
+      />,
+    );
+
+    expect(primaryOf("environment-row-extra-folder-0").text).toBe("notes");
+    expect(screen.queryByTestId("environment-row-extra-folder-1")).toBeNull();
+  });
+
+  it("「+」只在给了 onAddDirectory 时渲染，点了只把意图交出去、不多出行", () => {
+    const onAddDirectory = vi.fn();
+    render(
+      <EnvironmentCard
+        workdir="/home/dev/wave-agent"
+        onAddDirectory={onAddDirectory}
+      />,
+    );
+
+    const button = screen.getByTestId("environment-add-directory");
+    expect(button.getAttribute("aria-label")).toBe("添加目录");
+    fireEvent.click(button);
+    expect(onAddDirectory).toHaveBeenCalledTimes(1);
+    // 点完卡里不多出任何一行：加成功的唯一凭据是宿主回推的那份列表。
+    expect(screen.queryByTestId("environment-row-extra-folder-0")).toBeNull();
+  });
+
+  it("没给 onAddDirectory 就没有「+」（插件端 / 远控页与无会话是这条路）", () => {
+    render(<EnvironmentCard workdir="/home/dev/wave-agent" />);
+
+    expect(screen.queryByTestId("environment-add-directory")).toBeNull();
+    // 复制键不受影响：两颗键各自按自己的入参决定。
+    expect(screen.queryByTestId("environment-copy-path")).toBeNull();
+  });
+});

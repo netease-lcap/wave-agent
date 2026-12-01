@@ -809,6 +809,14 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     workdir: string;
     timer: ReturnType<typeof setTimeout>;
   } | null>(null);
+  // 环境卡「附加目录」行的宿主回推值（消息 `desktopAdditionalDirectories`）。按
+  // **会话**归属：只认本分屏此刻绑定的那个会话推回来的那份，切走再切回来时别人的
+  // 列表不会画到这里。前端不攒自己的列表 —— 点「+」之后也不乐观造行，加成功的
+  // 唯一凭据是宿主随后推回来的这份（spec desktop-session-rail.md 环境卡各行）。
+  const [paneAdditionalDirectories, setPaneAdditionalDirectories] = useState<{
+    sessionId: string;
+    directories: string[];
+  } | null>(null);
   // 聚焦视图开关（spec ui/focus-view.md 场景 1）：纯显示偏好，按端落
   // localStorage —— 不进 settings，就不用同步四端白名单与内置 settings 技能。
   // 开关本体在设置页（全局设置 › 聊天显示，2026-11-27 用户拍板）：聊天界面不再
@@ -1150,6 +1158,13 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   const paneHasContent = paneId
     ? host?.panes?.find((p) => p.paneId === paneId)?.hasContent
     : undefined;
+  // 环境卡「附加目录」行的数据：宿主推回来的那份列表，按会话归属。会话还没绑定
+  // （新对话）或对不上时视作「没有」—— 不拿上一个会话的列表充数。
+  const additionalDirectories =
+    boundSessionId !== undefined &&
+    paneAdditionalDirectories?.sessionId === boundSessionId
+      ? paneAdditionalDirectories.directories
+      : undefined;
   const groupKey = paneId ? (boundSessionId ?? `new:${paneId}`) : undefined;
   const groupKeyRef = useRef(groupKey);
   const paneHasContentRef = useRef(paneHasContent);
@@ -2556,6 +2571,16 @@ export const ChatApp: React.FC<ChatAppProps> = ({
           clearTimeout(pendingQuery.timer);
           branchQueryTimerRef.current = null;
         }
+        break;
+      case "desktopAdditionalDirectories":
+        // 本会话的附加目录（CLI `/add-dir` 那一份）。按 paneId 归本分屏、按 sessionId
+        // 归会话：晚到的回复落不到已经换掉的会话上（渲染期还会再校一次，见
+        // `additionalDirectories`）。
+        if (!forThisPane(message)) break;
+        setPaneAdditionalDirectories({
+          sessionId: message.sessionId,
+          directories: message.directories,
+        });
         break;
       case "desktopWorktreeCreated":
         // Worktree creation finished (success or failure) — clear the
@@ -8207,6 +8232,20 @@ export const ChatApp: React.FC<ChatAppProps> = ({
       hostLabel={effectiveHostLabel}
       worktree={paneWorktreePath}
       branch={sessionBranch}
+      additionalDirectories={additionalDirectories}
+      // 「+」只在桌面端的**本地**会话给：加目录 = 往这台机器上这个会话的安全区里
+      // 加一条，选择器是宿主的系统对话框、加进安全区也在宿主那边。远端会话（SSH /
+      // WSL）的安全区在远端，宿主那边不支持（它会回一条 toast）；插件宿主与远控页
+      // 没有这条命令，连按钮都不该出现。判据与卡里「只画本地会话的附加目录」同源。
+      onAddDirectory={
+        isDesktop &&
+        (effectiveHostKind ?? "local") === "local" &&
+        boundSessionId
+          ? () => {
+              postToHost({ command: "desktopAddAdditionalDirectory" });
+            }
+          : undefined
+      }
       onCopyPath={
         paneSessionRoot
           ? () => {

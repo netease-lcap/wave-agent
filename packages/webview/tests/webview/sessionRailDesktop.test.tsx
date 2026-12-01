@@ -922,3 +922,153 @@ describe("对话信息栏 · 面板占宽到剩余不足 900 时整列让位", (
     );
   });
 });
+
+/**
+ * 环境卡「附加目录」的接线（spec desktop-session-rail.md 场景 66–72）。
+ *
+ * 卡里那一行只画**宿主推来的**列表，所以这一组钉的是接线本身：推了才出行、
+ * 点「+」不多出行（行只在宿主回推之后出现）、命令带上了这个分屏的 paneId，
+ * 以及别的会话推来的列表不会被画到当前会话上。
+ */
+describe("对话信息栏 · 附加目录的接线", () => {
+  const primaryOf = (testid: string) =>
+    document
+      .querySelector(`[data-testid="${testid}"] .session-rail-row-primary`)
+      ?.textContent?.trim();
+
+  /** 把分屏绑到一条会话上（`boundSessionId` 是「+」与列表归属的唯一依据）。 */
+  const bindPane = (sessionId: string) => {
+    act(() =>
+      sendHostMessage(
+        fixtures.desktopPanes({
+          panes: [
+            { paneId: "pane-1", sessionId, row: 0, host: "local", width: 1 },
+          ],
+          focusedPaneId: "pane-1",
+        }),
+      ),
+    );
+    act(() =>
+      sendCommand("setInitialState", {
+        messages: [FIRST_USER_MESSAGE],
+        paneId: "pane-1",
+      }),
+    );
+  };
+
+  it("宿主推来列表才画行；点「+」只发命令，界面不多行", async () => {
+    await page.viewport(2100, 900);
+    const { vscode } = renderDesktopApp();
+    bootDesktopInSession({});
+    bindPane("s1");
+    act(() => sendCommand("contextUsage", { percent: 42 }));
+    await twoFrames();
+
+    // 还没推过列表：一行都没有，但「+」在（这个分屏有会话）。
+    expect(screen.queryByTestId("environment-row-extra-folder-0")).toBeNull();
+    const addButton = screen.getByTestId("environment-add-directory");
+
+    act(() =>
+      sendHostMessage({
+        command: "desktopAdditionalDirectories",
+        paneId: "pane-1",
+        sessionId: "s1",
+        directories: ["/home/dev/notes", "/home/dev/datasets"],
+      }),
+    );
+    await twoFrames();
+
+    expect(primaryOf("environment-row-extra-folder-0")).toBe("notes");
+    expect(primaryOf("environment-row-extra-folder-1")).toBe("datasets");
+
+    // 点「+」：只发一条命令，且带上本分屏的 paneId（宿主据此找到这个会话）。
+    fireEvent.click(addButton);
+    await twoFrames();
+    const sent = lastSent(vscode, "desktopAddAdditionalDirectory");
+    expect(sent).toBeTruthy();
+    expect(sent?.paneId).toBe("pane-1");
+    // 点完照旧两行 —— 界面不乐观造行，等宿主把新列表推回来。
+    expect(screen.queryByTestId("environment-row-extra-folder-2")).toBeNull();
+  });
+
+  it("别的会话推来的列表不画到当前会话上（按 sessionId 归属）", async () => {
+    await page.viewport(2100, 900);
+    renderDesktopApp();
+    bootDesktopInSession({});
+    bindPane("s1");
+    act(() => sendCommand("contextUsage", { percent: 42 }));
+    await twoFrames();
+
+    act(() =>
+      sendHostMessage({
+        command: "desktopAdditionalDirectories",
+        paneId: "pane-1",
+        sessionId: "s0",
+        directories: ["/home/dev/stale"],
+      }),
+    );
+    await twoFrames();
+
+    // 晚到的旧会话列表（比如切会话途中发出的那次取数）：一行都不画。
+    expect(screen.queryByTestId("environment-row-extra-folder-0")).toBeNull();
+  });
+
+  it("远端（SSH）会话：附加目录照列，但没有「+」", async () => {
+    await page.viewport(2100, 900);
+    renderDesktopApp();
+    bootDesktopInSession({});
+    const sshHost = "ssh:dev-box";
+    // 远端会话：分屏主机是那台 SSH 主机，宿主把它的 kind 一起下发（判据只认
+    // hostOptions[].kind，渲染端不去解析 host 字符串）。
+    act(() =>
+      sendHostMessage(
+        fixtures.desktopWorkdirState({
+          workdir: "/srv/app",
+          host: sshHost,
+          hosts: ["local", sshHost],
+          hostOptions: [
+            { id: "local", label: "本地", kind: "local" },
+            { id: sshHost, label: "dev-box", kind: "ssh" },
+          ],
+        }),
+      ),
+    );
+    act(() =>
+      sendHostMessage(
+        fixtures.desktopPanes({
+          panes: [
+            {
+              paneId: "pane-1",
+              sessionId: "s1",
+              row: 0,
+              host: sshHost,
+              width: 1,
+            },
+          ],
+          focusedPaneId: "pane-1",
+        }),
+      ),
+    );
+    act(() =>
+      sendCommand("setInitialState", {
+        messages: [FIRST_USER_MESSAGE],
+        paneId: "pane-1",
+      }),
+    );
+    act(() =>
+      sendHostMessage({
+        command: "desktopAdditionalDirectories",
+        paneId: "pane-1",
+        sessionId: "s1",
+        directories: ["/srv/shared"],
+      }),
+    );
+    act(() => sendCommand("contextUsage", { percent: 42 }));
+    await twoFrames();
+
+    // 列表照画（远端会话的附加目录仍然是「这个会话能碰哪些目录」），但系统目录
+    // 选择器只选得了本机目录，所以这颗「+」不给。
+    expect(primaryOf("environment-row-extra-folder-0")).toBe("shared");
+    expect(screen.queryByTestId("environment-add-directory")).toBeNull();
+  });
+});
