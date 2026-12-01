@@ -1,0 +1,168 @@
+/* 预览面板底部的日志区（spec desktop/desktop-dev-servers.md 场景 15-18）。
+   高度由组件内联给（默认 200px、可拖拽），这里只管纵向三段结构与配色：
+   分隔条 / 头部 / 可滚动正文档。等宽字体与错误色沿用仓库既有令牌。 */
+
+.dev-server-logs {
+  /* 父容器（面板 body）是纵向 flex 时它是贴在底部的定高一条：不许被内容撑高，
+     也不许被压扁 —— 高度只由拖拽决定。 */
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  box-sizing: border-box;
+  border-top: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.2));
+  background: var(--vscode-panel-background, var(--vscode-editor-background));
+}
+
+/* 顶部 8px 拖拽条：命中区 8px，可见的只有中间那条 1px 线（hover / 拖拽时显形）。
+   与面板左缘的 panel-slot-drag-handle 同一套做法 —— 命中区与可见线分开，
+   更抓、更好看。 */
+.dev-server-logs-resizer {
+  position: relative;
+  flex: 0 0 8px;
+  height: 8px;
+  margin-top: -1px;
+  cursor: row-resize;
+  touch-action: none;
+}
+
+.dev-server-logs-resizer::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 1px;
+  margin-top: -0.5px;
+  background: var(--vscode-panel-border, rgba(128, 128, 128, 0.2));
+  transition: background-color 120ms ease;
+}
+
+.dev-server-logs-resizer:hover::after,
+body.is-dev-server-logs-resizing .dev-server-logs-resizer::after {
+  background: var(--vscode-focusBorder, #007fd4);
+}
+
+/* 拖拽期间全局锁定光标：指针划过日志正文时不能变成 text 光标，否则用户以为
+   自己在选字（body 的 user-select 同时被关掉，见组件里的注释）。 */
+body.is-dev-server-logs-resizing,
+body.is-dev-server-logs-resizing * {
+  cursor: row-resize !important;
+  user-select: none !important;
+}
+
+.dev-server-logs-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 6px 0 12px;
+  box-sizing: border-box;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.2));
+}
+
+/* 标题：「<服务名> · localhost:<端口>」，单行省略 —— 服务名可能很长，不该把
+   右边的关闭键挤出去。 */
+.dev-server-logs-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 20px;
+  color: var(--vscode-foreground);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 关闭日志区：图标键，尺寸贴近预览工具条那排（24×24）。 */
+.dev-server-logs-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--vscode-foreground);
+  cursor: pointer;
+}
+
+.dev-server-logs-close:hover {
+  background: var(--vscode-list-hoverBackground);
+}
+
+.dev-server-logs-close:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder, #007fd4);
+  outline-offset: -1px;
+}
+
+.dev-server-logs-close-icon {
+  width: 14px;
+  height: 14px;
+}
+
+/* 日志正文：唯一可滚动的一段（min-height: 0 是 flex 子项能滚的前提）。
+   底色取代码面 —— 这是「机器输出」，与对话里的代码块同一角色。 */
+.dev-server-logs-body {
+  flex: 1;
+  min-height: 0;
+  padding: 6px 0;
+  box-sizing: border-box;
+  overflow-x: hidden;
+  overflow-y: auto;
+  background: var(
+    --cc-bg-code,
+    var(--vscode-textCodeBlock-background, transparent)
+  );
+  font-family: var(--vscode-editor-font-family, monospace);
+  font-size: var(--vscode-editor-font-size, 12px);
+}
+
+/* 一行一条：pre-wrap 保留原始缩进与空格（构建输出对齐全靠它），同时**仍然折行**
+   —— overflow-wrap / word-break 让一行的长 URL、长哈希在面板里换行，而不是把
+   面板横向撑破（规格「边界情况」里那条「不得让日志区横向撑破面板」）。 */
+.dev-server-logs-line {
+  padding: 0 12px;
+  box-sizing: border-box;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  line-height: 18px;
+  color: var(--vscode-foreground);
+}
+
+/* stderr 只是「走的哪个出口」，不代表内容出错（很多构建工具的进度条就写在
+   stderr）。所以它不染色，只在左侧加一道极淡的竖线做区分 —— 染成红/黄会让
+   正常输出看着像报错，而按行染红的活儿交给下面的 ERROR/WARN 档。 */
+.dev-server-logs-line--stderr {
+  border-left: 2px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.2));
+  padding-left: 10px;
+}
+
+/* 错误行（含 ERROR / ERR! / FATAL / FAIL，大小写敏感）。色值走状态语义层，
+   浅深两档由 host-desktop.css 给；插件端回落 --vscode-errorForeground。 */
+.dev-server-logs-line--error {
+  color: var(--cc-state-failed, var(--vscode-errorForeground, #d92d20));
+}
+
+/* 警告行（含 WARN）。用 editorWarning 而不是 errorForeground 的某个变体：
+   它本来就是「黄色警告」这一档，与任务列表里的规模预警同源。 */
+.dev-server-logs-line--warn {
+  color: var(--vscode-editorWarning-foreground, #cca700);
+}
+
+/* 空态（场景 17）：占满正文区居中一句，不留一块空白。 */
+.dev-server-logs-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  font-family: inherit;
+  font-size: 12px;
+  color: var(--vscode-descriptionForeground, #8b8b8b);
+}

@@ -629,7 +629,10 @@ export interface DevServerLogLine {
 
 export interface DevServersChangeMessage extends HostToWebviewMessageBase {
   command: "devServersChange";
+  /** 全部工作根的服务（webview 按 `entry.workdir` 过滤）。 */
   servers: DevServerEntry[];
+  /** 每个工作根下被跳过的坏配置条目数（卡片底部「N 条配置不可用」）。 */
+  unavailableByWorkdir?: Record<string, number>;
 }
 
 export interface DevServerLogAppendMessage extends HostToWebviewMessageBase {
