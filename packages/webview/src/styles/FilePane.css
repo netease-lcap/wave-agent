@@ -233,13 +233,16 @@
   overflow: auto;
 }
 
-/* Image files (remote previewImage) render inline, sized to the panel. */
+/* Image files (remote previewImage) render inline, sized to the panel. 内联负责
+   看全貌，像素级查看交给点击打开的全屏查看器（场景 27），所以这里只有
+   `cursor: zoom-in`，不给内联态加缩放控件。 */
 .file-pane-image {
   display: block;
   max-width: 100%;
   height: auto;
   padding: 12px 16px;
   box-sizing: border-box;
+  cursor: zoom-in;
 }
 
 .file-pane-status {
