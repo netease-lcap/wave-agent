@@ -752,6 +752,12 @@ export interface MessageListProps {
   onOpenPreview?: (url: string) => void;
   /** Desktop host only: open a file in the file panel instead of the OS. */
   onOpenFile?: (path: string, startLine?: number, endLine?: number) => void;
+  /**
+   * 卡头动作要发一条消息（`FindingsCard` 的「应用修复」/「重新审查」）：走的
+   * 是与用户自己敲一条消息完全相同的链路，不新增宿主能力。缺席 = 这两个动作不
+   * 渲染（没有输入区可发消息的宿主）。
+   */
+  onSendMessage?: (text: string) => void;
   /** Desktop host only, and only when the session's files live on this machine
    * (`local` / WSL): hand a delivered path to the OS default application. See
    * `MessageProps.onOpenFileExternal`. */
@@ -854,6 +860,12 @@ export interface MessageProps {
   onOpenPreview?: (url: string) => void;
   /** Desktop host only: open a file in the file panel instead of the OS. */
   onOpenFile?: (path: string, startLine?: number, endLine?: number) => void;
+  /**
+   * 卡头动作要发一条消息（`FindingsCard` 的「应用修复」/「重新审查」）：走的是
+   * 与用户自己敲一条消息完全相同的链路，不新增宿主能力。缺席 = 这两个动作不渲染
+   * （没有输入区可发消息的宿主）。
+   */
+  onSendMessage?: (text: string) => void;
   /**
    * Desktop host only, and only when the session's files live on this machine
    * (`local` / WSL): hand the path to the OS default application.

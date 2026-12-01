@@ -33,6 +33,7 @@ import {
   readDeliveredFiles,
   type DeliveredFile,
 } from "../utils/deliveredFiles";
+import { readReportedFindings } from "../utils/reportedFindings";
 import { highlightCode } from "../utils/highlight";
 import { copyTextToClipboard } from "../utils/clipboard";
 import { COPY_PATH_ICON_PATHS } from "./FilePaneToolbarIcons";
@@ -53,6 +54,7 @@ import {
   ASK_USER_QUESTION_TOOL_NAME,
   EXIT_PLAN_MODE_TOOL_NAME,
   SEND_USER_FILE_TOOL_NAME,
+  REPORT_FINDINGS_TOOL_NAME,
   isImageFileExtension,
   isShellToolName,
 } from "wave-agent-sdk/constants";
@@ -66,6 +68,7 @@ import type {
   MessageBlock,
 } from "../types";
 import { DiffViewer } from "./DiffViewer";
+import { FindingsCard } from "./FindingsCard";
 import { MermaidRenderer } from "./MermaidRenderer";
 import { ReasoningBlockView } from "./ReasoningBlockView";
 import { CompactBlockView } from "./CompactBlockView";
@@ -1972,6 +1975,27 @@ export const Message: React.FC<MessageProps> = React.memo(
             {errorContent}
           </div>
         );
+      }
+
+      // ReportFindings：/code-review 的结构化清单（spec ui/findings-card.md）。
+      // 只有「成功且真拿到了清单」才画卡：卡本身就是全部内容，不再画工具行 ——
+      // 工具名被卡头的「代码审查」替代，与 CC 桌面端同形态。运行中、失败、以及
+      // `data` 里没有清单数组（老版本转录、只写了文本结果）时落到下面的通用工具
+      // 渲染：那时画一张空卡会说成「没有发现问题」，而真实情况是「清单没送到这里」。
+      if (toolBlock.name === REPORT_FINDINGS_TOOL_NAME) {
+        const reported = readReportedFindings(toolBlock);
+        const failed = !!errorContent || toolBlock.success === false;
+        if (toolBlock.stage === "end" && !failed && reported.structured) {
+          return (
+            <div key={index} className="tool-container">
+              <FindingsCard
+                findings={reported}
+                onOpenFile={canOpenFile ? openFile : undefined}
+                onSendMessage={props.onSendMessage}
+              />
+            </div>
+          );
+        }
       }
 
       // SendUserFile：把交付的每个文件渲染成一张卡片（spec

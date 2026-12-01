@@ -649,4 +649,35 @@ describe("聚焦视图", () => {
       "1 次工具调用",
     );
   });
+
+  it("发现清单不进折叠卡：不展开就看得到这次审查的结论行", async () => {
+    // spec ui/focus-view.md「发现清单」：/code-review 的清单是这次审查的结果，
+    // 跟交付卡片同档 —— 折进卡里用户只剩下卡头一个计数。
+    window.localStorage.setItem(FOCUS_KEY, "1");
+    await renderWith([
+      MockDataGenerator.createUserMessage("审一下这段改动", "u1"),
+      MockDataGenerator.createAssistantMessageWithTool(
+        "",
+        "Read",
+        "{}",
+        "文件内容",
+      ),
+      MockDataGenerator.createAssistantMessageWithTool(
+        "",
+        "ReportFindings",
+        "{}",
+        "3 findings reported.",
+      ),
+    ]);
+
+    await waitFor(() =>
+      expect(screen.getAllByTestId("focus-fold")).toHaveLength(1),
+    );
+    // 卡是收着的，但清单那一行在卡外：不展开就看得见。
+    expect(transcriptText()).toContain("3 findings reported.");
+    // 报告那次调用不计入摘要的调用数。
+    expect(screen.getByTestId("focus-fold").textContent).toContain(
+      "1 次工具调用",
+    );
+  });
 });

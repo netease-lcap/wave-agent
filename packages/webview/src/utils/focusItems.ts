@@ -1,4 +1,7 @@
-import { SEND_USER_FILE_TOOL_NAME } from "wave-agent-sdk/constants";
+import {
+  REPORT_FINDINGS_TOOL_NAME,
+  SEND_USER_FILE_TOOL_NAME,
+} from "wave-agent-sdk/constants";
 import type { Message, MessageBlock } from "../types";
 import { readDeliveredFiles } from "./deliveredFiles";
 import type { TurnChange } from "./turnChanges";
@@ -158,8 +161,8 @@ export interface FocusItems {
 /**
  * 这一块在聚焦视图里是「结果」（常驻成行）还是「过程」（折进卡）。
  *
- * - `kept`：非空文本块、通知行、成功交付的文件卡片、助手消息上的图片 —— 都是
- *   给人看的结果，折进卡里用户就看不见/点不到了。
+ * - `kept`：非空文本块、通知行、成功交付的文件卡片、已完成的发现清单、助手消息
+ *   上的图片 —— 都是给人看的结果，折进卡里用户就看不见/点不到了。
  * - `process`：工具调用、思考、压缩块 —— 这一轮「做了什么」。
  * - `narration`：**结算轮里被折进卡的那几段叙述**（除这一轮最后一段之外的
  *   非空文本块）。它和 `process` 一样进卡、展开后一样成行，只是不参与「卡的
@@ -189,6 +192,29 @@ function isDeliveredFileBlock(block: MessageBlock): boolean {
   return readDeliveredFiles(block).files.length > 0;
 }
 
+/**
+ * 这一块是不是「已经完成、该留在卡外」的发现清单（`/code-review` 的交付）。
+ *
+ * 判据与 {@link isDeliveredFileBlock} 同档：这一块已经结束、没报错、且工具没标
+ * 失败才算 —— 还在跑、失败、被拒、被中断的一律当普通过程。清单条数为 0 也是
+ * 结论（「没有发现」就是这次审查的答案），所以这里不看条数、也不解析 `data`。
+ */
+function isFindingsReportBlock(block: MessageBlock): boolean {
+  if (block.type !== "tool") return false;
+  if (block.name !== REPORT_FINDINGS_TOOL_NAME) return false;
+  return block.stage === "end" && !block.error && block.success !== false;
+}
+
+/**
+ * 结果类工具调用：成功了就常驻卡外，不进卡也不计入卡头计数。
+ *
+ * 「结果」而不是「过程」的判据是同一个 —— 折进卡里用户既看不见也点不到，交付
+ * 就等于没发生（spec ui/focus-view.md「交付内容」「发现清单」）。
+ */
+function isKeptToolBlock(block: MessageBlock): boolean {
+  return isDeliveredFileBlock(block) || isFindingsReportBlock(block);
+}
+
 function blockRole(
   message: Message,
   block: MessageBlock,
@@ -208,7 +234,7 @@ function blockRole(
         ? "kept"
         : null;
     case "tool":
-      return isDeliveredFileBlock(block) ? "kept" : "process";
+      return isKeptToolBlock(block) ? "kept" : "process";
     case "reasoning":
       return block.content?.trim() ? "process" : null;
     case "compact":
@@ -335,7 +361,7 @@ function endsWithErrorNotice(message: Message): boolean {
 /** 这一轮里还有没有被折起来的工具块 —— 有就说明它可能还没收口。 */
 function hasFoldableToolBlock(message: Message): boolean {
   return (message.blocks ?? []).some(
-    (block) => isToolBlock(block) && !isDeliveredFileBlock(block),
+    (block) => isToolBlock(block) && !isKeptToolBlock(block),
   );
 }
 
@@ -358,9 +384,9 @@ function countToolBlocks(messages: Message[]): {
   let errors = 0;
   for (const message of messages) {
     for (const block of message.blocks ?? []) {
-      // 已经把文件交到用户手里的那次调用不计入摘要：卡片就摆在卡外，再数一遍
-      // 会让卡头的「N 次工具调用」和展开后看到的行数对不上。
-      if (block.type !== "tool" || isDeliveredFileBlock(block)) continue;
+      // 已经把文件交到用户手里、或已经把发现清单摆到卡外的那次调用不计入摘要：
+      // 它已经独立可见，再数一遍会让卡头的「N 次工具调用」和展开后看到的行数对不上。
+      if (block.type !== "tool" || isKeptToolBlock(block)) continue;
       calls++;
       if (block.error || block.success === false) errors++;
     }

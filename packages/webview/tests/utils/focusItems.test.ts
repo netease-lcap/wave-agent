@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   ASK_USER_QUESTION_TOOL_NAME,
+  REPORT_FINDINGS_TOOL_NAME,
   SEND_USER_FILE_TOOL_NAME,
 } from "wave-agent-sdk/constants";
 import type { Message, MessageBlock } from "wave-agent-sdk/types";
@@ -74,6 +75,21 @@ const delivery = (
         },
       ],
     },
+    ...extra,
+  }) as unknown as MessageBlock;
+
+/** 一次 `ReportFindings` 调用：`/code-review` 的清单，成功时留在卡外。 */
+const findings = (
+  id: string,
+  stage: "running" | "end" = "end",
+  extra: Record<string, unknown> = {},
+): MessageBlock =>
+  ({
+    type: "tool",
+    id,
+    name: REPORT_FINDINGS_TOOL_NAME,
+    stage,
+    data: { count: 2, findings: [] },
     ...extra,
   }) as unknown as MessageBlock;
 
@@ -334,6 +350,58 @@ describe("buildFocusItems", () => {
     expect(fold.errorCount).toBe(1);
   });
 
+  it("成功的发现清单留在卡外，并把过程段切成两张卡", () => {
+    const messages = [
+      assistant("a1", [
+        text("甲"),
+        tool("t1", "end"),
+        findings("f1", "end"),
+        tool("t2", "end"),
+        text("乙"),
+      ]),
+    ];
+    const { items } = itemsOf(messages);
+
+    // 与交付卡片同款：清单常驻卡外，把整轮卡切成两张，末段叙述仍在最末。
+    expect(rows(items)).toEqual([
+      "<focus-fold:a1:b1>",
+      "a1:b2",
+      "<focus-fold:a1:b3>",
+      "a1:b4",
+    ]);
+    // 报告那次调用不进任何卡的计数。
+    expect(foldsOf(items).map((fold) => fold.callCount)).toEqual([1, 1]);
+  });
+
+  it("还在跑或失败的发现清单留在卡里，并计入失败", () => {
+    const messages = [
+      assistant("a1", [
+        text("开始"),
+        findings("f1", "running"),
+        findings("f2", "end", { error: "报告失败" }),
+      ]),
+    ];
+    const { items } = itemsOf(messages);
+    const fold = foldsOf(items)[0];
+
+    expect(rows(items)).toEqual(["a1:b0", "<focus-fold:a1:b1>"]);
+    expect(fold.callCount).toBe(2);
+    expect(fold.errorCount).toBe(1);
+  });
+
+  it("一条发现都没报的清单也算成功，照样留在卡外", () => {
+    const messages = [
+      assistant("a1", [
+        text("甲"),
+        tool("t1", "end"),
+        findings("f0", "end", { data: { count: 0, findings: [] } }),
+      ]),
+    ];
+    const { items } = itemsOf(messages);
+
+    expect(rows(items)).toEqual(["a1:b0", "<focus-fold:a1:b1>", "a1:b2"]);
+    expect(foldsOf(items)[0].callCount).toBe(1);
+  });
   it("通知行留在卡外，夹在过程块之间时把卡切开", () => {
     const messages = [
       assistant("a1", [
