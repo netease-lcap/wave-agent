@@ -217,8 +217,9 @@ describe("ChatInterface Loading State", () => {
     expect(thinking).toContain("✻ Thinking");
     expect(thinking).not.toContain("Running");
 
-    // An automatic compaction in between: the turn is still doing the same
-    // thing, so the state line stays and the compacting hint joins it.
+    // An automatic compaction in between: the compaction takes the state row
+    // over (no tokens, no abort hint) instead of a second row appearing next to
+    // it — one row on screen, saying the one thing that is happening.
     vi.mocked(useChat).mockReturnValue({
       ...mockChatContext,
       messages: [
@@ -236,8 +237,9 @@ describe("ChatInterface Loading State", () => {
     } as unknown as ChatContextType);
     view.rerender(<ChatInterface />);
     const compacting = view.lastFrame() ?? "";
-    expect(compacting).toContain("✻ Thinking");
     expect(compacting).toContain("✻ Compacting");
+    expect(compacting).not.toContain("Thinking");
+    expect(compacting.split("✻").length - 1).toBe(1);
   });
 
   it("should show compacting message when isCompacting is true", () => {

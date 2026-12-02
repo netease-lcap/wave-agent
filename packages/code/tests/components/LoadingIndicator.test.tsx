@@ -81,15 +81,27 @@ describe("LoadingIndicator", () => {
     expect(frame).toContain("to abort");
   });
 
-  it("keeps the activity line through an automatic compaction", () => {
+  it("hands the row over to Compacting during an automatic compaction", () => {
     const { lastFrame } = render(
-      <LoadingIndicator isLoading isCompacting activity="Thinking" />,
+      <LoadingIndicator
+        isLoading
+        isCompacting
+        latestTotalTokens={1234}
+        activity="Running Bash…"
+        compactionStream="summarizing"
+      />,
     );
-    const frame = lastFrame();
-    // The turn is still doing the same thing while the transcript is being
-    // compacted, so the state line does not blink out; compaction joins it.
-    expect(frame).toContain("✻ Thinking");
+    const frame = lastFrame() ?? "";
+    // One row on screen either way: the compaction takes the row over instead
+    // of standing next to the activity, and neither the token count nor the
+    // abort hint belongs to a compaction.
     expect(frame).toContain("✻ Compacting");
+    expect(frame).toContain("summarizing");
+    expect(frame).not.toContain("Running Bash…");
+    expect(frame).not.toContain("Thinking");
+    expect(frame).not.toContain("1,234");
+    expect(frame).not.toContain("to abort");
+    expect(frame.split("✻").length - 1).toBe(1);
   });
 
   it("should show the command running indicator", () => {
