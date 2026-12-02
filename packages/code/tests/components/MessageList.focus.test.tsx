@@ -130,6 +130,25 @@ describe("MessageList focus view", () => {
     expect(fullFrame).not.toContain("tool call");
   });
 
+  it("labels a settled reasoning-only segment as a thought process", async () => {
+    // A round that only thought: the folded line is the whole of it, and the
+    // turn is over by the time that line prints — present tense ("Thinking")
+    // reads as if the model were still reasoning. The webview's card header
+    // says 思考过程 for the same case.
+    const messages = [
+      prompt("想想怎么办"),
+      assistant("a1", [
+        { type: "reasoning", content: "先理一遍思路", stage: "end" },
+      ]),
+    ];
+
+    const view = render(<FocusList messages={messages} />);
+    await view.settle();
+    const frame = view.lastFrame() ?? "";
+    expect(frame).toContain("· Thought process");
+    expect(frame).not.toContain("Thinking");
+  });
+
   it("keeps a delivered file and an error notice outside the fold", async () => {
     const messages = [
       prompt("导出一份报告"),

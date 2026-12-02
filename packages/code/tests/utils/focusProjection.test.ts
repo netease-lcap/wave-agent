@@ -227,8 +227,8 @@ describe("projectFocusView", () => {
       ],
       isStreaming: false,
     });
-    // These two booleans are what the folded line reads as "Thinking" and, with
-    // neither, "Process".
+    // These two booleans are what the folded line reads as "Thought process"
+    // and, with neither, "Process".
     expect(thinkingOnly.rows[1]).toMatchObject({
       kind: "fold",
       toolCalls: 0,

@@ -5,10 +5,7 @@ import { useTerminalSize } from "../contexts/useTerminalSize.js";
 import type { Message, MessageBlock } from "wave-agent-sdk";
 import { MessageBlockItem } from "./MessageBlockItem.js";
 import { Markdown } from "./Markdown.js";
-import type {
-  FocusProjection,
-  FocusRow,
-} from "../utils/focusProjection.js";
+import type { FocusProjection, FocusRow } from "../utils/focusProjection.js";
 
 const MAX_MESSAGES_COLLAPSED = 30;
 const MAX_MESSAGES_EXPANDED = 10;
@@ -36,13 +33,19 @@ export interface MessageListProps {
  *
  * The number counts tool calls only — thinking and compaction blocks are
  * folded too but are not what the line reports.
+ *
+ * The thinking fallback is a noun ("Thought process", the webview's
+ * 「思考过程」), not the participle "Thinking": this line is printed when the
+ * segment has *settled*, so present tense reads as if the model were still
+ * reasoning. The participle belongs to the live line only
+ * (`LoadingIndicator`'s `✻ Thinking`).
  */
 const foldLabel = (row: FocusRow & { kind: "fold" }): string => {
   const base =
     row.toolCalls > 0
       ? `${row.toolCalls} tool call${row.toolCalls === 1 ? "" : "s"}`
       : row.hasReasoning
-        ? "Thinking"
+        ? "Thought process"
         : "Process";
   return row.failures > 0 ? `${base} · ${row.failures} failed` : base;
 };
