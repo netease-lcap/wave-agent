@@ -106,7 +106,7 @@ describe("LoadingIndicator", () => {
       <LoadingIndicator isLoading latestTotalTokens={1234} />,
     );
     const frame = lastFrame() ?? "";
-    expect(frame).toMatch(/^\S Working 1,234 tokens \| Esc to abort$/u);
+    expect(frame).toMatch(/^\S Working \| 1,234 tokens \| Esc to abort$/u);
     expect(frame).not.toContain("Thinking");
   });
 

@@ -91,7 +91,7 @@ describe("ChatInterface Loading State", () => {
     const output = lastFrame();
 
     expect(output).toMatch(
-      new RegExp(`${MARK} Working 1,234 tokens \\| Esc to abort`),
+      new RegExp(`${MARK} Working \\| 1,234 tokens \\| Esc to abort`),
     );
   });
 
@@ -198,7 +198,7 @@ describe("ChatInterface Loading State", () => {
     expect(running).toContain("● Running Bash…");
     expect(running).not.toMatch(new RegExp(`${MARK} Running`));
     expect(running).toMatch(
-      new RegExp(`${MARK} Working 1,234 tokens \\| Esc to abort`),
+      new RegExp(`${MARK} Working \\| 1,234 tokens \\| Esc to abort`),
     );
     expect(running.split("Working").length - 1).toBe(1);
 
@@ -226,7 +226,7 @@ describe("ChatInterface Loading State", () => {
     expect(thinking).not.toMatch(new RegExp(`${MARK} Thinking`));
     expect(thinking).not.toContain("Running");
     expect(thinking).toMatch(
-      new RegExp(`${MARK} Working 1,234 tokens \\| Esc to abort`),
+      new RegExp(`${MARK} Working \\| 1,234 tokens \\| Esc to abort`),
     );
 
     // An automatic compaction in between: the compaction takes the state row

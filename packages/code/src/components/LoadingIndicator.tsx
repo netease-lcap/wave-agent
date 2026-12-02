@@ -86,7 +86,7 @@ export const LoadingIndicator = ({
           {latestTotalTokens > 0 && (
             <>
               <Text color="gray" dimColor>
-                {" "}
+                {" | "}
               </Text>
               <Text color="blue" bold>
                 {latestTotalTokens.toLocaleString()}
