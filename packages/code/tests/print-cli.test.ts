@@ -23,7 +23,14 @@ vi.mocked(describeWorktreeRemovalOutcome).mockImplementation(
 vi.mock("../src/utils/worktree.js", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("../src/utils/worktree.js")>();
-  return { ...actual, removeWorktree: vi.fn() };
+  return {
+    ...actual,
+    removeWorktree: vi.fn(),
+    // The criterion runs real git in
+    // tests/utils/worktreeSessionChanges.integration.test.ts; here only its
+    // answer matters.
+    assessWorktreeSessionChanges: vi.fn(),
+  };
 });
 
 // Piped stdin is stubbed for the whole file: the real helper attaches to
@@ -65,12 +72,11 @@ const stdoutWriteSpy = vi.spyOn(process.stdout, "write").mockImplementation(((
 }) as unknown as typeof process.stdout.write);
 
 import { startPrintCli } from "../src/print-cli.js";
+import { validateWorktreeRemovalPath } from "wave-agent-sdk";
 import {
-  hasUncommittedChanges,
-  hasNewCommits,
-  validateWorktreeRemovalPath,
-} from "wave-agent-sdk";
-import { removeWorktree } from "../src/utils/worktree.js";
+  assessWorktreeSessionChanges,
+  removeWorktree,
+} from "../src/utils/worktree.js";
 import { readPipedStdin } from "../src/utils/stdin.js";
 
 test("startPrintCli requires a message when not continuing session", async () => {
@@ -597,8 +603,10 @@ test("startPrintCli removes clean worktree after destroy", async () => {
     sessionFilePath: "/mock/session.json",
   };
   vi.mocked(Agent.create).mockResolvedValue(mockAgent as unknown as Agent);
-  vi.mocked(hasUncommittedChanges).mockReturnValue(false);
-  vi.mocked(hasNewCommits).mockReturnValue(false);
+  vi.mocked(assessWorktreeSessionChanges).mockResolvedValue({
+    hasUncommittedChanges: false,
+    hasNewCommits: false,
+  });
   // The removal actually happened, so "Done." is the honest line.
   vi.mocked(removeWorktree).mockResolvedValueOnce(true);
 
@@ -645,8 +653,10 @@ test("startPrintCli reports a surviving worktree instead of claiming success", a
     sessionFilePath: "/mock/session.json",
   };
   vi.mocked(Agent.create).mockResolvedValue(mockAgent as unknown as Agent);
-  vi.mocked(hasUncommittedChanges).mockReturnValue(false);
-  vi.mocked(hasNewCommits).mockReturnValue(false);
+  vi.mocked(assessWorktreeSessionChanges).mockResolvedValue({
+    hasUncommittedChanges: false,
+    hasNewCommits: false,
+  });
   // Removal is best-effort: the directory (and its branch, kept on purpose) is
   // still there, so "Done." would be a lie — issue #2763.
   vi.mocked(removeWorktree).mockResolvedValueOnce(false);
@@ -687,8 +697,10 @@ test("startPrintCli keeps dirty worktree with a warning", async () => {
     sessionFilePath: "/mock/session.json",
   };
   vi.mocked(Agent.create).mockResolvedValue(mockAgent as unknown as Agent);
-  vi.mocked(hasUncommittedChanges).mockReturnValue(true);
-  vi.mocked(hasNewCommits).mockReturnValue(false);
+  vi.mocked(assessWorktreeSessionChanges).mockResolvedValue({
+    hasUncommittedChanges: true,
+    hasNewCommits: false,
+  });
 
   await startPrintCli({
     message: "test",
@@ -725,8 +737,10 @@ test("startPrintCli skips removal when worktree path fails validation", async ()
     sessionFilePath: "/mock/session.json",
   };
   vi.mocked(Agent.create).mockResolvedValue(mockAgent as unknown as Agent);
-  vi.mocked(hasUncommittedChanges).mockReturnValue(false);
-  vi.mocked(hasNewCommits).mockReturnValue(false);
+  vi.mocked(assessWorktreeSessionChanges).mockResolvedValue({
+    hasUncommittedChanges: false,
+    hasNewCommits: false,
+  });
   vi.mocked(validateWorktreeRemovalPath).mockImplementationOnce(() => {
     throw new Error(
       "Refusing to remove worktree outside repo root: /repo/.wave/worktrees/feat",
@@ -768,8 +782,10 @@ test("startPrintCli skips path validation and delegates removal for hook-based w
     sessionFilePath: "/mock/session.json",
   };
   vi.mocked(Agent.create).mockResolvedValue(mockAgent as unknown as Agent);
-  vi.mocked(hasUncommittedChanges).mockReturnValue(false);
-  vi.mocked(hasNewCommits).mockReturnValue(false);
+  vi.mocked(assessWorktreeSessionChanges).mockResolvedValue({
+    hasUncommittedChanges: false,
+    hasNewCommits: false,
+  });
   // The hook did its job, so this case keeps the plain success line.
   vi.mocked(removeWorktree).mockResolvedValueOnce(true);
 
@@ -812,8 +828,10 @@ test("startPrintCli removes clean worktree after destroy on sendMessage error", 
     sessionFilePath: "/mock/session.json",
   };
   vi.mocked(Agent.create).mockResolvedValue(mockAgent as unknown as Agent);
-  vi.mocked(hasUncommittedChanges).mockReturnValue(false);
-  vi.mocked(hasNewCommits).mockReturnValue(false);
+  vi.mocked(assessWorktreeSessionChanges).mockResolvedValue({
+    hasUncommittedChanges: false,
+    hasNewCommits: false,
+  });
 
   vi.mocked(removeWorktree).mockResolvedValueOnce(true);
 

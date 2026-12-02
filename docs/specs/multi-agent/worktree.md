@@ -66,8 +66,9 @@ order: 90
 
 **验收场景**：
 
-1. **假设**我在 worktree 会话中有 1 个新提交，**当**我退出 CLI 时，**则**我看到提示："You have 1 commit on worktree-`<name>`. The branch will be deleted if you remove the worktree."
+1. **假设**我在 worktree 会话中提交了 1 次（相对**进入该工作树时**的 HEAD），**当**我退出 CLI 时，**则**我看到提示："You have 1 commit on worktree-`<name>`. The branch will be deleted if you remove the worktree."
 2. **假设**退出提示已显示，**当**我选择"Remove worktree"时，**则** worktree 及其关联分支被删除。
+3. **假设**本次会话既没有提交也没有未提交改动，只是这条分支相对仓库默认分支本来就有提交（工作树从 feature 分支拉出、或它的提交早已被 squash 合并进默认分支），**当**我退出 CLI 时，**则**不得提示「有新提交」——判据是「进入该工作树后 HEAD 前进了几个提交」，不是「这条分支比默认分支多几个提交」。
 
 ---
 

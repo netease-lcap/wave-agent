@@ -10,12 +10,8 @@ import {
   type MockInstance,
 } from "vitest";
 import { App } from "../../src/components/App.js";
-import {
-  stripAnsiColors,
-  hasUncommittedChanges,
-  hasNewCommits,
-  getDefaultRemoteBranch,
-} from "wave-agent-sdk";
+import { stripAnsiColors } from "wave-agent-sdk";
+import { assessWorktreeSessionChanges } from "../../src/utils/worktree.js";
 
 vi.mock("wave-agent-sdk", async () => {
   const actual = await vi.importActual("wave-agent-sdk");
@@ -54,14 +50,15 @@ vi.mock("wave-agent-sdk", async () => {
         setModPaneView: vi.fn(),
       }),
     },
-    hasUncommittedChanges: vi.fn(),
-    hasNewCommits: vi.fn(),
-    getDefaultRemoteBranch: vi.fn(),
   };
 });
 
+// The criterion itself runs real git in
+// tests/utils/worktreeSessionChanges.integration.test.ts; here only its answer
+// matters, so what the component does with that answer can be asserted alone.
 vi.mock("../../src/utils/worktree.js", () => ({
   removeWorktree: vi.fn(),
+  assessWorktreeSessionChanges: vi.fn(),
 }));
 
 describe("App Component", () => {
@@ -100,9 +97,10 @@ describe("App Component", () => {
       isNew: false,
     };
 
-    vi.mocked(hasUncommittedChanges).mockReturnValue(false);
-    vi.mocked(hasNewCommits).mockReturnValue(false);
-    vi.mocked(getDefaultRemoteBranch).mockReturnValue("origin/main");
+    vi.mocked(assessWorktreeSessionChanges).mockResolvedValue({
+      hasUncommittedChanges: false,
+      hasNewCommits: false,
+    });
 
     render(<App onExit={onExit} worktreeSession={worktreeSession} />);
 
@@ -122,6 +120,7 @@ describe("App Component", () => {
     });
     await handleSignal();
 
+    expect(assessWorktreeSessionChanges).toHaveBeenCalledWith(worktreeSession);
     expect(onExit).toHaveBeenCalledWith(true);
   });
 
@@ -137,9 +136,10 @@ describe("App Component", () => {
       isNew: false,
     };
 
-    vi.mocked(hasUncommittedChanges).mockReturnValue(true);
-    vi.mocked(hasNewCommits).mockReturnValue(false);
-    vi.mocked(getDefaultRemoteBranch).mockReturnValue("origin/main");
+    vi.mocked(assessWorktreeSessionChanges).mockResolvedValue({
+      hasUncommittedChanges: true,
+      hasNewCommits: false,
+    });
 
     const { lastFrame } = render(
       <App onExit={onExit} worktreeSession={worktreeSession} />,
@@ -167,6 +167,54 @@ describe("App Component", () => {
         );
       },
       // Loaded CI runners can be slow; give the prompt render headroom.
+      { timeout: 5000 },
+    );
+
+    expect(onExit).not.toHaveBeenCalled();
+  });
+
+  it("should show exit prompt when the session committed, even if the worktree is clean", async () => {
+    const onExit = vi.fn();
+    const worktreeSession = {
+      name: "test-feat",
+      path: "/repo/test-feat",
+      branch: "worktree-test-feat",
+      repoRoot: "/repo",
+      hasUncommittedChanges: false,
+      hasNewCommits: false,
+      isNew: false,
+    };
+
+    // A clean worktree whose HEAD moved past where the session started: there
+    // are commits to lose, so the prompt has to come up (and default to keep).
+    vi.mocked(assessWorktreeSessionChanges).mockResolvedValue({
+      hasUncommittedChanges: false,
+      hasNewCommits: true,
+    });
+
+    const { lastFrame } = render(
+      <App onExit={onExit} worktreeSession={worktreeSession} />,
+    );
+
+    const handleSignal = await vi.waitFor(() => {
+      const sigintCalls = processOnSpy.mock.calls.filter(
+        (call) => call[0] === "SIGINT",
+      );
+      const handler = sigintCalls[sigintCalls.length - 1]?.[1];
+      expect(handler).toBeDefined();
+      return handler as () => Promise<void>;
+    });
+    await handleSignal();
+
+    await vi.waitFor(
+      () => {
+        expect(stripAnsiColors(lastFrame() || "")).toContain(
+          "You have new commits on worktree-test-feat",
+        );
+        expect(stripAnsiColors(lastFrame() || "")).toContain(
+          "Keep worktree Stays at /repo/test-feat",
+        );
+      },
       { timeout: 5000 },
     );
 

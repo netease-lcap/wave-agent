@@ -296,6 +296,47 @@ describe("worktree utils", () => {
       ).toHaveLength(1);
     });
 
+    it("should record the commit the new worktree starts from", async () => {
+      vi.mocked(getGitMainRepoRoot).mockReturnValue("/repo/root");
+      vi.mocked(getDefaultRemoteBranch).mockReturnValue("origin/main");
+      vi.mocked(fs.existsSync).mockReturnValue(false);
+      git.handler = (_cmd, args) =>
+        args[0] === "rev-parse" && args[1] === "HEAD"
+          ? { stdout: "0123456789abcdef\n", stderr: "" }
+          : { stdout: "", stderr: "" };
+
+      const session = await createWorktree("my-feat", "/repo/root", {
+        baseRef: "head",
+      });
+
+      // The exit decision measures this session's commits against it
+      // (`git rev-list --count <baseCommit>..HEAD`), so it has to be the commit
+      // the worktree's branch points at right after creation.
+      expect(session.baseCommit).toBe("0123456789abcdef");
+      expect(gitCallsWith(["rev-parse", "HEAD"])).toHaveLength(1);
+    });
+
+    it("should leave baseCommit unset when git cannot name HEAD", async () => {
+      vi.mocked(getGitMainRepoRoot).mockReturnValue("/repo/root");
+      vi.mocked(getDefaultRemoteBranch).mockReturnValue("origin/main");
+      vi.mocked(fs.existsSync).mockReturnValue(false);
+      // Creation works, but the baseline read fails — an unknown baseline only
+      // narrows what the exit can judge (see `baseCommit`), it must never turn
+      // worktree creation into an error.
+      git.handler = (_cmd, args) =>
+        args[0] === "worktree"
+          ? { stdout: "", stderr: "" }
+          : (() => {
+              throw gitError("not a git repository", "");
+            })();
+
+      const session = await createWorktree("my-feat", "/repo/root", {
+        baseRef: "head",
+      });
+
+      expect(session.baseCommit).toBeUndefined();
+    });
+
     it("should use HEAD as base when baseRef is 'head'", async () => {
       vi.mocked(getGitMainRepoRoot).mockReturnValue("/repo/root");
       vi.mocked(getDefaultRemoteBranch).mockReturnValue("origin/main");
@@ -306,7 +347,11 @@ describe("worktree utils", () => {
       });
 
       expect(session.isNew).toBe(true);
-      expect(gitCallsWith(["HEAD"])).toHaveLength(1);
+      // The baseline read afterwards (`rev-parse HEAD`) is not a base-branch
+      // lookup, so both fragments are named.
+      expect(
+        gitCallsWith(["worktree", "add", "-b", "worktree-my-feat", "HEAD"]),
+      ).toHaveLength(1);
       expect(getDefaultRemoteBranch).not.toHaveBeenCalled();
     });
 
@@ -329,7 +374,11 @@ describe("worktree utils", () => {
 
       expect(session.name).toBe("my-feat");
       expect(session.isNew).toBe(false);
-      expect(git.calls).toHaveLength(0);
+      // Nothing is created, but the baseline is still read: a worktree picked up
+      // again starts from the commit its branch points at now, so a second
+      // session's commits are counted and an earlier session's are not.
+      expect(gitCallsWith(["worktree"])).toHaveLength(0);
+      expect(gitCallsWith(["rev-parse", "HEAD"])).toHaveLength(1);
     });
 
     it("should handle branch already exists error by adding worktree without -b", async () => {
@@ -354,7 +403,8 @@ describe("worktree utils", () => {
       expect(session.name).toBe("my-feat");
       expect(session.repoRoot).toBe("/repo/root");
       expect(session.isNew).toBe(true);
-      expect(git.calls).toHaveLength(2);
+      // The two `worktree add` attempts plus the baseline read afterwards.
+      expect(git.calls).toHaveLength(3);
       expect(git.calls[1].args).toEqual(
         expect.arrayContaining(["worktree", "add", "worktree-my-feat"]),
       );
@@ -413,7 +463,8 @@ describe("worktree utils", () => {
 
       expect(session.isNew).toBe(true);
       expect(gitCallsWith(["fetch", "origin", "main"])).toHaveLength(1);
-      expect(git.calls).toHaveLength(3);
+      // add (fails) → fetch → add → baseline read.
+      expect(git.calls).toHaveLength(4);
     });
 
     it("should fall back to HEAD when fetch also fails", async () => {
