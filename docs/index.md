@@ -29,7 +29,7 @@ CodeWave IDE提供多种产品形态，满足从个人开发者到企业团队�
 
 ## 产品特色
 
-除了形态齐全，CodeWave IDE 在团队治理、长任务稳定性与上下文成本上做了针对性设计：
+除了形态齐全，CodeWave IDE 在团队治理、长任务稳定性与上下文成本上做了针对性设计，也把评审、测试、老系统迁移这类研发流程做成了开箱可用的能力：
 
 <div class="feature-grid">
   <div class="feature-card">
@@ -42,7 +42,7 @@ CodeWave IDE提供多种产品形态，满足从个人开发者到企业团队�
   </div>
   <div class="feature-card">
     <div class="feature-card-title">跨会话记忆</div>
-    <p>你写的 AGENTS.md 分项目记忆、用户记忆、子目录三层生效，记忆规则（Memory Rules）按 paths 匹配文件，自动记忆（Auto Memory）后台提炼经验与偏好、同仓库 worktree 共用；上下文接近上限时自动压缩。</p>
+    <p>AGENTS.md 分项目、用户、子目录三层记忆，记忆规则按 paths 匹配，自动记忆提炼经验、worktree 共用，上下文快满自动压缩。</p>
   </div>
   <div class="feature-card">
     <div class="feature-card-title">工具按需加载</div>
@@ -51,6 +51,18 @@ CodeWave IDE提供多种产品形态，满足从个人开发者到企业团队�
   <div class="feature-card">
     <div class="feature-card-title">内置 SDD</div>
     <p>无需额外安装插件，开箱即用规格驱动开发，需求先落规格再动代码，自动生成详细规格文档，减少返工、提升可维护性。</p>
+  </div>
+  <div class="feature-card">
+    <div class="feature-card-title">代码评审</div>
+    <p>内置 /code-review：只报经核实的问题，带文件:行号与严重程度，可顺手改掉或贴回 PR，也能在 CI 里拦住不合格合并。</p>
+  </div>
+  <div class="feature-card">
+    <div class="feature-card-title">自动化测试</div>
+    <p>内置 /run 与 /verify：把应用真跑起来点一遍、截图，并判定这次改动是否真的生效，给出可复核的结论与证据。</p>
+  </div>
+  <div class="feature-card">
+    <div class="feature-card-title">代码现代化</div>
+    <p>插件市场装 code-modernization：先评估、出计划、人拍板才动代码，再用可复算的证据证明新旧行为一致。</p>
   </div>
   <div class="feature-card">
     <div class="feature-card-title">随时随地使用</div>
