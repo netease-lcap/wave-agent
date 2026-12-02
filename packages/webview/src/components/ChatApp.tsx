@@ -48,6 +48,7 @@ import {
   resolveCredentialKind,
 } from "../utils/credential";
 import { useSessionRename } from "../utils/useSessionRename";
+import { useSessionKeyedSet } from "../utils/useSessionKeyedSet";
 import { DesktopHostSelector } from "./DesktopHostSelector";
 import { DesktopShell } from "./DesktopShell";
 import type { AccountCardAccount } from "./AccountCard";
@@ -924,6 +925,46 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     focusOverride && focusOverride.sessionId === focusSessionId
       ? focusOverride.value
       : focusViewDefault;
+
+  // 折叠卡的展开态：页面层、按会话分桶（spec ui/focus-view.md 场景 4）。
+  // 放在列表组件里会被「按会话 id 重挂载」清掉，切走再回来就全合上了 —— 参考实现
+  // Claude 桌面端也不清（它把展开态放在整页一份的 rows / groups 里）。
+  const {
+    keys: expandedFolds,
+    update: updateExpandedFolds,
+    clearAll: clearExpandedFolds,
+  } = useSessionKeyedSet(focusSessionId);
+
+  const toggleFold = useCallback(
+    (key: string) => {
+      updateExpandedFolds((prev) => {
+        const next = new Set(prev);
+        if (next.has(key)) next.delete(key);
+        else next.add(key);
+        return next;
+      });
+    },
+    [updateExpandedFolds],
+  );
+  const expandFolds = useCallback(
+    (keys: readonly string[]) => {
+      updateExpandedFolds((prev) => {
+        const missing = keys.filter((key) => !prev.has(key));
+        if (missing.length === 0) return prev;
+        const next = new Set(prev);
+        for (const key of missing) next.add(key);
+        return next;
+      });
+    },
+    [updateExpandedFolds],
+  );
+
+  // 关掉聚焦视图 → 回到「全部收起」：折叠行都不在了，留着这份展开态只会让下次
+  // 打开时冒出几张莫名展开的卡。
+  useEffect(() => {
+    if (focusView) return;
+    clearExpandedFolds();
+  }, [focusView, clearExpandedFolds]);
   // Batch 2 (designer prototype): desktop settings full-page and session board
   // view switches. Only the root instance (paneId undefined) owns these — a
   // split-view pane never renders them. settingsOpen covers the desktop
@@ -7520,6 +7561,9 @@ export const ChatApp: React.FC<ChatAppProps> = ({
           messages={state.messages}
           jumpToBottomHost={jumpToBottomAnchor}
           focusView={focusView}
+          expandedFolds={expandedFolds}
+          onToggleFold={toggleFold}
+          onExpandFolds={expandFolds}
           queuedMessages={state.queuedMessages}
           isStreaming={state.isStreaming}
           // 摘要块一落地就不再显示临时块（见 compactionLanded）。

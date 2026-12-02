@@ -733,6 +733,18 @@ export interface MessageListProps {
   /** 聚焦视图：把每一轮的工具活动收成一行摘要（spec ui/focus-view.md）。
    * 纯显示层开关，消息与分页都不受影响。 */
   focusView?: boolean;
+  /**
+   * 聚焦视图里展开着的折叠卡（key 见 utils/focusItems 的 foldKey）。
+   * 状态存在页面层（ChatApp 的 useSessionKeyedSet）、按会话分桶：切走再回来仍然
+   * 展开，刷新与关掉聚焦视图才回到全部收起（spec ui/focus-view.md 场景 4）。
+   * 放在列表组件里不行 —— ChatApp 按会话 id 重挂载本组件，切一次就没了。
+   */
+  expandedFolds: ReadonlySet<string>;
+  /** 点折叠卡：展开 / 收起那一张（先松开钉底由列表自己做）。 */
+  onToggleFold: (key: string) => void;
+  /** 大纲点到的刻度落在被折起来的活动里：把这些卡一起展开（spec 场景 8）。 */
+  onExpandFolds: (keys: readonly string[]) => void;
+
   isStreaming?: boolean;
   isCompacting?: boolean;
   /** Compaction tail, accumulated from the per-frame deltas the host sends
