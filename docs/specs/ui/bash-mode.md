@@ -8,7 +8,7 @@ order: 140
 
 **创建日期**：2026-03-25
 
-**最近更新**：2026-08-26（改名 Bang → Bash 模式；输出统一为 user 消息 tool block 承载，执行复用 shell 工具）；2026-11-19（执行器与会话 shell 对齐：`!` 命令走会话实际拥有的那个 shell 工具，块名随之取 `Bash` 或 `PowerShell`）
+**最近更新**：2026-08-26（改名 Bang → Bash 模式；输出统一为 user 消息 tool block 承载，执行复用 shell 工具）；2026-11-19（执行器与会话 shell 对齐：`!` 命令走会话实际拥有的那个 shell 工具，块名随之取 `Bash` 或 `PowerShell`）；2026-12-02（聚焦视图下命令回显与 tool block 常驻，不再被折掉）
 
 ## 用户场景与测试 _（必填）_
 
@@ -67,6 +67,7 @@ order: 140
 - **消息承载**：bash 模式消息不再使用独立 `BangBlock` 块类型，改为 user 消息 + 会话 shell 工具的 tool block（`name` 取**会话实际执行 `!` 命令的那个工具**——bash 会话 `Bash`（`BASH_TOOL_NAME`）、PowerShell 会话 `PowerShell`（`POWERSHELL_TOOL_NAME`），parameters 存命令，result 存输出；`packages/agent-sdk/src/managers/bashModeManager.ts:84-89`）。消息文本块忠实回显命令本身。
 - **执行复用**：bash 模式执行复用**当前会话 shell 工具**的执行引擎（shell 解析、CWD 追踪、超时、输出处理），不再维护独立 spawn 逻辑——用哪个工具与注册、hook、技能注入读同一个三态判定（`packages/agent-sdk/src/managers/bashModeManager.ts:84-89`、`packages/agent-sdk/src/utils/shell/shellToolGate.ts`）。运行期间**不**写 tool block，输出只在命令结束时一次性写入（见 [Bash 工具](../core/bash-tools.md) 的「输出在命令结束时一次性下发」）。
 - **输出进上下文**：user 消息 tool block 的 result 经 `<local-command-stdout>` 规则进入模型上下文（convertMessagesForAPI 通用逻辑）；不触发 AI 回复。
+- **聚焦视图**：命令回显与这颗 tool block 都**常驻**，不进摘要行——它是用户自己触发的动作，不是模型的过程（判据见 [focus-view.md](focus-view.md) 场景 17）。命令还在跑时不打印这颗块，由列表底部那行进行态文案报 `Running Bash…`。
 - **退出码呈现**：成功（exit 0）不标注；失败在 result 文本前缀标注 `[exit code: N]`。
 - **中止**：复用会话 shell 工具的 abort 机制（AbortSignal，SIGINT 退出码 130）。
 - **回滚检查点**：bash 模式命令消息是用户真实输入，与 fork 技能命令消息一致，可作为 /rewind 检查点（系统生成的输出块不作为检查点依据）。
