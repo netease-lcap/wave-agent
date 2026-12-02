@@ -1027,6 +1027,143 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
     // 失败不是要用户处理的事：卡里不出现错误文案。
     expect(card.textContent).not.toContain("No active session");
   });
+
+  /**
+   * 场景 79：取数的理由是「这条会话进了屏」。真机上从侧栏切到一条正在跑的会话时，
+   * 宿主一次 setInitialState 就带着 streaming 落地，中间没有任何空闲帧 —— 按「只在
+   * 空闲取」判据，这张卡会整轮只剩单色条；而刚发起、恰好撞上「消息已到、流式未起」
+   * 那一帧的会话又能立刻显示明细。同一个操作两种结果（2026-12-05 现场反馈）。
+   */
+  it("跑动中切到一条正在跑的会话也取一次，明细不必等这一轮结束（场景 79）", async () => {
+    await page.viewport(2100, 900);
+    const { vscode } = renderDesktopApp();
+    bootDesktopInSession({});
+    // 这一轮先跑起来，之后才切会话：切过去的那一刻 isStreaming 一直是 true。
+    act(() => sendCommand("startStreaming"));
+    await twoFrames();
+    const before = lastSent(vscode, "getContextBreakdown");
+    expect(before).toBeTruthy();
+
+    switchToSession("s2", ["s1", "s2"]);
+    await twoFrames();
+
+    // 换了一条会话就取，不看这一轮跑没跑：请求号变了才算真发了新的一次（没发时
+    // 这里读到的是上面那条旧的）。
+    const request = lastSent(vscode, "getContextBreakdown");
+    expect(request!.requestId).not.toBe(before!.requestId);
+    act(() =>
+      sendHostMessage({
+        command: "contextBreakdownResponse",
+        requestId: request!.requestId as string,
+        breakdown: BREAKDOWN,
+      }),
+    );
+    await twoFrames();
+
+    expect(
+      document.querySelectorAll(".session-rail-context-segment"),
+    ).toHaveLength(4);
+    // 这份是这一轮开始前取的：末尾如实交代，本轮结束时再换一次。
+    expect(
+      screen.getByTestId("session-rail-context-updated").textContent,
+    ).toContain("本轮结束后自动刷新。");
+  });
+
+  /** 这一端发出去几笔构成请求 —— 「会不会重复发」只能靠条数回答。 */
+  function breakdownCount(vscode: { postMessage: unknown }) {
+    return sentCommands(vscode).filter(
+      (message) => message.command === "getContextBreakdown",
+    ).length;
+  }
+
+  /** 把手上这一笔构成请求答掉（不答就一直算「在飞」，见下面那条用例）。 */
+  function answerBreakdown(vscode: { postMessage: unknown }) {
+    const request = lastSent(vscode, "getContextBreakdown");
+    act(() =>
+      sendHostMessage({
+        command: "contextBreakdownResponse",
+        requestId: request!.requestId as string,
+        breakdown: BREAKDOWN,
+      }),
+    );
+  }
+
+  it("同一条会话生成中不重取，本轮结束回到空闲才刷新（场景 79）", async () => {
+    await page.viewport(2100, 900);
+    const { vscode } = renderDesktopApp();
+    bootDesktopInSession({});
+    act(() => sendCommand("contextUsage", { percent: 14 }));
+    await twoFrames();
+    // 进屏那一次先答掉：它一直在飞的话，下面「空闲刷新」那一笔会被在飞去重挡下。
+    answerBreakdown(vscode);
+    await twoFrames();
+    const before = breakdownCount(vscode);
+    expect(before).toBe(1);
+
+    // 这一轮跑起来：同一条会话不重取（这一轮的构成还没定下来）。
+    act(() => sendCommand("startStreaming"));
+    await twoFrames();
+    expect(breakdownCount(vscode)).toBe(before);
+
+    // 本轮结束回到空闲：换成新的那一份。
+    act(() => sendCommand("endStreaming"));
+    await twoFrames();
+    expect(breakdownCount(vscode)).toBe(before + 1);
+  });
+
+  it("列收起再展开，这条会话重新进屏就再取一次（场景 79）", async () => {
+    await page.viewport(2100, 900);
+    const { vscode } = renderDesktopApp();
+    bootDesktopInSession({});
+    act(() => sendCommand("contextUsage", { percent: 14 }));
+    await twoFrames();
+    // 这一轮先跑起来再收起：重开时这条会话还在跑，没有空闲帧可等 —— 取数只能
+    // 由「重新进屏」本身触发。
+    act(() => sendCommand("startStreaming"));
+    await twoFrames();
+    const before = breakdownCount(vscode);
+    expect(before).toBe(1);
+
+    // 收起：列不在屏上，这一列不该再问。
+    fireEvent.click(screen.getByTestId("rail-toggle-btn"));
+    await twoFrames();
+    expect(document.querySelector(RAIL)).toBeNull();
+    expect(breakdownCount(vscode)).toBe(before);
+
+    // 再展开：这条会话重新进屏，要再取一次。
+    fireEvent.click(screen.getByTestId("rail-toggle-btn"));
+    await twoFrames();
+    expect(document.querySelector(RAIL)).toBeTruthy();
+    expect(breakdownCount(vscode)).toBe(before + 1);
+  });
+
+  it("从正在跑的会话切走只取一次：宿主两拍推送不算两轮（场景 79）", async () => {
+    await page.viewport(2100, 900);
+    const { vscode } = renderDesktopApp();
+    bootDesktopInSession({});
+    act(() => sendCommand("contextUsage", { percent: 14 }));
+    act(() => sendCommand("startStreaming"));
+    await twoFrames();
+    const before = breakdownCount(vscode);
+
+    // 宿主切会话是两拍：先 panes（新会话已绑定，而 isStreaming 还是上一条会话的
+    // true），后快照（带 isStreaming: false）。第一拍换会话要取一次。
+    switchToSession("s2", ["s1", "s2"]);
+    await twoFrames();
+    expect(breakdownCount(vscode)).toBe(before + 1);
+
+    // 第二拍把 idle 翻真不是「本轮结束」：那一笔还在飞，不再发第二笔。
+    act(() =>
+      sendCommand("setInitialState", {
+        paneId: "pane-1",
+        messages: [FIRST_USER_MESSAGE],
+        session: sessionMeta("s2"),
+        isStreaming: false,
+      }),
+    );
+    await twoFrames();
+    expect(breakdownCount(vscode)).toBe(before + 1);
+  });
 });
 
 /**

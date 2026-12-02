@@ -4160,18 +4160,49 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     paneId,
   ]);
 
-  // 上下文卡的构成明细（spec desktop-session-rail.md 场景 75–78）：与列里其它卡同
-  // 一条闸 —— 列收起 / 让位 / 还停在新对话页时都不发请求。节奏是「这条会话在屏上取
-  // 一次、这一轮结束再取一次」，与 `/context` 浮层「本轮结束后自动刷新」同一个理由：
-  // 生成中取到的构成必然落后于这一轮。生成中不取，结束后 `railContextIdle` 翻回 true
-  // 就自然再取一次。
+  // 上下文卡的构成明细（spec desktop-session-rail.md 场景 75–79）：与列里其它卡同
+  // 一条闸 —— 列收起 / 让位 / 还停在新对话页时都不发请求。节奏是「这条会话进屏取一
+  // 次、这一轮结束再取一次」：进屏那一次**不看**这一轮跑没跑（场景 79 记了为什么不能
+  // 拿空闲当前提）；生成中取到的那份会落后于这一轮，靠卡片末尾「本轮结束后自动刷新」
+  // 交代，`railContextIdle` 翻回 true 时再取一次把它换成新的。
   // 「哪条会话的构成」读宿主权威的 `boundSessionId`（desktopPanes 推送），不是
   // 晚一拍的 `state.currentSession`：切换会话时新会话的消息先到、元数据后到，用后者
   // 判归属会在那一拍里把报告认成上一条会话的（场景 84）。
   const railContextSessionId = boundSessionId ?? state.currentSession?.id;
   const railContextIdle = !state.isStreaming && !state.isCompacting;
+  /**
+   * 上一次是「因为哪条会话」发的取数（场景 79）。必须记着它，否则「生成中不取」
+   * 会被当成取数的前提：切到一条正在跑的会话时 isStreaming 一落地就是 true，
+   * 全程没有空闲帧，这张卡就整天只剩单色条；而刚发起、恰好撞上「消息已到、流式
+   * 未起」那一帧的会话又能立刻显示明细 —— 同一个操作两种结果。
+   */
+  const railContextFetchedForRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!sessionRailDataEnabled || !railContextIdle) return;
+    // 列收起 / 让位 / 还在新对话页：不取，并把「取过哪条」清掉 —— 列重新出现
+    // 也算这条会话重新进屏，要再取一次。
+    if (!sessionRailDataEnabled) {
+      railContextFetchedForRef.current = null;
+      return;
+    }
+    // 判据是「这一份报告归谁」。`null` 表示这一次会话还没取过 —— 与「整列都还
+    // 没有会话 id」那一档（`""`）也要分开，否则第一帧就会被当成「已经取过」。
+    const railContextKey = railContextSessionId ?? "";
+    // 这一条会话上一次取过没有。取过之后：生成中不重取（这一轮还没定下来），空闲
+    // 也得等那一笔回来再谈刷新 —— 切会话时宿主先推 panes、后推快照，两拍之间
+    // `isStreaming` 还是上一条会话的 true，于是「进屏取一次」刚发出去、快照落地又
+    // 把 idle 翻真，同一条会话就被取第二次（后一笔还会按 requestId 把前一笔的回包
+    // 丢掉，等于白跑一次 RPC）。失败也走这条线：回包一到 pending 就清空，下一个
+    // 空闲点照常重试。
+    // 注意别写成 `railContextRequestRef.current?.sessionId === ...`：没有在飞那笔时
+    // 左边是 `undefined`，与「整列还没有会话 id」那一档撞上会被当成「还在飞」。
+    const railContextPending =
+      railContextRequestRef.current !== null &&
+      railContextRequestRef.current.sessionId === railContextSessionId;
+    if (railContextFetchedForRef.current === railContextKey) {
+      if (!railContextIdle) return;
+      if (railContextPending) return;
+    }
+    railContextFetchedForRef.current = railContextKey;
     const requestId = `rail-context-${++railContextSeqRef.current}`;
     railContextRequestRef.current = {
       requestId,
