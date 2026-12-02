@@ -1478,6 +1478,9 @@ export class AgentBridge {
   }> {
     let createdWorkdir: string | undefined;
     let createdWorktreeBranch: string | undefined;
+    // Was the session still in the registry at all? One of the answers the
+    // accounting line at the bottom has to tell apart from "not a worktree".
+    const entryFound = sessionId ? this.sessions.has(sessionId) : false;
     if (sessionId) {
       const entry = this.sessions.get(sessionId);
       if (entry) {
@@ -1510,15 +1513,16 @@ export class AgentBridge {
       }
     }
 
+    // fs-only and cheap (no git): deciding "is there a worktree at all" before
+    // the reply is what keeps `none` honest for plain sessions instead of
+    // reporting a removal that was never going to happen. Resolved once, outside
+    // the branch, so the accounting line below names the same answer.
+    const removalRequested = params?.removeWorktree === true;
+    const worktreeToRemove = createdWorkdir
+      ? deriveWorktreeInfo(createdWorkdir)
+      : undefined;
     let worktreeRemoval: "none" | "pending" = "none";
-    if (
-      params?.removeWorktree === true &&
-      createdWorkdir &&
-      // fs-only and cheap (no git): deciding "is there a worktree at all" before
-      // the reply is what keeps `none` honest for plain sessions instead of
-      // reporting a removal that was never going to happen.
-      deriveWorktreeInfo(createdWorkdir)
-    ) {
+    if (removalRequested && worktreeToRemove && createdWorkdir) {
       // Backgrounded, not awaited: see the note above. The `.then` is the
       // ordering guarantee — `removeSessionWorktree` starts only once
       // `agent.destroy()` (awaited above) settled.
@@ -1539,6 +1543,26 @@ export class AgentBridge {
           );
         });
     }
+    // Accounting line for every destroy, never skipped. On disk, "nobody asked
+    // for the worktree to be removed" and "the removal ran and succeeded" leave
+    // the same trace: the three diagnostics added in #3280 only exist once a
+    // removal has started, so a session deleted from the remote page (or the
+    // desktop) with its worktree quietly left behind looks exactly like a clean
+    // success. Naming the caller's intent, whether the session was still in the
+    // registry and whether the directory even is a linked worktree turns
+    // 「删了会话却没清工作树」 into a rate instead of a guess.
+    let removalSkipped: string | undefined;
+    if (!removalRequested) removalSkipped = "not-requested";
+    else if (!sessionId) removalSkipped = "no-session-id";
+    else if (!entryFound) removalSkipped = "unknown-session";
+    else if (!createdWorkdir) removalSkipped = "no-session-workdir";
+    else if (!worktreeToRemove) removalSkipped = "not-a-worktree";
+    logger.info(
+      `destroy: session ${sessionId ?? "(none)"} removeWorktree=${removalRequested} ` +
+        `entryFound=${entryFound} createdWorkdir=${createdWorkdir ?? "(none)"} ` +
+        `isWorktree=${Boolean(worktreeToRemove)} removal=${worktreeRemoval}` +
+        (removalSkipped ? ` skipped=${removalSkipped}` : ""),
+    );
     // Pending means "the directory may still be there when this reply lands, and
     // that is not a failure" — the caller must not read it as "removal failed".
     return { worktreeRemoved: false, worktreeRemoval };

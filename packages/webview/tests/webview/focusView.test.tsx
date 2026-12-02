@@ -312,6 +312,40 @@ describe("聚焦视图", () => {
     expect(screen.queryAllByTestId("focus-fold")).toHaveLength(0);
   });
 
+  it("轮中压缩落地那一刻不闪一行「对话已压缩」，结算时才落地成行", async () => {
+    // 自动压缩落在两次请求之间：块落地时这一轮还在跑、后面还没有过程块。按形状
+    // 判它会先自成一行，等模型下一块到了又被吸进卡 —— 用户看到的就是「压缩块闪
+    // 一下就没了」（2026-12-09 报障）。轮内先不让它占行。
+    enableFocusView();
+    const summary = MockDataGenerator.createAssistantMessage("", "aC");
+    summary.blocks = [{ type: "compact", content: "摘要正文" }];
+    await renderWith(
+      [
+        MockDataGenerator.createUserMessage("第一问", "u1"),
+        MockDataGenerator.createAssistantMessageWithTool(
+          "",
+          "Read",
+          "{}",
+          "文件内容",
+        ),
+        summary,
+      ],
+      { streaming: true },
+    );
+
+    await waitFor(() =>
+      expect(screen.getAllByTestId("focus-fold")).toHaveLength(1),
+    );
+    expect(transcriptText()).not.toContain("对话已压缩");
+
+    // 宿主说这一轮结束了：压缩就是这一轮最后一件事 ⇒ 结算那一帧落到卡外成一列。
+    act(() => {
+      sendCommand("endStreaming");
+    });
+    await waitFor(() => expect(transcriptText()).toContain("对话已压缩"));
+    expect(screen.getAllByTestId("focus-fold")).toHaveLength(1);
+  });
+
   it("轮尾那条消息里思考与答复并存时，思考收进卡、卡外只留答复", async () => {
     // 真实会话里常见：一条 assistant 消息 blocks = [reasoning, text]。折叠粒度
     // 若按整条消息算，思考就跟着答复一起露在卡外（spec 场景 2 按块切）。

@@ -220,13 +220,13 @@ test.describe("Desktop SDD workflow screenshots", () => {
     // 点击 Write 工具卡的文件路径 → 文件面板打开预览 spec 文件
     await webviewPage.locator(".write-tool-path").click();
     await expect(webviewPage.getByTestId("file-pane")).toBeVisible();
-    // 回包的 path 要与面板请求的那条路径一致（这里是工具记下的相对路径，真宿主
-    // 原样回带）：面板内多标签后 path 就是回包的归属键，写成绝对路径落到条上
-    // 找不到同一个文件，回包会被丢弃（spec desktop-file-panel.md「文件面板已打
-    // 开文件的标签」）。
+    // 回包的 path 要与面板请求的那条路径一致：打开工具路径时面板先把工具报的
+    // 相对路径补成绝对（基准=会话工作目录，宿主的 openFile 按自己的进程 cwd 解析
+    // 文件），真宿主原样回带。面板内多标签后 path 就是回包的归属键，对不上的回包
+    // 会被丢弃（spec desktop-file-panel.md「文件面板已打开文件的标签」）。
     await injector.simulateExtensionMessage("desktopFileContent", {
       fileView: {
-        path: SPEC_FILE,
+        path: `${DIR_A}/${SPEC_FILE}`,
         host: "local",
         content: SPEC_CONTENT,
         loading: false,
@@ -235,13 +235,11 @@ test.describe("Desktop SDD workflow screenshots", () => {
     await expect(
       webviewPage.getByTestId("file-pane").getByText("客户管理系统功能规格"),
     ).toBeVisible();
-    // 左侧目录树列出 spec 文件所在的那几层：根目录一层先取到，再逐层展开
-    // （树的展开是懒加载的，用户点目录才会往下取一层）。
+    // 左侧目录树列出 spec 文件所在的那几层：在根目录里打开一个文件，树会自动
+    // 展开它的祖先（面板把该文件所在的那几层取下来并展开），所以这里不再逐层
+    // 点击——再点一下已展开的目录反而是收起。
     await seedFileTree(injector, TREE);
     const tree = webviewPage.getByTestId("file-pane-tree");
-    for (const dir of ["docs", "specs", "crm"]) {
-      await tree.getByText(dir, { exact: true }).click();
-    }
     await expect(tree.getByText("customer-management.md")).toBeVisible();
 
     // 规格编写完成后通过「问题待回答」弹窗请你决策

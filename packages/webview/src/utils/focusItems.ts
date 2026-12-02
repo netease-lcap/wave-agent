@@ -13,8 +13,10 @@ import type { TurnChange } from "./turnChanges";
  *
  * - **进行中**按助手文本块切分：非空文本块、成功交付的文件卡片、通知行是
  *   「结果」，各自常驻成行；夹在它们之间的过程块（工具调用、思考、以及**轮中
- *   压缩后还有后续过程**的那颗压缩块）收进一张折叠卡。所以一条消息可能被切成
- *   多段、一段过程也可能跨几条消息 —— 行粒度因此是「片段」而不是「消息」。
+ *   压缩后还有后续过程**的那颗压缩块）收进一张折叠卡；**这一轮还在跑时，刚落
+ *   地、后面还没接上过程的压缩块不占行**（它多半是自动压缩，下一块一到就进卡，
+ *   先露一行再收走就是「闪一下」）。所以一条消息可能被切成多段、一段过程也
+ *   可能跨几条消息 —— 行粒度因此是「片段」而不是「消息」。
  * - **已结束的轮**收成「一张卡 + 最后一段叙述」：除这一轮最后一段非空文本
  *   外，前面那些叙述与所有过程块一起进同一张卡；交付内容、通知行与**落在轮尾
  *   的压缩块**仍留卡外（会把整轮卡切开）。两种状态的卡组成都按这一轮的形状算、
@@ -230,7 +232,8 @@ function blockRole(
    * 不看 `isStreaming`：那样同一张卡的组成会在轮结束那一帧变一次 —— 轮中压缩
    * 的那一轮被切成两张卡、卡头计数各半，卡的身份也跟着换锚点。
    *
-   * 不算过程时它留卡外自成一行。理由是「只有压缩块的一轮」折起来一行也没省，
+   * 不算过程时它留卡外自成一行（这一轮还在跑时连行都不生成，见 `splitMessage`）。
+   * 理由是「只有压缩块的一轮」折起来一行也没省，
    * 卡头只会剩下兜底「过程」：用户既看不出这里发生过上下文压缩，还得多点一次
    * 才看得见。参考实现同一口径（Claude 桌面端 6.28899.6 的
    * `compacted: { rollUp: "rolls-up", when: "compaction-while-claude-works",
@@ -286,7 +289,11 @@ function splitMessage(
   /** 结算轮：叙述文本按过程折起（**除了** `keepText` 指到的那一段）。 */
   foldNarration: boolean,
   /** 这一轮最后一段非空文本（`message.id + ":" + 块下标`）：唯一留在卡外的叙述。 */
-  keepText?: string,
+  keepText: string | undefined,
+  /**
+   * 这一轮还在跑：留卡外的压缩块**先不生成行**（见下面 forEach 里的注释）。
+   */
+  liveTurn: boolean,
 ): Segment[] {
   const segments: Segment[] = [];
   let current: {
@@ -308,6 +315,15 @@ function splitMessage(
     current = null;
   };
   (message.blocks ?? []).forEach((block, index) => {
+    // 这一轮还在跑时，**留卡外的压缩块先不占行**：自动压缩发生在两次请求之间，
+    // 模型接着往下干，它下一块（思考 / 工具）一到就按形状算过程、被吸进这张卡里。
+    // 先露一行「对话已压缩」再收进卡，用户看到的就是「压缩块闪一下就没了」（真机
+    // 报障）。而这一轮跑着的时候不会发生手动 `/compact`，所以
+    // 布局没定死的这几秒里干脆不显示；落地形态在下面的分岔里定：后面有过程块 ⇒
+    // 卡内的一段，直到这一轮结束都没有 ⇒ 结算那一帧自成一行留在卡外。
+    if (liveTurn && block.type === "compact" && !foldCompactions.has(block)) {
+      return;
+    }
     const role = blockRole(
       message,
       block,
@@ -623,6 +639,7 @@ export function buildFocusItems(
           foldCompactions,
           foldNarration,
           keepText,
+          liveTurn,
         ),
       ),
     );
