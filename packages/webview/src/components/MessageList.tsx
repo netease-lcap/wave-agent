@@ -185,6 +185,9 @@ export const MessageList = forwardRef<
     jumpToBottomHost,
     queuedMessages,
     focusView,
+    expandedFolds,
+    onToggleFold,
+    onExpandFolds,
     isStreaming,
     isCompacting,
     compactionStream,
@@ -304,22 +307,9 @@ export const MessageList = forwardRef<
   }, [messages]);
 
   /**
-   * 哪些折叠行当前展开着。只活在页面生命周期里：刷新、切会话、切走聚焦视图都
-   * 回到「全部收起」（spec ui/focus-view.md 场景 4）。
-   */
-  const [expandedFolds, setExpandedFolds] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  );
-  useEffect(() => {
-    if (!focusView) {
-      setExpandedFolds((prev) => (prev.size === 0 ? prev : new Set()));
-    }
-  }, [focusView]);
-
-  /**
    * 哪些改动条当前展开着，key = 这一轮的标识（`collectTurnChangesByTail` 的
-   * `key`）。与上面的 `expandedFolds` 同一套生命周期：只活在页面里，刷新、
-   * 切会话回到收起。
+   * `key`）。只活在页面里：刷新、切会话回到收起（spec desktop/desktop-session-rail.md
+   * 场景 35）。
    *
    * 它不能放在 `TurnChanges` 组件里：条挂在虚拟行内，行随时会被卸载重建（新的
    * 助手消息插进来、滚出视口再回来），存在组件里的 state 会在用户什么都没做的
@@ -337,6 +327,10 @@ export const MessageList = forwardRef<
       return updated;
     });
   }, []);
+
+  // 折叠卡的展开态不在这个组件里：它存在 ChatApp（useSessionKeyedSet），按会话分桶，
+  // 切走再切回来仍然展开（spec ui/focus-view.md 场景 4）。留在这里会被列表的
+  // 重挂载清掉 —— ChatApp 渲染本组件时用的是 key={currentSession.id}。
 
   /**
    * 聚焦视图：可见消息先过一层布局项（spec ui/focus-view.md）。折叠只改这里 ——
@@ -710,17 +704,9 @@ export const MessageList = forwardRef<
   const toggleFold = useCallback(
     (key: string) => {
       unpin();
-      setExpandedFolds((prev) => {
-        const next = new Set(prev);
-        if (next.has(key)) {
-          next.delete(key);
-        } else {
-          next.add(key);
-        }
-        return next;
-      });
+      onToggleFold(key);
     },
-    [unpin],
+    [unpin, onToggleFold],
   );
 
   /**
@@ -755,18 +741,12 @@ export const MessageList = forwardRef<
       if (rowItem?.kind === "fold") foldKeys.push(rowItem.key);
       if (foldKeys.length > 0) {
         pendingRevealRef.current = messageIndex;
-        setExpandedFolds((prev) => {
-          const missing = foldKeys.filter((key) => !prev.has(key));
-          if (missing.length === 0) return prev;
-          const next = new Set(prev);
-          for (const key of missing) next.add(key);
-          return next;
-        });
+        onExpandFolds(foldKeys);
         return;
       }
       scrollToIndex(rowIndex, "center", "auto");
     },
-    [scrollToIndex],
+    [scrollToIndex, onExpandFolds],
   );
 
   // 展开落位：只有布局项重建、目标消息有了自己的行以后才能滚 —— 按展开前的行号

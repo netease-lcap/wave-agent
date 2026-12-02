@@ -226,6 +226,65 @@ describe("聚焦视图", () => {
     ).toBe("false");
   });
 
+  it("切到别的对话再切回来，手动展开的卡仍是展开的", async () => {
+    // spec 场景 4：展开态活在这一页里、按会话分桶 —— 消息列表是按会话 id 重挂载
+    // 的，所以这份状态不能在列表组件里（放进去切一次就全合上了）。参考实现
+    // Claude 桌面端也不清（整页一份 rows / groups）。
+    enableFocusView();
+    const messagesA = conversation();
+    const messagesB = [
+      MockDataGenerator.createUserMessage("另一问", "b1"),
+      MockDataGenerator.createAssistantMessageWithTool(
+        "",
+        "Read",
+        "{}",
+        "另一个文件",
+      ),
+      MockDataGenerator.createAssistantMessage("另一轮的答复", "b3"),
+    ];
+    const boot = (id: string, messages: typeof messagesA) =>
+      act(() => {
+        sendHostMessage(
+          fixtures.setInitialState({
+            session: {
+              id,
+              sessionType: "main",
+              workdir: "/fake/project",
+              createdAt: new Date(),
+              lastActiveAt: new Date(),
+              latestTotalTokens: 0,
+            },
+            messages,
+          }),
+        );
+      });
+
+    await renderWith(messagesA);
+    boot("session-a", messagesA);
+    await waitFor(() =>
+      expect(screen.getAllByTestId("focus-fold")).toHaveLength(1),
+    );
+    fireEvent.click(screen.getByTestId("focus-fold-head"));
+    await waitFor(() =>
+      expect(document.querySelectorAll("[data-in-fold]")).toHaveLength(2),
+    );
+
+    // 换到另一条对话：它自己那张卡是收起的（而不是靠 key 撞上看不见）。
+    boot("session-b", messagesB);
+    await waitFor(() =>
+      expect(screen.getAllByTestId("focus-fold")).toHaveLength(1),
+    );
+    expect(document.querySelectorAll("[data-in-fold]")).toHaveLength(0);
+
+    // 切回来：刚才点开的那张卡还开着，不用再点一次。
+    boot("session-a", messagesA);
+    await waitFor(() =>
+      expect(document.querySelectorAll("[data-in-fold]")).toHaveLength(2),
+    );
+    expect(
+      screen.getByTestId("focus-fold-head").getAttribute("aria-expanded"),
+    ).toBe("true");
+  });
   it("卡内只有一条活动时整段竖线关掉（两头都没有可连的对象）", async () => {
     // 一轮只有一次工具调用：展开后卡内就一行，它的上下都没有别的节点。线若照
     // 常画就是从节点往下的一截孤立短线 —— 宁可关掉（与 single run 同一档）。
