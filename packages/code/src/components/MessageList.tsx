@@ -4,6 +4,7 @@ import { Box, Text, Static } from "ink";
 import { useTerminalSize } from "../contexts/useTerminalSize.js";
 import type { Message, MessageBlock } from "wave-agent-sdk";
 import { MessageBlockItem } from "./MessageBlockItem.js";
+import { GlimmerText } from "./GlimmerText.js";
 import { Markdown } from "./Markdown.js";
 import type { FocusProjection, FocusRow } from "../utils/focusProjection.js";
 
@@ -25,6 +26,11 @@ export interface MessageListProps {
    * list. Absent means the full view.
    */
   focusProjection?: FocusProjection;
+  /**
+   * 减少动效（settings.json 顶层 `prefersReducedMotion`）：进行态那行的扫光不
+   * 出现，文案保持常态灰（spec ui/focus-view.md 场景 11）。
+   */
+  prefersReducedMotion?: boolean;
 }
 
 /**
@@ -91,6 +97,7 @@ export const MessageList = React.memo(
     version,
     workdir,
     focusProjection,
+    prefersReducedMotion = false,
   }: MessageListProps) => {
     const maxMessages = isExpanded
       ? MAX_MESSAGES_EXPANDED
@@ -352,10 +359,22 @@ export const MessageList = React.memo(
             same two columns, so the line does not jump sideways when it settles.
             Same color too (`gray`, no `dimColor`): the live line and the summary
             it settles into are one row in two states, so it must not restyle on
-            settle either (2026-12-02 user report: 进行态与完结态的颜色不统一). */}
+            settle either (2026-12-02 user report: 进行态与完结态的颜色不统一).
+            It does move while it lasts: a highlight sweeps across the activity
+            word (2026-12 user report「摘要行是不是也可以换成动画」). Only the
+            live line animates — the settled summary row is history and cannot
+            be repainted, and the webview's folded card header follows the same
+            rule (its sweep renders only while `.focus-fold.is-live`). */}
         {focusProjection?.live.activity && (
           <Box paddingTop={1}>
-            <Text color="gray">{`● ${focusProjection.live.activity}`}</Text>
+            <Text color="gray">{"● "}</Text>
+            {/* 扫光只挂在这条进行态文案上（spec ui/focus-view.md 场景 11）：行首
+                那个 `● ` 不参与，结算后的摘要行根本不渲染这个组件 —— 它已经进
+                历史（`<Static>`），历史不能就地重绘。 */}
+            <GlimmerText
+              text={focusProjection.live.activity}
+              reducedMotion={prefersReducedMotion}
+            />
           </Box>
         )}
 

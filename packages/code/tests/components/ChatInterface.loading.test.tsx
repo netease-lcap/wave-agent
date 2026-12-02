@@ -15,6 +15,10 @@ vi.mock("../../src/contexts/useChat.js", () => ({
 
 const useChat = vi.mocked(useChatActual);
 
+/** 状态行行首那颗雪花：动效在跑（2026-12「把雪花换成动画」），落在屏幕上的是
+ *  哪一帧不确定，所以断言只钉「标记 + 后面的文案」，不钉具体字形。 */
+const MARK = "[·✢✳✶✻✽*]";
+
 vi.mock("../../src/hooks/useInputManager.js", () => ({
   useInputManager: vi.fn(),
 }));
@@ -86,7 +90,9 @@ describe("ChatInterface Loading State", () => {
     const { lastFrame } = render(<ChatInterface />);
     const output = lastFrame();
 
-    expect(output).toContain("✻ Working 1,234 tokens | Esc to abort");
+    expect(output).toMatch(
+      new RegExp(`${MARK} Working 1,234 tokens \\| Esc to abort`),
+    );
   });
 
   it("should not show loading indicator when isLoading is false", () => {
@@ -143,7 +149,7 @@ describe("ChatInterface Loading State", () => {
     const { lastFrame } = render(<ChatInterface />);
     const output = lastFrame();
 
-    expect(output).toContain("✻ Command is running...");
+    expect(output).toMatch(new RegExp(`${MARK} Command is running\\.\\.\\.`));
   });
 
   it("names the running call in the state line in focus view", () => {
@@ -187,12 +193,14 @@ describe("ChatInterface Loading State", () => {
     const view = render(<ChatInterface />);
     const running = view.lastFrame() ?? "";
     // Focus view: what the turn is doing is a row in the message list, without
-    // a `✻`. The state line below carries the constant label `Working` plus the
+    // a mark of its own. The state line below carries the constant label `Working` plus the
     // tokens and the abort hint, so neither of those moves while the turn runs.
     expect(running).toContain("● Running Bash…");
-    expect(running).not.toContain("✻ Running");
-    expect(running).toContain("✻ Working 1,234 tokens | Esc to abort");
-    expect(running.split("✻").length - 1).toBe(1);
+    expect(running).not.toMatch(new RegExp(`${MARK} Running`));
+    expect(running).toMatch(
+      new RegExp(`${MARK} Working 1,234 tokens \\| Esc to abort`),
+    );
+    expect(running.split("Working").length - 1).toBe(1);
 
     // The call is done and the model is reasoning again: the list's row stays,
     // it only changes what it says — and the tokens/abort row below does not
@@ -215,9 +223,11 @@ describe("ChatInterface Loading State", () => {
     view.rerender(<ChatInterface />);
     const thinking = view.lastFrame() ?? "";
     expect(thinking).toContain("● Thinking…");
-    expect(thinking).not.toContain("✻ Thinking");
+    expect(thinking).not.toMatch(new RegExp(`${MARK} Thinking`));
     expect(thinking).not.toContain("Running");
-    expect(thinking).toContain("✻ Working 1,234 tokens | Esc to abort");
+    expect(thinking).toMatch(
+      new RegExp(`${MARK} Working 1,234 tokens \\| Esc to abort`),
+    );
 
     // An automatic compaction in between: the compaction takes the state row
     // over (no tokens, no abort hint), and the list's activity row steps aside
@@ -239,10 +249,10 @@ describe("ChatInterface Loading State", () => {
     } as unknown as ChatContextType);
     view.rerender(<ChatInterface />);
     const compacting = view.lastFrame() ?? "";
-    expect(compacting).toContain("✻ Compacting");
+    expect(compacting).toMatch(new RegExp(`${MARK} Compacting`));
     expect(compacting).not.toContain("Thinking");
     expect(compacting).not.toContain("Working");
-    expect(compacting.split("✻").length - 1).toBe(1);
+    expect(compacting.split("Compacting").length - 1).toBe(1);
   });
 
   it("should show compacting message when isCompacting is true", () => {
@@ -260,7 +270,7 @@ describe("ChatInterface Loading State", () => {
     const { lastFrame } = render(<ChatInterface />);
     const output = lastFrame();
 
-    expect(output).toContain("✻ Compacting");
+    expect(output).toMatch(new RegExp(`${MARK} Compacting`));
   });
 
   it("should not show thinking when isCompacting is true", () => {
@@ -279,7 +289,7 @@ describe("ChatInterface Loading State", () => {
     const { lastFrame } = render(<ChatInterface />);
     const output = lastFrame();
 
-    expect(output).toContain("✻ Compacting");
+    expect(output).toMatch(new RegExp(`${MARK} Compacting`));
     // A compaction owns the row: neither the token count nor the abort hint.
     expect(output).not.toContain("to abort");
   });

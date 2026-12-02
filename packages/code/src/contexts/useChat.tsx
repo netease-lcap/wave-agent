@@ -173,6 +173,13 @@ export interface ChatContextType {
   focusView: boolean;
   /** `/focus [on|off]`：本会话的聚焦视图开关（裸命令取反），不写 settings。 */
   toggleFocusView: (args?: string) => void;
+  /**
+   * 减少动效（settings.json 顶层 `prefersReducedMotion`，spec ui/focus-view.md
+   * 场景 11）：为真时状态行的动效退化成静止/慢速明暗 —— 雪花不轮转、进行态那行
+   * 文案不扫光。启动时读一次，与 `viewMode` 同一层语义；终端读不到系统的「减少
+   * 动效」，只能由这个键决定（webview 那一端跟系统设置走 CSS）。
+   */
+  prefersReducedMotion: boolean;
   isTaskListVisible: boolean;
   setIsTaskListVisible: (visible: boolean) => void;
   // True while the /btw side-question overlay is on display
@@ -645,6 +652,10 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({
   // 读不到配置（还没登录 / 文件坏）按完整转录处理：`undefined` 就是非 focus。
   const [focusView, setFocusView] = useState(
     () => readUserPreferenceView().values.viewMode === "focus",
+  );
+  // 减少动效：只读一次（与上面的 `viewMode` 同一层），没有会话级覆盖。
+  const [prefersReducedMotion] = useState(
+    () => readUserPreferenceView().values.prefersReducedMotion === true,
   );
   const isExpandedRef = useRef(isExpanded);
 
@@ -2207,6 +2218,7 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({
     isExpanded,
     focusView,
     toggleFocusView,
+    prefersReducedMotion,
     isTaskListVisible,
     setIsTaskListVisible,
     isBtwActive,

@@ -3318,6 +3318,7 @@ test("getUserSettings 回包 = 生效值 + 每键来源层", async () => {
       enableKnowledgeBase: "default",
       enableReplCoreTools: "default",
       viewMode: "default",
+      prefersReducedMotion: "default",
     },
   });
   const { bridge } = createBridge();
@@ -3340,6 +3341,7 @@ test("getUserSettings 回包 = 生效值 + 每键来源层", async () => {
       enableKnowledgeBase: "default",
       enableReplCoreTools: "default",
       viewMode: "default",
+      prefersReducedMotion: "default",
     },
   });
 });
@@ -3365,6 +3367,7 @@ test("updateUserSettings writes the patch and returns the read-back values", asy
       enableKnowledgeBase: "default",
       enableReplCoreTools: "default",
       viewMode: "default",
+      prefersReducedMotion: "default",
     },
   });
   const { bridge } = createBridge();
@@ -3394,6 +3397,7 @@ test("updateUserSettings writes the patch and returns the read-back values", asy
       enableKnowledgeBase: "default",
       enableReplCoreTools: "default",
       viewMode: "default",
+      prefersReducedMotion: "default",
     },
   });
 });
@@ -3415,6 +3419,7 @@ test("updateUserSettings 写完后显式重载本进程内全部会话（不依�
       enableKnowledgeBase: "default",
       enableReplCoreTools: "default",
       viewMode: "default",
+      prefersReducedMotion: "default",
     },
   });
   const { bridge } = createBridge();
@@ -3449,6 +3454,7 @@ test("空载荷（无差异保存）既不落盘也不重载", async () => {
       enableKnowledgeBase: "default",
       enableReplCoreTools: "default",
       viewMode: "default",
+      prefersReducedMotion: "default",
     },
   });
   const { bridge } = createBridge();
@@ -3490,6 +3496,7 @@ test("并发写入串行执行：后一笔等前一笔落盘完成（读-改-写
       enableKnowledgeBase: "default",
       enableReplCoreTools: "default",
       viewMode: "default",
+      prefersReducedMotion: "default",
     },
   });
   const { bridge } = createBridge();
@@ -3525,6 +3532,7 @@ test("某一笔写盘失败不会让后续写入永久挂住（队列不断链�
       enableKnowledgeBase: "default",
       enableReplCoreTools: "default",
       viewMode: "default",
+      prefersReducedMotion: "default",
     },
   });
   const { bridge } = createBridge();

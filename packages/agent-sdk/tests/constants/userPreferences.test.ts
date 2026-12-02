@@ -55,6 +55,7 @@ describe("describeUserPreferencePatch", () => {
       enableKnowledgeBase: "企业知识库",
       enableReplCoreTools: "核心工具收进 REPL（Code Mode）",
       viewMode: "聚焦视图",
+      prefersReducedMotion: "减少动效",
     });
   });
 });

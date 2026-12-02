@@ -200,6 +200,11 @@ function toSettings(data: Record<string, unknown>): UserPreferenceSettings {
   // （只有 focus 才算聚焦）。
   const viewMode = asViewMode(data.viewMode);
   if (viewMode !== undefined) settings.viewMode = viewMode;
+  // 减少动效（顶层键，缺省为关；spec ui/focus-view.md 场景 11）：只有显式的
+  // 布尔值才算「设置过」——CLI 读它决定状态行动不动，webview 不读。
+  if (typeof data.prefersReducedMotion === "boolean") {
+    settings.prefersReducedMotion = data.prefersReducedMotion;
+  }
   return settings;
 }
 
@@ -267,6 +272,7 @@ export function readUserPreferenceView(
     enableKnowledgeBase: "default",
     enableReplCoreTools: "default",
     viewMode: "default",
+    prefersReducedMotion: "default",
   };
 
   // language 没有 env 落点（`resolveLanguage` 只读合并后的顶层键）。
@@ -389,6 +395,17 @@ export function readUserPreferenceView(
   if (viewMode) {
     values.viewMode = viewMode.value;
     sources.viewMode = viewMode.source;
+  }
+
+  // 减少动效：只有用户级文件这一层有落点（没有远程键、没有 env 落点）——它是
+  // 本机终端的渲染偏好，不跟着组织配置走。无提供者时键缺失，CLI 按默认「开
+  // 动效」处理。
+  const prefersReducedMotion = selectPreference<boolean>([
+    ["user", user.prefersReducedMotion],
+  ]);
+  if (prefersReducedMotion) {
+    values.prefersReducedMotion = prefersReducedMotion.value;
+    sources.prefersReducedMotion = prefersReducedMotion.source;
   }
 
   return { values, sources };

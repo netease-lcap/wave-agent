@@ -332,6 +332,7 @@ describe("real host · 凭据链路下线后的真实 stdio 报文", () => {
         nextEditEnabled: "default",
         enableKnowledgeBase: "default",
         enableReplCoreTools: "default",
+        prefersReducedMotion: "default",
         viewMode: "default",
       });
 
