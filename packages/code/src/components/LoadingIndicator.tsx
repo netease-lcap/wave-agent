@@ -22,18 +22,19 @@ export const LoadingIndicator = ({
 }: LoadingIndicatorProps) => {
   return (
     <Box flexDirection="column">
-      {/* No label on this row: what the turn is doing is written in the message
-          list (`Running Bash…` / `Thinking`, both views), and a label here would
-          change width as often as that word changes and shove the token count and
-          the abort hint left and right (user report: 「后面的 tokens 和 ESC 文案
-          左右晃」). The mark, the count and the hint stay put; the mark is what
-          says "still running".
+      {/* The label is the constant `Working`, never the activity word: what the
+          turn is doing is written in the message list (`Running Bash…` /
+          `Thinking`), and a label that changed with it would change width as
+          often as that word changes and shove the token count and the abort hint
+          left and right (user report: 「后面的 tokens 和 ESC 文案左右晃」,
+          2026-12-02). A constant label cannot move them, and it is the one cue
+          that says "still running" even when the list is scrolled away.
           A compaction takes the row over (`✻ Compacting` below) rather than
           labelling it: still one row on screen, and neither the token count nor
           the abort hint belongs to a compaction. */}
       {isLoading && !isCompacting && (
         <Box>
-          <Text color="yellow">✻</Text>
+          <Text color="yellow">✻ Working</Text>
           {latestTotalTokens > 0 && (
             <>
               <Text color="gray" dimColor>
@@ -49,7 +50,7 @@ export const LoadingIndicator = ({
             </>
           )}
           <Text color="gray" dimColor>
-            {latestTotalTokens > 0 ? " | " : " "}
+            {" | "}
           </Text>
           <Text color="red" bold>
             Esc

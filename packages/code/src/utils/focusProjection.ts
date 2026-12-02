@@ -80,15 +80,14 @@ export type FocusRow =
  */
 export interface FocusLive {
   /**
-  /**
    * What the turn is doing right now: `Running Bash…` while a call is in
-   * flight, `Thinking` otherwise (model reasoning, between two calls, nothing
+   * flight, `Thinking…` otherwise (model reasoning, between two calls, nothing
    * sent yet in this turn, an automatic compaction in between).
    *
-   * Always set while the round is live. It is a *label*, not a row: the
-   * terminal shows it inside `LoadingIndicator`'s own line
-   * (`✻ Running Bash… | 1,234 tokens | Esc to abort`), so the line is there for
-   * the whole turn instead of blinking in and out with each tool call.
+   * Always set while the round is live. It is a row of its own at the bottom of
+   * the message list (`● Running Bash…`, same `● ` marker and same gray as the
+   * summary line it settles into) — not the `✻` state row below the list,
+   * whose label is the constant `Working` and never changes with this.
    */
   activity?: string;
 }
@@ -402,7 +401,7 @@ const projectRound = (
     live: {
       // A running round always has an activity: the line must never go blank
       // between two calls, only change what it says.
-      activity: liveTool ? `Running ${liveTool}…` : "Thinking",
+      activity: liveTool ? `Running ${liveTool}…` : "Thinking…",
     },
   };
 };
@@ -417,7 +416,7 @@ const projectRound = (
  *   final; a settled round's rows never change, and a running round only adds
  *   at the end — that is what lets `<Static>` keep its frozen prefix.
  * - `live` is the activity line of the round that is still running
- *   (`Running Bash…` / `Thinking`). Empty once that round settles; the body
+ *   (`Running Bash…` / `Thinking…`). Empty once that round settles; the body
  *   stays off screen until each text block ends.
  */
 export const projectFocusView = ({

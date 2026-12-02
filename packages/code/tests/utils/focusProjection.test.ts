@@ -400,7 +400,7 @@ describe("projectFocusView", () => {
     // live row never goes blank: it names the activity, while the state row
     // below keeps "tokens | Esc to abort" still.
     expect(kinds(rows)).toEqual(["question"]);
-    expect(live).toEqual({ activity: "Thinking" });
+    expect(live).toEqual({ activity: "Thinking…" });
   });
 
   it("folds a segment that a later text block already closed, while the round runs", () => {
@@ -418,10 +418,10 @@ describe("projectFocusView", () => {
 
     // The finished paragraph and the segment behind it are final, so they are
     // printed; the paragraph still being written stays off screen and the open
-    // segment here has no call in flight to report, so the line says Thinking.
+    // segment here has no call in flight to report, so the line says Thinking….
     expect(kinds(rows)).toEqual(["question", "text", "fold"]);
     expect(foldCalls(rows)).toEqual([1]);
-    expect(live).toEqual({ activity: "Thinking" });
+    expect(live).toEqual({ activity: "Thinking…" });
   });
 
   it("leaves the trailing segment of a running round open", () => {
@@ -463,7 +463,7 @@ describe("projectFocusView", () => {
     expect(kinds(later.rows.slice(first.rows.length))).toEqual(["question"]);
     // The paragraph in flight is not projected anywhere until it ends; the line
     // only says what the turn is doing.
-    expect(later.live).toEqual({ activity: "Thinking" });
+    expect(later.live).toEqual({ activity: "Thinking…" });
   });
 
   it("anchors each round's rows on that round's last message", () => {

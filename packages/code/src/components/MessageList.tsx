@@ -73,9 +73,12 @@ const FocusRowItem = ({ row }: { row: FocusRow }) => {
       // Plain gray, no `dimColor`: doubled dimming put this line below the
       // readable floor on real terminals (user report: 「摘要行的字体颜色太暗了」).
       // It still sits under the prose it summarizes, like the version line.
+      // The mark is the tool block's solid `● `, not a middle dot: the
+      // summary row reads as one more bullet in the same list (2026-12-02 用户
+      // 要求「摘要行圆点换成工具那个实心圆点」).
       return (
         <Box paddingTop={1}>
-          <Text color="gray">{`· ${foldLabel(row)}`}</Text>
+          <Text color="gray">{`● ${foldLabel(row)}`}</Text>
         </Box>
       );
   }
@@ -344,12 +347,15 @@ export const MessageList = React.memo(
             would freeze the first label on screen forever. No `✻` here: that
             belongs to `LoadingIndicator`'s row below, which keeps the token
             count and the abort hint still.
-            The `· ` lead is the settled row's own marker (`· 1 tool call`, see
-            the "fold" case above): same two columns, same column as the tool
-            blocks' `● `, so the line does not jump sideways when it settles. */}
+            The `● ` lead is the settled row's own marker (`● 1 tool call`, see
+            the "fold" case above) and the tool blocks' own mark: same glyph,
+            same two columns, so the line does not jump sideways when it settles.
+            Same color too (`gray`, no `dimColor`): the live line and the summary
+            it settles into are one row in two states, so it must not restyle on
+            settle either (2026-12-02 user report: 进行态与完结态的颜色不统一). */}
         {focusProjection?.live.activity && (
           <Box paddingTop={1}>
-            <Text color="yellow">{`· ${focusProjection.live.activity}`}</Text>
+            <Text color="gray">{`● ${focusProjection.live.activity}`}</Text>
           </Box>
         )}
 

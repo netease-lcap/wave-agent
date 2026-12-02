@@ -86,7 +86,7 @@ describe("ChatInterface Loading State", () => {
     const { lastFrame } = render(<ChatInterface />);
     const output = lastFrame();
 
-    expect(output).toContain("✻ 1,234 tokens | Esc to abort");
+    expect(output).toContain("✻ Working 1,234 tokens | Esc to abort");
   });
 
   it("should not show loading indicator when isLoading is false", () => {
@@ -187,11 +187,11 @@ describe("ChatInterface Loading State", () => {
     const view = render(<ChatInterface />);
     const running = view.lastFrame() ?? "";
     // Focus view: what the turn is doing is a row in the message list, without
-    // a `✻`. The state line below keeps only the mark, the tokens and the abort
-    // hint, so those two never move when the label changes.
-    expect(running).toContain("· Running Bash…");
+    // a `✻`. The state line below carries the constant label `Working` plus the
+    // tokens and the abort hint, so neither of those moves while the turn runs.
+    expect(running).toContain("● Running Bash…");
     expect(running).not.toContain("✻ Running");
-    expect(running).toContain("✻ 1,234 tokens | Esc to abort");
+    expect(running).toContain("✻ Working 1,234 tokens | Esc to abort");
     expect(running.split("✻").length - 1).toBe(1);
 
     // The call is done and the model is reasoning again: the list's row stays,
@@ -214,10 +214,10 @@ describe("ChatInterface Loading State", () => {
     } as unknown as ChatContextType);
     view.rerender(<ChatInterface />);
     const thinking = view.lastFrame() ?? "";
-    expect(thinking).toContain("· Thinking");
+    expect(thinking).toContain("● Thinking…");
     expect(thinking).not.toContain("✻ Thinking");
     expect(thinking).not.toContain("Running");
-    expect(thinking).toContain("✻ 1,234 tokens | Esc to abort");
+    expect(thinking).toContain("✻ Working 1,234 tokens | Esc to abort");
 
     // An automatic compaction in between: the compaction takes the state row
     // over (no tokens, no abort hint), and the list's activity row steps aside
@@ -241,6 +241,7 @@ describe("ChatInterface Loading State", () => {
     const compacting = view.lastFrame() ?? "";
     expect(compacting).toContain("✻ Compacting");
     expect(compacting).not.toContain("Thinking");
+    expect(compacting).not.toContain("Working");
     expect(compacting.split("✻").length - 1).toBe(1);
   });
 
