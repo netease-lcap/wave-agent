@@ -333,6 +333,23 @@ describe("collectTurnChangesByTail", () => {
     expect(collectTurnChanges(messages)).toEqual([]);
   });
 
+  it("新一轮刚发出、助手还没回时，上一轮已经不是当前轮", () => {
+    const first = user();
+    // 新一轮到这里只有那条用户消息：它自己是当前轮（没有改动 ⇒ 不出条），所以
+    // 上一轮的条此刻就该挂回它自己的轮尾，而不是先停在列表末尾、等第一条助手
+    // 消息到达才跳位置（那一下跳就是用户看到的「先在消息上面、一秒后又到下面」）。
+    const messages = [first, assistant(edit("src/a.ts", 1, 1)), user()];
+    expect(collectTurnChangesByTail(messages)).toEqual([
+      {
+        messageIndex: 1,
+        key: first.id,
+        current: false,
+        changes: [{ path: "src/a.ts", additions: 1, deletions: 1 }],
+      },
+    ]);
+    expect(collectTurnChanges(messages)).toEqual([]);
+  });
+
   it("没改文件的那一轮不出现", () => {
     const messages = [
       user(),
