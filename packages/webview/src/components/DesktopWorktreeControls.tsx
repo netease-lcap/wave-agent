@@ -3,7 +3,7 @@ import { useRovingMenu } from "../utils/useRovingMenu";
 import { useTruncation } from "../utils/useTruncation";
 import { isDesktopHost } from "../utils/platform";
 import { PermCaretIcon } from "./HeaderIcons";
-import { GitBranchIcon } from "./QuickStartCategoryIcon";
+import { GitBranchIcon } from "./GitBranchIcon";
 import { Tooltip } from "./Tooltip";
 import "../styles/DesktopApp.css";
 

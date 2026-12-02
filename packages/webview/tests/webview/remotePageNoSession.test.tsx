@@ -62,12 +62,6 @@ describe("remote page with no session left", () => {
     expect(screen.getByLabelText("权限模式")).toBeDisabled();
   });
 
-  it("hides the quick-start templates (they would only fill a dead input)", () => {
-    openWithoutSession(true);
-
-    expect(screen.queryByTestId("quick-start")).toBeNull();
-  });
-
   it("keeps the composer usable once a session exists", () => {
     window.waveRemotePage = true;
     renderChatApp();
@@ -86,7 +80,6 @@ describe("remote page with no session left", () => {
     expect(input.getAttribute("data-placeholder")).not.toBe(
       "请先新建对话并选择工作目录",
     );
-    expect(screen.getByTestId("quick-start")).toBeInTheDocument();
   });
 
   it("does not gate other hosts: the same empty snapshot stays editable", () => {
@@ -94,6 +87,5 @@ describe("remote page with no session left", () => {
 
     const input = screen.getByTestId("message-input");
     expect(input).toHaveAttribute("contenteditable", "true");
-    expect(screen.getByTestId("quick-start")).toBeInTheDocument();
   });
 });

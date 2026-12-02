@@ -958,11 +958,12 @@ html[data-theme="dark"] .desktop-session-status-slot {
   white-space: nowrap;
 }
 
-/* 基准分支 / 分支列表的图标：2026-11-17 起换成与空态「快捷方式」第 8 个分类
-   「Git 工作流」同一份矢量（`QuickStartCategoryIcon` 导出的 `GitBranchIcon`），
-   原来是 codicon 字体字形 `codicon-git-branch`（设计师评论：点触发器前的
-   `span.codicon.codicon-git-branch`「这里的图标和」+ 点快捷方式那颗
-   `svg.quick-start-cat-icon`「这个 保持一致」）。
+/* 基准分支 / 分支列表的图标：2026-11-17 起换成一份自绘矢量（现为
+   `components/GitBranchIcon.tsx` —— 当时取的是空态「Git 工作流」那颗分类图标的
+   几何，2026-12-02 空态取消分类后它独立成件），原来是 codicon 字体字形
+   `codicon-git-branch`（设计师评论：点触发器前的
+   `span.codicon.codicon-git-branch`「这里的图标和」+ 点快捷方式那颗分类图标
+   「这个 保持一致」，后者已随 12 张分类图标一起退休）。
    盒仍是 16×16 —— 与 `.codicon[class*='codicon-']` 的 `font: 16px/1` 同栅格 ——
    所以触发器（左内衬 6 / 图标→名称 6）与菜单项（图标→名称 8）的排布一格不动；
    取色沿用字形原来那一档 `--vscode-icon-foreground`（浅 #606060 / 深 #CCCCCC），
