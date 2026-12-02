@@ -218,6 +218,51 @@ describe("MessageList focus view", () => {
     }
   });
 
+  it("prints the summary in front of a paragraph only once that paragraph lands", async () => {
+    // 正文还在写的时候，它前面的过程段不封口：否则摘要行会先于正文落屏，屏幕上
+    // 就同时有「刚结算的摘要行」和底部的进行态行，读起来是两条摘要行。
+    const round = (stage?: "streaming" | "end") => [
+      prompt("接着说"),
+      assistant("a1", [
+        text("我查一下。"),
+        tool("Read", { compactParams: "Read a.ts" }),
+        text("查到了。", stage),
+      ]),
+    ];
+
+    const view = render(
+      <FocusList messages={round("streaming")} isStreaming />,
+    );
+    await view.settle();
+    const streaming = view.lastFrame() ?? "";
+    expect(streaming).not.toContain("tool call");
+    expect(streaming).toContain("● Thinking…");
+
+    view.rerender(<FocusList messages={round("end")} />);
+    await view.settle();
+    const frame = view.lastFrame() ?? "";
+    expect(countOccurrences(frame, ONE_CALL)).toBe(1);
+    // 摘要行排在它所概括的正文上面。
+    expect(frame.indexOf(ONE_CALL)).toBeLessThan(frame.indexOf("查到了。"));
+
+    // The summary never lands before the paragraph it summarizes, in any frame.
+    for (const [index, printed] of view.frames.entries()) {
+      if (printed.includes("查到了。")) {
+        expect(
+          printed,
+          `frame ${index} dropped the summary:
+${printed}`,
+        ).toContain(ONE_CALL);
+      } else {
+        expect(
+          printed,
+          `frame ${index} printed the summary early:
+${printed}`,
+        ).not.toContain("tool call");
+      }
+    }
+  });
+
   it("settles a round once and keeps every printed row intact afterwards", async () => {
     const live = [
       prompt("第一问"),

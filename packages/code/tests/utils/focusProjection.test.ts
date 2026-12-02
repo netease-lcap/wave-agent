@@ -476,25 +476,38 @@ describe("projectFocusView", () => {
     expect(live).toEqual({ activity: "Thinking…" });
   });
 
-  it("folds a segment that a later text block already closed, while the round runs", () => {
-    const { rows, live } = projectFocusView({
-      messages: [
-        prompt("接着说"),
-        assistant("a1", [
-          text("我查一下。"),
-          tool("Read"),
-          text("查到了。", "streaming"),
-        ]),
-      ],
+  it("prints a segment's summary only once the paragraph behind it lands", () => {
+    const round = (stage?: "streaming" | "end") => [
+      prompt("接着说"),
+      assistant("a1", [
+        text("我查一下。"),
+        tool("Read"),
+        text("查到了。", stage),
+      ]),
+    ];
+
+    const whileWriting = projectFocusView({
+      messages: round("streaming"),
       isStreaming: true,
     });
 
-    // The finished paragraph and the segment behind it are final, so they are
-    // printed; the paragraph still being written stays off screen and the open
-    // segment here has no call in flight to report, so the line says Thinking….
-    expect(kinds(rows)).toEqual(["question", "text", "fold"]);
-    expect(foldCalls(rows)).toEqual([1]);
-    expect(live).toEqual({ activity: "Thinking…" });
+    // The paragraph being written is not a resident row yet — nothing of it is
+    // on screen — so the segment in front of it stays open. Closing it here
+    // printed the summary a frame before the paragraph it belongs to, and on
+    // screen that read as two grey `●` lines: the settled summary above, the
+    // live activity line below.
+    expect(kinds(whileWriting.rows)).toEqual(["question", "text"]);
+    expect(foldCalls(whileWriting.rows)).toEqual([]);
+    expect(whileWriting.live).toEqual({ activity: "Thinking…" });
+
+    // The pass in which the paragraph lands prints both, summary first.
+    const landed = projectFocusView({
+      messages: round("end"),
+      isStreaming: true,
+    });
+    expect(kinds(landed.rows)).toEqual(["question", "text", "fold", "text"]);
+    expect(foldCalls(landed.rows)).toEqual([1]);
+    expect(landed.live).toEqual({ activity: "Thinking…" });
   });
 
   it("leaves the trailing segment of a running round open", () => {
