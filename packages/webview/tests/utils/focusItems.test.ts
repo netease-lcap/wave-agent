@@ -512,6 +512,65 @@ describe("buildFocusItems", () => {
     expect(rows(items)).toEqual(["a1:b0", "compaction"]);
   });
 
+  it("结算轮只有压缩块：不出卡，压缩块自成一行", () => {
+    const messages = [assistant("a1", [compact("摘要")])];
+    const { items } = itemsOf(messages);
+
+    // 折起来一行也没省（卡头只会剩下兜底「过程」），跟「只有文本的一轮」同理。
+    expect(foldsOf(items)).toHaveLength(0);
+    expect(rows(items)).toEqual(["a1:b0"]);
+  });
+
+  it("结算轮里压缩块留在卡外，工具那一段照常进卡", () => {
+    const messages = [
+      assistant("a1", [tool("t1", "end"), compact("摘要"), text("答复")]),
+    ];
+    const { items } = itemsOf(messages);
+
+    expect(rows(items)).toEqual(["<focus-fold:a1:b0>", "a1:b1"]);
+  });
+
+  it("轮中压缩（后面还有工具）：整轮仍是一张卡，计数不拆半", () => {
+    const messages = [
+      user("u1"),
+      assistant("a1", [tool("t1", "end"), text("甲")]),
+      assistant("aC", [compact("摘要")]),
+      assistant("a2", [tool("t2", "end"), text("答复")]),
+    ];
+    const { items } = itemsOf(messages);
+
+    // 压缩块算过程 ⇒ 它是卡内的一段、不是卡边界：卡头计数是这一轮真实的 2 次。
+    expect(rows(items)).toEqual(["u1", "<focus-fold:a1:b0>", "a2:b1"]);
+    expect(foldsOf(items)).toHaveLength(1);
+    expect(foldsOf(items)[0].callCount).toBe(2);
+  });
+
+  it("压缩落在轮尾：自成一行留卡外，不进上面那张卡", () => {
+    const messages = [
+      user("u1"),
+      assistant("a1", [tool("t1", "end"), text("甲")]),
+      assistant("aC", [compact("摘要")]),
+    ];
+    const { items } = itemsOf(messages);
+
+    // 它后面没有过程块（压缩就是这一轮最后一件事）：留在卡外才看得见。
+    expect(rows(items)).toEqual(["u1", "<focus-fold:a1:b0>", "a1:b1", "aC:b0"]);
+    expect(foldsOf(items)[0].callCount).toBe(1);
+  });
+
+  it("压缩块的身份跨「进行中 → 结算」不变：用户展开的卡不被收回", () => {
+    const messages = [
+      user("u1"),
+      assistant("a2", [compact("摘要")]),
+      assistant("a3", [tool("t1", "end"), text("答复")]),
+    ];
+    const keyOf = (isStreaming: boolean) =>
+      foldsOf(buildFocusItems(messages, true, isStreaming).items)[0].key;
+
+    expect(keyOf(true)).toBe("focus-fold:a2:b0");
+    expect(keyOf(false)).toBe(keyOf(true));
+  });
+
   it("展开的卡把过程段各自放回列表，卡外文本不动", () => {
     const messages = [
       user("u1"),

@@ -302,6 +302,16 @@ describe("聚焦视图", () => {
     expect(hint.closest("[data-in-fold]")).toBeNull();
   });
 
+  it("结算的一轮里只有压缩块：不出折叠卡，直接看到「对话已压缩」", async () => {
+    enableFocusView();
+    const summary = MockDataGenerator.createAssistantMessage("", "a1");
+    summary.blocks = [{ type: "compact", content: "摘要正文" }];
+    await renderWith([summary]);
+
+    await waitFor(() => expect(transcriptText()).toContain("对话已压缩"));
+    expect(screen.queryAllByTestId("focus-fold")).toHaveLength(0);
+  });
+
   it("轮尾那条消息里思考与答复并存时，思考收进卡、卡外只留答复", async () => {
     // 真实会话里常见：一条 assistant 消息 blocks = [reasoning, text]。折叠粒度
     // 若按整条消息算，思考就跟着答复一起露在卡外（spec 场景 2 按块切）。

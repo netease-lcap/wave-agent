@@ -12,12 +12,13 @@ import type { TurnChange } from "./turnChanges";
  * 切分单位**随这一轮的状态切换**（spec ui/focus-view.md 头部定案）：
  *
  * - **进行中**按助手文本块切分：非空文本块、成功交付的文件卡片、通知行是
- *   「结果」，各自常驻成行；夹在它们之间的过程块（工具调用、思考、压缩块）
- *   收进一张折叠卡。所以一条消息可能被切成多段、一段过程也可能跨几条消息
- *   —— 行粒度因此是「片段」而不是「消息」。
+ *   「结果」，各自常驻成行；夹在它们之间的过程块（工具调用、思考、以及**轮中
+ *   压缩后还有后续过程**的那颗压缩块）收进一张折叠卡。所以一条消息可能被切成
+ *   多段、一段过程也可能跨几条消息 —— 行粒度因此是「片段」而不是「消息」。
  * - **已结束的轮**收成「一张卡 + 最后一段叙述」：除这一轮最后一段非空文本
- *   外，前面那些叙述与所有过程块一起进同一张卡；交付内容与通知行仍留卡外
- *   （会把整轮卡切开）。
+ *   外，前面那些叙述与所有过程块一起进同一张卡；交付内容、通知行与**落在轮尾
+ *   的压缩块**仍留卡外（会把整轮卡切开）。两种状态的卡组成都按这一轮的形状算、
+ *   不看 `isStreaming`，所以轮结束塌缩时卡不会散成两张（见 `foldableCompactions`）。
  *
  * 两种形态共用同一套片段与卡：形态差异只在「叙述算结果还是算过程」，渲染层
  * 与虚拟列表一个字都不用改。
@@ -108,8 +109,12 @@ export interface FocusCompactionItem {
   /**
    * 折进某张卡时带上卡的 key（只有展开的卡才会为它生成这一行）。
    *
-   * 与压缩块本身同一套摆放规则：压缩进行中的临时块是这一轮的过程，落在卡内、
+   * 与「压缩进行中」这颗临时块同一套摆放规则：它是这一轮的过程，落在卡内、
    * 卡外不多一行；只有这一轮没有可折叠的过程（没有卡）时才退回列表末尾。
+   *
+   * **已落地的压缩块**（`MessageBlock` 的 `compact`）另算：这一轮在它之后没有
+   * 过程块时（压缩就是这一轮最后一件事），它自成一行留在卡外、会把整轮卡切开
+   * （见 `foldableCompactions` 与 `blockRole` 的 `foldCompaction`）。
    */
   foldKey?: string;
 }
@@ -162,8 +167,9 @@ export interface FocusItems {
  * 这一块在聚焦视图里是「结果」（常驻成行）还是「过程」（折进卡）。
  *
  * - `kept`：非空文本块、通知行、成功交付的文件卡片、已完成的发现清单、助手消息
- *   上的图片 —— 都是给人看的结果，折进卡里用户就看不见/点不到了。
- * - `process`：工具调用、思考、压缩块 —— 这一轮「做了什么」。
+ *   上的图片、以及这一轮**后面没有过程**的压缩块 —— 都是给人看的结果，折进卡里
+ *   用户就看不见/点不到了。
+ * - `process`：工具调用、思考、以及后面还有过程的压缩块 —— 这一轮「做了什么」。
  * - `narration`：**结算轮里被折进卡的那几段叙述**（除这一轮最后一段之外的
  *   非空文本块）。它和 `process` 一样进卡、展开后一样成行，只是不参与「卡的
  *   身份」（见 `foldKeyOf`），所以单独成一档而不并进 `process`。
@@ -220,6 +226,19 @@ function blockRole(
   block: MessageBlock,
   /** 这一段文本属于「结算轮里被折的叙述」。只对 `text` 块有意义。 */
   foldNarration: boolean,
+  /**
+   * 这颗压缩块算过程（由 `foldableCompactions` 按这一轮的**形状**提前算好）。
+   *
+   * 不看 `isStreaming`：那样同一张卡的组成会在轮结束那一帧变一次 —— 轮中压缩
+   * 的那一轮被切成两张卡、卡头计数各半，卡的身份也跟着换锚点。
+   *
+   * 不算过程时它留卡外自成一行。理由是「只有压缩块的一轮」折起来一行也没省，
+   * 卡头只会剩下兜底「过程」：用户既看不出这里发生过上下文压缩，还得多点一次
+   * 才看得见。参考实现同一口径（Claude 桌面端 6.28899.6 的
+   * `compacted: { rollUp: "rolls-up", when: "compaction-while-claude-works",
+   * otherwise: "stands-alone" }`，`c06cf64bb-DhqFqVjl.js`）。
+   */
+  foldCompaction: boolean,
 ): BlockRole {
   switch (block.type) {
     case "text":
@@ -238,7 +257,7 @@ function blockRole(
     case "reasoning":
       return block.content?.trim() ? "process" : null;
     case "compact":
-      return "process";
+      return foldCompaction ? "process" : "kept";
     default:
       return null;
   }
@@ -264,6 +283,8 @@ interface Segment {
 function splitMessage(
   message: Message,
   sourceIndex: number,
+  /** 这一轮里算「过程」的压缩块（见 `foldableCompactions`），其余留卡外。 */
+  foldCompactions: ReadonlySet<MessageBlock>,
   /** 结算轮：叙述文本按过程折起（**除了** `keepText` 指到的那一段）。 */
   foldNarration: boolean,
   /** 这一轮最后一段非空文本（`message.id + ":" + 块下标`）：唯一留在卡外的叙述。 */
@@ -293,6 +314,7 @@ function splitMessage(
       message,
       block,
       foldNarration && message.id + ":" + index !== keepText,
+      foldCompactions.has(block),
     );
     if (role === null) return;
     if (current && current.role === role) {
@@ -422,7 +444,10 @@ function lastTextKey(messages: Message[]): string | undefined {
 }
 
 /**
- * 这一轮有没有过程块（工具、思考、压缩）—— 没有就没什么可折的。
+ * 这一轮有没有**结算后会留在卡里**的过程块（工具、思考）—— 没有就没什么可折的。
+ *
+ * 压缩块不算（见 `blockRole` 的 `foldCompaction`），所以「整轮只有压缩块」跟
+ * 「整轮只有文本」同一条理由不出卡 —— 折起来一行也没省，还多出一行兜底卡头。
  *
  * 只有叙述的一轮（模型只说话、中间夹了一次成功交付也算）不折叙述：折了会把
  * 一轮纯文本变成「一张只有叙述的空卡」，纯属噪声（spec「边界情况 › 空轮与
@@ -431,9 +456,41 @@ function lastTextKey(messages: Message[]): string | undefined {
 function hasProcessBlock(messages: Message[]): boolean {
   return messages.some((message) =>
     (message.blocks ?? []).some(
-      (block) => blockRole(message, block, false) === "process",
+      (block) => blockRole(message, block, false, false) === "process",
     ),
   );
+}
+
+/**
+ * 这一轮里哪些压缩块算「过程」（进卡），剩下的留卡外自成一行。
+ *
+ * 判据是「它落地时这一轮后面还有没有过程块（工具、思考）」—— 压缩发生在这一轮
+ * 工作之中、模型接着往下干，它就跟这一轮的过程一起折；落在轮尾（空闲时手动
+ * `/compact`、或压缩就是这一轮最后一件事）就自成一行，卡头不必为此只剩兜底
+ * 「过程」、用户也不用多点一次才看得见「对话已压缩」。
+ *
+ * 只看这一轮的**形状**、不看 `isStreaming`：卡组成不能在同一轮的最后一帧变，
+ * 否则轮中压缩的那一轮会被切成两张卡（卡头计数各半），卡的身份也跟着换锚点、
+ * 用户刚点开的卡当场被收回（spec ui/focus-view.md 场景 4）。
+ */
+function foldableCompactions(messages: Message[]): Set<MessageBlock> {
+  const foldable = new Set<MessageBlock>();
+  // 从轮尾往前扫：见过过程块，前面的压缩块就是「它后面还有过程块」。
+  let processAfter = false;
+  for (let m = messages.length - 1; m >= 0; m--) {
+    const blocks = messages[m].blocks ?? [];
+    for (let b = blocks.length - 1; b >= 0; b--) {
+      const block = blocks[b];
+      if (block.type === "compact") {
+        if (processAfter) foldable.add(block);
+        continue;
+      }
+      if (blockRole(messages[m], block, false, false) === "process") {
+        processAfter = true;
+      }
+    }
+  }
+  return foldable;
 }
 
 /**
@@ -460,7 +517,8 @@ function foldKeyOf(segments: Segment[]): string {
  * - **进行中**（spec 场景 3）：叙述全算结果。同一轮有几段文本就最多有几张卡，
  *   卡始终就地排在它两侧的两段文本之间 —— 模型正在写的过渡语当场可见。
  * - **已结束**（spec 场景 2）：除最后一段文本，前面几段叙述也算过程。于是整轮
- *   收成「一张卡 + 末段文本」（交付内容与通知行仍留卡外、把卡切开）。
+ *   收成「一张卡 + 末段文本」（交付内容、通知行与落在轮尾的压缩块仍留卡外、
+ *   把卡切开）。
  *
  * 不折叠的情况：关闭 focus 视图，以及一轮里既没有任何过程块也没有被折的叙述
  * （只有一段文本），后者不生成卡（没东西可折，卡反而增加噪声）。
@@ -542,7 +600,8 @@ export function buildFocusItems(
   /**
    * 压缩进行中、且它落在窗口里最后那一轮里时，临时块折进那一轮的最后一张卡：
    * 收起态卡内内容不渲染（只看见进行态的卡头），展开态才为它生成一行。真实
-   * compact 消息落地时它作为一条消息进同一张卡，卡外不多出任何行。
+   * compact 消息落地后由 `foldableCompactions` 重新判定：模型接着干活就并进卡，
+   * 落在轮尾则自成一行留在卡外。
    */
   let compactionFoldKey: string | undefined;
 
@@ -592,12 +651,15 @@ export function buildFocusItems(
     // 的过渡语必须当场看得见（spec 场景 3），所以同一轮一结束会重排一次。
     const foldNarration = !liveTurn && hasProcessBlock(run);
     const keepText = foldNarration ? lastTextKey(run) : undefined;
+    // 压缩块算不算过程按这一轮的形状算，不看 `liveTurn`（见 `foldableCompactions`）。
+    const foldCompactions = foldableCompactions(run);
     const segments: Segment[] = [];
     run.forEach((runMessage, offset) =>
       segments.push(
         ...splitMessage(
           runMessage,
           startIndex + offset,
+          foldCompactions,
           foldNarration,
           keepText,
         ),
