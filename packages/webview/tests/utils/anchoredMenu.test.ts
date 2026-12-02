@@ -90,7 +90,7 @@ describe("placeAnchoredMenu", () => {
     expect(placement.maxHeight).toBeUndefined();
   });
 
-  // 下拉选择器族（设置页 SettingsSelect / 会话看板项目筛选）用 2px 缝隙，
+  // 下拉选择器族（设置页 SettingsSelect）用 2px 缝隙，
   // 与菜单族的 4px 不同；其余摆放规则（下 → 翻上 → 夹取）完全共用。
   it("缝隙可由调用方按族传入：选择器族向下贴 +2、翻上贴 −2", () => {
     const gap = SELECT_MENU_ANCHOR_GAP;

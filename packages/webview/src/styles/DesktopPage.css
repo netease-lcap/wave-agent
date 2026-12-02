@@ -1,0 +1,165 @@
+/* 「整页视图」共享壳（desktop-only）：顶栏（收起态图标组 / 分割线 / 返回按钮）
+   + 标题行的外形与配色。使用者是创作集（ArtifactsPage）与插件市场
+   （PluginMarketPage）——两者都整页替换 pane 行、顶栏通栏贴顶。
+
+   顶栏底色/分割线/深色档口径见各条注释，改一处要三处（两页 + 对话顶栏）一起核。 */
+
+.desktop-page {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  height: 100%;
+  min-height: 0;
+  /* 顶栏通栏贴顶（Figma Header 全宽），标题行/内容区在顶栏之下缩进 16px
+     （Figma 内容区 padding 16） */
+  padding: 0 16px 16px;
+  gap: 0;
+  /* 与对话列同底：整页占的正是 .chat-container 的位置，对话列
+     （顶栏 + 消息沟槽 + 输入）画的是 --vscode-panel-background（见 ChatApp.css
+     .chat-container 注释），宿主 body 的 editor-background 只是编辑器区外壳色。
+     用 editor-background 会让整页与「新对话」顶部/内容区差一档
+     （深色档 #181A1B vs #111314，设计师 0921 评论）。 */
+  background: var(--vscode-panel-background, #ffffff);
+  color: var(--vscode-foreground, #1f2329);
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+/* ---- 顶栏：返回当前会话（Figma Header 行 44px 通栏，导航面底 + 底边 1px #EBEEF5） ---- */
+
+.desktop-page-toolbar {
+  display: flex;
+  align-items: center;
+  /* 收起态左起图标组、分割线与返回钮之间统一 8px（Figma Header 项间距） */
+  gap: 8px;
+  height: 44px;
+  margin: 0 -16px; /* 抵消 .desktop-page 左右 padding，铺满整行 */
+  padding: 0 8px; /* 首元素距左缘 8px（Figma Header 内边距 8） */
+  box-sizing: border-box; /* 44px 含底边描边（Figma Header 行） */
+  /* 1030 评论（点 `div.desktop-page-toolbar`「返回当前会话」）「这里的背景色」+
+     点对话顶栏 `div.chat-header`「上面都改成和这里一样的背景色」：
+     整条顶栏底色对齐对话顶栏 —— `--vscode-sideBar-background`（= `--cc-bg-navigation`，
+     浅 #F7F8FB / 深 #181A1B。桌面端映射见 host-desktop.css，与 `.chat-header` 的
+     1030 第五轮规则同一条表达式）。此前本栏没有自己的底色，透出整页根面
+     `--vscode-panel-background`（浅 #FFFFFF / 深 #111314）⇒ 与对话顶栏差一档。
+     两个整页共用本类（创作集 / 插件市场），一并生效。
+     下沿描边不动（浅 #EBEEF5 / 深 --vscode-widget-border），压在导航面上仍可见。 */
+  background: var(--vscode-sideBar-background, var(--vscode-panel-background));
+  border-bottom: 1px solid #ebeef5;
+  flex-shrink: 0;
+}
+
+.desktop-page-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: #6c7076;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.desktop-page-back .codicon {
+  font-size: 16px;
+  line-height: 1;
+}
+
+.desktop-page-back:hover {
+  background: #f0f2f5;
+}
+
+/* 侧栏收起时顶栏左侧的「展开侧边栏」icon-button（Figma 24×24，图标 16px 居中；
+   与右侧「返回当前会话」之间以 1×16 分割线隔开，见 .desktop-page-toolbar-divider） */
+.desktop-page-icon-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #565a60;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.desktop-page-icon-btn svg {
+  display: block;
+  width: 16px;
+  height: 16px;
+}
+
+.desktop-page-icon-btn:hover {
+  background: #f0f2f5;
+  color: #1f2329;
+}
+
+/* 分割线：Figma Header Rectangle 1×16 #DCDFE6，竖向居中于 44px 顶栏行
+   （两侧间距由 .desktop-page-toolbar 的 gap:8 提供） */
+.desktop-page-toolbar-divider {
+  width: 1px;
+  height: 16px;
+  background: #dcdfe6;
+  flex-shrink: 0;
+}
+
+/* 整页标题（创作集 / 插件市场各自给文案） */
+.desktop-page-title {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 32px;
+  color: #1f2329;
+}
+
+/* ---- 深色主题（桌面端面板惯例：12% 白边框 / 白 6-10% 填充） ---- */
+
+[data-host="desktop"][data-theme="dark"] .desktop-page {
+  background: var(--vscode-panel-background, #1e1e1e);
+  color: #e6e6e6;
+}
+
+[data-host="desktop"][data-theme="dark"] .desktop-page-toolbar {
+  /* 下沿描边与对话顶栏（.chat-header 的 --vscode-widget-border）取同一 token：
+     顶栏底色对齐后，原来那层 12% 白（落在 #111314 上实测 #2E3031）比对话顶栏的
+     #34393C 淡一档（设计师 0921 评论「顶栏下沿的分隔线也一起对齐」）。 */
+  border-bottom-color: var(--vscode-widget-border, #34393c);
+}
+
+/* 0923 评论（点 `button.desktop-page-back`「返回当前会话」）「这个返回样式和下面选的
+   要保持一致」：深色档原 #9a9ea5（次要灰）→ 与设置页「返回」`.settings-back` 同源的
+   1 级色 `var(--vscode-foreground)`（深色档由 dark 块映射成 #E5E7E8）。codicon 箭头
+   随按钮文字一起提亮（颜色由 host-desktop.css 的 `.desktop-page-back .codicon` 给）。
+   几何/字重/浅色档取值见 host-desktop.css 的 0923 块。 */
+[data-host="desktop"][data-theme="dark"] .desktop-page-back {
+  color: var(--vscode-foreground);
+}
+
+/* hover 只留底（与 `.settings-back` 同行为）：原 `color: #ffffff` 已去，悬停字色
+   不再变化（静止与悬停同为 #E5E7E8）。 */
+[data-host="desktop"][data-theme="dark"] .desktop-page-back:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+[data-host="desktop"][data-theme="dark"] .desktop-page-icon-btn {
+  color: #9a9ea5;
+}
+
+[data-host="desktop"][data-theme="dark"] .desktop-page-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #e6e6e6;
+}
+
+[data-host="desktop"][data-theme="dark"] .desktop-page-toolbar-divider {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+[data-host="desktop"][data-theme="dark"] .desktop-page-title {
+  color: #e6e6e6;
+}

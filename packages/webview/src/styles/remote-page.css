@@ -169,8 +169,7 @@
       .error-message pre,
       .control-btn,
       .fullscreen-help,
-      .more-menu-item,
-      .session-card-project
+      .more-menu-item
     ) {
     font-size: 14px;
   }
@@ -201,9 +200,7 @@
       .settings-scope-option-desc,
       .task-list-title,
       .task-list-stat-text,
-      .task-title,
-      .session-board-column-count,
-      .session-card-status
+      .task-title
     ) {
     font-size: 14px;
     line-height: 22px;
@@ -247,7 +244,7 @@
     font-size: 15px;
   }
 
-  /* 设置页与看板（这些面本身的基线就比对话流大一档） */
+  /* 设置页与整页视图（这些面本身的基线就比对话流大一档） */
   [data-remote-page]
     :is(
       .account-card-name,
@@ -272,10 +269,7 @@
       .settings-modal-actions .settings-row-btn,
       .mermaid-loading,
       .close-btn,
-      .session-board-back,
-      .session-board-filter,
-      .session-board-column-name,
-      .session-board-empty,
+      .desktop-page-back,
       .plan-pane .plan-pane-placeholder-empty
     ) {
     font-size: 16px;
@@ -291,8 +285,7 @@
       .settings-row-copy h3,
       .settings-tab,
       .project-item,
-      .settings-modal-seg-item,
-      .session-card-title
+      .settings-modal-seg-item
     ) {
     font-size: 16px;
     line-height: 24px;
@@ -302,7 +295,7 @@
     font-size: 18px;
   }
 
-  [data-remote-page] :is(.session-board-title) {
+  [data-remote-page] :is(.desktop-page-title) {
     font-size: 18px;
     line-height: 26px;
   }

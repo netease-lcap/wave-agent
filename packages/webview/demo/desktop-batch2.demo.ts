@@ -11,9 +11,8 @@ import { screenshotWebp } from "../e2e/utils/screenshot.js";
  * 各自对应的 e2e 文件）。改行为去改那边。
  *
  * Batch 2 desktop features (spec desktop-account.md 设置页面/上下文
- * 用量/账户卡片 + desktop-sessions.md 会话状态看板): screenshots for the
- * settings full-page (全局设置 / 个性化), session status board, context
- * usage indicator, and account card (plan usage + API quota). The shared
+ * 用量/账户卡片): screenshots for the settings full-page (全局设置 / 个性化),
+ * context usage indicator, and account card (plan usage + API quota). The shared
  * webview bundle must be rebuilt first (node esbuild.config.mjs) or these
  * shots capture the old UI.
  */
@@ -203,72 +202,6 @@ test.describe("Desktop batch 2 feature screenshots", () => {
       webviewPage,
       "../../docs/public/screenshots/desktop-settings-personalization.webp",
     );
-
-    // 5. 会话状态看板：返回设置页 → 点侧边栏「活动」→ 注入会话树，
-    //    三列展示（等待中 / 运行中 / 已完成）。
-    await webviewPage.locator(".settings-back").click();
-    await webviewPage.getByTestId("desktop-sidebar-activity").click();
-    await injector.simulateExtensionMessage("desktopSessionTree", {
-      groups: [
-        {
-          host: "local",
-          workdir: DIR_A,
-          sessions: [
-            {
-              sessionId: "s-done",
-              title: "修复登录页样式",
-              lastActiveAt: 1782000000000,
-              hasWorktree: false,
-              running: false,
-            },
-            {
-              sessionId: "s-running",
-              title: "重构支付模块",
-              lastActiveAt: 1782000100000,
-              hasWorktree: true,
-              running: true,
-            },
-            {
-              sessionId: "s-waiting",
-              title: "审查分布式事务竞态",
-              lastActiveAt: 1782000200000,
-              hasWorktree: false,
-              running: false,
-              waitingConfirmation: true,
-            },
-          ],
-        },
-        {
-          host: "local",
-          workdir: DIR_B,
-          sessions: [
-            {
-              sessionId: "s-board",
-              title: "搭建订单管理后台",
-              lastActiveAt: 1782000300000,
-              hasWorktree: false,
-              running: false,
-            },
-          ],
-        },
-      ],
-    });
-    await expect(webviewPage.getByTestId("session-board")).toBeVisible();
-    await expect(webviewPage.getByText("等待中")).toBeVisible();
-    await expect(webviewPage.getByText("运行中")).toBeVisible();
-    await expect(webviewPage.getByText("已完成")).toBeVisible();
-    await screenshotWebp(
-      webviewPage,
-      "../../docs/public/screenshots/desktop-session-board.webp",
-    );
-
-    // 看板是「整页」但左侧会话列表仍是回到某个会话的入口（spec
-    // desktop-sessions.md「会话状态面板打开时左侧会话仍可点击」）：点一条会话
-    // 即退出看板、进入那条会话，不必先关看板。真实浏览器里也要成立——看板若被
-    // 做成整窗遮罩就会点不到，这里点一次验证。
-    await webviewPage.getByTestId("desktop-session-main-s-done").click();
-    await expect(webviewPage.getByTestId("session-board")).toHaveCount(0);
-    await expect(webviewPage.getByTestId("chat-container")).toBeVisible();
   });
 
   /**

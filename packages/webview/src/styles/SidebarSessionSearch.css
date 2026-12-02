@@ -278,8 +278,9 @@
 
 /* ── 筛选按钮（搜索框右侧）：r8 / 正方形 / 选中态带底 ───────────────────────
    1023 评论：「侧栏相邻筛选按钮应该改成 r8，正方形，选中态参考，带有背景色」，
-   并点了 `button.desktop-sidebar-more-btn`「这里」= 参考侧栏品牌行「活动」按钮的选中态
-   （DesktopApp.css:159 / :166 —— 品牌红图标 + 浅色 #FFEBE8 淡红底，深色改成 18% 品牌红薄涂）。
+   并点了 `button.desktop-sidebar-more-btn`「这里」= 当时侧栏品牌行「活动」按钮的选中态
+   （品牌红图标 + 浅色 #FFEBE8 淡红底，深色改成 18% 品牌红薄涂；该按钮已随会话状态
+   看板移除，下面按同一口径给筛选按钮补底色）。
    改前实测：28×30（高宽不等）、r6、选中态只有图标转品牌红、**底色仍是透明**；
    参考件是 24×24 / r8 / #FFEBE8（深色 color-mix 18%）/ 图标 #C1292E。
    本轮：宽补到 30 → 与 30 高的搜索框成正方（行高对齐，上下双边贴齐）；圆角走
@@ -299,7 +300,7 @@
   background: var(--cc-fill-pressed, #e7e9ed);
 }
 
-/* 选中 = 参考 `.desktop-sidebar-more-btn.is-active`：图标转品牌红（base 已有），底色补上 */
+/* 选中：图标转品牌红（base 已有），底色按同一口径补上 */
 [data-host="desktop"] .desktop-sidebar-search-filter.is-active {
   background-color: #ffebe8;
 }

@@ -1,6 +1,6 @@
 /**
  * 桌面端输入草稿跨视图切换保留（spec `desktop-sessions.md`「会话管理」场景 23 +
- * `desktop-preview.md`「预览面板全屏」场景 7）：进设置页 / 看会话看板 / 进预览全屏
+ * `desktop-preview.md`「预览面板全屏」场景 7）：进设置页 / 进整页视图 / 进预览全屏
  * 再回来，未发送的输入内容必须还在。
  *
  * 迁移自 `e2e/desktop-draft-preserved.e2e.ts`。原文强调只有真浏览器能验：全屏那条
@@ -154,7 +154,7 @@ function pasteImage() {
 }
 
 describe("Desktop 输入草稿跨视图切换保留", () => {
-  it("设置页 / 会话看板 / 预览全屏往返后草稿仍在", async () => {
+  it("设置页 / 整页视图 / 预览全屏往返后草稿仍在", async () => {
     await page.viewport(1080, 720);
     const { vscode } = await setup();
 
@@ -177,17 +177,17 @@ describe("Desktop 输入草稿跨视图切换保留", () => {
     replaySnapshot(vscode, afterSettings);
     await expect.poll(inputText).toBe(DRAFT);
 
-    // ── 2. 会话看板往返 ──────────────────────────────────────────────
-    await userEvent.click(screen.getByTestId("desktop-sidebar-activity"));
+    // ── 2. 插件市场整页往返 ──────────────────────────────────────────
+    await userEvent.click(screen.getByTestId("desktop-plugin-market"));
     await expect
-      .poll(() => isVisible('[data-testid="session-board"]'))
+      .poll(() => isVisible('[data-testid="plugin-market-page"]'))
       .toBe(true);
     expect(inputCount()).toBe(0);
     await expect.poll(() => lastDraft(vscode), { timeout: 4000 }).toBe(DRAFT);
-    const afterBoard = lastDraft(vscode);
-    expect(afterBoard).toBe(DRAFT);
-    await userEvent.click(screen.getByRole("button", { name: "返回当前会话" }));
-    replaySnapshot(vscode, afterBoard);
+    const afterWholePage = lastDraft(vscode);
+    expect(afterWholePage).toBe(DRAFT);
+    await userEvent.click(screen.getByTestId("plugin-market-back"));
+    replaySnapshot(vscode, afterWholePage);
     await expect.poll(inputText).toBe(DRAFT);
 
     // ── 3. 预览全屏往返 ─────────────────────────────────────────────

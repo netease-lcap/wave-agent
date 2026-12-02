@@ -5465,7 +5465,7 @@ export class DesktopHost {
    * 权威存储是会话自己的 JSONL 文件里的 `custom-title` 保留条目，因此写盘必须
    * 经**拥有该会话的主机**执行（远端会话走 ssh 那侧的 `wave --stdio`，本地会话走
    * 本地）——标题因此对 CLI、插件端、桌面端一致可见。桌面同时把标题写进会话索引
-   * （侧边栏、会话看板、恢复后的头部都读它）；写盘失败一律回 `ok:false`，界面据
+   * （侧边栏、恢复后的头部都读它）；写盘失败一律回 `ok:false`，界面据
    * 此回滚乐观标题，绝不「只写了本地索引」就报成功。
    */
   private async handleRenameSession(
@@ -5527,7 +5527,7 @@ export class DesktopHost {
 
   /**
    * 重命名成功后把新标题推到所有显示它的界面：每个绑定了该会话的 pane 头部
-   * （pane-tagged `updateCurrentSession`）与侧边栏/会话看板（`desktopSessionTree`）。
+   * （pane-tagged `updateCurrentSession`）与侧边栏（`desktopSessionTree`）。
    */
   private pushSessionTitle(sessionId: string, title: string): void {
     for (const pane of this.panes) {

@@ -41,7 +41,7 @@ export function isSessionFilterActive(filter: SessionFilterState): boolean {
 }
 
 /**
- * 会话状态口径与「会话状态看板」一致：等待确认 > 运行中 > 其余都算已完成。
+ * 会话状态口径（侧栏筛选用）：等待确认 > 运行中 > 其余都算已完成。
  * 侧栏行上的绿点语义不同（`newCompleted` 只标「完成且未查看」），拿来做筛选会
  * 漏掉所有看过的旧会话，所以这里不沿用那一套。
  */

@@ -13,7 +13,7 @@ import { createMockVscode, sendCommand } from "./test-utils";
 /**
  * 会话重命名（spec desktop-sessions.md「会话重命名」）：入口是侧边栏会话行
  * 「⋯」菜单里的重命名，打开居中模态（预填当前名称并全选），保存即改写该行。
- * 会话树是宿主推送的快照，侧边栏行与会话看板卡片同源读取它。
+ * 会话树是宿主推送的快照，侧边栏行直接读它。
  */
 const session = (sessionId: string, title: string) => ({
   sessionId,
@@ -251,22 +251,6 @@ describe("会话重命名", () => {
     expect(screen.getByTestId("desktop-session-main-s1")).toHaveTextContent(
       "hello a",
     );
-  });
-
-  it("乐观更新同时落到会话看板卡片", () => {
-    const vscode = renderReady();
-    // 侧边栏「活动」入口 → 看板与对话区互斥，侧边栏仍在。
-    fireEvent.click(screen.getByTestId("desktop-sidebar-activity"));
-    expect(screen.getByTestId("session-card-s1")).toBeInTheDocument();
-
-    const { input, save } = beginRename("s1");
-    act(() => {
-      fireEvent.change(input, { target: { value: "看板也变" } });
-    });
-    fireEvent.click(save);
-
-    expect(screen.getByTestId("session-card-s1")).toHaveTextContent("看板也变");
-    expect(renameCalls(vscode)).toHaveLength(1);
   });
 
   it("两个会话先后改名：各自的回复按 requestId 配对，先失败的那个回滚自己的标题", async () => {

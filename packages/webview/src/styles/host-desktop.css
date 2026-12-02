@@ -123,7 +123,7 @@
   --vscode-widget-border: var(--cc-border-light);
   --vscode-input-border: var(--cc-border);
 
-  /* 1130 评论链条（看板筛选三角「参考这个」→ 我提「浅色桥接要不要补」→ 她答「要补」）：
+  /* 1130 评论链条（筛选三角「参考这个」→ 我提「浅色桥接要不要补」→ 她答「要补」）：
      深色块一直有这条桥（见 dark 块 `--vscode-input-foreground: var(--cc-text-primary)`），
      浅色漏写，于是浅色下所有「字段前景」消费点落在 VS Code 基础主题的 #202020，与字段
      自己的字色 `--cc-field-text`（= `--cc-text-primary` #1F2329）差 7/255 —— 同一个输入框里
@@ -3547,9 +3547,9 @@
 
 /* ③ 选项：8px 水平内衬 + 6px 圆角 + 去掉行间分隔线（有 hover/selected 填充面
    的菜单项不画线，同 more-menu / 斜杠指令）。
-   2026-11-13 评论（锚 `.session-card`「参考这里」）：标题与时间之间不再留间距
-   —— 参照物会话卡的标题行（14/26）与副行（12/20）就是 gap 0 紧贴，靠行高自带的
-   半行距分隔。行高 22 + 20 + 垂直内衬 8 = 50px（原 54）。 */
+   2026-11-13 评论（锚当时会话状态看板的会话卡「参考这里」，该类已随看板移除）：
+   标题与时间之间不再留间距 —— 参照物会话卡的标题行（14/26）与副行（12/20）就是
+   gap 0 紧贴，靠行高自带的半行距分隔。行高 22 + 20 + 垂直内衬 8 = 50px（原 54）。 */
 [data-host="desktop"] .history-search-item {
   padding: 4px 8px;
   border-radius: 6px;
@@ -4200,31 +4200,31 @@
   color: var(--vscode-foreground);
 }
 
-/* ═══ 0923 评论：会话看板「返回当前会话」对齐设置页「返回」（同一颗返回控件）═══
+/* ═══ 0923 评论：整页视图「返回当前会话」对齐设置页「返回」（同一颗返回控件）═══
    设计师同日两条评论互为参照：
-     ① 点 `button.session-board-back`「返回当前会话」：「这个返回样式和下面选的保持一致」
+     ① 点 `button.desktop-page-back`「返回当前会话」：「这个返回样式和下面选的保持一致」
      ② 点 `button.settings-back`「返回」：「和这里保持一致」← 参照物 = ②
    参照物（`.settings-back` 桌面档，见上一条）的取值：字色/图标 1 级
    `var(--vscode-foreground)`（浅 #202020 / 深 #E5E7E8）、字重 500、盒高 30px、
    圆角 8px、hover 底 #EEF0F3（= `--cc-fill-hover`）/ 深色 8% 白，且 hover 不改字色。
-   看板这颗改前：字色 浅 #6C7076 / 深 #9A9EA5（次要灰）、盒高 32px、hover 底 #F0F2F5、
+   整页视图这颗改前：字色 浅 #6C7076 / 深 #9A9EA5（次要灰）、盒高 32px、hover 底 #F0F2F5、
    深色 hover 把字提到 #FFFFFF。→ 本轮对齐**字色（含图标）**、**盒高 32 → 30**、
    **hover 底 → #EEF0F3**、**深色 hover 去掉变白**（只留底）。实测九维逐值一致，
    工具条/表头/列区/面板 dx·dy·dh 全 0（少掉的 2px 被工具条内部吸收）。
    圆角 8 / 字号 14 / 内衬 `0 8px` / gap 8 / 图标几何（codicon 16px 盒）本来就一致，未动；
-   箭头**字形**未换（看板是 codicon 字体、设置页是 Figma `SettingsBackIcon`，属图标换稿，
+   箭头**字形**未换（整页视图是 codicon 字体、设置页是 Figma `SettingsBackIcon`，属图标换稿，
    按 0917「逐个点名」规则待她点名）。
    浅色档能写在这里是因为 base 的静止/悬停两条分别为 (0,1,0)/(0,2,0)、本文件这两条
    (0,3,0) 更高；**深色档相反**（base 那条 `[data-host][data-theme]` 同为 (0,3,0)，
    且组件 CSS 于 index.tsx:6 之后加载 ⇒ 同分 base 胜），故深色值写在
-   SessionBoard.css 的桌面深色块里，此处只管浅色与几何。 */
-[data-host="desktop"] .session-board-back {
+   DesktopPage.css 的桌面深色块里，此处只管浅色与几何。 */
+[data-host="desktop"] .desktop-page-back {
   height: 30px;
   color: var(--vscode-foreground);
   font-weight: var(--cc-font-weight-medium, 500);
 }
-[data-host="desktop"] .session-board-back:hover {
-  /* 1126 评论（点 `button.session-board-back`「返回当前会话」）：「这里」= 带背景的 hover
+[data-host="desktop"] .desktop-page-back:hover {
+  /* 1126 评论（点 `button.desktop-page-back`「返回当前会话」）：「这里」= 带背景的 hover
      统一。原值 #EEF0F3 是 0923「与设置页返回键对齐」时定的；1126 她把这批 hover 统一
      提到 --cc-fill-pressed（设置页那颗同步改了，见下方 settings 那组），两颗仍逐值相同。 */
   background: var(--cc-fill-pressed, #e7e9ed);
@@ -4232,15 +4232,15 @@
 
 /* 同一工具条上的「功能」图标键（base #F0F2F5）：与返回键并列、同一底面，1126 一并收口，
    否则同一行里两颗按钮 hover 深浅不一。 */
-[data-host="desktop"][data-theme="light"] .session-board-icon-btn:hover {
+[data-host="desktop"][data-theme="light"] .desktop-page-icon-btn:hover {
   background: var(--cc-fill-pressed, #e7e9ed);
 }
 /* 图标（codicon 左箭头）单列：globals.css:35 的 `.codicon { color:
    var(--vscode-icon-foreground) }` 是**直接声明**，会盖掉从按钮继承来的颜色，
    实测改前图标停在宿主图标色（浅 #606060 / 深 #CCCCCC）不随文字档位走。
    与上一条 `.settings-back svg` 同形（两档选择器一组，避免深色档被同分顺序影响）。 */
-[data-host="desktop"] .session-board-back .codicon,
-[data-host="desktop"][data-theme="dark"] .session-board-back .codicon {
+[data-host="desktop"] .desktop-page-back .codicon,
+[data-host="desktop"][data-theme="dark"] .desktop-page-back .codicon {
   color: var(--vscode-foreground);
 }
 
@@ -5109,13 +5109,11 @@
 }
 
 /* ② 界面标题类（用户 2026-09-04 逐项点名 → medium 500）：顶栏会话标题
-   （就地改于上方 header-title 块）、会话状态页卡标题、会话分组名、用户消息
-   正文。侧栏会话名（仅选中）与面板页签 active、权限下拉选项原在此组，
+   （就地改于上方 header-title 块）、会话分组名、用户消息正文。侧栏会话名（仅选中）与面板页签 active、权限下拉选项原在此组，
    **0916 第 2 轮移出** → 选中态/选项一律不靠字重强调，见 ⑧；账户卡名称 /
    用量标签 / 用量数值 / 百分比 / 套餐用量行也原在此组，**0916 评论③移出** →
    不加粗一并走 400，见 ⑨。部分 base/继承本即 500（等值 token 化），部分由
    600/400 提到 500（视觉相应变化）。 */
-[data-host="desktop"] .session-card-title,
 [data-host="desktop"] .desktop-session-group-name,
 [data-host="desktop"] .user-content {
   font-weight: var(--cc-font-weight-medium, 500);
@@ -5610,12 +5608,9 @@
   background-color: rgba(255, 255, 255, 0.08);
 }
 
-/* ── 桌面端自绘下拉弹层：设置页（SettingsSelect.tsx）+ 会话看板项目筛选（SessionBoard.tsx）──
+/* ── 桌面端自绘下拉弹层：设置页（SettingsSelect.tsx）──
    设计师 0921 评论（点 `select.settings-select`）：「这种类型的选择器点击后的下拉列表
    应该出现在选择器下方 2px 的位置，右对齐，下拉列表的宽度和选择器尽量保持一致」。
-   0922 评论（点 `select.session-board-filter-select`）：「这个选择器的下拉菜单也要遵循
-   规范，昨天改过类似问题」——看板筛选改用同一套弹层，故下面每条规则并列两个 surface 的类
-   （`.settings-select-*` / `.session-board-filter-*`），皮肤只有一份声明，几何由各自组件给。
    原生 `<select>` 的弹层由系统/Chromium 绘制，位置与尺寸都无法由 CSS 控制，故桌面端
    换成自绘 listbox（插件端保留原生 select，见该组件的宿主分叉）。
 
@@ -5631,8 +5626,7 @@
    `--cc-bg-overlay`/12% 白边/40% 黑柔影、项 #9A9EA5 + hover 8% 白、选中 12% 白），
    同族弹层：`.more-menu` / `.desktop-session-menu` / `.desktop-workdir-menu` /
    `.permission-mode-menu`。 */
-[data-host="desktop"] .settings-select-menu,
-[data-host="desktop"] .session-board-filter-menu {
+[data-host="desktop"] .settings-select-menu {
   position: fixed;
   z-index: 10000;
   box-sizing: border-box;
@@ -5645,8 +5639,7 @@
   color: #565a60;
 }
 
-[data-host="desktop"] .settings-select-option,
-[data-host="desktop"] .session-board-filter-option {
+[data-host="desktop"] .settings-select-option {
   display: flex;
   align-items: center;
   min-height: 28px;
@@ -5658,8 +5651,7 @@
   cursor: pointer;
 }
 
-[data-host="desktop"] .settings-select-option:hover,
-[data-host="desktop"] .session-board-filter-option:hover {
+[data-host="desktop"] .settings-select-option:hover {
   background: #eef0f3;
   color: #1f2329;
 }
@@ -5671,23 +5663,19 @@
    （`.desktop-session-menu-item[aria-checked=true]` = `--cc-fill-pressed` + 1 级字）
    不是一套；本轮把两支收到同一个 token 对，四处下拉的选中项自此逐值相同。 */
 [data-host="desktop"] .settings-select-option.is-selected,
-[data-host="desktop"] .settings-select-option.is-selected:hover,
-[data-host="desktop"] .session-board-filter-option.is-selected,
-[data-host="desktop"] .session-board-filter-option.is-selected:hover {
+[data-host="desktop"] .settings-select-option.is-selected:hover {
   background: var(--cc-fill-pressed, #e7e9ed);
   color: var(--cc-text-primary, #1f2329);
 }
 
 /* 键盘焦点：roving tabindex 会把真实焦点放到选项上（鼠标点击不亮）。
    环内收 2px，避免被弹层圆角切掉一角。 */
-[data-host="desktop"] .settings-select-option:focus-visible,
-[data-host="desktop"] .session-board-filter-option:focus-visible {
+[data-host="desktop"] .settings-select-option:focus-visible {
   outline: 2px solid var(--cc-border-focus, #a0a5a8);
   outline-offset: -2px;
 }
 
-[data-host="desktop"][data-theme="dark"] .settings-select-menu,
-[data-host="desktop"][data-theme="dark"] .session-board-filter-menu {
+[data-host="desktop"][data-theme="dark"] .settings-select-menu {
   background: var(--cc-bg-overlay);
   border-color: rgba(255, 255, 255, 0.12);
   box-shadow: 0 0 12px rgb(0 0 0 / 40%);
@@ -5695,24 +5683,18 @@
   color: var(--cc-text-regular);
 }
 
-[data-host="desktop"][data-theme="dark"] .settings-select-option,
-[data-host="desktop"][data-theme="dark"] .session-board-filter-option {
+[data-host="desktop"][data-theme="dark"] .settings-select-option {
   color: var(--cc-text-regular);
 }
 
-[data-host="desktop"][data-theme="dark"] .settings-select-option:hover,
-[data-host="desktop"][data-theme="dark"] .session-board-filter-option:hover {
+[data-host="desktop"][data-theme="dark"] .settings-select-option:hover {
   background: rgba(255, 255, 255, 0.08);
   color: var(--cc-text-primary, #e5e7e8);
 }
 
 [data-host="desktop"][data-theme="dark"] .settings-select-option.is-selected,
 [data-host="desktop"][data-theme="dark"]
-  .settings-select-option.is-selected:hover,
-[data-host="desktop"][data-theme="dark"]
-  .session-board-filter-option.is-selected,
-[data-host="desktop"][data-theme="dark"]
-  .session-board-filter-option.is-selected:hover {
+  .settings-select-option.is-selected:hover {
   /* 同一对 token（深色 `--cc-fill-pressed` #393E41 / `--cc-text-primary` #E5E7E8）——
      保留这条只是为了特异性：上面那条 (0,2,0) 压不过本文件的深色常态档 (0,3,0)。 */
   background: var(--cc-fill-pressed, #393e41);
@@ -5761,13 +5743,13 @@
     .settings-plugin-chip,
     .settings-plugin-update-btn,
     .settings-plugin-icon-btn,
-    /* 侧栏 / 会话 / 账户卡 / 看板返回 */
+    /* 侧栏 / 会话 / 账户卡 / 整页视图返回 */
     .desktop-sidebar-more-btn,
     .desktop-sidebar-new-chat,
     .desktop-session-more-btn,
     .account-api-info-btn,
     .account-card-usage-btn,
-    .session-board-back,
+    .desktop-page-back,
     /* 弹层（她追加授权：「弹层里的按钮和选项也一起继承页面字体」）
        —— 作用域 / 安装 / 新建市场 / 管理市场四个弹层穷举后的全部按钮类 */
     .settings-modal-close,

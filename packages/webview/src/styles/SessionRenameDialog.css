@@ -1,5 +1,5 @@
 /* 会话重命名弹窗（居中模态）。遮罩与 z-index 与 ConfirmDialog 同档：两者都是
-   侧栏/看板之上的一次性决策层，不叠放。 */
+   侧栏之上的一次性决策层，不叠放。 */
 .session-rename-overlay {
   position: fixed;
   top: 0;

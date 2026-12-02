@@ -190,7 +190,7 @@ describe("侧栏会话筛选", () => {
   it("会话状态多选取并集（等待中 / 运行中 / 已完成）", () => {
     renderTree();
 
-    // 已完成 = 既没在跑也没等确认的会话（与活动看板同口径）。
+    // 已完成 = 既没在跑也没等确认的会话。
     applyFilter({ statuses: ["done"] });
     expect(visibleSessionIds()).toEqual(["s1", "s2"]);
 

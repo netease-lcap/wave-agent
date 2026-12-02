@@ -55,15 +55,6 @@ interface DesktopShellProps {
   settingsOpen?: boolean;
   onCloseSettings?: () => void;
   settingsPage?: React.ReactNode;
-  /** Batch 2 session board: rendered over the pane rows when open. */
-  sessionBoardOpen?: boolean;
-  onCloseSessionBoard?: () => void;
-  sessionBoard?: React.ReactNode;
-  /** 活动 button highlight while the board view is open (spec 场景 1). */
-  sessionBoardActive?: boolean;
-  /** 活动 button toggle (spec 场景 1/7): opens the board when closed, closes
-   *  it when open. */
-  onToggleSessionBoard?: () => void;
   /** 插件市场整页（spec ecosystem/plugin.md「插件市场」场景 1/2）：覆盖 pane 行，
    *  侧边栏保留。 */
   pluginMarketOpen?: boolean;
@@ -132,11 +123,6 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
   onRefreshAccountUsage,
   settingsOpen = false,
   settingsPage,
-  sessionBoardOpen = false,
-  sessionBoard,
-  sessionBoardActive = false,
-  onToggleSessionBoard,
-  onCloseSessionBoard,
   pluginMarketOpen = false,
   pluginMarket,
   pluginMarketActive = false,
@@ -735,14 +721,10 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
   // 先退出整页再动作，用户点完看到的就是那条对话本身：
   // - 插件市场要退出（spec ecosystem/plugin A-018 / 场景 2）：它的锚点被换掉了，
   //   列表快照与写操作必须同一个锚点；
-  // - 创作集同理：整页是账号级快照，换对话/新开分屏前先退出，回来再重新打开；
-  // - 会话状态看板要退出（spec desktop-sessions.md「会话状态面板打开时左侧会话仍
-  //   可点击」）：看板是「看各会话进展」的整页，左侧会话列表正是回到某个会话的
-  //   入口，点了却停在看板上等于白点。
+  // - 创作集同理：整页是账号级快照，换对话/新开分屏前先退出，回来再重新打开。
   const closeWholePagesThen = (action: () => void) => {
     onClosePluginMarket?.();
     onCloseArtifacts?.();
-    onCloseSessionBoard?.();
     action();
   };
 
@@ -786,8 +768,6 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
         onRenameSession={host.onRenameSession}
         onRequestWorktreeChanges={host.onRequestWorktreeChanges}
         onSearchSessionContents={host.onSearchSessionContents}
-        sessionBoardActive={sessionBoardActive}
-        onToggleSessionBoard={onToggleSessionBoard}
         pluginMarketActive={pluginMarketActive}
         onTogglePluginMarket={onTogglePluginMarket}
         artifactsActive={artifactsActive}
@@ -802,134 +782,130 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
           ? pluginMarket
           : artifactsOpen && artifacts
             ? artifacts
-            : sessionBoardOpen && sessionBoard
-              ? sessionBoard
-              : paneRows.map((rowPanes, rowIdx) => (
-                  <React.Fragment key={rowIdx}>
-                    {rowIdx > 0 && (
-                      <div
-                        className={`desktop-row-separator${rowSeparatorActive ? " desktop-row-separator--active" : ""}`}
-                        onMouseDown={handleRowSeparatorMouseDown}
-                        data-testid="desktop-row-separator"
-                      />
-                    )}
+            : paneRows.map((rowPanes, rowIdx) => (
+                <React.Fragment key={rowIdx}>
+                  {rowIdx > 0 && (
                     <div
-                      ref={(el) => {
-                        rowRefs.current[rowIdx] = el;
-                      }}
-                      className="desktop-pane-row"
-                      style={rowStyle(rowIdx)}
-                      data-testid={
-                        rowIdx === 0
-                          ? "desktop-pane-row"
-                          : `desktop-pane-row-${rowIdx}`
+                      className={`desktop-row-separator${rowSeparatorActive ? " desktop-row-separator--active" : ""}`}
+                      onMouseDown={handleRowSeparatorMouseDown}
+                      data-testid="desktop-row-separator"
+                    />
+                  )}
+                  <div
+                    ref={(el) => {
+                      rowRefs.current[rowIdx] = el;
+                    }}
+                    className="desktop-pane-row"
+                    style={rowStyle(rowIdx)}
+                    data-testid={
+                      rowIdx === 0
+                        ? "desktop-pane-row"
+                        : `desktop-pane-row-${rowIdx}`
+                    }
+                    onDragOver={(e) => handleSessionDragOver(e, rowIdx)}
+                    onDrop={(e) => handleSessionDrop(e, rowIdx)}
+                    onDragLeave={(e) => handleRowDragLeave(e, rowIdx)}
+                  >
+                    {rowPanes.map((pane, index) => {
+                      const paneStyle: React.CSSProperties = {
+                        minWidth: MIN_PANE_WIDTH,
+                      };
+                      if (
+                        resizePreview &&
+                        resizePreview.row === rowIdx &&
+                        resizePreview.widths[index] != null
+                      ) {
+                        // Live preview while a separator drags (pixel widths).
+                        paneStyle.flex = `0 0 ${resizePreview.widths[index]}px`;
+                      } else if (pane.width != null) {
+                        // flex-shrink:1 lets panes absorb the few px of overflow that
+                        // otherwise accumulates from each pane's border-right (content-
+                        // box, not counted in the % basis) plus the separators' net
+                        // width — and triggers an overflow-x scrollbar by ~5px even
+                        // when every pane is far above MIN_PANE_WIDTH. Grow stays 0
+                        // (sizes are authoritative ratios); shrink bottoms out at the
+                        // min-width above.
+                        paneStyle.flex = `0 1 ${pane.width * 100}%`;
                       }
-                      onDragOver={(e) => handleSessionDragOver(e, rowIdx)}
-                      onDrop={(e) => handleSessionDrop(e, rowIdx)}
-                      onDragLeave={(e) => handleRowDragLeave(e, rowIdx)}
-                    >
-                      {rowPanes.map((pane, index) => {
-                        const paneStyle: React.CSSProperties = {
-                          minWidth: MIN_PANE_WIDTH,
-                        };
-                        if (
-                          resizePreview &&
-                          resizePreview.row === rowIdx &&
-                          resizePreview.widths[index] != null
-                        ) {
-                          // Live preview while a separator drags (pixel widths).
-                          paneStyle.flex = `0 0 ${resizePreview.widths[index]}px`;
-                        } else if (pane.width != null) {
-                          // flex-shrink:1 lets panes absorb the few px of overflow that
-                          // otherwise accumulates from each pane's border-right (content-
-                          // box, not counted in the % basis) plus the separators' net
-                          // width — and triggers an overflow-x scrollbar by ~5px even
-                          // when every pane is far above MIN_PANE_WIDTH. Grow stays 0
-                          // (sizes are authoritative ratios); shrink bottoms out at the
-                          // min-width above.
-                          paneStyle.flex = `0 1 ${pane.width * 100}%`;
-                        }
-                        return (
-                          <React.Fragment key={pane.paneId}>
-                            {index > 0 && (
-                              <div
-                                className={`desktop-pane-separator${activeSeparator?.row === rowIdx && activeSeparator.index === index - 1 ? " desktop-pane-separator--active" : ""}`}
-                                onMouseDown={(e) =>
-                                  handleSeparatorMouseDown(e, rowIdx, index - 1)
-                                }
-                                onDragOver={(e) =>
-                                  handleSeparatorDragOver(e, rowIdx, index)
-                                }
-                                onDrop={(e) => handlePaneDrop(e, rowIdx)}
-                                data-testid={
-                                  rowIdx === 0
-                                    ? `desktop-pane-separator-${index - 1}`
-                                    : `desktop-pane-separator-${rowIdx}-${index - 1}`
-                                }
-                              />
-                            )}
+                      return (
+                        <React.Fragment key={pane.paneId}>
+                          {index > 0 && (
                             <div
-                              ref={(el) => {
-                                if (el) paneNodes.current.set(pane.paneId, el);
-                                else paneNodes.current.delete(pane.paneId);
-                              }}
-                              className={`desktop-pane${pane.paneId === focusedPaneId ? " desktop-pane--focused" : ""}`}
-                              // Marks the pane header as a reorder handle (grab
-                              // cursor, CSS side) — only once a second pane exists.
-                              data-draggable={
-                                panes.length > 1 ? "true" : undefined
+                              className={`desktop-pane-separator${activeSeparator?.row === rowIdx && activeSeparator.index === index - 1 ? " desktop-pane-separator--active" : ""}`}
+                              onMouseDown={(e) =>
+                                handleSeparatorMouseDown(e, rowIdx, index - 1)
                               }
-                              style={paneStyle}
-                              onMouseDown={() => handleFocusPane(pane.paneId)}
                               onDragOver={(e) =>
-                                handlePaneDragOver(e, rowIdx, index)
+                                handleSeparatorDragOver(e, rowIdx, index)
                               }
                               onDrop={(e) => handlePaneDrop(e, rowIdx)}
-                              data-testid={`desktop-pane-${pane.paneId}`}
-                            >
-                              <ChatApp
-                                vscode={vscode}
-                                host={host}
-                                paneId={pane.paneId}
-                                firstPane={rowIdx === 0 && index === 0}
-                                onOpenSettingsFromPane={onOpenSettings}
-                                onOpenPluginMarketFromPane={onOpenPluginMarket}
-                                prefillRequest={
-                                  prefillRequest?.targetPaneId === pane.paneId
-                                    ? prefillRequest
-                                    : null
-                                }
-                                onPrefillApplied={onPrefillApplied}
-                                findSeed={findSeed}
-                                headerActions={
-                                  panes.length > 1 ? (
-                                    <button
-                                      className="desktop-pane-close"
-                                      title="关闭分屏"
-                                      onClick={() =>
-                                        handleClosePane(pane.paneId)
-                                      }
-                                      data-testid={`desktop-pane-close-${pane.paneId}`}
-                                    >
-                                      <ConversationCloseIcon />
-                                    </button>
-                                  ) : undefined
-                                }
-                              />
-                            </div>
-                          </React.Fragment>
-                        );
-                      })}
-                      {dropIndicator && dropIndicator.row === rowIdx && (
-                        <div
-                          className="desktop-pane-drop-indicator"
-                          style={{ left: dropIndicator.x }}
-                          data-testid="desktop-pane-drop-indicator"
-                        />
-                      )}
-                    </div>
-                  </React.Fragment>
-                ))}
+                              data-testid={
+                                rowIdx === 0
+                                  ? `desktop-pane-separator-${index - 1}`
+                                  : `desktop-pane-separator-${rowIdx}-${index - 1}`
+                              }
+                            />
+                          )}
+                          <div
+                            ref={(el) => {
+                              if (el) paneNodes.current.set(pane.paneId, el);
+                              else paneNodes.current.delete(pane.paneId);
+                            }}
+                            className={`desktop-pane${pane.paneId === focusedPaneId ? " desktop-pane--focused" : ""}`}
+                            // Marks the pane header as a reorder handle (grab
+                            // cursor, CSS side) — only once a second pane exists.
+                            data-draggable={
+                              panes.length > 1 ? "true" : undefined
+                            }
+                            style={paneStyle}
+                            onMouseDown={() => handleFocusPane(pane.paneId)}
+                            onDragOver={(e) =>
+                              handlePaneDragOver(e, rowIdx, index)
+                            }
+                            onDrop={(e) => handlePaneDrop(e, rowIdx)}
+                            data-testid={`desktop-pane-${pane.paneId}`}
+                          >
+                            <ChatApp
+                              vscode={vscode}
+                              host={host}
+                              paneId={pane.paneId}
+                              firstPane={rowIdx === 0 && index === 0}
+                              onOpenSettingsFromPane={onOpenSettings}
+                              onOpenPluginMarketFromPane={onOpenPluginMarket}
+                              prefillRequest={
+                                prefillRequest?.targetPaneId === pane.paneId
+                                  ? prefillRequest
+                                  : null
+                              }
+                              onPrefillApplied={onPrefillApplied}
+                              findSeed={findSeed}
+                              headerActions={
+                                panes.length > 1 ? (
+                                  <button
+                                    className="desktop-pane-close"
+                                    title="关闭分屏"
+                                    onClick={() => handleClosePane(pane.paneId)}
+                                    data-testid={`desktop-pane-close-${pane.paneId}`}
+                                  >
+                                    <ConversationCloseIcon />
+                                  </button>
+                                ) : undefined
+                              }
+                            />
+                          </div>
+                        </React.Fragment>
+                      );
+                    })}
+                    {dropIndicator && dropIndicator.row === rowIdx && (
+                      <div
+                        className="desktop-pane-drop-indicator"
+                        style={{ left: dropIndicator.x }}
+                        data-testid="desktop-pane-drop-indicator"
+                      />
+                    )}
+                  </div>
+                </React.Fragment>
+              ))}
         {dropZone && (
           <div
             className={`desktop-pane-dropzone desktop-pane-dropzone--${dropZone}`}

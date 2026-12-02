@@ -11,8 +11,8 @@ type MarketplacePayload = { name: string; isBuiltin?: boolean };
  * （spec ecosystem/plugin.md「插件市场」场景 1/2）。
  *
  * 桌面端只有这一个入口：设置页的左侧导航里没有「插件市场」项（场景 3 / A-016），
- * 在对话里输入 `/plugin` 也落到同一个整页（场景 4）。入口高亮态由 host 侧规则与
- * 「活动」按钮同源，故这里顺带断言 aria-pressed。
+ * 在对话里输入 `/plugin` 也落到同一个整页（场景 4）。入口高亮态走侧栏整页入口
+ * 的共用规则，故这里顺带断言 aria-pressed。
  */
 export async function openPluginMarketFromSidebar(
   webviewPage: Page,

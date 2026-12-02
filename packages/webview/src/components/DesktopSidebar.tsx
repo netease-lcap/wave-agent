@@ -108,24 +108,6 @@ function deriveContentSearch(
   };
 }
 
-/** 会话状态看板入口图标（对齐原型 figma/activity.svg）。常态跟随文本色，
- *  看板打开时（is-active）品牌红填充——原型 active 图标 #c1292e。 */
-const ActivityIcon: React.FC = () => (
-  <svg
-    width="16"
-    height="16"
-    viewBox="0 0 16 16"
-    fill="currentColor"
-    xmlns="http://www.w3.org/2000/svg"
-    style={{ display: "block" }}
-    aria-hidden="true"
-  >
-    <path d="M10.6318 13.1409C10.9908 13.1409 11.2822 13.4323 11.2822 13.7913C11.2821 14.1502 10.9908 14.4417 10.6318 14.4417H5.25C4.89118 14.4415 4.60069 14.1501 4.60059 13.7913C4.60059 13.4324 4.89112 13.141 5.25 13.1409H10.6318Z" />
-    <path d="M10.7354 4.92407C10.9867 4.66806 11.3981 4.66405 11.6543 4.91528C11.9102 5.16665 11.9142 5.57807 11.6631 5.83423L9.57031 7.96704L9.4834 8.04126C9.26851 8.19441 8.97705 8.20377 8.75 8.05493L6.59375 6.63989L5.26074 7.97192C5.00704 8.22533 4.59558 8.2252 4.3418 7.97192C4.08796 7.71808 4.08795 7.30584 4.3418 7.052L6.04785 5.34595C6.26572 5.12833 6.6068 5.09394 6.86426 5.26294L9.0166 6.67603L10.7354 4.92407Z" />
-    <path d="M12.1553 0.891846C13.6188 0.891846 14.8056 2.07871 14.8057 3.54224V9.84888C14.8057 11.0363 13.8427 11.9993 12.6553 11.9993H3.84375C2.38039 11.9991 1.19434 10.8123 1.19434 9.34888V3.54224C1.19437 2.0788 2.38034 0.891991 3.84375 0.891846H12.1553ZM3.84375 2.19263C3.09831 2.19277 2.49417 2.79677 2.49414 3.54224V9.34888C2.49414 10.0943 3.09829 10.6983 3.84375 10.6985H12.6553C13.1247 10.6985 13.5049 10.3183 13.5049 9.84888V3.54224C13.5048 2.79668 12.9008 2.19263 12.1553 2.19263H3.84375Z" />
-  </svg>
-);
-
 /** 侧栏会话行状态图标（Figma 13561:39969 icon 集 + 13656:5470 会话行规格）。
  *  状态从标题左侧移到行右端 24 槽：运行中=转圈 loading 环、已完成未读=绿点、
  *  等待确认=琥珀点；hover 时整槽被「⋯」更多按钮覆盖。状态点与远控页会话列表
@@ -282,13 +264,8 @@ export interface DesktopSidebarProps {
     requestId: string,
     sessionIds: string[],
   ) => void;
-  /** Batch 2 会话状态看板: brand-row 活动 button toggles the board view
-   *  (spec 场景 1/7). When active the icon renders brand-red (spec 场景 1
-   *  highlight state). */
-  sessionBoardActive?: boolean;
-  onToggleSessionBoard?: () => void;
   /** 插件市场整页（spec ecosystem/plugin.md「插件市场」场景 1/2）：「新对话」下方
-   *  的入口，开关语义同「活动」按钮——未打开则打开，已打开则关闭。 */
+   *  的入口，开关语义同创作集入口——未打开则打开，已打开则关闭。 */
   pluginMarketActive?: boolean;
   onTogglePluginMarket?: () => void;
   /** 创作集整页（spec desktop/desktop-artifacts.md）：「插件市场」下方的入口，
@@ -361,8 +338,6 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
   onRenameSession,
   onRequestWorktreeChanges,
   onSearchSessionContents,
-  sessionBoardActive = false,
-  onToggleSessionBoard,
   pluginMarketActive = false,
   onTogglePluginMarket,
   artifactsActive = false,
@@ -1045,22 +1020,9 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
       ) : null}
       <div className="desktop-sidebar-header">
         <CodewaveLogo height={14} />
-        {/* The header is space-between, so both buttons must live in one
-            grouped flex row — otherwise "更多" gets pushed to the middle. */}
+        {/* The header is space-between, so the icon button must live in a
+            grouped flex row — otherwise it gets pushed to the middle. */}
         <div className="desktop-sidebar-actions">
-          {onToggleSessionBoard && (
-            <Tooltip text="活动" position="bottom">
-              <button
-                className={`desktop-sidebar-more-btn${sessionBoardActive ? " is-active" : ""}`}
-                onClick={onToggleSessionBoard}
-                data-testid="desktop-sidebar-activity"
-                aria-label="活动"
-                aria-pressed={sessionBoardActive}
-              >
-                <ActivityIcon />
-              </button>
-            </Tooltip>
-          )}
           {/* 有窗口行的形态下按钮已上移至窗口行，避免与红绿灯行重复。 */}
           {!renderWindowRow && collapseButton}
         </div>
@@ -1336,8 +1298,8 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
           onSave={async (next) => {
             // 宿主未提供改名能力时（不该发生）按失败处理，弹窗留在原地。
             if (!onRenameSession) return { ok: false };
-            // 乐观更新已由 DesktopApp 落进会话树（侧边栏行 + 看板卡片 + 头部
-            // 立即一起变），失败时它已回滚；成功才关弹窗，失败把原因留在框内。
+            // 乐观更新已由 DesktopApp 落进会话树（侧边栏行 + 头部立即一起变），
+            // 失败时它已回滚；成功才关弹窗，失败把原因留在框内。
             const result = await onRenameSession(
               renameTarget.sessionId,
               next,

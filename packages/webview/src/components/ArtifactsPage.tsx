@@ -34,8 +34,8 @@ import type {
   ArtifactVersionOption,
 } from "wave-webview-fixtures";
 import "../styles/ArtifactsPage.css";
-// 顶栏沿用看板那套壳类（`session-board-*`），与插件市场页同一段让位机制。
-import "../styles/SessionBoard.css";
+// 顶栏沿用整页壳类（`desktop-page-*`），与插件市场页同一段让位机制。
+import "../styles/DesktopPage.css";
 
 /**
  * 创作集（Artifacts 画廊）整页 —— desktop 独有、账号级。
@@ -281,7 +281,7 @@ const CheckIndicator: React.FC = () => (
 export interface ArtifactsPageProps {
   /** 返回当前会话（顶栏返回钮；与再次点击侧栏入口等价）。 */
   onBack: () => void;
-  /** 侧栏已收起：顶栏补「展开侧栏」入口与分割线（看板同款）。 */
+  /** 侧栏已收起：顶栏补「展开侧栏」入口与分割线（插件市场同款）。 */
   collapsed?: boolean;
   onExpandSidebar?: () => void;
   /** macOS 隐藏标题栏 + 侧栏收起 + 非全屏：顶栏最左端让出红绿灯区。 */
@@ -1545,10 +1545,10 @@ export const ArtifactsPage: React.FC<ArtifactsPageProps> = ({
 
   return (
     <div className="artifacts-page" data-testid="artifacts-page" ref={pageRef}>
-      <div className="session-board-toolbar">
+      <div className="desktop-page-toolbar">
         {macTrafficSpacer && (
           <div
-            className="session-board-mac-traffic"
+            className="desktop-page-mac-traffic"
             aria-hidden="true"
             data-testid="artifacts-mac-traffic"
           />
@@ -1559,7 +1559,7 @@ export const ArtifactsPage: React.FC<ArtifactsPageProps> = ({
               <Tooltip text="展开侧边栏" position="bottom">
                 <button
                   type="button"
-                  className="session-board-icon-btn"
+                  className="desktop-page-icon-btn"
                   onClick={onExpandSidebar}
                   data-testid="artifacts-expand-sidebar"
                   aria-label="展开侧边栏"
@@ -1568,12 +1568,12 @@ export const ArtifactsPage: React.FC<ArtifactsPageProps> = ({
                 </button>
               </Tooltip>
             )}
-            <span className="session-board-toolbar-divider" />
+            <span className="desktop-page-toolbar-divider" />
           </>
         )}
         <button
           type="button"
-          className="session-board-back"
+          className="desktop-page-back"
           onClick={onBack}
           title="返回当前会话"
           data-testid="artifacts-back"
@@ -1622,7 +1622,7 @@ export const ArtifactsPage: React.FC<ArtifactsPageProps> = ({
               {/* 1113 评论（`svg.artifacts-view-caret`「这个三角也太小了」）：原来
                   复用自绘的 `ChevronDownIcon`，12px 盒里墨迹像素实测只有 4.0×2.5；改按契约
                   §Desktop select trigger 的官方下箭头矢量，元素盒 = 墨迹盒 8×4.5，
-                  画法同本页 `select` 的箭头与会话看板筛选器（mask 取 16×16 正中窗口）。 */}
+                  画法同本页 `select` 的箭头（mask 取 16×16 正中窗口）。 */}
               <span className="artifacts-view-caret" aria-hidden="true" />
             </button>
             {viewMenu && (
@@ -2706,7 +2706,7 @@ const ShareDialog: React.FC<ShareDialogProps> = ({
               补充分享弹层v1」）：「这个选择器下拉列表的面板参考规范」。
               原生 select 的弹层由 Chromium/系统绘制，位置/宽度/圆角/阴影/项高/hover
               一律不受 CSS 控制 ⇒ 桌面端换成自绘 listbox（复用 `SettingsSelect`，弹层
-              皮肤与设置页、会话看板筛选同一条声明；组件内部已按宿主分叉，插件端仍是
+              皮肤与设置页下拉同一条声明；组件内部已按宿主分叉，插件端仍是
               原生 select）。触发器盒由 ArtifactsPage.css 里 `.artifacts-field
               .settings-select-trigger` 接管，与改前逐值相同。包裹元素同时从 `<label>`
               改成 `<div>`：内部不再是表单控件而是按钮，label 会让整行点击都触发按钮。 */}

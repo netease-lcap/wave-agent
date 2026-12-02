@@ -609,7 +609,7 @@ export const MessageInput = forwardRef<
   const lastEditKeyRef = useRef<unknown>(undefined);
   const inputContentTimerRef = useRef<NodeJS.Timeout | null>(null);
   // 还在 150ms 防抖窗口里、尚未上报宿主的那份草稿。卸载时必须补发：打开设置页 /
-  // 会话看板会把整个 pane 卸载，重挂载的输入框由宿主快照（setInitialState 的
+  // 整页视图会把整个 pane 卸载，重挂载的输入框由宿主快照（setInitialState 的
   // inputContent）回填——不补发，最后一段输入就永远到不了宿主，返回对话窗口时
   // 输入框是空的（spec desktop-sessions.md「会话管理」场景 23）。
   const pendingDraftRef = useRef<{
@@ -2706,7 +2706,7 @@ export const MessageInput = forwardRef<
   }, [handlePaste]);
 
   // Cleanup timers on unmount. A pending draft is **flushed, not dropped**：打开
-  // 设置页 / 点开会话看板 / 收起分屏都会卸载本 pane，重挂载的输入框只能靠宿主
+  // 设置页 / 点开整页视图 / 收起分屏都会卸载本 pane，重挂载的输入框只能靠宿主
   // 快照（setInitialState 的 inputContent）回填，落在防抖窗口里的最后一段输入
   // 不在这里补发就丢了（spec desktop-sessions.md「会话管理」场景 23）。
   useEffect(() => {

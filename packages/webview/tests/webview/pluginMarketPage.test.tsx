@@ -1,7 +1,7 @@
 /**
  * 插件市场整页（spec ecosystem/plugin.md「插件市场」场景 1/2）：
  * 侧边栏「新对话」下方的入口 → 整页视图替换会话区（侧边栏保留、当前对话仍保持
- * 选中态）、入口开关与高亮、「返回当前会话」返回、与「活动」看板互斥（后开者优先）、
+ * 选中态）、入口开关与高亮、「返回当前会话」返回、与创作集整页互斥（后开者优先）、
  * 两处入口渲染同一视图。
  */
 
@@ -11,7 +11,7 @@ import React from "react";
 import { DesktopApp } from "../../src/components/DesktopApp";
 import { createMockVscode, sendCommand } from "./test-utils";
 
-// 与 sessionBoard.test.tsx 同构的 DesktopApp 全流程渲染：workdir → 会话树。
+// DesktopApp 全流程渲染：workdir → 会话树。
 function renderReady(groups: unknown) {
   const vscode = createMockVscode();
   render(<DesktopApp vscode={vscode} />);
@@ -211,23 +211,31 @@ describe("插件市场整页（侧边栏入口）", () => {
     expect(screen.getByRole("button", { name: "更新" })).toBeInTheDocument();
   });
 
-  it("与「活动」看板互斥：后开者优先（spec 场景 1）", () => {
+  it("与创作集整页互斥：后开者优先（spec 场景 1）", async () => {
     renderReady(GROUPS);
+    // 创作集入口只在登录企业账号时出现（spec desktop-artifacts.md 场景 14）。
+    await act(async () => {
+      sendCommand("desktopAccountInfo", {
+        isAuthenticated: true,
+        credential: { kind: "sso" },
+        user: { id: "user-1", email: "alice@example.com" },
+      });
+    });
 
-    // 先看板 → 再开插件市场：看板让位
-    fireEvent.click(screen.getByTestId("desktop-sidebar-activity"));
-    expect(screen.getByTestId("session-board")).toBeInTheDocument();
+    // 先开创作集 → 再开插件市场：创作集让位
+    fireEvent.click(screen.getByTestId("desktop-artifacts"));
+    expect(screen.getByTestId("artifacts-page")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("desktop-plugin-market"));
-    expect(screen.queryByTestId("session-board")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("artifacts-page")).not.toBeInTheDocument();
     expect(screen.getByTestId("plugin-market-page")).toBeInTheDocument();
-
-    // 再点「活动」：插件市场让位、看板回归
-    fireEvent.click(screen.getByTestId("desktop-sidebar-activity"));
-    expect(screen.queryByTestId("plugin-market-page")).not.toBeInTheDocument();
-    expect(screen.getByTestId("session-board")).toBeInTheDocument();
-    expect(screen.getByTestId("desktop-plugin-market")).not.toHaveAttribute(
+    expect(screen.getByTestId("desktop-artifacts")).not.toHaveAttribute(
       "aria-pressed",
       "true",
     );
+
+    // 再点创作集：插件市场让位、创作集回归
+    fireEvent.click(screen.getByTestId("desktop-artifacts"));
+    expect(screen.queryByTestId("plugin-market-page")).not.toBeInTheDocument();
+    expect(screen.getByTestId("artifacts-page")).toBeInTheDocument();
   });
 });
