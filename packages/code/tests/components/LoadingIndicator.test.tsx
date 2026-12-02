@@ -9,12 +9,13 @@ describe("LoadingIndicator", () => {
     expect(lastFrame()).toBe("");
   });
 
-  it("should show only the mark and the abort hint while a turn runs", () => {
+  it("should label the row Working and keep the abort hint while a turn runs", () => {
     const { lastFrame } = render(<LoadingIndicator isLoading />);
     const frame = lastFrame();
-    // No label in either view: the message list names the activity, and a label
-    // here would shove the count and the hint around as that word changes.
-    expect(frame).toContain("✻ Esc to abort");
+    // A constant label, never the activity word: what the turn is doing is the
+    // message list's own row (`Running Bash…` / `Thinking`), and a label that
+    // changed with it shoved the count and the hint around.
+    expect(frame).toContain("✻ Working | Esc to abort");
     expect(frame).not.toContain("Thinking");
     expect(frame).not.toContain("Compacting");
   });
@@ -24,6 +25,7 @@ describe("LoadingIndicator", () => {
     const frame = lastFrame();
     expect(frame).toContain("✻ Compacting");
     expect(frame).not.toContain("Thinking");
+    expect(frame).not.toContain("Working");
   });
 
   it("should not show a streaming tail before any compaction output arrives", () => {
@@ -64,14 +66,12 @@ describe("LoadingIndicator", () => {
     expect(lastFrame()).toContain("line one\\nline two");
   });
 
-  it("keeps the mark, tokens and abort hint still while the turn runs", () => {
+  it("labels the row, then reports tokens and the abort hint", () => {
     const { lastFrame } = render(
       <LoadingIndicator isLoading latestTotalTokens={1234} />,
     );
     const frame = lastFrame();
-    // The three things that must not move when the activity changes between
-    // `Running Bash…` and `Thinking`.
-    expect(frame).toContain("✻ 1,234 tokens | Esc to abort");
+    expect(frame).toContain("✻ Working 1,234 tokens | Esc to abort");
     expect(frame).not.toContain("Thinking");
   });
 
@@ -91,6 +91,7 @@ describe("LoadingIndicator", () => {
     expect(frame).toContain("✻ Compacting");
     expect(frame).toContain("summarizing");
     expect(frame).not.toContain("Thinking");
+    expect(frame).not.toContain("Working");
     expect(frame).not.toContain("1,234");
     expect(frame).not.toContain("to abort");
     expect(frame.split("✻").length - 1).toBe(1);

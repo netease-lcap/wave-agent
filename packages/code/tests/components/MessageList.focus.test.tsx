@@ -25,7 +25,7 @@ vi.mock("../../src/contexts/useChat.js", () => ({
 
 const SEND_USER_FILE = "SendUserFile";
 /** The one folded line every fixture round below produces. */
-const ONE_CALL = "· 1 tool call";
+const ONE_CALL = "● 1 tool call";
 
 /**
  * MessageList in focus view.
@@ -145,7 +145,9 @@ describe("MessageList focus view", () => {
     const view = render(<FocusList messages={messages} />);
     await view.settle();
     const frame = view.lastFrame() ?? "";
-    expect(frame).toContain("· Thought process");
+    expect(frame).toContain("● Thought process");
+    // The live line is the participle with an ellipsis (`Thinking…`); the settled
+    // row must not borrow it in any form.
     expect(frame).not.toContain("Thinking");
   });
 
@@ -190,7 +192,7 @@ describe("MessageList focus view", () => {
     expect(frame).not.toContain("先跑一遍");
     // The live row wears the settled row's marker, so the lead does not jump
     // when the round ends.
-    expect(frame).toContain("· Running Bash…");
+    expect(frame).toContain("● Running Bash…");
     expect(frame).not.toContain("✻");
     // Nothing of the segment itself, and no count line: it is still open.
     expect(frame).not.toContain("tool call");
