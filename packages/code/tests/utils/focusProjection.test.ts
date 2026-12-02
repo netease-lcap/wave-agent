@@ -227,8 +227,8 @@ describe("projectFocusView", () => {
       ],
       isStreaming: false,
     });
-    // These two booleans are what the folded line reads as "Thinking" and, with
-    // neither, "Process".
+    // These two booleans are what the folded line reads as "Thought process"
+    // and, with neither, "Process".
     expect(thinkingOnly.rows[1]).toMatchObject({
       kind: "fold",
       toolCalls: 0,
@@ -396,9 +396,9 @@ describe("projectFocusView", () => {
       isStreaming: true,
     });
 
-    // The activity is a label, not a row: the open segment is still withheld
-    // (its call count would grow), but the state line never goes blank — the
-    // terminal prints "✻ Thinking | tokens | Esc to abort" throughout.
+    // The open segment is still withheld (its call count would grow), but the
+    // live row never goes blank: it names the activity, while the state row
+    // below keeps "tokens | Esc to abort" still.
     expect(kinds(rows)).toEqual(["question"]);
     expect(live).toEqual({ activity: "Thinking" });
   });

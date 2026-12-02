@@ -5,10 +5,7 @@ import { useTerminalSize } from "../contexts/useTerminalSize.js";
 import type { Message, MessageBlock } from "wave-agent-sdk";
 import { MessageBlockItem } from "./MessageBlockItem.js";
 import { Markdown } from "./Markdown.js";
-import type {
-  FocusProjection,
-  FocusRow,
-} from "../utils/focusProjection.js";
+import type { FocusProjection, FocusRow } from "../utils/focusProjection.js";
 
 const MAX_MESSAGES_COLLAPSED = 30;
 const MAX_MESSAGES_EXPANDED = 10;
@@ -36,13 +33,19 @@ export interface MessageListProps {
  *
  * The number counts tool calls only — thinking and compaction blocks are
  * folded too but are not what the line reports.
+ *
+ * The thinking fallback is a noun ("Thought process", the webview's
+ * 「思考过程」), not the participle "Thinking": this line is printed when the
+ * segment has *settled*, so present tense reads as if the model were still
+ * reasoning. The participle belongs to the live line only (the focus view's
+ * `Running Bash…` / `Thinking` row below).
  */
 const foldLabel = (row: FocusRow & { kind: "fold" }): string => {
   const base =
     row.toolCalls > 0
       ? `${row.toolCalls} tool call${row.toolCalls === 1 ? "" : "s"}`
       : row.hasReasoning
-        ? "Thinking"
+        ? "Thought process"
         : "Process";
   return row.failures > 0 ? `${base} · ${row.failures} failed` : base;
 };
@@ -67,9 +70,12 @@ const FocusRowItem = ({ row }: { row: FocusRow }) => {
         </Box>
       );
     case "fold":
+      // Plain gray, no `dimColor`: doubled dimming put this line below the
+      // readable floor on real terminals (user report: 「摘要行的字体颜色太暗了」).
+      // It still sits under the prose it summarizes, like the version line.
       return (
         <Box paddingTop={1}>
-          <Text color="gray" dimColor>{`· ${foldLabel(row)}`}</Text>
+          <Text color="gray">{`· ${foldLabel(row)}`}</Text>
         </Box>
       );
   }
@@ -332,10 +338,22 @@ export const MessageList = React.memo(
           )
         )}
 
-        {/* The dynamic zone: in focus view nothing lives here — a text block
-            lands whole when it ends, and the turn's state line is
-            `LoadingIndicator`'s, outside this list. The full view streams its
-            running blocks. */}
+        {/* Focus view's whole dynamic zone: the one line saying what this round
+            is doing (`Running Bash…` / `Thinking`). It changes with every tool
+            call, so it must stay out of `<Static>` — printing it as history
+            would freeze the first label on screen forever. No `✻` here: that
+            belongs to `LoadingIndicator`'s row below, which keeps the token
+            count and the abort hint still.
+            The `· ` lead is the settled row's own marker (`· 1 tool call`, see
+            the "fold" case above): same two columns, same column as the tool
+            blocks' `● `, so the line does not jump sideways when it settles. */}
+        {focusProjection?.live.activity && (
+          <Box paddingTop={1}>
+            <Text color="yellow">{`· ${focusProjection.live.activity}`}</Text>
+          </Box>
+        )}
+
+        {/* The full view streams its running blocks here. */}
         {!focusProjection && dynamicBlocksWithDelta.length > 0 && (
           <Box flexDirection="column">
             {dynamicBlocksWithDelta.map((item) => (

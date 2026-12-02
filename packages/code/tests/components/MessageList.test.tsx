@@ -121,7 +121,7 @@ describe("MessageList Component", () => {
       const output = lastFrame();
 
       // Should NOT show loading state
-      expect(output).not.toContain("✻ Thinking");
+      expect(output).not.toContain("to abort");
     });
 
     it("should NOT show command running message (moved to ChatInterface)", () => {

@@ -86,10 +86,7 @@ describe("ChatInterface Loading State", () => {
     const { lastFrame } = render(<ChatInterface />);
     const output = lastFrame();
 
-    expect(output).toContain("✻ Thinking");
-    expect(output).toContain("1,234");
-    expect(output).toContain("tokens");
-    expect(output).toContain("Esc to abort");
+    expect(output).toContain("✻ 1,234 tokens | Esc to abort");
   });
 
   it("should not show loading indicator when isLoading is false", () => {
@@ -107,7 +104,7 @@ describe("ChatInterface Loading State", () => {
     const { lastFrame } = render(<ChatInterface />);
     const output = lastFrame();
 
-    expect(output).not.toContain("✻ Thinking");
+    expect(output).not.toContain("to abort");
   });
 
   it("should not show loading indicator when confirmation is visible", () => {
@@ -127,7 +124,7 @@ describe("ChatInterface Loading State", () => {
     const { lastFrame } = render(<ChatInterface />);
     const output = lastFrame();
 
-    expect(output).not.toContain("✻ Thinking");
+    expect(output).not.toContain("to abort");
     expect(output).toContain("Tool: test_tool");
   });
 
@@ -189,15 +186,17 @@ describe("ChatInterface Loading State", () => {
 
     const view = render(<ChatInterface />);
     const running = view.lastFrame() ?? "";
-    // Focus view: what the turn is doing is the label of the one state line, not
-    // a second row of its own.
-    expect(running).toContain("✻ Running Bash…");
-    expect(running).toContain("1,234");
-    expect(running).toContain("Esc to abort");
+    // Focus view: what the turn is doing is a row in the message list, without
+    // a `✻`. The state line below keeps only the mark, the tokens and the abort
+    // hint, so those two never move when the label changes.
+    expect(running).toContain("· Running Bash…");
+    expect(running).not.toContain("✻ Running");
+    expect(running).toContain("✻ 1,234 tokens | Esc to abort");
     expect(running.split("✻").length - 1).toBe(1);
 
-    // The call is done and the model is reasoning again: the line stays, it only
-    // changes what it says.
+    // The call is done and the model is reasoning again: the list's row stays,
+    // it only changes what it says — and the tokens/abort row below does not
+    // move at all.
     vi.mocked(useChat).mockReturnValue({
       ...mockChatContext,
       messages: [
@@ -211,15 +210,18 @@ describe("ChatInterface Loading State", () => {
       ],
       focusView: true,
       isLoading: true,
+      latestTotalTokens: 1234,
     } as unknown as ChatContextType);
     view.rerender(<ChatInterface />);
     const thinking = view.lastFrame() ?? "";
-    expect(thinking).toContain("✻ Thinking");
+    expect(thinking).toContain("· Thinking");
+    expect(thinking).not.toContain("✻ Thinking");
     expect(thinking).not.toContain("Running");
+    expect(thinking).toContain("✻ 1,234 tokens | Esc to abort");
 
     // An automatic compaction in between: the compaction takes the state row
-    // over (no tokens, no abort hint) instead of a second row appearing next to
-    // it — one row on screen, saying the one thing that is happening.
+    // over (no tokens, no abort hint), and the list's activity row steps aside
+    // with it — one row on screen, saying the one thing that is happening.
     vi.mocked(useChat).mockReturnValue({
       ...mockChatContext,
       messages: [
@@ -277,6 +279,7 @@ describe("ChatInterface Loading State", () => {
     const output = lastFrame();
 
     expect(output).toContain("✻ Compacting");
-    expect(output).not.toContain("✻ Thinking");
+    // A compaction owns the row: neither the token count nor the abort hint.
+    expect(output).not.toContain("to abort");
   });
 });

@@ -50,9 +50,9 @@ export const ChatInterface: React.FC = () => {
   // Focus view keeps every assistant text block and folds the process between
   // them into a line each. Ctrl+O ("expand") deliberately falls through to the
   // full view: that is the only way back to the process, so it must not be
-  // folded. Projected here rather than inside MessageList because the live
-  // activity it carries is rendered by `LoadingIndicator`, outside the list.
-  const focusProjection =
+  // folded. Projected here rather than inside MessageList because the
+  // compaction override below needs the same projection.
+  const projectedFocus =
     focusView && !isExpanded
       ? projectFocusView({
           // Meta messages never print, and a meta one must not split a round.
@@ -60,6 +60,13 @@ export const ChatInterface: React.FC = () => {
           isStreaming: isLoading,
         })
       : undefined;
+  // A compaction takes the state row over (`✻ Compacting` in
+  // `LoadingIndicator`): the list's activity line steps aside with it, so the
+  // screen keeps a single row for as long as the compaction runs.
+  const focusProjection =
+    projectedFocus && isCompacting
+      ? { ...projectedFocus, live: {} }
+      : projectedFocus;
 
   const { rows } = useTerminalSize();
 
@@ -115,7 +122,6 @@ export const ChatInterface: React.FC = () => {
               isCompacting={isCompacting}
               latestTotalTokens={latestTotalTokens}
               compactionStream={compactionStream}
-              activity={focusProjection?.live.activity}
             />
           )}
           <TaskList />

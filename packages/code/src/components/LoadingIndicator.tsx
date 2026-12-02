@@ -11,18 +11,6 @@ export interface LoadingIndicatorProps {
    * characters render after the compacting hint (same tail style as the
    * main-loop streaming blocks). */
   compactionStream?: string;
-  /**
-   * What the turn is doing right now, replacing the plain `Thinking` label
-   * (focus view: `Running Bash…`, or `Thinking` itself). It labels *this*
-   * line instead of adding one, so the terminal keeps a single state row for
-   * the whole turn — the line never blinks out between two tool calls — and it
-   * keeps its tokens and `Esc` hint while a call runs.
-   *
-   * A compaction takes the row over instead of labelling it: the turn is then
-   * doing one thing (compacting), and that state has its own row, without the
-   * token count and the abort hint.
-   */
-  activity?: string;
 }
 
 export const LoadingIndicator = ({
@@ -31,32 +19,37 @@ export const LoadingIndicator = ({
   isCompacting = false,
   latestTotalTokens = 0,
   compactionStream = "",
-  activity,
 }: LoadingIndicatorProps) => {
   return (
     <Box flexDirection="column">
-      {/* A compaction takes this row over (`✻ Compacting` below) rather than
-          borrowing it: still one row on screen, and neither the token count nor
+      {/* No label on this row: what the turn is doing is written in the message
+          list (`Running Bash…` / `Thinking`, both views), and a label here would
+          change width as often as that word changes and shove the token count and
+          the abort hint left and right (user report: 「后面的 tokens 和 ESC 文案
+          左右晃」). The mark, the count and the hint stay put; the mark is what
+          says "still running".
+          A compaction takes the row over (`✻ Compacting` below) rather than
+          labelling it: still one row on screen, and neither the token count nor
           the abort hint belongs to a compaction. */}
       {isLoading && !isCompacting && (
         <Box>
-          <Text color="yellow">✻ {activity ?? "Thinking"} </Text>
+          <Text color="yellow">✻</Text>
           {latestTotalTokens > 0 && (
             <>
               <Text color="gray" dimColor>
-                |{" "}
+                {" "}
               </Text>
               <Text color="blue" bold>
                 {latestTotalTokens.toLocaleString()}
               </Text>
               <Text color="gray" dimColor>
                 {" "}
-                tokens{" "}
+                tokens
               </Text>
             </>
           )}
           <Text color="gray" dimColor>
-            |{" "}
+            {latestTotalTokens > 0 ? " | " : " "}
           </Text>
           <Text color="red" bold>
             Esc
