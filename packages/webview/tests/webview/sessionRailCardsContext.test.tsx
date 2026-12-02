@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from "vitest";
 import type { ContextBreakdown, ContextCategory } from "wave-agent-sdk/types";
 import { fireEvent, render, screen, within } from "./test-utils";
 import { ContextCard } from "../../src/components/sessionRailCards/ContextCard";
-import { formatClock } from "../../src/utils/formatClock";
 
 /**
  * 对话信息栏「上下文」卡的展示口径（spec desktop-session-rail.md「列里的一张卡」
@@ -75,18 +74,46 @@ describe("上下文卡", () => {
     );
   });
 
-  it("usedPercent 缺省时整卡不渲染", () => {
-    const { container } = render(<ContextCard usedTokens={12345} />);
-    expect(container).toBeEmptyDOMElement();
+  it("用量还没推过来时卡片仍在：卡头不写百分比，正文只留一行灰字（场景 44）", () => {
+    // 这张卡回答的是「这条会话还有多少空间」，那个问题在拿到第一个数之前也存在 ——
+    // 所以不是整卡不渲染，而是换一句话说（空会话看不到它，是整列在新对话页不出现）。
+    render(<ContextCard usedTokens={12345} />);
+
+    const card = screen.getByTestId("session-rail-card-context");
+    expect(within(card).getByText("上下文")).toBeInTheDocument();
+    expect(card).not.toHaveTextContent("%");
+    expect(screen.queryByTestId("session-rail-context-meter")).toBeNull();
+    expect(screen.queryByTestId("session-rail-context-tokens")).toBeNull();
+    expect(screen.queryByTestId("session-rail-context-legend")).toBeNull();
+    expect(screen.getByTestId("session-rail-context-hint")).toHaveTextContent(
+      "发送一条消息后显示用量。",
+    );
   });
 
-  it("usedPercent 为 0 时整卡不渲染（压缩后还没有新一轮响应，0 = 没有数据）", () => {
-    // 宿主在压缩刚结束时推的是 0（SDK 用它表达「没有实测用量」），照数字画就是
-    // 一张「0%」的假卡 —— 与输入框那颗环同一个口径（0 与未知同语义）。
-    const { container } = render(
-      <ContextCard usedPercent={0} usedTokens={0} />,
+  it("压缩刚收尾推来 0 时不消失，也不画「0% 已用」，且不挂「压缩对话」（场景 44/87）", () => {
+    // 宿主在压缩刚结束时推的是 0（SDK 用它表达「还没有实测用量」），照数字画是一张
+    // 「0%」的假卡；整卡撤掉又是「压缩期间卡消失几秒再回来、下面几张卡跟着跳一次」
+    // （2026-12-02 现场反馈）。两头都不对，所以留卡换文案。
+    render(<ContextCard usedPercent={0} usedTokens={0} onCompact={() => {}} />);
+
+    const card = screen.getByTestId("session-rail-card-context");
+    expect(card).not.toHaveTextContent("0%");
+    expect(screen.queryByTestId("session-rail-context-meter")).toBeNull();
+    expect(screen.queryByTestId("session-rail-context-compact")).toBeNull();
+    expect(screen.getByTestId("session-rail-context-hint")).toBeInTheDocument();
+  });
+
+  it("那一轮还在跑时灰字说「下一次响应后显示新的用量。」（场景 44）", () => {
+    // 百分比是实时推的（每完成一次模型请求就一份），压缩收尾后缺的只是「下一次请求
+    // 的用量」—— 所以这一档不说「等本轮结束」，那是构成报告那条的口径。
+    render(<ContextCard usedPercent={0} turnRunning />);
+
+    expect(screen.getByTestId("session-rail-context-hint")).toHaveTextContent(
+      "下一次响应后显示新的用量。",
     );
-    expect(container).toBeEmptyDOMElement();
+    expect(
+      screen.getByTestId("session-rail-context-hint"),
+    ).not.toHaveTextContent("本轮结束");
   });
 
   it("百分比取整并夹在 0–100 之间（卡头文字与用量条同一个数）", () => {
@@ -226,53 +253,24 @@ describe("上下文卡", () => {
     );
   });
 
-  it("报告那行写明「最后更新 {time}」与下次刷新时机（场景 86）", () => {
-    const at = new Date(2026, 11, 1, 9, 7).getTime();
-    // 时钟按浏览器 locale 渲染（CI 的 Chromium 是 en-US，写出来是 09:07 AM；
-    // 本机中文环境是 09:07），所以期望值取同一个格式化函数，不写字面量。
-    const clock = formatClock(new Date(at));
-    const { unmount } = render(
-      <ContextCard
-        usedPercent={42}
-        breakdown={breakdownWith([
-          category("systemPrompt", "used", 6000),
-          category("messages", "used", 20000),
-          category("free", "free", 174000),
-        ])}
-        breakdownAt={at}
-      />,
-    );
-    // 空闲：这一行说「发一条消息即可刷新」，时间取与 /context 浮层同一套格式。
-    expect(
-      screen.getByTestId("session-rail-context-updated"),
-    ).toHaveTextContent(`最后更新 ${clock}。发一条消息即可刷新。`);
-    unmount();
-
-    // 这一轮还在跑：同一行改说「本轮结束后自动刷新」。
+  it("卡里没有「最后更新 {time}／本轮结束后自动刷新」这类尾行（场景 86）", () => {
+    // 百分比实时推、构成报告按轮取，两种节奏写在同一行里就自相矛盾（2026-12-02
+    // 现场反馈「到底是实时更新还是本轮结束后更新」）—— 卡到图例为止。
     render(
       <ContextCard
         usedPercent={42}
         breakdown={breakdownWith([category("messages", "used", 20000)])}
-        breakdownAt={at}
-        refreshAfterTurn
+        turnRunning
       />,
     );
-    expect(
-      screen.getByTestId("session-rail-context-updated"),
-    ).toHaveTextContent(`最后更新 ${clock}。本轮结束后自动刷新。`);
-  });
 
-  it("没有取数时刻（老调用方）时不画那一行，也不编一个时间", () => {
-    render(
-      <ContextCard
-        usedPercent={42}
-        breakdown={breakdownWith([category("messages", "used", 20000)])}
-      />,
-    );
     expect(
       screen.getByTestId("session-rail-context-legend"),
     ).toBeInTheDocument();
     expect(screen.queryByTestId("session-rail-context-updated")).toBeNull();
+    const card = screen.getByTestId("session-rail-card-context");
+    expect(card).not.toHaveTextContent("最后更新");
+    expect(card).not.toHaveTextContent("本轮结束后");
   });
 
   it("给了 onCompact 才出现「压缩对话」，点了回调一次（场景 79/80）", () => {

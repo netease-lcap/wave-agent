@@ -35,7 +35,6 @@ import {
 import { useAnchoredMenuStyle } from "../utils/anchoredMenu";
 import type { MenuAnchorRect } from "../utils/anchoredMenu";
 import { viewportSize } from "../utils/viewport";
-import { formatClock } from "../utils/formatClock";
 import { useClickOutside } from "../utils/useClickOutside";
 import { useHostMessage } from "../utils/useHostMessage";
 import { ConversationCloseIcon } from "./HeaderIcons";
@@ -117,7 +116,6 @@ const ContextDialog: React.FC<
   const requestIdRef = useRef("");
   const [breakdown, setBreakdown] = useState<ContextBreakdown | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [loadedAt, setLoadedAt] = useState<Date | null>(null);
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
 
   const request = useCallback(() => {
@@ -144,7 +142,6 @@ const ContextDialog: React.FC<
     }
     setError(null);
     setBreakdown(message.breakdown);
-    setLoadedAt(new Date());
   });
 
   // 「重试」是事件处理器（不在 effect 里）：按下那一刻清掉错误提示，与改动前
@@ -381,11 +378,6 @@ const ContextDialog: React.FC<
             ))}
           </div>
         )}
-
-        <div className="context-footer">
-          最后更新 {loadedAt ? formatClock(loadedAt) : "—"}。
-          {busy ? "本轮结束后自动刷新。" : "发一条消息即可刷新。"}
-        </div>
       </>
     );
   };

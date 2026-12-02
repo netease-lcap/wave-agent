@@ -692,6 +692,50 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
     ).toBeNull();
   });
 
+  it("压缩收尾推来 0 时卡留在原处换一行灰字，新用量落地就换回来（场景 44/87）", async () => {
+    await page.viewport(2100, 900);
+    renderDesktopApp();
+    bootDesktopInSession({});
+    act(() =>
+      sendCommand("contextUsage", {
+        percent: 92,
+        tokens: 184_000,
+        window: 200_000,
+      }),
+    );
+    await twoFrames();
+    const card = () => document.querySelector(CARD) as HTMLElement | null;
+    expect(card()!.textContent).toContain("92%");
+
+    // 自动压缩收尾：SDK 在 `compactMessagesAndUpdateSession` 末尾把已用 tokens 归零，
+    // 宿主照数推 0 —— 而这一轮的第一次真实用量还要等几秒（2026-12-02 现场反馈的那几秒）。
+    act(() => sendCommand("startStreaming"));
+    act(() =>
+      sendCommand("contextUsage", { percent: 0, tokens: 0, window: 200_000 }),
+    );
+    await twoFrames();
+
+    // 卡不许消失（列里下面几张卡会跟着上下跳一次），也不许留 92%、更不许画「0%」。
+    expect(card()).toBeTruthy();
+    expect(card()!.textContent).not.toContain("%");
+    expect(
+      screen.getByTestId("session-rail-context-hint").textContent,
+    ).toContain("下一次响应后显示新的用量。");
+
+    // 这一轮第一次响应回来：换回百分比、用量条与 tokens 行。
+    act(() =>
+      sendCommand("contextUsage", {
+        percent: 18,
+        tokens: 36_000,
+        window: 200_000,
+      }),
+    );
+    await twoFrames();
+    expect(card()!.textContent).toContain("18%");
+    expect(card()!.textContent).toContain("36K / 200K");
+    expect(screen.queryByTestId("session-rail-context-hint")).toBeNull();
+  });
+
   it("卡头只留折叠箭头：收起只收正文，卡里没有第二个通往明细的入口（场景 83）", async () => {
     await page.viewport(2100, 900);
     renderDesktopApp();
@@ -932,7 +976,6 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
     expect(
       document.querySelectorAll(".session-rail-context-segment"),
     ).toHaveLength(0);
-    expect(screen.queryByTestId("session-rail-context-updated")).toBeNull();
     // s2 取到的是**它自己那份**（只有两段）：卡换成它，不再有 s1 那四段。
     act(() =>
       sendHostMessage({
@@ -959,18 +1002,18 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
       document.querySelectorAll(".session-rail-context-segment"),
     ).toHaveLength(2);
 
-    // 切回 s1：手上那份镜像此时是 s2 的，卡要回到 s1 **自己存着的那份**（四段），
-    // 连同取数时间一起回来 —— 这就是「报告按会话存」在界面上的用处。
+    // 切回 s1：手上那份镜像此时是 s2 的，卡要回到 s1 **自己存着的那份**（四段）——
+    // 这就是「报告按会话存」在界面上的用处。
     switchToSession("s1", ["s1", "s2"]);
     await twoFrames();
     expect(document.querySelector(CARD)).toBeTruthy();
     expect(
       document.querySelectorAll(".session-rail-context-segment"),
     ).toHaveLength(4);
-    expect(screen.getByTestId("session-rail-context-updated")).toBeTruthy();
+    expect(screen.queryByTestId("session-rail-context-updated")).toBeNull();
   });
 
-  it("这一轮刷新失败时保留手上那份报告，并说明它是什么时候取的（场景 85/86）", async () => {
+  it("这一轮刷新失败时保留手上那份报告，卡里也不出现错误文案（场景 85）", async () => {
     await page.viewport(2100, 900);
     const { vscode } = renderDesktopApp();
     bootDesktopInSession({});
@@ -991,20 +1034,18 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
     expect(card.querySelectorAll(".session-rail-context-segment")).toHaveLength(
       4,
     );
-    // 空闲时这一行说的是「发一条消息即可刷新」——与 /context 浮层同一档文案。
-    expect(
-      screen.getByTestId("session-rail-context-updated").textContent,
-    ).toContain("发一条消息即可刷新。");
+    // 卡里没有「最后更新／本轮结束后自动刷新」这类新鲜度尾行（场景 86）：百分比实时推、
+    // 构成报告按轮取，写在一行里读起来自相矛盾。
+    expect(screen.queryByTestId("session-rail-context-updated")).toBeNull();
+    expect(card.textContent).not.toContain("最后更新");
 
-    // 这一轮跑起来：卡里那份构成还在（生成中不重取），文案改说「本轮结束后自动刷新」。
+    // 这一轮跑起来：卡里那份构成还在（生成中不重取）。
     act(() => sendCommand("startStreaming"));
     await twoFrames();
     expect(card.querySelectorAll(".session-rail-context-segment")).toHaveLength(
       4,
     );
-    expect(
-      screen.getByTestId("session-rail-context-updated").textContent,
-    ).toContain("本轮结束后自动刷新。");
+    expect(screen.queryByTestId("session-rail-context-updated")).toBeNull();
 
     // 本轮结束 → 宿主再取一次，这次失败：手上那份**不清**，只当没刷新到。
     act(() => sendCommand("endStreaming"));
@@ -1021,9 +1062,6 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
     expect(card.querySelectorAll(".session-rail-context-segment")).toHaveLength(
       4,
     );
-    expect(
-      screen.getByTestId("session-rail-context-updated").textContent,
-    ).toContain("发一条消息即可刷新。");
     // 失败不是要用户处理的事：卡里不出现错误文案。
     expect(card.textContent).not.toContain("No active session");
   });
@@ -1063,10 +1101,6 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
     expect(
       document.querySelectorAll(".session-rail-context-segment"),
     ).toHaveLength(4);
-    // 这份是这一轮开始前取的：末尾如实交代，本轮结束时再换一次。
-    expect(
-      screen.getByTestId("session-rail-context-updated").textContent,
-    ).toContain("本轮结束后自动刷新。");
   });
 
   /** 这一端发出去几笔构成请求 —— 「会不会重复发」只能靠条数回答。 */

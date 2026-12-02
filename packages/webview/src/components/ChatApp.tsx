@@ -1023,7 +1023,8 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   >(undefined);
   // 宿主推来的上下文用量**一份快照**（percent + tokens + window）。环与对话信息
   // 栏的上下文卡都读它 —— 一个对象喂两处，百分比与 tokens 行不可能来自两次取数、
-  // 两个分母。Undefined = 还没收到（spec 场景 4: 环不带百分比、卡整张不渲染）。
+  // 两个分母。Undefined = 还没收到（spec 场景 4：环不带百分比；上下文卡换成一行
+  // 「还没有用量」的提示，见场景 44）。
   const [contextUsage, setContextUsage] = useState<ContextUsage | undefined>();
   // 上下文卡的构成明细（spec desktop-session-rail.md 场景 75–78、84–86）：宿主那份
   // getContextBreakdown 报告。与上面那份用量快照是**两条链路** —— 用量由宿主推、
@@ -1032,7 +1033,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   // 重渲染；渲染时按会话取（当前会话有镜像用镜像，否则读它自己那一格），所以切会话
   // 中间那一帧宁可退回单色条，也不会把上一条会话的构成贴到这一条上。
   const [railContextBreakdown, setRailContextBreakdown] = useState<
-    { sessionId?: string; breakdown: ContextBreakdown; at: number } | undefined
+    { sessionId?: string; breakdown: ContextBreakdown } | undefined
   >();
   /** 在途的那笔构成请求：回包按 requestId 认领，浮层自己的那笔不接。 */
   const railContextRequestRef = useRef<{
@@ -1671,9 +1672,11 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     conversationFiles.length > 0 ||
     // 服务卡只列「当前会话工作根声明过的服务」，运行状态由宿主推（场景 1/13）。
     devServersForWorkdir.length > 0 ||
-    // 压缩刚结束那一段宿主推的是 0（＝还没有实测用量），不算「这一列有东西」：
-    // 否则列会为一张不渲染的上下文卡留着位置（spec 场景 8「不占位」）。
-    (contextUsage?.percent ?? 0) > 0;
+    // 上下文卡现在是「这条会话在屏上就有一张卡」：用量未知（压缩刚收尾）时它换一行
+    // 灰字而不是消失（场景 44/87），所以「这条会话有内容」就等于「这张卡有东西可摆」。
+    // 原先这里是 `percent > 0` —— 那时 0 代表卡不渲染，留着它列会为一张看不见的卡
+    // 占位（场景 8）；卡改成未知态之后那个闸已经没有意义了。
+    hasVisibleMessages;
   // 列里各卡的取数（spec desktop-session-rail.md 故事 2）：都只在列真在屏上时问宿主
   // —— 列收起 / 让位时不该有 git 读取或 RPC 往返；生成结束时再取一次，这一轮的改动
   // 是那时才定下来的。
@@ -3936,11 +3939,11 @@ export const ChatApp: React.FC<ChatAppProps> = ({
         if (!pending || pending.requestId !== message.requestId) break;
         railContextRequestRef.current = null;
         // 取不到（旧宿主没有这条 RPC / RPC 失败）时**不清**已有的报告（场景 85）：
-        // 失败只决定下一次什么时候再取，界面上「最后更新 {time}」那行已经交代了手上
-        // 这份是旧的。从来没有过报告的会话自然还是单色用量条 + tokens 行（场景 78）
-        // —— 不报错、不占位、整卡也不消失。
+        // 失败只决定下一次什么时候再取，卡上照旧画手上那份（卡里不再标注它是什么时候
+        // 取的，见场景 86）。从来没有过报告的会话自然还是单色用量条 + tokens 行
+        // （场景 78）—— 不报错、不占位、整卡也不消失。
         if (!message.breakdown) break;
-        const snapshot = { breakdown: message.breakdown, at: Date.now() };
+        const snapshot = { breakdown: message.breakdown };
         if (pending.sessionId) {
           sessionUi.patch(pending.sessionId, { contextBreakdown: snapshot });
         }
@@ -4204,8 +4207,8 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   // 上下文卡的构成明细（spec desktop-session-rail.md 场景 75–79）：与列里其它卡同
   // 一条闸 —— 列收起 / 让位 / 还停在新对话页时都不发请求。节奏是「这条会话进屏取一
   // 次、这一轮结束再取一次」：进屏那一次**不看**这一轮跑没跑（场景 79 记了为什么不能
-  // 拿空闲当前提）；生成中取到的那份会落后于这一轮，靠卡片末尾「本轮结束后自动刷新」
-  // 交代，`railContextIdle` 翻回 true 时再取一次把它换成新的。
+  // 拿空闲当前提）；生成中取到的那份会落后于这一轮（卡里不标注它新不新，见场景 86），
+  // `railContextIdle` 翻回 true 时再取一次把它换成新的。
   // 「哪条会话的构成」读宿主权威的 `boundSessionId`（desktopPanes 推送），不是
   // 晚一拍的 `state.currentSession`：切换会话时新会话的消息先到、元数据后到，用后者
   // 判归属会在那一拍里把报告认成上一条会话的（场景 84）。
@@ -4257,9 +4260,9 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     postToHost,
   ]);
 
-  // 卡上该画哪一份报告（场景 84/86）：当前会话刚取到的那份优先，其次这条会话在会话
-  // 快照里存着的那份 —— 切回一条看过构成的会话，先把上次那份连同「最后更新」显示出来，
-  // 同时照常再取一次（拿到就替换，拿不到就留着那份，见场景 85）。
+  // 卡上该画哪一份报告（场景 84）：当前会话刚取到的那份优先，其次这条会话在会话
+  // 快照里存着的那份 —— 切回一条看过构成的会话，先把上次那份显示出来，同时照常再
+  // 取一次（拿到就替换，拿不到就留着那份，见场景 85）。
   const railContextCardBreakdown = useMemo(() => {
     if (railContextBreakdown?.sessionId === railContextSessionId) {
       return railContextBreakdown;
@@ -8348,12 +8351,13 @@ export const ChatApp: React.FC<ChatAppProps> = ({
       usedPercent={contextUsage?.percent}
       usedTokens={contextUsage?.tokens}
       windowTokens={contextUsage?.window}
-      // 构成明细只认「这份报告是哪条会话的」（场景 84–86）：当前会话有刚取到的镜像
+      // 构成明细只认「这份报告是哪条会话的」（场景 84–85）：当前会话有刚取到的镜像
       // 就用它，否则读这条会话自己那一格（切回看过的会话先看上次那份）；两者都没有
       // 才退回单色条 —— 宁可少画，也不把上一场会话的构成贴到这一场。
       breakdown={railContextCardBreakdown?.breakdown}
-      breakdownAt={railContextCardBreakdown?.at}
-      refreshAfterTurn={!railContextIdle}
+      // 用量未知（压缩刚收尾）时那行灰字按这个分档：这一轮还在跑 →「下一次响应后
+      // 显示新的用量。」，空闲 →「发送一条消息后显示用量。」（场景 44）。
+      turnRunning={!railContextIdle}
       onCompact={handleCompactSession}
     />,
     <ConnectorsCard
