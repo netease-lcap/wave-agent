@@ -48,8 +48,8 @@ export interface FocusFoldItem {
   errorCount: number;
   hasReasoning: boolean;
   /**
-   * 这张卡是「这一轮还在跑」的最后一张卡：窗口里最后那一轮、形状上还没收口、
-   * 且宿主那边确实还在跑（`isStreaming`）三条同时成立。同一轮里更靠前的卡
+   * 这张卡是「这一轮还在跑」的最后一张卡：窗口里最后那一轮、且宿主那边确实还在跑
+   * （`isStreaming`）—— 判据只有运行时信号，不掺消息形状。同一轮里更靠前的卡
    * 永远是结算态。
    */
   live: boolean;
@@ -178,8 +178,6 @@ export interface FocusItems {
  *   多出一个空行或把一段过程切成两段。
  */
 type BlockRole = "kept" | "process" | "narration" | null;
-
-const isToolBlock = (block: MessageBlock): boolean => block.type === "tool";
 
 /**
  * 这一块是不是「已经交付成功的文件卡片」（spec ui/focus-view.md「交付内容」）。
@@ -329,43 +327,6 @@ function splitMessage(
 }
 
 /**
- * 这一轮最后一条**有活动**的助手消息（工具、正文或思考块）。
- *
- * `compact`（上下文压缩）与纯 `notice` 说明行不承载活动，却常常追加在一轮的
- * 末尾 —— 自动压缩就发生在两次模型请求之间，那会儿这一轮并没有结束。只看末条
- * 消息会把还在跑的一轮判成已完成（spec ui/focus-view.md「压缩块与通知行」）。
- */
-function lastActivityMessage(messages: Message[]): Message | undefined {
-  for (let index = messages.length - 1; index >= 0; index--) {
-    const blocks = messages[index].blocks ?? [];
-    if (
-      blocks.some(
-        (block) =>
-          isToolBlock(block) ||
-          block.type === "text" ||
-          block.type === "reasoning",
-      )
-    ) {
-      return messages[index];
-    }
-  }
-  return undefined;
-}
-
-function messageIsLive(message: Message): boolean {
-  for (const block of message.blocks ?? []) {
-    if (block.type === "tool" && block.stage !== "end") return true;
-    if (
-      (block.type === "text" || block.type === "reasoning") &&
-      block.stage === "streaming"
-    ) {
-      return true;
-    }
-  }
-  return false;
-}
-
-/**
  * 末块是一行 error 级收尾提示时，这一轮已经收口。
  *
  * 用户中断（以及报错退出）时 SDK 先把没跑完的块 finalize，再把这一行追加到末条
@@ -378,13 +339,6 @@ function endsWithErrorNotice(message: Message): boolean {
   const blocks = message.blocks ?? [];
   const last = blocks[blocks.length - 1];
   return last?.type === "notice" && last.level === "error";
-}
-
-/** 这一轮里还有没有被折起来的工具块 —— 有就说明它可能还没收口。 */
-function hasFoldableToolBlock(message: Message): boolean {
-  return (message.blocks ?? []).some(
-    (block) => isToolBlock(block) && !isKeptToolBlock(block),
-  );
 }
 
 /** 最后一块还没结束的工具名（文案「正在执行 X…」用它）。 */
@@ -524,10 +478,12 @@ function foldKeyOf(segments: Segment[]): string {
  * （只有一段文本），后者不生成卡（没东西可折，卡反而增加噪声）。
  *
  * `isStreaming` 是「这一轮真的在跑」这个**运行时信号**（宿主 `onLoadingChange`
- * 推过来的那一颗）。进行态的卡必须由它说了算：用户按 Esc 中断时 SDK 不会再补
- * 消息（工具块被 finalize 成 end、没有后续答复），一条纯按形状的判据会让那一轮
- * **永久**当成「还没结束」，卡头永远「正在思考…」+ 脉冲点（#3159 遗留）。而
- * 只有**窗口里最后那一轮**可能是进行中的：更早的轮后面已经有新一轮的用户消息。
+ * 推过来的那一颗），「这一轮收口了没有」只看它：用户按 Esc 中断时 SDK 不会再补
+ * 消息（工具块被 finalize 成 end、没有后续答复），纯按形状的判据会让那一轮
+ * **永久**当成「还没结束」（#3159 遗留）；反过来，消息形状又会在「末段刚
+ * finalize、下一块还在路上」的几毫秒里假装收口，进行中的一整轮会在那一帧塌缩
+ * （下面「这一轮是否已经收口」那段注释里有实测窗口）。只有**窗口里最后那一轮**
+ * 可能是进行中的：更早的轮后面已经有新一轮的用户消息。
  */
 export function buildFocusItems(
   messages: Message[],
@@ -635,14 +591,19 @@ export function buildFocusItems(
     const run = messages.slice(startIndex, runEnd);
     index = runEnd;
 
-    // 这一轮是否已经收口：末条活动消息既没有未结束的块、也没有工具块
-    // （工具刚跑完、模型还没开始下一段响应时这一轮并没有结束）。中断的收尾
-    // 提示另算 —— 那是「这一轮为什么停了」的确定判据。
+    // 这一轮是否已经收口：**只认运行时信号**（就是下面那颗 `isStreaming`），
+    // 形状只用来**证伪**。「末条活动消息没有未结束的块、也没有工具块」不是
+    // 「这一轮结束了」的证据 —— 末尾那段正文 / 思考刚 finalize、下一个工具块还在
+    // 路上的那几毫秒里它同样成立（真机实测这个窗口 7ms：思考块 end 与 tool:start
+    // 是两条通知），于是进行中的一整轮会在那一帧塌成一张卡、下一帧又整片展开，
+    // 用户看到的就是「列表闪一下、像卸载重装」（spec 场景 3：塌缩只由这一轮真的
+    // 结束触发，运行时信号说了算）。
+    //
+    // 唯一能证伪的形状是 error 级收尾提示：失败 / 中断是先 finalize 再追加这条
+    // notice，SDK 追完就跳出循环，此后这条消息不会再长 —— 它留在卡外、那一轮按
+    // 已结束处理（spec「失败与中断」）。
     const lastMessage = run[run.length - 1];
-    const activity = lastActivityMessage(run) ?? lastMessage;
-    const ended =
-      endsWithErrorNotice(lastMessage) ||
-      (!hasFoldableToolBlock(activity) && !messageIsLive(activity));
+    const ended = endsWithErrorNotice(lastMessage);
     const isTailRun = runEnd >= messages.length;
     const liveTurn = isTailRun && !ended && isStreaming;
 

@@ -692,6 +692,56 @@ describe("buildFocusItems", () => {
     ]);
   });
 
+  it("末段正文刚 finalize、下一块还在路上时这一轮仍在进行中，不塌缩", () => {
+    // 真机上这一瞬只有几毫秒：正文块被 finalize 成 end，工具块的通知还没到。
+    // 只按形状判「已结束」会把这轮整片叙述折进卡，下一帧又展开 —— 列表「闪一下」。
+    const messages = [
+      user("u1"),
+      assistant("a1", [text("甲"), tool("t1", "end")]),
+      assistant("a2", [text("乙", "end")]),
+    ];
+    const { items } = buildFocusItems(messages, true, true);
+
+    expect(rows(items)).toEqual(["u1", "a1:b0", "<focus-fold:a1:b1>", "a2:b0"]);
+    // 卡没进结算态的样式，末段叙述也没被折进去。
+    expect(foldsOf(items)[0].live).toBe(true);
+  });
+
+  it("思考块刚结束、工具块还在路上时，最后一张卡仍是进行态", () => {
+    const messages = [
+      user("u1"),
+      assistant("a1", [text("甲"), tool("t1", "end")]),
+      assistant("a2", [reasoning("想一下")]),
+    ];
+    const { items } = buildFocusItems(messages, true, true);
+
+    // 与前面那张卡相邻、中间没有正文，所以合进同一张卡。
+    expect(rows(items)).toEqual(["u1", "a1:b0", "<focus-fold:a1:b1>"]);
+    expect(foldsOf(items)[0].messages.map((message) => message.id)).toEqual([
+      "a1:b1",
+      "a2:b0",
+    ]);
+    expect(foldsOf(items)[0].live).toBe(true);
+  });
+
+  it("回合以 error 通知行收尾时，运行时信号还亮着也按已结束处理", () => {
+    // 中断后要等 saveSession / Stop hooks 跑完才落 isStreaming=false；
+    // error 收尾行是唯一能提前证伪「还在跑」的形状。
+    const messages = [
+      user("u1"),
+      assistant("a1", [
+        text("甲"),
+        tool("t1", "end"),
+        text("乙"),
+        notice("error", "已中断"),
+      ]),
+    ];
+    const { items } = buildFocusItems(messages, true, true);
+
+    expect(rows(items)).toEqual(["u1", "<focus-fold:a1:b1>", "a1:b2"]);
+    expect(foldsOf(items)[0].live).toBe(false);
+  });
+
   it("消息尾标记落在该消息最后一个结果片段上", () => {
     const messages = [
       assistant("a1", [text("甲"), tool("t1", "running")]),
