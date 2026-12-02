@@ -1328,6 +1328,38 @@ describe("对话流本轮的改动条 · 点一行打开差异面板", () => {
     expect(within(bar).getAllByTestId("turn-changes-row")).toHaveLength(5);
   });
 
+  it("用户刚发出下一条消息、模型还没回时，改动条已经挂回上一轮的轮尾行", async () => {
+    await page.viewport(1280, 900);
+    renderDesktopApp();
+    bootDesktopInSession({ workdir: "/work/a", messages: firstTurnWithWrites });
+    await twoFrames();
+
+    // 只追加用户消息，一条助手消息都还没有。这一刻新一轮就是「当前轮」（它没有
+    // 改动 ⇒ 不出条），上一轮的条必须已经挂回它自己的轮尾行 —— 还留在「列表末尾
+    // 那一行」的话，它会排到这条新消息**下面**，等模型第一段回复到达又跳上去，
+    // 用户看到的就是「用户消息先在改动卡片上面、不到一秒又到了下面」。
+    sendCommand("appendMessage", {
+      message: {
+        id: "u2",
+        role: "user",
+        blocks: [{ type: "text", content: "再改" }],
+      },
+    });
+    await twoFrames();
+
+    const bar = screen.getByTestId("turn-changes");
+    expect(
+      bar.closest(".virtual-row")?.getAttribute("data-measured-message-id"),
+    ).toBe("a1");
+    expect(bar.closest('[data-testid="turn-changes-tail"]')).toBeNull();
+
+    // 位置也确实在这条新消息之上：条那一行排在用户消息那一行之前。
+    const rows = [...document.querySelectorAll(".virtual-row")];
+    const barRow = bar.closest(".virtual-row") as Element;
+    const userRow = document.querySelector('[data-measured-message-id="u2"]');
+    expect(rows.indexOf(barRow)).toBeLessThan(rows.indexOf(userRow as Element));
+  });
+
   it("聚焦视图收起态：本轮的条自成列表最后一行（不并进折叠卡）", async () => {
     // 聚焦视图把这一轮的工具活动收成一行卡头；这一轮没有轮尾答复，整轮进卡。
     await page.viewport(1280, 900);

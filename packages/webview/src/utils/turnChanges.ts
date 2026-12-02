@@ -31,7 +31,11 @@ export interface TurnChange {
 
 /** 某一轮的改动，挂在 `messageIndex` 那条助手消息的下面。 */
 export interface TurnChangesAtTail {
-  /** 这一轮**最后一条**助手消息在消息数组里的下标（改动条挂在它的虚拟行里）。 */
+  /**
+   * 这一轮**最后一条**助手消息在消息数组里的下标（改动条挂在它的虚拟行里）。
+   * 一条助手消息都还没有的段是 `-1` —— 那种段只用来占住「当前轮」的位置，
+   * 没有改动、会被滤掉，永远不会挂行。
+   */
   messageIndex: number;
   /**
    * 这一轮的稳定标识：轮首那条非 meta 用户消息的 id（转录被截断、整段没有
@@ -122,9 +126,13 @@ export function collectTurnChangesByTail(
   let tail = -1;
   let key = HEAD_TURN_KEY;
   const flush = () => {
-    if (tail >= 0) {
-      segments.push({ messageIndex: tail, key, changes: aggregate(turn) });
-    }
+    // 一条助手消息都没有的段（用户刚发出下一条、模型还没回）也要留下：它是
+    // **当前轮**，只是还没有改动。把它丢掉，上一轮就成了最后一条 entry、被标成
+    // 当前轮，它的条先挂到列表末尾（排在新用户消息**下面**），等第一条助手消息
+    // 到达才跳回自己轮尾 —— 用户看到的是「消息先出现在改动卡片上面，一秒后又
+    // 变到下面」。这一段的 `messageIndex` 是 -1、`changes` 为空，会在下面的
+    // `changes.length > 0` 里滤掉，不渲染任何东西。
+    segments.push({ messageIndex: tail, key, changes: aggregate(turn) });
     turn = [];
     tail = -1;
   };
