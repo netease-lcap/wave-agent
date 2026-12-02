@@ -152,7 +152,7 @@ describe("MessageList focus view", () => {
     expect(frame).toContain(`${ONE_CALL}`);
   });
 
-  it("streams the text being written and leaves the state line outside the list", async () => {
+  it("keeps the paragraph off screen until it ends", async () => {
     const live = [
       prompt("跑一下测试"),
       assistant("a1", [
@@ -164,14 +164,13 @@ describe("MessageList focus view", () => {
     const view = render(<FocusList messages={live} isStreaming />);
     await view.settle();
     const frame = view.lastFrame() ?? "";
-    // The paragraph is in the dynamic zone. What the turn is doing right now is
-    // not a row here any more: it is the label `LoadingIndicator` prints in its
-    // own line, which sits outside this list (see ChatInterface.loading).
-    expect(frame).toContain("先跑一遍");
+    // The paragraph being written is not on screen at all — a text block is
+    // printed once, when it ends. The turn's state line is not a row here
+    // either: `ChatInterface` feeds `live.activity` to `LoadingIndicator`.
+    expect(frame).not.toContain("先跑一遍");
     expect(frame).not.toContain("Running");
     // Nothing of the segment itself, and no count line: it is still open.
     expect(frame).not.toContain("tool call");
-    expect(countOccurrences(frame, "先跑一遍")).toBe(1);
 
     view.rerender(
       <FocusList
@@ -217,7 +216,8 @@ describe("MessageList focus view", () => {
 
     const view = render(<FocusList messages={live} isStreaming />);
     await view.settle();
-    expect(view.lastFrame()).toContain("第一段");
+    // A text block still being written does not reach the screen.
+    expect(view.lastFrame()).not.toContain("第一段");
     expect(view.lastFrame()).not.toContain("tool call");
 
     view.rerender(<FocusList messages={settled} />);
@@ -228,9 +228,10 @@ describe("MessageList focus view", () => {
     await view.settle();
     const frame = view.lastFrame() ?? "";
     expect(frame).toContain("第二问");
-    expect(frame).toContain("第二段");
+    // The paragraph of the running round stays off screen until it ends.
+    expect(frame).not.toContain("第二段");
     // Every row of the settled round is printed exactly once, and the live round
-    // appended its own question and kept its paragraph in the dynamic zone.
+    // appended its own question while its paragraph stays off screen.
     expect(countOccurrences(frame, "第一问")).toBe(1);
     expect(countOccurrences(frame, "第一段")).toBe(1);
     expect(countOccurrences(frame, ONE_CALL)).toBe(1);
@@ -245,8 +246,9 @@ describe("MessageList focus view", () => {
 
   it("does not print a reopened paragraph twice", async () => {
     // A text block can reopen (stage "end" → "streaming"): its row is already
-    // frozen in the terminal, so the live zone must show only what came after
-    // it. The frozen row keeps its place either way.
+    // frozen in the terminal. What it keeps writing stays off screen until it
+    // ends again, then lands as a continuation row. The frozen row keeps its
+    // place either way.
     const settled = [
       prompt("问一句"),
       assistant("a1", [text("The answer", "end")]),
@@ -264,7 +266,8 @@ describe("MessageList focus view", () => {
     await view.settle();
     view.rerender(<FocusList messages={reopened} isStreaming />);
     await view.settle();
-    expect(view.lastFrame()).toContain("is 42");
+    // 重开期间后面那截不上屏。
+    expect(view.lastFrame()).not.toContain("is 42");
     view.rerender(<FocusList messages={refinalized} />);
     await view.settle();
     // 已经打印的行走不了，动态区那一截尾巴在块结束时必须落到屏幕上，
@@ -294,6 +297,8 @@ describe("MessageList focus view", () => {
       <FocusList messages={round("甲甲乙乙", "streaming")} isStreaming />,
     );
     await view.settle();
+    // 重开期间新写的那截不上屏。
+    expect(view.lastFrame()).not.toContain("乙乙");
     view.rerender(<FocusList messages={round("甲甲乙乙", "end")} />);
     await view.settle();
     // 续行已经落到历史里了。
@@ -302,6 +307,10 @@ describe("MessageList focus view", () => {
     view.rerender(
       <FocusList messages={round("甲甲乙乙丙丙", "streaming")} isStreaming />,
     );
+    await view.settle();
+    // 第二次重开期间同样不上屏，定型后才作为续行落下来。
+    expect(view.lastFrame() ?? "").not.toContain("丙丙");
+    view.rerender(<FocusList messages={round("甲甲乙乙丙丙", "end")} />);
     await view.settle();
     const frame = view.lastFrame() ?? "";
     expect(frame).toContain("丙丙");
