@@ -2565,6 +2565,44 @@ test("destroy logs a surviving worktree without failing the delete", async () =>
   }
 });
 
+test("destroy accounts for every worktree removal it did not start", async () => {
+  const { bridge } = createBridge();
+  const infoSpy = vi.spyOn(logger, "info").mockImplementation(() => {});
+  try {
+    vi.mocked(Agent.create).mockResolvedValue(createMockAgent());
+    // A plain session: the caller asked for removal, but the directory is not a
+    // linked worktree. On disk this decision leaves no trace at all — no git
+    // call, no removal, no failure — so it is the one case where 「远端删了会话
+    // 却没清工作树」 is indistinguishable from a clean delete without this line.
+    vi.mocked(deriveWorktreeInfo).mockReturnValue(undefined);
+
+    const init = await bridge.handleRequest("initialize", { workdir: "/repo" });
+    const sessionId = (init as { sessionId: string }).sessionId;
+    await bridge.handleRequest("destroy", { removeWorktree: true }, sessionId);
+    // A session the registry no longer holds (daemon restarted, client kept a
+    // stale id): the idempotent no-op that also removes nothing.
+    await bridge.handleRequest(
+      "destroy",
+      { removeWorktree: true },
+      "unknown-session",
+    );
+
+    const accounting = infoSpy.mock.calls.map((c) => c[0]).join("\n");
+    expect(accounting).toContain(
+      `destroy: session ${sessionId} removeWorktree=true entryFound=true`,
+    );
+    expect(accounting).toContain(
+      "isWorktree=false removal=none skipped=not-a-worktree",
+    );
+    expect(accounting).toContain(
+      "destroy: session unknown-session removeWorktree=true entryFound=false " +
+        "createdWorkdir=(none) isWorktree=false removal=none skipped=unknown-session",
+    );
+  } finally {
+    infoSpy.mockRestore();
+  }
+});
+
 // ── which branch destroy deletes ─────────────────────────────────
 //
 // The worktree stops being a record of its own branch the moment the agent runs
