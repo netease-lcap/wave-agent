@@ -155,6 +155,7 @@ describe("userSettings", () => {
             enableKnowledgeBase: "default",
             enableReplCoreTools: "default",
             viewMode: "default",
+            prefersReducedMotion: "default",
             language: "remote",
             contextLength: "default",
             autoMemoryEnabled: "default",
@@ -177,6 +178,7 @@ describe("userSettings", () => {
           enableKnowledgeBase: "default",
           enableReplCoreTools: "default",
           viewMode: "default",
+          prefersReducedMotion: "default",
           language: "default",
           contextLength: "default",
           autoMemoryEnabled: "default",
@@ -206,6 +208,7 @@ describe("userSettings", () => {
           enableKnowledgeBase: "default",
           enableReplCoreTools: "default",
           viewMode: "default",
+          prefersReducedMotion: "default",
           language: "user",
           contextLength: "user",
           autoMemoryEnabled: "user",
@@ -226,6 +229,7 @@ describe("userSettings", () => {
           enableKnowledgeBase: "default",
           enableReplCoreTools: "default",
           viewMode: "default",
+          prefersReducedMotion: "default",
           language: "default",
           contextLength: "remote",
           autoMemoryEnabled: "default",
@@ -243,6 +247,7 @@ describe("userSettings", () => {
           enableKnowledgeBase: "default",
           enableReplCoreTools: "default",
           viewMode: "default",
+          prefersReducedMotion: "default",
           language: "default",
           contextLength: "user",
           autoMemoryEnabled: "default",
@@ -261,6 +266,7 @@ describe("userSettings", () => {
           enableKnowledgeBase: "default",
           enableReplCoreTools: "default",
           viewMode: "default",
+          prefersReducedMotion: "default",
           language: "default",
           contextLength: "env",
           autoMemoryEnabled: "default",
@@ -282,6 +288,7 @@ describe("userSettings", () => {
           enableKnowledgeBase: "default",
           enableReplCoreTools: "default",
           viewMode: "default",
+          prefersReducedMotion: "default",
           language: "default",
           contextLength: "default",
           autoMemoryEnabled: "remote",
@@ -306,6 +313,7 @@ describe("userSettings", () => {
           enableKnowledgeBase: "default",
           enableReplCoreTools: "default",
           viewMode: "default",
+          prefersReducedMotion: "default",
           language: "default",
           contextLength: "default",
           autoMemoryEnabled: "remote",
@@ -336,6 +344,7 @@ describe("userSettings", () => {
           enableKnowledgeBase: "default",
           enableReplCoreTools: "default",
           viewMode: "default",
+          prefersReducedMotion: "default",
           language: "default",
           contextLength: "default",
           autoMemoryEnabled: "user",
@@ -359,6 +368,7 @@ describe("userSettings", () => {
           enableKnowledgeBase: "default",
           enableReplCoreTools: "default",
           viewMode: "default",
+          prefersReducedMotion: "default",
           language: "default",
           contextLength: "default",
           autoMemoryEnabled: "user",
@@ -379,6 +389,7 @@ describe("userSettings", () => {
           enableKnowledgeBase: "default",
           enableReplCoreTools: "default",
           viewMode: "default",
+          prefersReducedMotion: "default",
           language: "default",
           contextLength: "default",
           autoMemoryEnabled: "env",
@@ -396,6 +407,7 @@ describe("userSettings", () => {
           enableKnowledgeBase: "default",
           enableReplCoreTools: "default",
           viewMode: "default",
+          prefersReducedMotion: "default",
           language: "default",
           contextLength: "default",
           autoMemoryEnabled: "default",
@@ -417,6 +429,7 @@ describe("userSettings", () => {
           enableKnowledgeBase: "default",
           enableReplCoreTools: "default",
           viewMode: "default",
+          prefersReducedMotion: "default",
           language: "default",
           contextLength: "default",
           autoMemoryEnabled: "default",
@@ -440,6 +453,7 @@ describe("userSettings", () => {
           enableKnowledgeBase: "default",
           enableReplCoreTools: "default",
           viewMode: "default",
+          prefersReducedMotion: "default",
           language: "default",
           contextLength: "default",
           autoMemoryEnabled: "default",
@@ -457,6 +471,7 @@ describe("userSettings", () => {
           enableKnowledgeBase: "default",
           enableReplCoreTools: "default",
           viewMode: "default",
+          prefersReducedMotion: "default",
           language: "default",
           contextLength: "default",
           autoMemoryEnabled: "default",
@@ -483,6 +498,7 @@ describe("userSettings", () => {
           enableKnowledgeBase: "default",
           enableReplCoreTools: "default",
           viewMode: "default",
+          prefersReducedMotion: "default",
           language: "remote",
           contextLength: "env",
           autoMemoryEnabled: "default",
@@ -814,6 +830,32 @@ describe("userSettings", () => {
       await updateUserPreferenceSettings({ enableReplCoreTools: false }, FILE);
 
       expect(writtenJson()).toEqual({ enableReplCoreTools: false });
+    });
+  });
+
+  describe("减少动效（顶层 prefersReducedMotion）", () => {
+    it("只认布尔值，其余按未设置处理", () => {
+      seedFile({ prefersReducedMotion: true });
+      expect(readUserPreferenceSettings(FILE).prefersReducedMotion).toBe(true);
+
+      for (const raw of ["true", 1, null]) {
+        seedFile({ prefersReducedMotion: raw });
+        expect(readUserPreferenceSettings(FILE).prefersReducedMotion).toBe(
+          undefined,
+        );
+      }
+    });
+
+    it("归因：没有远程键与 env 落点，只有用户文件能提供它", () => {
+      seedFile({ prefersReducedMotion: false });
+      const view = readUserPreferenceView({}, FILE, {});
+      expect(view.values.prefersReducedMotion).toBe(false);
+      expect(view.sources.prefersReducedMotion).toBe("user");
+
+      seedFile({});
+      const unset = readUserPreferenceView({}, FILE, {});
+      expect(unset.values.prefersReducedMotion).toBe(undefined);
+      expect(unset.sources.prefersReducedMotion).toBe("default");
     });
   });
 

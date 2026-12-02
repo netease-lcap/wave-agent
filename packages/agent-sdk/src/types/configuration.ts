@@ -337,6 +337,14 @@ export interface UserPreferenceSettings {
    * 「聚焦视图开关的落点」）。
    */
   viewMode?: ViewMode;
+  /**
+   * 减少动效（settings.json 顶层 `prefersReducedMotion`，缺省为**关**）：为真时
+   * CLI 状态行的动效退化成静止/慢速明暗 —— 雪花不再轮转、进行态那行文案不再
+   * 扫光（spec ui/focus-view.md 场景 11）。终端读不到系统的「减少动效」，所以
+   * 这里得有一个显式开关；**只影响 CLI**，webview 走 CSS 的
+   * `prefers-reduced-motion`。与 Claude Code 的设置键同名。
+   */
+  prefersReducedMotion?: boolean;
 }
 
 /** 用户偏好键（设置页控件）。 */

@@ -26,6 +26,7 @@ private val USER_PREFERENCE_LABELS = mapOf(
     "enableKnowledgeBase" to "企业知识库",
     "enableReplCoreTools" to "核心工具收进 REPL（Code Mode）",
     "viewMode" to "聚焦视图",
+    "prefersReducedMotion" to "减少动效",
 )
 
 /**

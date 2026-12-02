@@ -28,6 +28,7 @@ export const ChatInterface: React.FC = () => {
     disconnectMcpServer,
     isExpanded,
     focusView,
+    prefersReducedMotion,
     sessionId,
     latestTotalTokens,
     contextWindow,
@@ -111,6 +112,7 @@ export const ChatInterface: React.FC = () => {
         version={version}
         workdir={workdir}
         focusProjection={focusProjection}
+        prefersReducedMotion={prefersReducedMotion}
       />
 
       {!isConfirmationVisible && !isExpanded && (
@@ -122,6 +124,7 @@ export const ChatInterface: React.FC = () => {
               isCompacting={isCompacting}
               latestTotalTokens={latestTotalTokens}
               compactionStream={compactionStream}
+              reducedMotion={prefersReducedMotion}
             />
           )}
           <TaskList />
