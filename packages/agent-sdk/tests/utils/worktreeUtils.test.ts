@@ -839,6 +839,27 @@ describe("worktreeUtils", () => {
       );
     });
 
+    it("names the entry the content pass died on, and what it is on disk", async () => {
+      // The errno is the same for every held file, so it cannot say what a later
+      // diagnosis needs: which entry stopped the pass, and whether that entry is
+      // pnpm's junction tree (node_modules), ordinary content, or a plain file.
+      givenWorktreeWithContent("src", "node_modules");
+      const nodeModules = path.join(WORKTREE_PATH, "node_modules");
+      fakeFs.links.add(nodeModules);
+      failRmOf(nodeModules, "EPERM");
+
+      await worktreeUtils.removeWorktree(INFO);
+
+      expect(logger.error).toHaveBeenCalledWith(
+        expect.stringContaining("its git registration was dropped"),
+        expect.objectContaining({
+          deletedEntries: 1,
+          failedEntry: "node_modules",
+          failedEntryKind: "reparse-point",
+        }),
+      );
+    });
+
     it("keeps the registration when it cannot be proved to be this worktree's", async () => {
       // Fail-closed: the entry's `gitdir` names a different worktree, i.e. this
       // name was reused. Dropping it would deregister somebody else's checkout,

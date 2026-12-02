@@ -1264,6 +1264,15 @@ describe("worktree utils", () => {
       expect(await removeWorktree(session)).toBe(true);
 
       expect(attempts).toBe(1 + worktreeRemoveRetry.delaysMs.length);
+      // One line per failed pass: the retry timeline is the only record of
+      // whether the failure was transient, and every line names the entry it
+      // died on (the errno alone names nothing).
+      const attemptLines = warnSpy.mock.calls
+        .map((call) => String(call[0]))
+        .filter((line) => line.includes("content delete attempt failed"));
+      expect(attemptLines).toHaveLength(worktreeRemoveRetry.delaysMs.length);
+      expect(attemptLines[0]).toContain("attempt=1");
+      expect(attemptLines[0]).toContain("failedEntry=src");
       // The contents went first, the pointer after them, and the pointer never
       // came back.
       expect(fakeFs.ops).toEqual([

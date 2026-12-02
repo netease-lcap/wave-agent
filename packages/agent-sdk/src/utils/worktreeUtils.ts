@@ -778,7 +778,9 @@ export async function removeWorktree(info: WorktreeInfo): Promise<void> {
   // fact: did the pass delete anything? An untouched checkout is still a
   // worktree, so it stays registered; a half-deleted one is not, and git listing
   // it forever is the residue issue #3280 is about.
+  const contentsStartedAt = Date.now();
   const contents = await removeWorktreeContents(info.path);
+  const contentsElapsedMs = Date.now() - contentsStartedAt;
   if (contents.error !== null) {
     const registration =
       contents.deleted > 0
@@ -807,6 +809,10 @@ export async function removeWorktree(info: WorktreeInfo): Promise<void> {
           prepared.reparsePointUnremovable,
         ),
         deletedEntries: contents.deleted,
+        totalEntries: contents.entries,
+        failedEntry: contents.failedEntry?.name ?? null,
+        failedEntryKind: contents.failedEntry?.kind ?? null,
+        elapsedMs: contentsElapsedMs,
         ...(registration === null
           ? {}
           : { registrationDropped: registration.dropped }),
@@ -819,6 +825,16 @@ export async function removeWorktree(info: WorktreeInfo): Promise<void> {
     keepBranchOnSurvivingDirectory(info);
     return;
   }
+
+  // The pass succeeded, so this line is the denominator the failure lines are
+  // read against — and `elapsedMs` is how a "why did deleting take half a
+  // minute" question gets answered later, from the log alone.
+  logger.info("Deleted the worktree's contents:", {
+    worktreePath: info.path,
+    entries: contents.entries,
+    deleted: contents.deleted,
+    elapsedMs: contentsElapsedMs,
+  });
 
   // Steps 5–7.
   const finish = await finishWorktreeRemoval({

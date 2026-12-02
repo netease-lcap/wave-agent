@@ -596,6 +596,13 @@ export async function clearReparsePoints(
 /** The root gitfile's name — the one entry steps 4 and 5 diverge over. */
 const GITFILE_NAME = ".git";
 
+/** What a top-level entry of the worktree is on disk, read off the failure path. */
+export type WorktreeEntryKind =
+  | "directory"
+  | "reparse-point"
+  | "file"
+  | "unknown";
+
 /**
  * Step 4: delete everything under the worktree **except** the root `.git`.
  *
@@ -626,6 +633,39 @@ export interface WorktreeContentRemoval {
    * `dropWorktreeRegistration`.
    */
   deleted: number;
+  /**
+   * Top-level entries the tree held, `.git` included — the space `deleted` is a
+   * partial count of. Stopping at the first of two entries and stopping after
+   * turning over a whole checkout are different stories.
+   */
+  entries: number;
+  /**
+   * The entry the pass died on, with what it is on disk. The errno cannot name
+   * it, and the name is what a diagnosis hangs on: `node_modules` is pnpm's
+   * junction tree, `packages` is ordinary content, a stray file is neither.
+   */
+  failedEntry: { name: string; kind: WorktreeEntryKind } | null;
+}
+
+/**
+ * Name the entry a delete failed on. One `lstat` on the failure path only: a
+ * directory that could not be emptied and a reparse point that could not be
+ * replaced reach the top with very different errnos.
+ */
+function describeFailedEntry(
+  root: string,
+  name: string,
+): { name: string; kind: WorktreeEntryKind } {
+  try {
+    const entry = fs.lstatSync(path.join(root, name));
+    if (entry.isSymbolicLink()) return { name, kind: "reparse-point" };
+    if (entry.isDirectory()) return { name, kind: "directory" };
+    return { name, kind: entry.isFile() ? "file" : "unknown" };
+  } catch {
+    // Gone between the readdir and the delete — which is information too: this
+    // entry is not what held the pass up.
+    return { name, kind: "unknown" };
+  }
 }
 
 export async function removeWorktreeContents(
@@ -643,6 +683,8 @@ export async function removeWorktreeContents(
     return {
       error: errnoOf(error) === "ENOENT" ? null : error,
       deleted: 0,
+      entries: 0,
+      failedEntry: null,
     };
   }
   let deleted = 0;
@@ -656,11 +698,16 @@ export async function removeWorktreeContents(
         force: true,
       });
     } catch (error) {
-      return { error, deleted };
+      return {
+        error,
+        deleted,
+        entries: entries.length,
+        failedEntry: describeFailedEntry(root, entry.name),
+      };
     }
     deleted++;
   }
-  return { error: null, deleted };
+  return { error: null, deleted, entries: entries.length, failedEntry: null };
 }
 
 /**

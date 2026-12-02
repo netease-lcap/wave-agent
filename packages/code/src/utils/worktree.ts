@@ -20,6 +20,7 @@ import {
   finishWorktreeRemoval,
   prepareWorktreeRemoval,
   removeWorktreeContents,
+  type WorktreeContentRemoval,
 } from "wave-agent-sdk";
 import { logger } from "./logger.js";
 
@@ -391,6 +392,21 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+interface WorktreeContentAttempts {
+  error: unknown | null;
+  deleted: number;
+  /** Passes that ran. More than one means the first ones hit something transient. */
+  attempts: number;
+  /** The whole step, retries and their sleeps included. */
+  elapsedMs: number;
+  /**
+   * The last pass's own facts. `deleted` above is the high-water mark across
+   * every pass; these two describe the pass that actually answered.
+   */
+  entries: number;
+  failedEntry: WorktreeContentRemoval["failedEntry"];
+}
+
 /**
  * The shared `removeWorktreeContents` with the short retry above. Returns null
  * once every entry except `.git` is gone, the last error otherwise. Existence is
@@ -406,18 +422,41 @@ function sleep(ms: number): Promise<void> {
  */
 async function rmWorktreeContentsWithRetries(
   worktreePath: string,
-): Promise<{ error: unknown | null; deleted: number }> {
+): Promise<WorktreeContentAttempts> {
+  const startedAt = Date.now();
   let attempt = await removeWorktreeContents(worktreePath);
   // Keep the high-water mark: a retry re-reads the directory, so its count can
   // only be read as "how much of this pass deleted something".
   let deleted = attempt.deleted;
+  let attempts = 1;
   for (const delayMs of worktreeRemoveRetry.delaysMs) {
-    if (!attempt.error) return { error: null, deleted };
+    if (!attempt.error) break;
+    // One line per failed pass, and the only record of whether the failure was
+    // transient: an entry that clears on the next attempt was held by something
+    // that was still exiting, one that outlasts every delay was held by
+    // something else. `failedEntry` is the fact the errno cannot give.
+    const errno = (attempt.error as NodeJS.ErrnoException | undefined)?.code;
+    logger.warn(
+      `Worktree content delete attempt failed: path=${worktreePath} ` +
+        `attempt=${attempts} nextDelayMs=${delayMs}` +
+        (typeof errno === "string" ? ` code=${errno}` : "") +
+        ` failedEntry=${attempt.failedEntry?.name ?? "unknown"}` +
+        ` failedEntryKind=${attempt.failedEntry?.kind ?? "unknown"}` +
+        ` deleted=${attempt.deleted}/${attempt.entries}`,
+    );
     await sleep(delayMs);
     attempt = await removeWorktreeContents(worktreePath);
     deleted = Math.max(deleted, attempt.deleted);
+    attempts++;
   }
-  return { error: attempt.error, deleted };
+  return {
+    error: attempt.error,
+    deleted,
+    attempts,
+    elapsedMs: Date.now() - startedAt,
+    entries: attempt.entries,
+    failedEntry: attempt.failedEntry,
+  };
 }
 
 export interface WorktreeChanges {
@@ -791,6 +830,10 @@ export async function removeWorktree(
               `any more, but its git registration could not be dropped: `) +
           `path=${worktreePath} stage=contents` +
           (typeof errno === "string" ? ` code=${errno}` : "") +
+          ` attempts=${contents.attempts} elapsedMs=${contents.elapsedMs}` +
+          ` failedEntry=${contents.failedEntry?.name ?? "unknown"}` +
+          ` failedEntryKind=${contents.failedEntry?.kind ?? "unknown"}` +
+          ` deleted=${contents.deleted}/${contents.entries}` +
           ` ${describeRemovalFailure(contents.error, prepared.reparsePointUnremovable)} ` +
           (registration === null
             ? "registrationDropped=false"
@@ -802,6 +845,14 @@ export async function removeWorktree(
         contents.error,
       );
     } else {
+      // The retry timeline's happy ending: `attempts` is 1 on the ordinary path
+      // and only says something when it is not.
+      logger.info(
+        `Deleted the worktree's contents: path=${worktreePath} ` +
+          `attempts=${contents.attempts} elapsedMs=${contents.elapsedMs} ` +
+          `entries=${contents.entries}`,
+      );
+
       // Steps 5–7: unlink the pointer, remove the shell, and — if either fails —
       // drop git's registration of a directory that has no contents left to
       // check out. That decision may only be taken here, after the retries
