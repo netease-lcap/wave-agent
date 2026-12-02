@@ -376,8 +376,11 @@ async function launch() {
 // Ink under tsx takes seconds to boot, so "quiet" alone returns before the
 // first frame: require that something has actually been rendered.
 function isBusy() {
-  // components/LoadingIndicator.tsx renders "✻ Thinking " while a turn is live.
-  return screen.text().includes("Thinking");
+  // A live turn always renders the abort hint (components/LoadingIndicator.tsx:
+  // `Esc to abort`). The label is not a reliable signal: the focus view leaves
+  // that row as a bare `✻` and names the activity in the message list, so
+  // matching on "Thinking" alone reported every focus-view turn as finished.
+  return screen.text().includes("to abort");
 }
 async function waitIdle(timeout = 15000, quiet = 1000) {
   const until = Date.now() + timeout;

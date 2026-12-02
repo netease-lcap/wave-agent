@@ -184,10 +184,14 @@ describe("MessageList focus view", () => {
     await view.settle();
     const frame = view.lastFrame() ?? "";
     // The paragraph being written is not on screen at all — a text block is
-    // printed once, when it ends. The turn's state line is not a row here
-    // either: `ChatInterface` feeds `live.activity` to `LoadingIndicator`.
+    // printed once, when it ends. What the turn is doing is the list's one
+    // dynamic row (`Running Bash…`), without a `✻`: that one belongs to the
+    // `LoadingIndicator` row below, which keeps the tokens and the abort hint.
     expect(frame).not.toContain("先跑一遍");
-    expect(frame).not.toContain("Running");
+    // The live row wears the settled row's marker, so the lead does not jump
+    // when the round ends.
+    expect(frame).toContain("· Running Bash…");
+    expect(frame).not.toContain("✻");
     // Nothing of the segment itself, and no count line: it is still open.
     expect(frame).not.toContain("tool call");
 

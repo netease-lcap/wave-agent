@@ -396,9 +396,9 @@ describe("projectFocusView", () => {
       isStreaming: true,
     });
 
-    // The activity is a label, not a row: the open segment is still withheld
-    // (its call count would grow), but the state line never goes blank — the
-    // terminal prints "✻ Thinking | tokens | Esc to abort" throughout.
+    // The open segment is still withheld (its call count would grow), but the
+    // live row never goes blank: it names the activity, while the state row
+    // below keeps "tokens | Esc to abort" still.
     expect(kinds(rows)).toEqual(["question"]);
     expect(live).toEqual({ activity: "Thinking" });
   });

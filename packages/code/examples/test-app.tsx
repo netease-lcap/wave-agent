@@ -39,12 +39,13 @@ async function testApp() {
 
     stdin.write("\r"); // Enter key
 
+    // A live turn always renders the abort hint; the row carries no label.
     await waitFor(() =>
-      stripAnsiColors(lastFrame() || "").includes("✻ Thinking"),
+      stripAnsiColors(lastFrame() || "").includes("to abort"),
     );
 
     await waitFor(
-      () => !stripAnsiColors(lastFrame() || "").includes("✻ Thinking"),
+      () => !stripAnsiColors(lastFrame() || "").includes("to abort"),
       20 * 1000,
     );
     console.log("📸 Interface state after AI response:");

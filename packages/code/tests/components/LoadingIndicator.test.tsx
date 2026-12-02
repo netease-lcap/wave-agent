@@ -9,12 +9,13 @@ describe("LoadingIndicator", () => {
     expect(lastFrame()).toBe("");
   });
 
-  it("should show the AI thinking indicator with an abort hint", () => {
+  it("should show only the mark and the abort hint while a turn runs", () => {
     const { lastFrame } = render(<LoadingIndicator isLoading />);
     const frame = lastFrame();
-    expect(frame).toContain("✻ Thinking");
-    expect(frame).toContain("Esc");
-    expect(frame).toContain("to abort");
+    // No label in either view: the message list names the activity, and a label
+    // here would shove the count and the hint around as that word changes.
+    expect(frame).toContain("✻ Esc to abort");
+    expect(frame).not.toContain("Thinking");
     expect(frame).not.toContain("Compacting");
   });
 
@@ -63,22 +64,15 @@ describe("LoadingIndicator", () => {
     expect(lastFrame()).toContain("line one\\nline two");
   });
 
-  it("names what the turn is doing instead of adding a second line", () => {
+  it("keeps the mark, tokens and abort hint still while the turn runs", () => {
     const { lastFrame } = render(
-      <LoadingIndicator
-        isLoading
-        latestTotalTokens={1234}
-        activity="Running Bash…"
-      />,
+      <LoadingIndicator isLoading latestTotalTokens={1234} />,
     );
     const frame = lastFrame();
-    // One state row for the whole turn: the activity replaces the plain
-    // "Thinking" label here, and the tokens / abort hint stay on it.
-    expect(frame).toContain("✻ Running Bash…");
+    // The three things that must not move when the activity changes between
+    // `Running Bash…` and `Thinking`.
+    expect(frame).toContain("✻ 1,234 tokens | Esc to abort");
     expect(frame).not.toContain("Thinking");
-    expect(frame).toContain("1,234");
-    expect(frame).toContain("Esc");
-    expect(frame).toContain("to abort");
   });
 
   it("hands the row over to Compacting during an automatic compaction", () => {
@@ -87,7 +81,6 @@ describe("LoadingIndicator", () => {
         isLoading
         isCompacting
         latestTotalTokens={1234}
-        activity="Running Bash…"
         compactionStream="summarizing"
       />,
     );
@@ -97,7 +90,6 @@ describe("LoadingIndicator", () => {
     // abort hint belongs to a compaction.
     expect(frame).toContain("✻ Compacting");
     expect(frame).toContain("summarizing");
-    expect(frame).not.toContain("Running Bash…");
     expect(frame).not.toContain("Thinking");
     expect(frame).not.toContain("1,234");
     expect(frame).not.toContain("to abort");
