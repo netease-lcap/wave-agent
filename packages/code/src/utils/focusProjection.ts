@@ -215,11 +215,19 @@ const isKeptTool = (block: MessageBlock): boolean =>
 const classifyBlock = (message: Message, block: MessageBlock): BlockRole => {
   if (!isRenderedInFullView(block)) return "invisible";
   if (message.role === "user") {
-    // A prompt's text and images are the question; nothing else in a user
-    // message has a row here.
-    return block.type === "text" || block.type === "image"
-      ? "question"
-      : "invisible";
+    // A prompt's text and images are the question. A tool block on a user
+    // message is one too: bash mode's `!cmd` and a fork skill both hang their
+    // run on the user's own message, and that run is the user's doing, not the
+    // model's process. Folding it away printed neither the command nor its
+    // output, which for `!cmd` is the whole point of having run it.
+    switch (block.type) {
+      case "text":
+      case "image":
+      case "tool":
+        return "question";
+      default:
+        return "invisible";
+    }
   }
   switch (block.type) {
     case "text":
@@ -345,6 +353,15 @@ const projectRound = (
 
       switch (role) {
         case "question":
+          // A prompt's text and image blocks are never in flight; a user-side
+          // tool block is (`!cmd` runs for as long as it runs). Nothing about
+          // it can be printed yet — it has no output, and `<Static>` cannot
+          // correct a row — so it waits, and the live line reports what the
+          // user's own command is doing instead of "Thinking…".
+          if (pending) {
+            if (block.type === "tool" && block.name) liveTool = block.name;
+            return;
+          }
           rows.push({
             kind: "question",
             key,

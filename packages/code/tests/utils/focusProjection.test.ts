@@ -49,6 +49,24 @@ const tool = (name: string, options: ToolOptions = {}): MessageBlock => ({
 const assistant = (id: string, blocks: MessageBlock[]): Message =>
   message(id, "assistant", blocks);
 
+/**
+ * What `bashModeManager` hangs on the user's own message: the command is the
+ * block's parameters (a bare string, not JSON), and the output lands on that
+ * same block once, when the command ends.
+ */
+const bashModeBlock = (
+  stage: "end" | "running",
+  result?: string,
+): MessageBlock => ({
+  type: "tool",
+  name: "Bash",
+  parameters: "ls -la",
+  stage,
+  ...(result === undefined
+    ? {}
+    : { result, shortResult: result, success: true }),
+});
+
 const kinds = (rows: FocusRow[]) => rows.map((row) => row.kind);
 
 /** The call count each folded line reports, in row order. */
@@ -94,6 +112,61 @@ describe("projectFocusView", () => {
     // round atomic under the message-count truncation.
     expect(rows.map((row) => row.messageIndex)).toEqual([3, 3, 3, 3, 3, 3]);
     expect(live).toEqual({});
+  });
+
+  it("keeps a bash-mode command on the user's own message as a resident row", () => {
+    const messages = [
+      message("u-bang", "user", [
+        text("ls -la"),
+        bashModeBlock("end", "a.txt\nb.txt"),
+      ]),
+    ];
+
+    const { rows, live } = projectFocusView({ messages, isStreaming: false });
+
+    // The command and its output are what the user ran. Folding them away
+    // printed neither, so both stay: the echoed command, then the shell block
+    // that carries the output.
+    expect(kinds(rows)).toEqual(["question", "question"]);
+    expect(rows[1]).toMatchObject({
+      kind: "question",
+      block: { type: "tool" },
+    });
+    expect(live).toEqual({});
+  });
+
+  it("keeps a fork skill's run resident too, whatever the tool is called", () => {
+    const messages = [
+      message("u-skill", "user", [
+        text("/review"),
+        tool("review", { result: "done", success: true }),
+      ]),
+    ];
+
+    const { rows } = projectFocusView({ messages, isStreaming: false });
+
+    // The rule is "a tool block on the user's message is the user's own doing",
+    // not "a block named Bash": a fork skill fails the same way if it folds.
+    expect(kinds(rows)).toEqual(["question", "question"]);
+    expect(rows[1]).toMatchObject({
+      kind: "question",
+      block: { type: "tool" },
+    });
+  });
+
+  it("holds a running bash-mode block back and reports it on the live line", () => {
+    const { rows, live } = projectFocusView({
+      messages: [
+        message("u-bang", "user", [text("ls -la"), bashModeBlock("running")]),
+      ],
+      isStreaming: true,
+    });
+
+    // A row printed now would freeze with no output and no way to correct it,
+    // so only the echoed command is on screen; the activity line carries the
+    // rest instead of falling back to "Thinking…".
+    expect(kinds(rows)).toEqual(["question"]);
+    expect(live).toEqual({ activity: "Running Bash…" });
   });
 
   it("prints no fold line for a round that called no tools and thought nothing", () => {
