@@ -64,8 +64,7 @@
 .session-rail-card-title {
   /* 卡标题是「分组标题」，不是元数据：12px 是 `design-system.md` 给元数据定的
      下限档，标题停在这档会和 12px 摘要只差字重。这里取 14px/600（行高 22），与
-     同族面板标题 `.desktop-panel-toolbar-title`、卡片标题 `.session-card-title`
-     同档；实测 14/22 不改变卡高（78px）也不加溢出（列内容 1320 / 可视 1312，
+     同族面板标题 `.desktop-panel-toolbar-title` 同档；实测 14/22 不改变卡高（78px）也不加溢出（列内容 1320 / 可视 1312，
      与 12/20 时逐值相同）。 */
   min-width: 0;
   font-size: 14px;

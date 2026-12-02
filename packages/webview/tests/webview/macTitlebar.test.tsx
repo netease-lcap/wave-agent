@@ -327,48 +327,48 @@ describe("split-view: collapsed gutter follows the shell's expand-button signal"
   });
 });
 
-// 会话状态看板（「活动」视图）替换 pane rows 后占满窗口左缘：侧边栏收起时其顶栏
+// 整页视图（插件市场 / 创作集）替换 pane rows 后占满窗口左缘：侧边栏收起时其顶栏
 // 最左端同样要让出系统红绿灯区（否则「展开侧边栏」按钮被红绿灯压住，见 f7c736f6
 // 同源修复在对话顶栏的先例）。让位与对话顶栏共用 chat-header-mac-traffic 的 76px
-// 机制（DesktopApp.css 共享规则），此处锁住「收起态看板顶栏存在让位段且位于展开
+// 机制（DesktopApp.css 共享规则），此处锁住「收起态整页顶栏存在让位段且位于展开
 // 按钮之前」，以及全屏/Windows 两处负例。
-const queryBoardSpacer = () =>
-  document.querySelector(".session-board-mac-traffic");
+const queryPageSpacer = () =>
+  document.querySelector(".plugin-market-page .desktop-page-mac-traffic");
 
-/** 侧边栏展开态打开看板，再收起侧边栏——真实用户进入「看板 + 收起」两态的顺序
-    （收起后侧栏整条不渲染，活动按钮随之消失，无法再打开看板）。 */
-function openBoardThenCollapseSidebar() {
-  fireEvent.click(screen.getByTestId("desktop-sidebar-activity"));
-  expect(screen.getByTestId("session-board")).toBeInTheDocument();
+/** 侧边栏展开态打开整页，再收起侧边栏——真实用户进入「整页 + 收起」两态的顺序
+    （收起后侧栏整条不渲染，入口按钮随之消失，无法再打开整页）。 */
+function openWholePageThenCollapseSidebar() {
+  fireEvent.click(screen.getByTestId("desktop-plugin-market"));
+  expect(screen.getByTestId("plugin-market-page")).toBeInTheDocument();
   fireEvent.click(screen.getByTestId("desktop-sidebar-collapse"));
   expect(querySidebar()).toBeNull();
 }
 
-describe("session board: collapsed traffic-light clearance (real macOS)", () => {
-  it("reserves the gutter ahead of the board's expand button once collapsed", () => {
+describe("whole-page view: collapsed traffic-light clearance (real macOS)", () => {
+  it("reserves the gutter ahead of the page's expand button once collapsed", () => {
     window.waveHostType = "desktop";
     window.wavePlatform = "darwin";
     renderDesktopApp();
 
-    // Expanded → the board is not at the window edge; no gutter, no expand button.
-    fireEvent.click(screen.getByTestId("desktop-sidebar-activity"));
-    expect(queryBoardSpacer()).toBeNull();
+    // Expanded → the page is not at the window edge; no gutter, no expand button.
+    fireEvent.click(screen.getByTestId("desktop-plugin-market"));
+    expect(queryPageSpacer()).toBeNull();
     expect(
-      screen.queryByTestId("session-board-expand-sidebar"),
+      screen.queryByTestId("plugin-market-expand-sidebar"),
     ).not.toBeInTheDocument();
 
-    // Collapse → the board's toolbar occupies the left edge: it must clear the
+    // Collapse → the page toolbar occupies the left edge: it must clear the
     // traffic lights before the expand button it now hosts.
     fireEvent.click(screen.getByTestId("desktop-sidebar-collapse"));
     expect(querySidebar()).toBeNull();
 
-    const spacer = queryBoardSpacer();
-    const expand = screen.getByTestId("session-board-expand-sidebar");
+    const spacer = queryPageSpacer();
+    const expand = screen.getByTestId("plugin-market-expand-sidebar");
     expect(spacer).not.toBeNull();
     // The gutter shares the chat header's 76px mechanism (single definition).
     expect(
       document
-        .querySelector(".session-board-toolbar")!
+        .querySelector(".plugin-market-page .desktop-page-toolbar")!
         .contains(spacer as Node),
     ).toBe(true);
     // …and sits before the expand button in document order (safe area → button).
@@ -378,33 +378,33 @@ describe("session board: collapsed traffic-light clearance (real macOS)", () => 
     ).toBeTruthy();
   });
 
-  it("drops the board gutter while fullscreen and restores it after", () => {
+  it("drops the page gutter while fullscreen and restores it after", () => {
     window.waveHostType = "desktop";
     window.wavePlatform = "darwin";
     renderDesktopApp();
-    openBoardThenCollapseSidebar();
+    openWholePageThenCollapseSidebar();
 
-    expect(queryBoardSpacer()).not.toBeNull();
+    expect(queryPageSpacer()).not.toBeNull();
     sendHostMessage(fixtures.desktopFullScreen({ fullScreen: true }));
-    expect(queryBoardSpacer()).toBeNull();
+    expect(queryPageSpacer()).toBeNull();
     // The expand button stays put (row start) — no gutter to clear.
     expect(
-      screen.getByTestId("session-board-expand-sidebar"),
+      screen.getByTestId("plugin-market-expand-sidebar"),
     ).toBeInTheDocument();
     sendHostMessage(fixtures.desktopFullScreen({ fullScreen: false }));
-    expect(queryBoardSpacer()).not.toBeNull();
+    expect(queryPageSpacer()).not.toBeNull();
   });
 
-  it("renders no board gutter on Windows/Linux (native title bar kept)", () => {
+  it("renders no page gutter on Windows/Linux (native title bar kept)", () => {
     window.waveHostType = "desktop";
     window.wavePlatform = "win32";
     renderDesktopApp();
-    openBoardThenCollapseSidebar();
+    openWholePageThenCollapseSidebar();
 
-    expect(queryBoardSpacer()).toBeNull();
+    expect(queryPageSpacer()).toBeNull();
     // The collapsed toolbar still hosts the expand button — just no clearance.
     expect(
-      screen.getByTestId("session-board-expand-sidebar"),
+      screen.getByTestId("plugin-market-expand-sidebar"),
     ).toBeInTheDocument();
   });
 });

@@ -372,8 +372,8 @@ describe("顶栏 / 品牌行图标组的间距", () => {
     b.getBoundingClientRect().left - a.getBoundingClientRect().right;
 
   it("桌面端：顶栏与品牌行都是 8px（24×24 盒）", async () => {
-    // 真机 Windows/Linux 形态：不渲染窗口行，「收起侧边栏」与「活动」同处品牌
-    // 行右侧那个图标组 —— 只有这个形态下那个 gap 才读得到两颗按钮。
+    // 真机 Windows/Linux 形态：不渲染窗口行，「收起侧边栏」落在品牌行右侧那个
+    // 图标组里（原「活动」按钮已随会话状态看板移除，组内只剩这一颗）。
     window.waveHostType = "desktop";
     window.wavePlatform = "linux";
     try {
@@ -399,9 +399,12 @@ describe("顶栏 / 品牌行图标组的间距", () => {
 
       const actions = document.querySelector(".desktop-sidebar-actions")!;
       const actionButtons = Array.from(actions.querySelectorAll("button"));
-      expect(actionButtons).toHaveLength(2);
+      // 组内只剩「收起侧边栏」一颗，8px 已无从在组内量（改由顶栏那两颗量）；
+      // 这里守住「按钮仍是 24×24 盒」与「组内 gap 仍是 8」两条，将来加第二颗时
+      // 直接沿用同一档。
+      expect(actionButtons).toHaveLength(1);
+      expect(actionButtons[0].getBoundingClientRect().width).toBe(24);
       expect(gapOf(actions)).toBe(8);
-      expect(gapBetween(actionButtons[0], actionButtons[1])).toBe(8);
     } finally {
       delete window.waveHostType;
       delete window.wavePlatform;

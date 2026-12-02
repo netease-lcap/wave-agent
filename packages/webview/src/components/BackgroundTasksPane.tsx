@@ -363,8 +363,8 @@ export const BackgroundTasksPane: React.FC<BackgroundTasksPaneProps> = ({
       toolbar={
         <>
           {/* 1126 评论（点 `button.preview-pane-button.background-tasks-back`）：
-              「这里返回，应该带着后台任务的文案一起」，参照物 = 看板
-              `button.session-board-back`「返回当前会话」。详情态的返回键因此从
+              「这里返回，应该带着后台任务的文案一起」，参照物 = 整页视图
+              `button.desktop-page-back`「返回当前会话」。详情态的返回键因此从
               「一枚 24×24 纯图标键 + 右侧独立标题」合成「‹图标› 后台任务」一颗键，
               标题不再单独渲染（否则同一句话出现两次）；列表态没有返回键，标题照旧。 */}
           {selectedTask ? (

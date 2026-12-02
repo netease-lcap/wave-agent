@@ -3,9 +3,9 @@ import { SidebarExpandIcon } from "./HeaderIcons";
 import { Tooltip } from "./Tooltip";
 import SettingsPluginView from "./SettingsPluginView";
 import "../styles/PluginMarketPage.css";
-// 顶栏直接复用看板的壳类（`.session-board-*`，见下方说明），显式引入其样式，
+// 顶栏直接复用整页壳类（`.desktop-page-*`，见下方说明），显式引入其样式，
 // 不依赖别处 import 的副作用。
-import "../styles/SessionBoard.css";
+import "../styles/DesktopPage.css";
 
 /**
  * 插件市场整页（desktop 独有）。
@@ -13,8 +13,8 @@ import "../styles/SessionBoard.css";
  * spec ecosystem/plugin.md 用户故事「插件市场」场景 1/2：从首页侧边栏「新对话」
  * 下方的入口打开，替换会话区（会话侧边栏保留、页面自带返回），入口是开关。
  *
- * 形态与「会话状态看板」（SessionBoard）同源——同为「替换会话区的整页视图」，
- * 故顶栏沿用看板那套壳类（`.session-board-toolbar` / `-back` / `-icon-btn` /
+ * 形态与创作集整页同源——同为「替换会话区的整页视图」（spec desktop-artifacts.md），
+ * 故顶栏沿用同一套整页壳类（`.desktop-page-toolbar` / `-back` / `-icon-btn` /
  * `-toolbar-divider` / `-mac-traffic`，含各自的深色覆盖），只新增页面根与内容区；
  * 否则收起侧边栏时会出现第二套红绿灯让位偏移（spec desktop-shell.md 场景 3 要求
  * 顶栏共用同一段让位机制）。
@@ -25,7 +25,7 @@ import "../styles/SessionBoard.css";
 export interface PluginMarketPageProps {
   /** 返回当前会话（顶栏返回钮；与再次点击侧边栏入口等价）。 */
   onBack: () => void;
-  /** 侧边栏已收起：顶栏补「展开侧边栏」入口与分割线（看板同款）。 */
+  /** 侧边栏已收起：顶栏补「展开侧边栏」入口与分割线（创作集同款）。 */
   collapsed?: boolean;
   onExpandSidebar?: () => void;
   /** macOS 隐藏标题栏 + 侧边栏收起 + 非全屏：顶栏最左端让出红绿灯区。 */
@@ -41,10 +41,10 @@ export const PluginMarketPage: React.FC<PluginMarketPageProps> = ({
   vscode,
 }) => (
   <div className="plugin-market-page" data-testid="plugin-market-page">
-    <div className="session-board-toolbar">
+    <div className="desktop-page-toolbar">
       {macTrafficSpacer && (
         <div
-          className="session-board-mac-traffic"
+          className="desktop-page-mac-traffic"
           aria-hidden="true"
           data-testid="plugin-market-mac-traffic"
         />
@@ -55,7 +55,7 @@ export const PluginMarketPage: React.FC<PluginMarketPageProps> = ({
             <Tooltip text="展开侧边栏" position="bottom">
               <button
                 type="button"
-                className="session-board-icon-btn"
+                className="desktop-page-icon-btn"
                 onClick={onExpandSidebar}
                 data-testid="plugin-market-expand-sidebar"
                 aria-label="展开侧边栏"
@@ -64,12 +64,12 @@ export const PluginMarketPage: React.FC<PluginMarketPageProps> = ({
               </button>
             </Tooltip>
           )}
-          <span className="session-board-toolbar-divider" />
+          <span className="desktop-page-toolbar-divider" />
         </>
       )}
       <button
         type="button"
-        className="session-board-back"
+        className="desktop-page-back"
         onClick={onBack}
         title="返回当前会话"
         data-testid="plugin-market-back"

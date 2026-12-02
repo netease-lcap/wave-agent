@@ -82,11 +82,11 @@
 
 /* macOS 隐藏标题栏 + 侧边栏收起：占据窗口左端的视图顶栏让出系统红绿灯区域
    （约 76px），该段为 44px 高的窗口拖拽区，红绿灯由系统绘制其上（对话顶栏
-   ChatApp macTrafficSpacer、会话状态看板 SessionBoard macTrafficSpacer，
-   spec「macOS 隐藏标题栏」场景 3）。收起态控件整体右移，不被红绿灯遮挡。
+   ChatApp macTrafficSpacer 与两个整页视图（插件市场 / 创作集）的
+   macTrafficSpacer，spec「macOS 隐藏标题栏」场景 3）。收起态控件整体右移，不被红绿灯遮挡。
    两者共用这一处让位定义（同一 76px 拖拽段），勿各写一套偏移数值。 */
 .chat-header-mac-traffic,
-.session-board-mac-traffic {
+.desktop-page-mac-traffic {
   -webkit-app-region: drag;
   user-select: none;
   align-self: stretch;
@@ -192,24 +192,6 @@
 
 .desktop-sidebar-more-btn:hover {
   background-color: var(--vscode-toolbar-hoverBackground);
-}
-
-/* Batch 2 会话状态看板: brand-row 活动 button active state — icon fills
-   brand red + a light red tint background (prototype #c1292e icon on
-   #ffebe8 tint, 6px radius). */
-.desktop-sidebar-more-btn.is-active {
-  color: var(--vscode-brand-primary, #c1292e);
-  background-color: #ffebe8;
-}
-
-/* Dark theme: the fixed #ffebe8 light tint would glare — use a red-tinted
-   translucent wash over the sidebar background instead. */
-html[data-theme="dark"] .desktop-sidebar-more-btn.is-active {
-  background-color: color-mix(
-    in srgb,
-    var(--vscode-brand-primary, #c1292e) 18%,
-    transparent
-  );
 }
 
 .desktop-sidebar-new-chat {

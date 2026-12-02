@@ -46,8 +46,8 @@ export const DesktopApp: React.FC<DesktopAppProps> = ({ vscode }) => {
     null,
   );
   const [sessionTree, setSessionTree] = useState<DesktopSessionGroup[]>([]);
-  // 行内重命名的乐观标题：会话树是宿主推送的快照（侧边栏行与会话看板卡片同源
-  // 读取），改名的即时反馈落在这里；下一次 desktopSessionTree 到达即清空——
+  // 行内重命名的乐观标题：会话树是宿主推送的快照（侧边栏行直接读它），改名的
+  // 即时反馈落在这里；下一次 desktopSessionTree 到达即清空——
   // 成功的推送已带新标题，失败的推送没来、回滚由 useSessionRename 显式写回。
   const [sessionTitleOverrides, setSessionTitleOverrides] = useState<
     Record<string, string>
@@ -266,14 +266,14 @@ export const DesktopApp: React.FC<DesktopAppProps> = ({ vscode }) => {
   );
 
   // 会话重命名（spec desktop-sessions.md「会话重命名（侧边栏行内编辑）」）：乐观
-  // 更新落在会话树上，因此侧边栏行、看板卡片同时变；当前分屏里该会话的头部由
-  // 宿主推送的 updateCurrentSession 更新。
+  // 更新落在会话树上，因此侧边栏行立即变；当前分屏里该会话的头部由宿主推送的
+  // updateCurrentSession 更新。
   const applySessionTitle = useCallback((sessionId: string, title: string) => {
     setSessionTitleOverrides((prev) => ({ ...prev, [sessionId]: title }));
   }, []);
   const renameSession = useSessionRename(vscode, applySessionTitle);
 
-  // 覆盖生效后的会话树：侧边栏行与会话看板卡片读的都是它。
+  // 覆盖生效后的会话树：侧边栏行读的就是它。
   const effectiveSessionTree = useMemo(() => {
     if (Object.keys(sessionTitleOverrides).length === 0) return sessionTree;
     return sessionTree.map((group) =>

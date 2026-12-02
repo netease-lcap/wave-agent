@@ -576,7 +576,7 @@ describe("input drafts per session (desktop-sessions.md 会话管理 scenario 11
     });
     const input = screen.getByTestId("message-input");
 
-    // 打完字立刻卸载（打开设置页 / 会话看板就是这个时序）：150ms 防抖还没到点。
+    // 打完字立刻卸载（打开设置页就是这个时序）：150ms 防抖还没到点。
     await setInputText(input, "把重试次数改成 3 次");
     vscode.postMessage.mockClear();
     unmount();

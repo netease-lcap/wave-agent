@@ -24,7 +24,7 @@ interface PendingRename {
  *
  * 乐观更新由调用方通过 `applyTitle` 落进自己的状态：webview 头部注入的是
  * reducer 的 RENAME_SESSION（sessions 列表 + currentSession），桌面注入的是
- * 会话树的本地覆盖（侧边栏行 + 看板卡片一起变）。失败时用同一入口写回原标题，
+ * 会话树的本地覆盖（侧边栏行随它一起变）。失败时用同一入口写回原标题，
  * 回滚走的就是同一条路径。
  */
 export function useSessionRename(

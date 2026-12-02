@@ -17014,7 +17014,7 @@ describe("renameSession", () => {
       method: "renameSession",
       params: { sessionId: "s1", workdir: "/work/a", title: "我的标题" },
     });
-    // 索引同步（侧边栏/看板/恢复后的头部都读它）。
+    // 索引同步（侧边栏/恢复后的头部都读它）。
     expect(
       store.getSessionIndex().find((e) => e.sessionId === "s1")?.title,
     ).toBe("我的标题");
@@ -17025,7 +17025,7 @@ describe("renameSession", () => {
       title: "我的标题",
       ok: true,
     });
-    // 侧边栏与会话看板的快照刷新也带上新标题。
+    // 侧边栏的快照刷新也带上新标题。
     const tree = sent("desktopSessionTree").at(-1);
     const titles = (
       tree?.groups as Array<{ sessions: Array<{ title: string }> }>

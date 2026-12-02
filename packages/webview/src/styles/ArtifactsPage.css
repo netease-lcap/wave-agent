@@ -1,5 +1,5 @@
 /**
- * 创作集整页（desktop 独有）。顶栏沿用看板壳类（`.session-board-*`），这里只写
+ * 创作集整页（desktop 独有）。顶栏沿用整页壳类（`.desktop-page-*`），这里只写
  * 内容区与表格/弹层/侧栏分类。列宽按需求文档 v1.19 的复刻口径：发布人 220、
  * 最近发布时间 170、分享给 255、操作自适应，文件名列吸收剩余宽度。
  */
@@ -15,7 +15,7 @@
   min-width: 0;
   min-height: 0;
   /* 与插件市场同底（设计师 1023 预览评论，点 `div.artifacts-content` 与
-     `div.session-board-toolbar`「背景色和插件市场保持一致」）：整页视图占的正是
+     `div.desktop-page-toolbar`「背景色和插件市场保持一致」）：整页视图占的正是
      `.chat-container` 的位置，插件市场根面画的是 --vscode-panel-background。
      此前本页画 editor-background —— 深色档两者不同（node 侧 #1f1f1f vs #191a1b，
      宿主注入档实测 #181A1B vs #111314），于是整页连同顶栏、内容区都比侧栏/新对话
@@ -24,13 +24,13 @@
   color: var(--vscode-foreground, #202328);
 }
 
-/* 顶栏通栏在本页要单独收口：共享的 `.session-board-toolbar` 用 `margin: 0 -16px`
-   抵消「看板 / 插件市场」容器的 16px 左右 padding，而 `.artifacts-page` 没有左右
+/* 顶栏通栏在本页要单独收口：共享的 `.desktop-page-toolbar` 用 `margin: 0 -16px`
+   抵消插件市场容器的 16px 左右 padding，而 `.artifacts-page` 没有左右
    padding（内容列自用 `.artifacts-content` 的 24px 内衬）→ 负 margin 会把顶栏连同
-   「返回当前会话」顶出页面左缘 16px（实测顶栏 x=244/w=1212、返回键 x=252；看板与
-   插件市场为 x=260/w=1180、x=268）。桌面端把左右负 margin 收回 0，返回键落到 268，
-   与另两页逐值一致。 */
-[data-host="desktop"] .artifacts-page .session-board-toolbar {
+   「返回当前会话」顶出页面左缘 16px（实测顶栏 x=244/w=1212、返回键 x=252；插件市场
+   为 x=260/w=1180、x=268）。桌面端把左右负 margin 收回 0，返回键落到 268，与插件
+   市场逐值一致。 */
+[data-host="desktop"] .artifacts-page .desktop-page-toolbar {
   margin-left: 0;
   margin-right: 0;
   /* 设计师 2026-11-11：「顶部的返回还是要居左，和插件市场保持一致」——
@@ -38,9 +38,9 @@
      逐值一致）。内容区限宽只作用于页头 / tab 行 / 列表。 */
 }
 
-/* 设计师 2026-10-23 预览评论：点 `span.session-board-title`「会话状态」= 参照物，
+/* 设计师 2026-10-23 预览评论：点 `span.desktop-page-title`「会话状态」= 参照物，
    点 `div.artifacts-content`=「创作集的左边距可以和活动页保持一致」。
-   实测（1440×900、dpr2）：两个整页的根都起于 x=260；活动页 `.session-board` 用
+   实测（1440×900、dpr2）：两个整页的根都起于 x=260；活动页 `.desktop-page` 用
    `padding: 0 16px 16px`，标题行 / 列区 / 卡片左缘都是 276；本页此前左内衬 24px，
    内容列（表头、表格、分类侧栏）左缘落到 284 —— 比活动页多 8px。
    故左内衬 24 → 16，内容左缘 284 → 276，与活动页逐值一致；顶栏「返回当前会话」
@@ -123,7 +123,7 @@
 
    2026-11-13 评论（锚在本键「默认视图」）「选择器在选中态状的时候颜色还是不对，再参考下」
    —— 她指的参照件是设置页下拉 `[data-testid=settings-select-language]`「中文」，同批已
-   收口的看板筛选器 `.session-board-filter` 走的是同一套。改前的三态是「普通按钮」语言：
+   同批收口的设置页下拉走的是同一套。改前的三态是「普通按钮」语言：
    静止透明底 + `--vscode-panel-border` 浅边，hover 铺一层 `--cc-fill-hover` 灰，展开再
    加深成 `--cc-fill-pressed` —— 展开态于是变成一块**带浅边的灰块**，看着像「被按住的
    按钮」，而参照件是「字段底 + 一行深描边」：浅色 灰底 #E7E9ED/边 #E4E7ED ↔ 白底
@@ -131,7 +131,7 @@
    契约 §Desktop form field colors and focus 三档 + 「Hover changes only border color,
    not field background」+ §Desktop select trigger「While the popup is expanded, retain
    the trigger's focus/active border」「Do not confuse an open trigger with a permanently
-   selected menu option」⇒ 三态一律改走 `--cc-field-*`（= 设置页下拉、看板筛选器同一族），
+   selected menu option」⇒ 三态一律改走 `--cc-field-*`（= 设置页下拉同一族），
    只换颜色，几何（110×32 / r8 / 内衬 0 8px）与三角一律不动。 */
 .artifacts-view-btn {
   display: inline-flex;
@@ -166,8 +166,7 @@
    默认焦点环 `outline: auto 1px` rgb(0,95,204)，那圈蓝不属于 token 族，还在 r8 盒
    外面又套一层圆角，看起来像「这个键没被收口过」。契约 §Input fields：「Focus uses a
    1px border/outline aligned with the existing edge … no layout shift」⇒ 就地换描边色，
-   与设置页下拉 `.settings-select-trigger`、会话看板筛选器 `.session-board-filter` 同一条
-   字段焦点档（浅 #565A60 / 深 #A0A5A8）；**不用**本页图标键那颗 2px 内收环
+   与设置页下拉 `.settings-select-trigger` 同一条字段焦点档（浅 #565A60 / 深 #A0A5A8）；**不用**本页图标键那颗 2px 内收环
    （`.artifacts-header-icon-btn`）—— 那是图标键的配方，这颗是选择器（select trigger）。
    写在 hover / 展开之后：同特异性 (0,2,0) 时焦点态压过 hover 那条描边；底色只由静止
    那条（字段底）管，hover / 展开 / 焦点都不动它。展开中被 Tab 进来同样保持这一档（契约
@@ -190,8 +189,7 @@
 /* 下箭头（1113 评论 `svg.artifacts-view-caret`「这个三角也太小了」）：原来复用自绘
    的 `ChevronDownIcon`，12px 盒里墨迹像素实测只有 4.0×2.5。按契约 §Desktop select trigger
    「Reuse the current CC downward-chevron vector (not a Unicode triangle)：visible
-   artwork approximately 8×4.5px」换成官方矢量 —— 画法同本页 `select` 的箭头与会话
-   看板筛选器：**元素盒 = 墨迹盒 8×4.5**，mask 取 16×16 矢量正中的同一窗口，盒子不再
+   artwork approximately 8×4.5px」换成官方矢量 —— 画法同本页 `select` 的箭头：**元素盒 = 墨迹盒 8×4.5**，mask 取 16×16 矢量正中的同一窗口，盒子不再
    含字形透明边。右内衬随按钮的 8px 对称内衬走（= 契约的「右内衬 8px」）。
 
    2026-11-13「三角上翻颜色什么都不对」：
@@ -214,8 +212,8 @@
 }
 
 /* 三角墨色 —— 她 2026-11-13「按照规范统一，三角也要改」+ 追加「选中以后，就算鼠标
-   移开也不变色」：与同批收口的看板筛选器 `.session-board-filter-arrow` 走同一条两档模型
-   （那支是设计师连裁四轮的成品）：
+   移开也不变色」：与同批收口的设置页下拉三角走同一条两档模型（那一支是设计师连裁
+   四轮的成品）：
      · 静止 = `--cc-text-secondary`（浅 #6C7076）/ `--cc-text-placeholder`（深 #858B8F）
        —— 同一个中性梯度上比正文各退一格，对字段底 4.98:1 / 4.90:1，两主题弱化程度对齐；
        三角是装饰符号，退到「看得见但不抢文字」的浓度；

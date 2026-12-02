@@ -38,7 +38,7 @@
 }
 
 /* 深色档的菜单描边跟族内现状走 12% 白（`.plus-menu` / `.permission-mode-menu` /
-   `.session-board-filter-menu` 三处都是这么写的），`--cc-border-lighter` 的深色档
+   `.settings-select-menu` 三处都是这么写的），`--cc-border-lighter` 的深色档
    #2D3133 比它深 16/255 —— 同屏两个菜单并排时能看出两条线不一样重。浅色档没有这
    层分歧（token = #EBEEF5，与「+」菜单逐值相等），所以只在深色覆盖。
    token 与族现状不一致这件事本身归 skill 侧收口，见报告待裁。 */

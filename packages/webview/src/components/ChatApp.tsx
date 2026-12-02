@@ -56,7 +56,6 @@ import SettingsPage from "./SettingsPage";
 import type { AgentsConflict, AgentsScope, NavKey } from "./SettingsPage";
 import type { AgentsReadState } from "../utils/agentsReadState";
 import { agentsReadStateFromMessage } from "../utils/agentsReadState";
-import { SessionBoard } from "./SessionBoard";
 import { SessionListPopup } from "./SessionListPopup";
 import type {
   ContextBreakdown,
@@ -989,9 +988,8 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   // 两个 prefill 应用 effect 位于 handleOpenFile 定义之前（组件体后部 const 有
   // TDZ），经 ref 调用最新实现绕开声明顺序（同下方 togglePanelRef 模式）。
   const openFileRef = useRef<(path: string) => void>(() => {});
-  const [sessionBoardOpen, setSessionBoardOpen] = useState(false);
   // 插件市场整页（spec ecosystem/plugin.md「插件市场」场景 1/2）：侧边栏入口打开的
-  // 整页视图，同为「后开者优先」——与设置页、会话状态看板互斥。
+  // 整页视图，同为「后开者优先」——与设置页、创作集互斥。
   const [pluginMarketOpen, setPluginMarketOpen] = useState(false);
   // 创作集整页（spec desktop/desktop-artifacts.md）：与插件市场同为账号级整页，
   // 两者互斥（同一时刻只覆盖 pane 行一次）。
@@ -1780,14 +1778,11 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   // shell). Ref mirror for use inside stable callbacks.
   const paneIdRef = useRef<string | undefined>(paneId);
   // Latest mirrors for the once-registered message listener: whether this root
-  // instance currently renders the pane rows (vs. the settings page / session
-  // board / plugin market full page, which replace the rows and unmount the pane
+  // instance currently renders the pane rows (vs. the settings page / plugin
+  // market / artifacts full page, which replace the rows and unmount the pane
   // ChatApps).
-  const rowsVisibleRef = useRef(
-    !settingsOpen && !sessionBoardOpen && !pluginMarketOpen,
-  );
-  rowsVisibleRef.current =
-    !settingsOpen && !sessionBoardOpen && !pluginMarketOpen && !artifactsOpen;
+  const rowsVisibleRef = useRef(!settingsOpen && !pluginMarketOpen);
+  rowsVisibleRef.current = !settingsOpen && !pluginMarketOpen && !artifactsOpen;
 
   // Keep stateRef in sync with state
   useEffect(() => {
@@ -4536,7 +4531,6 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   const handlePrefillPrompt = useCallback(
     (prompt: string, openFile?: string) => {
       setSettingsOpen(false);
-      setSessionBoardOpen(false);
       const panes = host?.panes;
       if ((panes?.length ?? 0) > 0) {
         setPendingPrefill({
@@ -4588,32 +4582,15 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     setPendingPrefill((prev) => (prev?.nonce === nonce ? null : prev));
   }, []);
 
-  // Batch 2 session board (desktop): 活动 button is a toggle — it opens the
-  // board when closed and closes it when already open (spec 场景 7); the
-  // board's 返回当前会话 also closes it (spec 场景 6). Settings and board are
-  // mutually exclusive — opening the board closes settings.
-  //
   // 2026-10-23 评论（点 `button.desktop-sidebar-new-chat.is-active`「创作集」）：
-  // 「创作集选中后，还能同时选中插件市场是不对的」——侧栏三个整页入口（活动 /
-  // 插件市场 / 创作集）必须互斥（后开者优先）：只开一个、侧栏也只亮一个。
-  const handleToggleSessionBoard = useCallback(() => {
-    setSessionBoardOpen((prev) => !prev);
-    setSettingsOpen(false);
-    setPluginMarketOpen(false);
-    setArtifactsOpen(false);
-  }, []);
-
-  const handleCloseSessionBoard = useCallback(() => {
-    setSessionBoardOpen(false);
-  }, []);
-
+  // 「创作集选中后，还能同时选中插件市场是不对的」——侧栏两个整页入口（插件市场 /
+  // 创作集）必须互斥（后开者优先）：只开一个、侧栏也只亮一个。
   // 插件市场整页（desktop，spec ecosystem/plugin.md「插件市场」场景 1/2）：侧边栏
-  // 入口是开关——未打开则打开，已打开则关闭；与设置页、会话状态看板、创作集互斥
+  // 入口是开关——未打开则打开，已打开则关闭；与设置页、创作集互斥
   // （后开者优先）。返回当前会话与再次点击入口同效（场景 2）。
   const handleTogglePluginMarket = useCallback(() => {
     setPluginMarketOpen((prev) => !prev);
     setSettingsOpen(false);
-    setSessionBoardOpen(false);
     setArtifactsOpen(false);
   }, []);
 
@@ -4624,7 +4601,6 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   const handleToggleArtifacts = useCallback(() => {
     setArtifactsOpen((prev) => !prev);
     setSettingsOpen(false);
-    setSessionBoardOpen(false);
     setPluginMarketOpen(false);
   }, []);
 
@@ -4654,7 +4630,6 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   const handleOpenPluginMarket = useCallback(() => {
     setPluginMarketOpen(true);
     setSettingsOpen(false);
-    setSessionBoardOpen(false);
     setArtifactsOpen(false);
   }, []);
 
@@ -4820,8 +4795,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
           }
           setPluginMarketOpen(true);
           setSettingsOpen(false);
-          setSessionBoardOpen(false);
-          // 侧栏三个整页入口互斥：/plugin 打开插件市场时也要收起创作集，
+          // 侧栏两个整页入口互斥：/plugin 打开插件市场时也要收起创作集，
           // 否则会同时亮两个入口（2026-10-23 评论）。
           setArtifactsOpen(false);
           return;
@@ -7872,8 +7846,8 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   );
 
   // Batch 2 settings full-page (desktop): rendered in place of chatContainer
-  // when settingsOpen. The board and settings are mutually exclusive (opening
-  // one closes the other, see handleToggleSessionBoard).
+  // when settingsOpen. Settings and the whole-page entries (plugin market /
+  // artifacts) are mutually exclusive — opening one closes the other.
   const settingsPage = isDesktop ? (
     <SettingsPage
       configurationData={state.configurationData ?? null}
@@ -7969,33 +7943,8 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     />
   ) : null;
 
-  // Batch 2 session board (desktop): rendered in place of chatContainer when
-  // sessionBoardOpen. Clicking a card restores that session — workdir resolved
-  // from the board's own group data so the host can route the switch. The board
-  // must also close (spec desktop-sessions.md 场景 3：点击卡片恢复会话并退出
-  // 看板视图)——否则视图被 sessionBoardOpen 替换，停留在看板看不到会话。
-  const sessionBoard = isDesktop ? (
-    <SessionBoard
-      groups={host?.sessionTree ?? []}
-      onSelectSession={(sessionId) => {
-        const group = (host?.sessionTree ?? []).find((g) =>
-          g.sessions.some((s) => s.sessionId === sessionId),
-        );
-        const workdir = group?.workdir ?? host?.workdir;
-        handleCloseSessionBoard();
-        if (workdir) host?.onSelectSession(workdir, sessionId);
-      }}
-      onBack={handleCloseSessionBoard}
-      collapsed={sidebarCollapsed}
-      onExpandSidebar={() => setSidebarCollapsed(false)}
-      // 看板替换 pane rows 后占满窗口左缘（侧边栏收起时侧栏整条不渲染），
-      // 顶栏的红绿灯让位与对话顶栏同源（同一 macTrafficSpacer 条件）。
-      macTrafficSpacer={macTrafficSpacer}
-    />
-  ) : null;
-
   // 插件市场整页（desktop，spec ecosystem/plugin.md「插件市场」场景 1/2）：侧边栏
-  // 保留，只替换 pane rows（同看板）。复用设置页的插件市场视图，两个入口渲染同一
+  // 保留，只替换 pane rows。复用设置页的插件市场视图，两个入口渲染同一
   // 视图、能力不分叉（同 A-016）。
   const pluginMarket = isDesktop ? (
     <PluginMarketPage
@@ -8008,7 +7957,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   ) : null;
 
   // 创作集整页（desktop，spec desktop/desktop-artifacts.md）：侧边栏保留，只替换
-  // pane 行（同看板/插件市场）。账号级数据由宿主经 CLI 进程 RPC 取，分类写本机。
+  // pane 行（同插件市场）。账号级数据由宿主经 CLI 进程 RPC 取，分类写本机。
   const artifacts = isDesktop ? (
     <ArtifactsPage
       onBack={handleCloseArtifacts}
@@ -8715,12 +8664,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
             account={accountInfo}
             settingsOpen={settingsOpen}
             onCloseSettings={handleCloseSettings}
-            sessionBoardOpen={sessionBoardOpen}
-            onCloseSessionBoard={handleCloseSessionBoard}
             settingsPage={settingsPage}
-            sessionBoard={sessionBoard}
-            sessionBoardActive={sessionBoardOpen}
-            onToggleSessionBoard={handleToggleSessionBoard}
             pluginMarketOpen={pluginMarketOpen}
             onClosePluginMarket={handleClosePluginMarket}
             pluginMarket={pluginMarket}
