@@ -261,12 +261,13 @@ test.describe("Desktop file pane screenshots", () => {
     // A rendered markdown file has no line numbers, so the same interaction
     // anchors to a block instead (spec desktop-file-panel.md「文件面板评论」场景 8).
     // Open README.md the same way as the code file above — its tool path — and
-    // answer with the path the panel asked for (`README.md`, not the absolute
-    // one): a reply is matched to an open file by that path.
+    // answer with the path the panel asked for: it resolves the tool's relative
+    // path to an absolute one before asking the host (the host stats by its own
+    // process cwd), and a reply is matched to an open file by that path.
     await webviewPage.getByRole("button", { name: "README.md" }).click();
     await injector.simulateExtensionMessage("desktopFileContent", {
       fileView: {
-        path: "README.md",
+        path: `${DIR_A}/README.md`,
         host: "local",
         content: MD_CONTENT,
         loading: false,
