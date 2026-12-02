@@ -52,10 +52,9 @@ vi.mock("node:child_process", async () => {
  *
  * The removal touches the tree in a specific ORDER — read the `.git` pointer,
  * delete the tree's contents (keeping that pointer on disk), unlink the
- * pointer, remove the now-empty shell, and only then (if the shell delete
- * failed) write the pointer back — so the fake records every mutating call in
- * `ops`. Order is the whole point of the implementation, and only an ordered
- * log can assert it.
+ * pointer, remove the now-empty shell, and drop git's registration when one of
+ * those failed — so the fake records every mutating call in `ops`. Order is the
+ * whole point of the implementation, and only an ordered log can assert it.
  */
 const fakeFs = vi.hoisted(() => {
   interface FakeEntry {
@@ -74,9 +73,9 @@ const fakeFs = vi.hoisted(() => {
     links: new Set<string>(),
     rmError: null as unknown,
     unlinkError: null as unknown,
-    writeError: null as unknown,
     /** Mutating calls in order: "unlink:<path>", "rm:<path>", "write:<path>"… */
     ops: [] as string[],
+    /** Anything written through `fs.promises.writeFile` — only ever asserted empty */
     written: [] as Array<{ file: string; content: unknown }>,
     /** rmSync is called with the Windows extended-length prefix; strip it */
     key(p: unknown) {
@@ -89,7 +88,6 @@ const fakeFs = vi.hoisted(() => {
       state.links.clear();
       state.rmError = null;
       state.unlinkError = null;
-      state.writeError = null;
       state.ops = [];
       state.written = [];
     },
@@ -516,6 +514,8 @@ describe("worktreeUtils", () => {
     const REPO_ROOT = path.resolve("/test/repo");
     const WORKTREE_PATH = path.join(REPO_ROOT, ".wave", "worktrees", "feat");
     const GIT_DIR = path.join(REPO_ROOT, ".git", "worktrees", "feat");
+    /** git's back-pointer: the file that makes this entry *this* worktree's */
+    const GITDIR_FILE = path.join(GIT_DIR, "gitdir");
     const DOT_GIT = path.join(WORKTREE_PATH, ".git");
     const INFO = {
       name: "feat",
@@ -557,6 +557,34 @@ describe("worktreeUtils", () => {
         if (content === undefined) throw failWith("ENOENT");
         return encoding ? content : Buffer.from(content);
       }) as unknown as typeof fs.readFileSync);
+      // The drop vet lstats for a git dir's own files, and counts "could not be
+      // checked" as present — so it has to probe the fake tree, not answer
+      // `undefined` (= every entry present, so every drop refused).
+      vi.mocked(fs.lstatSync).mockImplementation(((p: string) => {
+        const key = fakeFs.key(p);
+        if (fakeFs.links.has(key)) {
+          return {
+            isSymbolicLink: () => true,
+            isDirectory: () => false,
+            isFile: () => false,
+          };
+        }
+        if (fakeFs.files.has(key)) {
+          return {
+            isSymbolicLink: () => false,
+            isDirectory: () => false,
+            isFile: () => true,
+          };
+        }
+        if (fakeFs.dirs.has(key) || fakeFs.children.has(key)) {
+          return {
+            isSymbolicLink: () => false,
+            isDirectory: () => true,
+            isFile: () => false,
+          };
+        }
+        throw failWith("ENOENT");
+      }) as unknown as typeof fs.lstatSync);
       // The delete itself walks the tree through `fs.promises` (it runs inside
       // the long-lived `wave --stdio` process, so it must not block the event
       // loop); `readdirSync` survives only for `describeWorktreeResidue`, which
@@ -605,7 +633,6 @@ describe("worktreeUtils", () => {
         content: unknown,
       ) => {
         const key = fakeFs.key(p);
-        if (fakeFs.writeError) throw fakeFs.writeError;
         fakeFs.files.set(key, String(content));
         fakeFs.written.push({ file: key, content });
         fakeFs.ops.push(`write:${key}`);
@@ -640,6 +667,7 @@ describe("worktreeUtils", () => {
       fakeFs.dirs.add(WORKTREE_PATH);
       fakeFs.dirs.add(GIT_DIR);
       fakeFs.files.set(DOT_GIT, `gitdir: ${GIT_DIR}\n`);
+      fakeFs.files.set(GITDIR_FILE, DOT_GIT);
       fakeFs.children.set(WORKTREE_PATH, []);
     }
 
@@ -670,6 +698,23 @@ describe("worktreeUtils", () => {
       }) as typeof fs.promises.rm);
     }
 
+    /** Fail the content delete of one entry; every other entry still goes. */
+    function failRmOf(target: string, code: string) {
+      const removeEntry = vi.mocked(fs.promises.rm).getMockImplementation()!;
+      vi.mocked(fs.promises.rm).mockImplementation((async (p, options) => {
+        if (fakeFs.key(String(p)) === target) throw failWith(code);
+        await removeEntry(p, options);
+      }) as typeof fs.promises.rm);
+    }
+    /** Fail `unlink` for one path only; every other unlink still works. */
+    function failUnlinkOf(target: string, code: string) {
+      const unlink = vi.mocked(fs.promises.unlink).getMockImplementation()!;
+      vi.mocked(fs.promises.unlink).mockImplementation((async (p: string) => {
+        if (fakeFs.key(p) === target) throw failWith(code);
+        await unlink(p);
+      }) as unknown as typeof fs.promises.unlink);
+    }
+
     /** Git subcommands issued, in order — `["worktree prune", "branch -D x"]`. */
     function gitOps(): string[] {
       return vi
@@ -682,9 +727,6 @@ describe("worktreeUtils", () => {
       installFakeFs();
       vi.mocked(execFileSync).mockReturnValue("");
       vi.mocked(fs.realpathSync).mockImplementation((p) => String(p));
-      vi.mocked(fs.lstatSync).mockReturnValue({
-        isSymbolicLink: () => false,
-      } as unknown as ReturnType<typeof fs.lstatSync>);
       setGlobalLogger(logger);
     });
 
@@ -723,11 +765,11 @@ describe("worktreeUtils", () => {
       );
     });
 
-    it("leaves .git untouched and keeps the branch when deleting the contents fails", async () => {
-      // The whole point of the rework. The content pass is where a held file
-      // fails it, and it runs with the pointer still in place: nothing was
-      // unlinked, so there is nothing to restore and git still recognises the
-      // directory that survived.
+    it("leaves .git and the registration alone when the content pass deleted nothing", async () => {
+      // The fail-closed half of the rule. The content pass is where a held file
+      // fails it, and its job is to delete things — if it could not take a
+      // single entry, the directory is still an intact checkout, so git has
+      // every reason to keep registering it (Claude Code's `D.deleted` guard).
       givenWorktreeWithContent("src");
       const original = fakeFs.files.get(DOT_GIT);
       fakeFs.rmError = failWith("EPERM");
@@ -736,8 +778,8 @@ describe("worktreeUtils", () => {
 
       expect(fakeFs.ops).toEqual([]);
       expect(fakeFs.files.get(DOT_GIT)).toBe(original);
-      // No write-back: rewriting a file that was never removed would claim a
-      // restore that did not happen.
+      expect(fakeFs.files.get(GITDIR_FILE)).toBe(DOT_GIT);
+      // Nothing written back: the pointer never left the disk.
       expect(fakeFs.written).toEqual([]);
       // No prune either — that is what would deregister the worktree git still
       // has every reason to keep.
@@ -745,15 +787,107 @@ describe("worktreeUtils", () => {
       // EPERM is translated, not just passed through: the errno alone tells a
       // user nothing about what to close.
       expect(logger.error).toHaveBeenCalledWith(
-        expect.stringContaining("its .git is still in place"),
+        expect.stringContaining(
+          "nothing was deleted, so git still registers this worktree",
+        ),
         expect.objectContaining({
           stage: "delete contents",
+          deletedEntries: 0,
           reason: expect.stringContaining("one of the worktree's files open"),
         }),
       );
       expect(logger.warn).toHaveBeenCalledWith(
         expect.stringContaining("keeping worktree-feat"),
         expect.anything(),
+      );
+    });
+
+    it("drops git's registration when the content pass deleted part of the tree before failing", async () => {
+      // Issue #3280's headline. The pass deleted an entry and then hit a held
+      // file, so the directory is not a checkout any more: keeping the
+      // registration would leave `git worktree list` listing a worktree nobody
+      // can open — forever — and `git branch -D` refusing its branch (checked
+      // against real git: the entry outlives the directory and only `prune`
+      // drops it). Claude Code drops it in exactly this place
+      // (`deregisterIfStopped`).
+      const [srcPath, pkgPath] = givenWorktreeWithContent("src", "pkg.json");
+      failRmOf(pkgPath, "EPERM");
+
+      await expect(worktreeUtils.removeWorktree(INFO)).resolves.toBeUndefined();
+
+      // The entry that went, git's back-pointer, then the now-dead gitfile.
+      expect(fakeFs.ops).toEqual([
+        `rm:${srcPath}`,
+        `unlink:${GITDIR_FILE}`,
+        `unlink:${DOT_GIT}`,
+      ]);
+      // prune is what removes the bookkeeping dir git no longer points at.
+      expect(gitOps()).toEqual(["worktree prune"]);
+      // The branch is kept: what is left of the directory may still be work.
+      expect(gitOps()).not.toContain("branch -D worktree-feat");
+      expect(logger.error).toHaveBeenCalledWith(
+        expect.stringContaining("its git registration was dropped"),
+        expect.objectContaining({
+          stage: "delete contents",
+          deletedEntries: 1,
+          registrationDropped: true,
+        }),
+      );
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining("keeping worktree-feat"),
+        expect.anything(),
+      );
+    });
+
+    it("names the entry the content pass died on, and what it is on disk", async () => {
+      // The errno is the same for every held file, so it cannot say what a later
+      // diagnosis needs: which entry stopped the pass, and whether that entry is
+      // pnpm's junction tree (node_modules), ordinary content, or a plain file.
+      givenWorktreeWithContent("src", "node_modules");
+      const nodeModules = path.join(WORKTREE_PATH, "node_modules");
+      fakeFs.links.add(nodeModules);
+      failRmOf(nodeModules, "EPERM");
+
+      await worktreeUtils.removeWorktree(INFO);
+
+      expect(logger.error).toHaveBeenCalledWith(
+        expect.stringContaining("its git registration was dropped"),
+        expect.objectContaining({
+          deletedEntries: 1,
+          failedEntry: "node_modules",
+          failedEntryKind: "reparse-point",
+        }),
+      );
+    });
+
+    it("keeps the registration when it cannot be proved to be this worktree's", async () => {
+      // Fail-closed: the entry's `gitdir` names a different worktree, i.e. this
+      // name was reused. Dropping it would deregister somebody else's checkout,
+      // so the delete is reported and the registration left alone.
+      const [srcPath, pkgPath] = givenWorktreeWithContent("src", "pkg.json");
+      const elsewhere = path.join(
+        REPO_ROOT,
+        ".wave",
+        "worktrees",
+        "other",
+        ".git",
+      );
+      fakeFs.files.set(GITDIR_FILE, elsewhere);
+      failRmOf(pkgPath, "EPERM");
+
+      await worktreeUtils.removeWorktree(INFO);
+
+      expect(fakeFs.ops).toEqual([`rm:${srcPath}`]);
+      expect(fakeFs.files.get(GITDIR_FILE)).toBe(elsewhere);
+      expect(gitOps()).toEqual([]);
+      expect(logger.error).toHaveBeenCalledWith(
+        expect.stringContaining("could not be dropped"),
+        expect.objectContaining({
+          registrationDropped: false,
+          registrationKeptBecause: expect.stringContaining(
+            "not at this worktree",
+          ),
+        }),
       );
     });
 
@@ -777,28 +911,29 @@ describe("worktreeUtils", () => {
       }
     });
 
-    it("restores the .git pointer and keeps the branch when the shell delete fails", async () => {
+    it("drops the registration and keeps the branch when the shell delete fails", async () => {
       givenWorktreeWithContent("src");
-      const original = fakeFs.files.get(DOT_GIT);
-      // The content pass succeeds (so the pointer really was unlinked); only the
-      // removal of the now-empty directory fails.
+      // The content pass and the pointer unlink succeed; only the removal of the
+      // now-empty directory fails. What is left is an empty shell — not a
+      // checkout — so git must stop registering it.
       failShellDelete("EPERM");
 
       await expect(worktreeUtils.removeWorktree(INFO)).resolves.toBeUndefined();
 
-      // "Directory still there" must keep meaning "git still knows about it":
-      // the pointer goes back byte-for-byte, and the branch is kept.
-      expect(fakeFs.written).toEqual([
-        { file: DOT_GIT, content: expect.anything() },
+      expect(fakeFs.ops).toEqual([
+        `rm:${path.join(WORKTREE_PATH, "src")}`,
+        `unlink:${DOT_GIT}`,
+        `unlink:${GITDIR_FILE}`,
       ]);
-      expect(String(fakeFs.written[0].content)).toBe(original);
-      expect(fakeFs.files.get(DOT_GIT)).toBe(original);
-      expect(gitOps()).toEqual([]);
+      // Nothing is written back: putting the gitfile back would tell git a
+      // checkout lives in an empty directory, which is the #3280 residue.
+      expect(fakeFs.written).toEqual([]);
+      expect(gitOps()).toEqual(["worktree prune"]);
       expect(logger.error).toHaveBeenCalledWith(
         expect.stringContaining("Failed to remove worktree directory"),
         expect.objectContaining({
           reason: expect.stringContaining("one of the worktree's files open"),
-          gitPointerRestored: true,
+          registrationDropped: true,
         }),
       );
       expect(logger.warn).toHaveBeenCalledWith(
@@ -807,24 +942,29 @@ describe("worktreeUtils", () => {
       );
     });
 
-    it("reports both errors when even the write-back fails", async () => {
+    it("refuses to drop a registration that holds a git directory's own files", async () => {
+      // `worktrees/<entry>` is bookkeeping, not a repository — but something put
+      // a repository's own files in there (a hand-made git dir). Deleting its
+      // `gitdir` would discard that, so the vet refuses and says why.
       givenWorktreeWithContent("src");
+      fakeFs.dirs.add(path.join(GIT_DIR, "objects"));
       failShellDelete("EBUSY");
-      fakeFs.writeError = failWith("EROFS");
 
       await worktreeUtils.removeWorktree(INFO);
 
+      // The pointer went (that step precedes the vet), the entry did not.
+      expect(fakeFs.ops).toEqual([
+        `rm:${path.join(WORKTREE_PATH, "src")}`,
+        `unlink:${DOT_GIT}`,
+      ]);
+      expect(fakeFs.files.has(GITDIR_FILE)).toBe(true);
+      expect(gitOps()).toEqual([]);
       expect(logger.error).toHaveBeenCalledWith(
-        expect.stringContaining("failed to restore its .git"),
+        expect.stringContaining("Failed to remove worktree directory"),
         expect.objectContaining({
-          reason: expect.stringContaining("one of the worktree's files open"),
-          restoreError: "EROFS: mocked failure",
+          registrationDropped: false,
+          registrationKeptBecause: expect.stringContaining("objects"),
         }),
-      );
-      // The delete error is not masked by the write-back error.
-      expect(logger.warn).toHaveBeenCalledWith(
-        expect.stringContaining("keeping worktree-feat"),
-        expect.anything(),
       );
     });
 
@@ -897,9 +1037,9 @@ describe("worktreeUtils", () => {
     });
 
     it("deletes a directory whose .git is already gone as a plain leftover", async () => {
-      // A previous cleanup already removed the pointer: git does not know about
-      // this directory any more, so there is nothing to unlink and nothing to
-      // restore — it is just files.
+      // A previous cleanup already removed the pointer: git has no usable
+      // registration of this directory any more, so there is nothing to unlink
+      // and nothing to vet — it is just files.
       fakeFs.dirs.add(WORKTREE_PATH);
       fakeFs.children.set(WORKTREE_PATH, [
         { name: "src", link: false, dir: true },
@@ -946,32 +1086,30 @@ describe("worktreeUtils", () => {
       );
     });
 
-    it("aborts before the shell delete when the .git pointer cannot be unlinked", async () => {
+    it("aborts the shell delete and drops the registration when .git cannot be unlinked", async () => {
       const [srcPath] = givenWorktreeWithContent("src");
-      const original = fakeFs.files.get(DOT_GIT);
-      fakeFs.unlinkError = failWith("EPERM");
+      failUnlinkOf(DOT_GIT, "EPERM");
 
       await worktreeUtils.removeWorktree(INFO);
 
       // The content pass ran — it is the one that has to run with the pointer in
       // place — but the shell delete did not: deleting the directory with a live
       // registration would leave a dangling entry, exactly the half-state this
-      // rework exists to remove. Nothing to restore either: the unlink is what
-      // failed, so the file never left the disk.
-      expect(fakeFs.ops).toEqual([`rm:${srcPath}`]);
-      expect(fakeFs.files.get(DOT_GIT)).toBe(original);
+      // rework exists to remove. The registration still goes, because the tree
+      // it registered has already been emptied.
+      expect(fakeFs.ops).toEqual([`rm:${srcPath}`, `unlink:${GITDIR_FILE}`]);
       expect(fakeFs.written).toEqual([]);
-      expect(gitOps()).toEqual([]);
+      expect(gitOps()).toEqual(["worktree prune"]);
       expect(logger.error).toHaveBeenCalledWith(
         expect.stringContaining("could not detach its .git"),
         expect.objectContaining({
           stage: "unlink .git",
-          gitPointerIntact: true,
+          registrationDropped: true,
         }),
       );
     });
 
-    it("treats an already-unlinked .git as nothing to restore", async () => {
+    it("treats an already-unlinked .git as nothing left to drop", async () => {
       // present at the pre-check read, gone by the time we unlink it
       givenRegisteredWorktree();
       vi.mocked(fs.promises.unlink).mockImplementation((async (p: string) => {
@@ -982,12 +1120,15 @@ describe("worktreeUtils", () => {
 
       await worktreeUtils.removeWorktree(INFO);
 
-      // The shell delete still ran; there was no pointer left to write back, and
-      // that is not reported as a restore failure.
+      // Without the gitfile there is no entry to vet, and git still lists the
+      // stale one until it is pruned (verified against real git: it shows up as
+      // "prunable", and `branch -D` keeps refusing the branch it names). So the
+      // caller prunes rather than reporting a failed drop.
       expect(fakeFs.written).toEqual([]);
+      expect(gitOps()).toEqual(["worktree prune"]);
       expect(logger.error).toHaveBeenCalledWith(
         expect.stringContaining("Failed to remove worktree directory"),
-        expect.objectContaining({ gitPointerRestored: false }),
+        expect.objectContaining({ registrationDropped: true }),
       );
     });
 
@@ -1043,9 +1184,10 @@ describe("worktreeUtils", () => {
         await worktreeUtils.removeWorktree(INFO);
 
         // A junction that cannot be replaced fails the *content* pass, which is
-        // the one that runs with `.git` still in place.
+        // the one that runs with `.git` still in place — and it deleted nothing,
+        // so the worktree stays registered.
         expect(logger.error).toHaveBeenCalledWith(
-          expect.stringContaining("its .git is still in place"),
+          expect.stringContaining("nothing was deleted"),
           expect.objectContaining({
             reason: expect.stringContaining(`could not be removed: ${stuck}`),
           }),
@@ -1083,18 +1225,6 @@ describe("worktreeUtils", () => {
           ...overrides,
         });
       }
-
-      beforeEach(() => {
-        fakeFs.reset();
-        installFakeFs();
-        // The decision "is <path>/.git a directory" is an lstat, and the shared
-        // helper above leaves that mock to each suite.
-        vi.mocked(fs.lstatSync).mockImplementation(((p: string) => ({
-          isSymbolicLink: () => fakeFs.links.has(fakeFs.key(p)),
-          isDirectory: () => fakeFs.dirs.has(fakeFs.key(p)),
-          isFile: () => fakeFs.files.has(fakeFs.key(p)),
-        })) as unknown as typeof fs.lstatSync);
-      });
 
       it("says the main working tree was left alone, with no cleanup command", () => {
         fakeFs.dirs.add(REPO_ROOT);
@@ -1165,15 +1295,17 @@ describe("worktreeUtils", () => {
       });
 
       it("keeps the manual-cleanup wording for a genuine delete failure", () => {
-        // The pointer is back in place (the delete failed and was rolled back),
-        // so this is a real leftover of this repo: the two commands are right.
+        // A directory of this repo that a refused vet could not deregister (or
+        // one whose registration is still wanted): a real leftover, so both
+        // commands are right — `rm -rf` the files git no longer tracks, then the
+        // branch git kept for them.
         givenRegisteredWorktree();
 
         const text = outcomeFor();
 
         expect(text).toBe(
           `Worktree directory survived at ${WORKTREE_PATH}; kept branch ` +
-            `worktree-feat so the leftover checkout stays reachable\n` +
+            `worktree-feat so any work left in it is still reachable by name\n` +
             `Clean up manually: rm -rf ${WORKTREE_PATH} && git -C ` +
             `${REPO_ROOT} branch -D worktree-feat`,
         );

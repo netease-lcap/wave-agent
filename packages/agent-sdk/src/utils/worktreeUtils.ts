@@ -15,6 +15,7 @@ import { logger } from "./globalLogger.js";
 import {
   describeRemovalFailure,
   describeWorktreeResidue,
+  dropWorktreeRegistration,
   finishWorktreeRemoval,
   errorMessage,
   prepareWorktreeRemoval,
@@ -685,7 +686,7 @@ export async function performPostCreationSetup(
  *   4. delete every entry under the worktree except the root `.git`;
  *   5. unlink the root `.git`;
  *   6. remove the now-empty directory;
- *   7. only if 6 failed: write the pointer back;
+ *   7. on failure at 4/5/6: drop git's registration;
  *   8. `git worktree prune`, then `git branch -D`.
  *
  * git's exit code is not trustworthy for this job. On Windows git cannot remove
@@ -697,12 +698,14 @@ export async function performPostCreationSetup(
  *
  * Steps 4 and 5 are in that order because step 4 is the long, failure-prone one
  * (seconds on a pnpm `node_modules`) and the one that fails on a held file.
- * Keeping `.git` on disk while it runs is what makes a crash there recoverable:
- * git still registers the worktree, so `git worktree prune` and the next removal
- * both find it. A failed step 4 or 5 leaves the pointer untouched and there is
- * nothing to restore; only a failed step 6 (the empty shell) needs the bytes
- * written back. The identical thing Claude Code's `mn()` does with
- * `pointerFirst: false`, which is what every one of its callers uses.
+ * Keeping `.git` on disk while it runs means a crash there still leaves
+ * something tied to a repo — but a *started* content pass has already turned the
+ * directory into rubble, so step 7 drops git's registration rather than keep
+ * `git worktree list` listing a checkout nobody can use (issue #3280; the
+ * alignment is Claude Code's `deregisterIfStopped` in its git-worktree
+ * `afn()`). A pass that deleted nothing leaves an intact checkout, whose
+ * registration stays. Step 6 failing is the rubble case too: the shell is empty,
+ * so its registration goes the same way.
  *
  * Because git no longer performs the delete, the checks it used to make are
  * made here: never the main working tree, never a `git worktree lock`ed
@@ -770,21 +773,52 @@ export async function removeWorktree(info: WorktreeInfo): Promise<void> {
     });
   }
 
-  // Step 4, with `.git` still on disk. A failure here is the common case (a
-  // file another process holds) and the pointer was never touched, so there is
-  // nothing to restore — writing it back would be a no-op that lies about what
-  // happened, and git still registers the directory either way.
-  const contentError = await removeWorktreeContents(info.path);
-  if (contentError !== null) {
+  // Step 4, with `.git` still on disk. A failure here is the common case (a file
+  // another process holds). Whether git keeps the registration is decided by one
+  // fact: did the pass delete anything? An untouched checkout is still a
+  // worktree, so it stays registered; a half-deleted one is not, and git listing
+  // it forever is the residue issue #3280 is about.
+  const contentsStartedAt = Date.now();
+  const contents = await removeWorktreeContents(info.path);
+  const contentsElapsedMs = Date.now() - contentsStartedAt;
+  if (contents.error !== null) {
+    const registration =
+      contents.deleted > 0
+        ? await dropWorktreeRegistration({
+            worktreePath: info.path,
+            repoRoot,
+            pointer: prepared.pointer,
+          })
+        : null;
+    if (registration?.dropped) pruneWorktreeBookkeeping(repoRoot, info.path);
+    // The head is the same three-way fact the payload carries: nothing deleted
+    // (intact checkout, registration kept), deleted but dropped, deleted and the
+    // drop refused. Claiming "dropped" when the vet refused it would send the
+    // reader looking for a prune that never happened.
     logger.error(
-      "Failed to remove the worktree's contents — its .git is still in place, so git keeps this worktree registered:",
+      registration === null
+        ? "Failed to remove the worktree's contents — nothing was deleted, so git still registers this worktree:"
+        : registration.dropped
+          ? "Failed to remove the worktree's contents — it is not a checkout any more, so its git registration was dropped:"
+          : "Failed to remove the worktree's contents — it is not a checkout any more, but its git registration could not be dropped:",
       {
         worktreePath: info.path,
         stage: "delete contents",
         reason: describeRemovalFailure(
-          contentError,
+          contents.error,
           prepared.reparsePointUnremovable,
         ),
+        deletedEntries: contents.deleted,
+        totalEntries: contents.entries,
+        failedEntry: contents.failedEntry?.name ?? null,
+        failedEntryKind: contents.failedEntry?.kind ?? null,
+        elapsedMs: contentsElapsedMs,
+        ...(registration === null
+          ? {}
+          : { registrationDropped: registration.dropped }),
+        ...(registration !== null && !registration.dropped
+          ? { registrationKeptBecause: registration.reason }
+          : {}),
         residue: describeWorktreeResidue(info.path),
       },
     );
@@ -792,21 +826,36 @@ export async function removeWorktree(info: WorktreeInfo): Promise<void> {
     return;
   }
 
+  // The pass succeeded, so this line is the denominator the failure lines are
+  // read against — and `elapsedMs` is how a "why did deleting take half a
+  // minute" question gets answered later, from the log alone.
+  logger.info("Deleted the worktree's contents:", {
+    worktreePath: info.path,
+    entries: contents.entries,
+    deleted: contents.deleted,
+    elapsedMs: contentsElapsedMs,
+  });
+
   // Steps 5–7.
   const finish = await finishWorktreeRemoval({
     worktreePath: info.path,
+    repoRoot,
     pointer: prepared.pointer,
     reparsePointUnremovable: prepared.reparsePointUnremovable,
   });
 
   if (finish.status === "pointer-stuck") {
+    if (finish.registration.dropped) {
+      pruneWorktreeBookkeeping(repoRoot, info.path);
+    }
     logger.error("Failed to remove worktree — could not detach its .git:", {
       worktreePath: info.path,
       stage: "unlink .git",
       reason: finish.reason,
-      // The unlink is the step that failed, so the file is still there — git
-      // still registers the directory, and nothing had to be written back.
-      gitPointerIntact: true,
+      registrationDropped: finish.registration.dropped,
+      ...(finish.registration.dropped
+        ? {}
+        : { registrationKeptBecause: finish.registration.reason }),
       residue: describeWorktreeResidue(info.path),
     });
     keepBranchOnSurvivingDirectory(info);
@@ -814,28 +863,19 @@ export async function removeWorktree(info: WorktreeInfo): Promise<void> {
   }
 
   if (finish.status === "shell-stuck") {
-    if (finish.restoreError !== null) {
-      // Both failures, and neither masks the other: the directory is still
-      // there but git no longer knows about it, so a manual removal is required.
-      logger.error(
-        "Failed to remove the worktree directory AND failed to restore its .git — git will not register it until `git worktree prune` is followed by a manual delete:",
-        {
-          worktreePath: info.path,
-          stage: "fs.promises.rm + restore .git",
-          reason: finish.reason,
-          restoreError: errorMessage(finish.restoreError),
-          residue: describeWorktreeResidue(info.path),
-        },
-      );
-    } else {
-      logger.error("Failed to remove worktree directory:", {
-        worktreePath: info.path,
-        stage: "fs.promises.rm",
-        reason: finish.reason,
-        gitPointerRestored: finish.pointerRestored,
-        residue: describeWorktreeResidue(info.path),
-      });
+    if (finish.registration.dropped) {
+      pruneWorktreeBookkeeping(repoRoot, info.path);
     }
+    logger.error("Failed to remove worktree directory:", {
+      worktreePath: info.path,
+      stage: "fs.promises.rm",
+      reason: finish.reason,
+      registrationDropped: finish.registration.dropped,
+      ...(finish.registration.dropped
+        ? {}
+        : { registrationKeptBecause: finish.registration.reason }),
+      residue: describeWorktreeResidue(info.path),
+    });
     keepBranchOnSurvivingDirectory(info);
     return;
   }
@@ -845,13 +885,42 @@ export async function removeWorktree(info: WorktreeInfo): Promise<void> {
 
 /**
  * The directory survived, so the branch stays: it is the only ref leading back
- * to whatever work is left in that checkout. One log line, three call sites.
+ * to whatever work is left in it. One log line, three call sites.
+ *
+ * "Reachable" no longer means "through git": when the delete had started, the
+ * registration is dropped and the directory is plain files (see
+ * `dropWorktreeRegistration`), so the branch name is what keeps the work
+ * findable.
  */
 function keepBranchOnSurvivingDirectory(info: WorktreeInfo): void {
   logger.warn(
-    `Worktree directory survived removal — keeping ${info.branch} so the leftover checkout stays reachable:`,
+    `Worktree directory survived removal — keeping ${info.branch} so any work left in it is still reachable by name:`,
     { worktreePath: info.path, residue: describeWorktreeResidue(info.path) },
   );
+}
+
+/**
+ * `git worktree prune` after a dropped registration: it is what removes the now
+ * invalid `worktrees/<entry>` bookkeeping dir (git already stopped listing the
+ * worktree the moment its `gitdir` file went).
+ *
+ * A failure only warns — the goal (git no longer listing it) was already met.
+ */
+function pruneWorktreeBookkeeping(
+  repoRoot: string,
+  worktreePath: string,
+): void {
+  try {
+    execFileSyncHidden("git", ["worktree", "prune"], {
+      cwd: repoRoot,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  } catch (error) {
+    logger.warn("git worktree prune failed after removing a worktree:", {
+      worktreePath,
+      error: errorMessage(error),
+    });
+  }
 }
 
 /**
@@ -864,26 +933,13 @@ function keepBranchOnSurvivingDirectory(info: WorktreeInfo): void {
  * registered worktree still has checked out.
  */
 function deregisterAndDeleteBranch(repoRoot: string, info: WorktreeInfo): void {
-  try {
-    execFileSyncHidden("git", ["worktree", "prune"], {
-      cwd: repoRoot,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-  } catch (error) {
-    logger.warn("git worktree prune failed after removing a worktree:", {
-      worktreePath: info.path,
-      error: errorMessage(error),
-    });
-  }
+  pruneWorktreeBookkeeping(repoRoot, info.path);
 
   // The directory, not any exit code, decides whether the removal happened. A
   // surviving directory means its checkout (and any uncommitted work in it) is
   // still on disk, and the branch is the only ref still leading back to it.
   if (fs.existsSync(info.path)) {
-    logger.warn(
-      `Worktree directory survived removal — keeping ${info.branch} so the leftover checkout stays reachable:`,
-      { worktreePath: info.path, residue: describeWorktreeResidue(info.path) },
-    );
+    keepBranchOnSurvivingDirectory(info);
     return;
   }
 
