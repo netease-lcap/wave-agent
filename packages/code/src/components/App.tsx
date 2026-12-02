@@ -6,11 +6,7 @@ import { AppProvider } from "../contexts/useAppConfig.js";
 import { TerminalSizeProvider } from "../contexts/useTerminalSize.js";
 import { WorktreeExitPrompt } from "./WorktreeExitPrompt.js";
 import { useExitSignals } from "../hooks/useExitSignals.js";
-import {
-  hasUncommittedChanges,
-  hasNewCommits,
-  getDefaultRemoteBranch,
-} from "wave-agent-sdk";
+import { assessWorktreeSessionChanges } from "../utils/worktree.js";
 import { BaseAppProps } from "../types.js";
 import { btwOverlayActiveRef } from "../managers/inputReducer.js";
 
@@ -36,10 +32,12 @@ const ChatWithExitPrompt: React.FC<{
   } | null>(null);
 
   const handleSignal = useCallback(async () => {
-    const cwd = worktreeSession.path;
-    const baseBranch = getDefaultRemoteBranch(cwd);
-    const hasChanges = hasUncommittedChanges(cwd);
-    const hasCommits = hasNewCommits(cwd, baseBranch);
+    // "Did this session leave anything behind?" — uncommitted files, plus
+    // commits it made on top of the HEAD the worktree started from. Asking how
+    // far the branch is from the default branch instead (what this used to do)
+    // says "yes" for a clean worktree that never did anything.
+    const { hasUncommittedChanges: hasChanges, hasNewCommits: hasCommits } =
+      await assessWorktreeSessionChanges(worktreeSession);
 
     if (hasChanges || hasCommits) {
       setWorktreeStatus({

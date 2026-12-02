@@ -6,6 +6,9 @@ import {
   getGitMainRepoRoot,
   performPostCreationSetup,
   loadMergedWaveConfig,
+  // The uncommitted half of the exit criterion: one implementation of "is
+  // anything uncommitted here", shared with everything else that asks.
+  hasUncommittedChanges,
   hasWorktreeCreateHook,
   executeWorktreeCreateHook,
   executeWorktreeRemoveHook,
@@ -48,6 +51,22 @@ export interface WorktreeSession {
    * `git worktree remove` for hook-based worktrees (aligned with Claude Code).
    */
   hookBased?: boolean;
+  /**
+   * The commit the worktree's branch pointed at when THIS session took the
+   * worktree over — read right after `git worktree add` for one we create, and
+   * off the checkout's current HEAD for one that was already on disk.
+   *
+   * It is a baseline and nothing else: the exit decision asks
+   * `git rev-list --count <baseCommit>..HEAD` to learn whether this session
+   * added commits. It is NOT the branch tip, and it cannot be read back from
+   * the worktree later — an agent may have committed in there, or checked
+   * another branch out, since.
+   *
+   * `undefined` when git could not name one (a WorktreeCreate hook's own VCS,
+   * a directory that is not a git checkout). Exit then judges uncommitted
+   * changes alone instead of reading "no baseline" as "has commits".
+   */
+  baseCommit?: string;
 }
 
 // --- Worktree name validation ------------------------------------------------
@@ -173,6 +192,12 @@ export async function createWorktree(
         env: config?.env,
       },
     );
+    // No `baseCommit`: creation belongs to the hook, which may not be git at
+    // all (or may manage the directory on its own terms), so there is no HEAD to
+    // read a baseline from. Recording nothing is the honest answer — the exit
+    // decision then reads uncommitted changes only, which is also what Claude
+    // Code does for hook-based worktrees (it leaves `originalHeadCommit` unset
+    // and never probes git through the hook's back).
     return {
       name,
       path: worktreePath,
@@ -186,6 +211,12 @@ export async function createWorktree(
   }
 
   const session = await createWorktreeInternal(name, cwd, options);
+  // Recorded here rather than inside `createWorktreeInternal` so every way it
+  // can produce a worktree — fresh branch, branch that already existed, fetched
+  // base, HEAD fallback, or a worktree that was already on disk — gets the same
+  // baseline: the commit its branch points at now, i.e. where this session
+  // starts from. (Claude Code records `originalHeadCommit` the same way.)
+  session.baseCommit = await resolveHeadCommit(session.path);
   if (session.isNew) {
     await performPostCreationSetup(session.path, session.repoRoot);
   }
@@ -672,6 +703,87 @@ export async function getWorktreeChanges(
   }
 
   return { files, commits };
+}
+
+/**
+ * The commit `cwd`'s HEAD points at right now, or `undefined` when git cannot
+ * name one (not a git checkout, git missing, a repository with no commit yet).
+ * Best-effort by design: a missing baseline only narrows what the exit can
+ * judge, it must never fail worktree creation.
+ */
+async function resolveHeadCommit(cwd: string): Promise<string | undefined> {
+  try {
+    const { stdout } = await execFileAsyncHidden("git", ["rev-parse", "HEAD"], {
+      cwd,
+      encoding: "utf8",
+    });
+    const commit = stdout.trim();
+    return commit.length > 0 ? commit : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The two facts an exit decides on: did this session leave anything behind? */
+export interface WorktreeSessionChanges {
+  /** The worktree has files that were changed or added and never committed. */
+  hasUncommittedChanges: boolean;
+  /** This session committed at least once since it took the worktree over. */
+  hasNewCommits: boolean;
+}
+
+/**
+ * What this session put into its worktree — the one criterion every exit path
+ * judges (the TUI's exit prompt and both `-p` exits), so the three cannot drift
+ * apart.
+ *
+ * The commit half asks "how far has HEAD moved since this session took the
+ * worktree over?" (`git rev-list --count <baseCommit>..HEAD`), which is what
+ * Claude Code's `WorktreeExitDialog` asks. It deliberately does NOT ask how far
+ * the branch is from the repository's default branch: that question is true for
+ * a worktree cut from a feature branch the moment it opens, stays true forever
+ * once the branch has been squash-merged upstream, and is true whenever
+ * `origin/main` is behind — so a clean worktree this session never touched gets
+ * told it has commits to lose, and the default answer (keep) leaves it behind.
+ *
+ * With no `baseCommit` (hook-based worktrees, a creation whose HEAD could not be
+ * read) there is nothing to count from, so commits are not judged at all and
+ * the uncommitted half decides alone — never "assume it has commits".
+ */
+export async function assessWorktreeSessionChanges(
+  session: WorktreeSession,
+): Promise<WorktreeSessionChanges> {
+  return {
+    hasUncommittedChanges: hasUncommittedChanges(session.path),
+    hasNewCommits: await hasCommitsSince(session.path, session.baseCommit),
+  };
+}
+
+/**
+ * Did HEAD in `cwd` move past `baseCommit`? The exit only asks *whether* there
+ * is anything to lose, so one commit and fifty read the same.
+ *
+ * An unknown baseline, or a git that cannot answer (base commit gone, index
+ * locked, directory no longer a checkout), reads as "no commits": claiming
+ * commits we cannot count is exactly the false alarm that leaves empty
+ * worktrees behind on every exit. The uncommitted half is still reported
+ * separately, so a dirty worktree is never missed.
+ */
+async function hasCommitsSince(
+  cwd: string,
+  baseCommit: string | undefined,
+): Promise<boolean> {
+  if (!baseCommit) return false;
+  try {
+    const { stdout } = await execFileAsyncHidden(
+      "git",
+      ["rev-list", "--count", `${baseCommit}..HEAD`],
+      { cwd, encoding: "utf8" },
+    );
+    return (Number.parseInt(stdout.trim(), 10) || 0) > 0;
+  } catch {
+    return false;
+  }
 }
 
 /**

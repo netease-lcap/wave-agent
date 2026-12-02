@@ -1,9 +1,6 @@
 import {
   Agent,
   AgentCallbacks,
-  hasUncommittedChanges,
-  hasNewCommits,
-  getDefaultRemoteBranch,
   validateWorktreeRemovalPath,
   setTelemetryStdoutProtected,
   installUnhandledRejectionClaim,
@@ -11,7 +8,11 @@ import {
   type Usage,
   type WorktreeSession,
 } from "wave-agent-sdk";
-import { describeWorktreeSurvival, removeWorktree } from "./utils/worktree.js";
+import {
+  assessWorktreeSessionChanges,
+  describeWorktreeSurvival,
+  removeWorktree,
+} from "./utils/worktree.js";
 import {
   drainStdout,
   installStdoutGuard,
@@ -42,6 +43,28 @@ export interface PrintCliOptions extends BaseAppProps {
 
 /** A diagnostics writer: always stderr — stdout carries the answer alone. */
 type Writer = (text: string) => void;
+
+/**
+ * May this run remove its worktree, and if not, why not?
+ *
+ * A finished turn and a failed one both end here, so the two exits cannot
+ * answer differently — and both go through the same criterion as the TUI's exit
+ * prompt (`assessWorktreeSessionChanges`): uncommitted files, plus commits this
+ * session made on top of the worktree's `baseCommit`.
+ */
+async function canRemoveWorktree(
+  worktreeSession: NonNullable<BaseAppProps["worktreeSession"]>,
+  diag: Writer,
+): Promise<boolean> {
+  const changes = await assessWorktreeSessionChanges(worktreeSession);
+  const clean = !changes.hasUncommittedChanges && !changes.hasNewCommits;
+  if (!clean) {
+    diag(
+      `\n⚠️ Worktree '${worktreeSession.name}' has changes or commits. Keeping it at: ${worktreeSession.path}\n`,
+    );
+  }
+  return clean;
+}
 
 export async function startPrintCli(options: PrintCliOptions): Promise<void> {
   // Installed before anything awaits, in this host's own channels: a REPL
@@ -261,20 +284,9 @@ export async function startPrintCli(options: PrintCliOptions): Promise<void> {
     }
 
     // Decide whether the worktree is clean enough to remove
-    let cleanWorktree = false;
-    if (worktreeSession) {
-      const cwd = workdir || worktreeSession.path;
-      const baseBranch = getDefaultRemoteBranch(cwd);
-      const hasChanges = hasUncommittedChanges(cwd);
-      const hasCommits = hasNewCommits(cwd, baseBranch);
-      cleanWorktree = !hasChanges && !hasCommits;
-
-      if (!cleanWorktree) {
-        diag(
-          `\n⚠️ Worktree '${worktreeSession.name}' has changes or commits. Keeping it at: ${worktreeSession.path}\n`,
-        );
-      }
-    }
+    const cleanWorktree = worktreeSession
+      ? await canRemoveWorktree(worktreeSession, diag)
+      : false;
 
     // Destroy agent and exit after sendMessage completes. Drain the auto-memory
     // extraction the last turn forked first: this process is about to exit, so
@@ -353,20 +365,9 @@ export async function startPrintCli(options: PrintCliOptions): Promise<void> {
       turnLimitReached = readTurnLimitReached(agent);
 
       // Decide whether the worktree is clean enough to remove
-      let cleanWorktree = false;
-      if (worktreeSession) {
-        const cwd = workdir || worktreeSession.path;
-        const baseBranch = getDefaultRemoteBranch(cwd);
-        const hasChanges = hasUncommittedChanges(cwd);
-        const hasCommits = hasNewCommits(cwd, baseBranch);
-        cleanWorktree = !hasChanges && !hasCommits;
-
-        if (!cleanWorktree) {
-          diag(
-            `\n⚠️ Worktree '${worktreeSession.name}' has changes or commits. Keeping it at: ${worktreeSession.path}\n`,
-          );
-        }
-      }
+      const cleanWorktree = worktreeSession
+        ? await canRemoveWorktree(worktreeSession, diag)
+        : false;
 
       // Same ordering as the success path: drain the fork the last turn
       // started, then tear down. A failed run can still have left an
