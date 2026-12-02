@@ -288,10 +288,11 @@ const projectRound = (
    * Keys of the process blocks seen since the last resident row: they become
    * ONE `fold` row when the segment closes.
    *
-   * A segment closes behind a resident row, or when the round settles — never
-   * earlier. `<Static>` cannot rewrite a printed row, so the count has to be
-   * final at the moment it is printed, and the tail segment of a running round
-   * is still going to grow.
+   * A segment closes behind a resident row — one whose own row is printed in
+   * this same pass, so a paragraph that is still being written does not close
+   * it — or when the round settles: never earlier. `<Static>` cannot rewrite a
+   * printed row, so the count has to be final at the moment it is printed, and
+   * the tail segment of a running round is still going to grow.
    */
   let segment: string[] = [];
   /** What the open segment will report once it closes (webview's card header). */
@@ -348,8 +349,16 @@ const projectRound = (
       }
 
       // Every other role is a resident row: it stays on screen, in place, and
-      // closes the process segment in front of it.
-      closeSegment();
+      // closes the process segment in front of it. The exception is a paragraph
+      // that is still being written: nothing of it is on screen yet, its row
+      // lands when it ends. Letting it close the segment printed the summary a
+      // frame before the paragraph it belongs to — and until that paragraph
+      // landed, the screen showed two grey `●` lines, the settled summary above
+      // and the live activity line below (2026-12-02 user report「最后一条助手
+      // 文本块流式传输期间会多渲染一个摘要行」). A row closes the segment only on
+      // the pass in which that row really lands.
+      const landsRow = role !== "text" || !pending;
+      if (landsRow) closeSegment();
 
       switch (role) {
         case "question":
