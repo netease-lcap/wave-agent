@@ -16,6 +16,13 @@ export const SPINNER_FRAME_MS = 120;
  *
  * 平台差异与 CC 一致（`getDefaultCharacters()`）：macOS 用 `✳`，其它平台换成
  * `*`（`✳` 在部分终端上渲染偏位）；Ghostty 再把收尾的 `✽` 换成 `*`。
+ *
+ * 字形在格子里的水平位置归终端字体，不归这里的布局：`·` 由正文字体画，
+ * `✢ ✶ ✻ ✽` 落到符号 fallback 字体（2026-12 在 Windows 上逐格对号），两者
+ * 的 side bearing 差一点点，所以首尾两帧之间有一丝 sub-cell 位移。字符网格里
+ * 补不出半列，盒子里加居中也没有可分配的余量（字形 1 列、盒宽 2 列），换帧表
+ * 才是唯一能全对齐的做法——代价是失去雪花。CC 同样不修（它的 #41007 与
+ * #76424 都是 NOT_PLANNED），只按终端换字符躲开它观测到的那几个。
  */
 export function spinnerFrameGlyphs(
   platform: NodeJS.Platform = process.platform,
