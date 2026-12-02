@@ -558,6 +558,51 @@ describe("buildFocusItems", () => {
     expect(foldsOf(items)[0].callCount).toBe(1);
   });
 
+  it("轮中压缩刚落地：压缩块不占行，下一块到了直接进卡（不闪一行）", () => {
+    // 自动压缩发生在两次请求之间，落地的这一帧它后面还没有过程块。按形状判会先
+    // 自成一行、等模型下一块到了又被吸进卡 —— 真机上就是「压缩块闪一下就没了」
+    // （2026-12-09 报障）。这一轮还在跑时它先不占行。
+    const landed = [
+      user("u1"),
+      assistant("a1", [tool("t1", "end"), compact("摘要")]),
+    ];
+    expect(rows(buildFocusItems(landed, true, true).items)).toEqual([
+      "u1",
+      "<focus-fold:a1:b0>",
+    ]);
+
+    // 下一块（思考）到达：进的是同一张卡，行序列一个字都不变。
+    const continued = [...landed, assistant("a2", [reasoning("想想")])];
+    expect(rows(buildFocusItems(continued, true, true).items)).toEqual([
+      "u1",
+      "<focus-fold:a1:b0>",
+    ]);
+  });
+
+  it("轮首自动压缩、模型还没出块：什么都不加（更不占一行）", () => {
+    const messages = [user("u1"), assistant("aC", [compact("摘要")])];
+    expect(rows(buildFocusItems(messages, true, true).items)).toEqual(["u1"]);
+
+    // 这一轮后续调了工具 ⇒ 压缩块随这一轮进卡，结算后同样没有独立行。
+    const continued = [...messages, assistant("a2", [tool("t1", "end")])];
+    expect(rows(itemsOf(continued).items)).toEqual([
+      "u1",
+      "<focus-fold:aC:b0>",
+    ]);
+  });
+
+  it("轮中压缩后这一轮就此结束：结算那一帧才落地成行", () => {
+    const messages = [
+      user("u1"),
+      assistant("a1", [tool("t1", "end"), compact("摘要")]),
+    ];
+    expect(rows(itemsOf(messages).items)).toEqual([
+      "u1",
+      "<focus-fold:a1:b0>",
+      "a1:b1",
+    ]);
+  });
+
   it("压缩块的身份跨「进行中 → 结算」不变：用户展开的卡不被收回", () => {
     const messages = [
       user("u1"),
