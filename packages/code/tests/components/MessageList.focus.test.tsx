@@ -2,6 +2,7 @@ import React from "react";
 import { render } from "../helpers/inkHarness.js";
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { MessageList } from "../../src/components/MessageList.js";
+import { projectFocusView } from "../../src/utils/focusProjection.js";
 import { useTasks } from "../../src/hooks/useTasks.js";
 import { ChatContextType, useChat } from "../../src/contexts/useChat.js";
 import type { Message, MessageBlock } from "wave-agent-sdk";
@@ -23,7 +24,33 @@ vi.mock("../../src/contexts/useChat.js", () => ({
 }));
 
 const SEND_USER_FILE = "SendUserFile";
-const FOLD_LINE = "· 隐藏 ";
+/** The one folded line every fixture round below produces. */
+const ONE_CALL = "· 1 tool call";
+
+/**
+ * MessageList in focus view.
+ *
+ * The projection is the caller's job (`ChatInterface` computes it, because the
+ * live activity it carries is shown in `LoadingIndicator`'s line, outside this
+ * list). Ctrl+O expanded view never folds, so it gets no projection.
+ */
+const FocusList = ({
+  messages,
+  isStreaming = false,
+  isExpanded = false,
+}: {
+  messages: Message[];
+  isStreaming?: boolean;
+  isExpanded?: boolean;
+}) => (
+  <MessageList
+    messages={messages}
+    isExpanded={isExpanded}
+    focusProjection={
+      isExpanded ? undefined : projectFocusView({ messages, isStreaming })
+    }
+  />
+);
 
 const message = (
   id: string,
@@ -80,7 +107,7 @@ describe("MessageList focus view", () => {
   it("keeps every paragraph and folds the process between them", async () => {
     const messages = answeredRound(1);
 
-    const focus = render(<MessageList messages={messages} focusView />);
+    const focus = render(<FocusList messages={messages} />);
     await focus.settle();
     const focusFrame = focus.lastFrame() ?? "";
     expect(focusFrame).toContain("第[1]问");
@@ -88,7 +115,7 @@ describe("MessageList focus view", () => {
     // one grey line.
     expect(focusFrame).toContain("过程 1");
     expect(focusFrame).toContain("答案[1]");
-    expect(focusFrame).toContain(`${FOLD_LINE}1 条过程`);
+    expect(focusFrame).toContain(`${ONE_CALL}`);
     expect(focusFrame.indexOf("过程 1")).toBeLessThan(
       focusFrame.indexOf("答案[1]"),
     );
@@ -100,7 +127,7 @@ describe("MessageList focus view", () => {
     expect(fullFrame).toContain("过程 1");
     expect(fullFrame).toContain("Bash cat file1.ts");
     expect(fullFrame).toContain("答案[1]");
-    expect(fullFrame).not.toContain(FOLD_LINE);
+    expect(fullFrame).not.toContain("tool call");
   });
 
   it("keeps a delivered file and an error notice outside the fold", async () => {
@@ -117,15 +144,15 @@ describe("MessageList focus view", () => {
       ]),
     ];
 
-    const view = render(<MessageList messages={messages} focusView />);
+    const view = render(<FocusList messages={messages} />);
     await view.settle();
     const frame = view.lastFrame() ?? "";
     expect(frame).toContain("SendUserFile report.md");
     expect(frame).toContain("429");
-    expect(frame).toContain(`${FOLD_LINE}1 条过程`);
+    expect(frame).toContain(`${ONE_CALL}`);
   });
 
-  it("streams the text being written and the state of the open segment", async () => {
+  it("streams the text being written and leaves the state line outside the list", async () => {
     const live = [
       prompt("跑一下测试"),
       assistant("a1", [
@@ -134,31 +161,31 @@ describe("MessageList focus view", () => {
       ]),
     ];
 
-    const view = render(<MessageList messages={live} focusView isStreaming />);
+    const view = render(<FocusList messages={live} isStreaming />);
     await view.settle();
     const frame = view.lastFrame() ?? "";
-    // The paragraph is in the dynamic zone, with the one-line state under it.
+    // The paragraph is in the dynamic zone. What the turn is doing right now is
+    // not a row here any more: it is the label `LoadingIndicator` prints in its
+    // own line, which sits outside this list (see ChatInterface.loading).
     expect(frame).toContain("先跑一遍");
-    expect(frame).toContain("· 正在执行 Bash…");
+    expect(frame).not.toContain("Running");
     // Nothing of the segment itself, and no count line: it is still open.
-    expect(frame).not.toContain(FOLD_LINE);
+    expect(frame).not.toContain("tool call");
     expect(countOccurrences(frame, "先跑一遍")).toBe(1);
 
     view.rerender(
-      <MessageList
+      <FocusList
         messages={[
           prompt("跑一下测试"),
           assistant("a1", [text("先跑一遍"), tool("Bash")]),
         ]}
-        focusView
       />,
     );
     await view.settle();
     const settled = view.lastFrame() ?? "";
-    // The text moved into the history and the running line is gone.
+    // The text moved into the history behind its folded line.
     expect(settled).toContain("先跑一遍");
-    expect(settled).toContain(`${FOLD_LINE}1 条过程`);
-    expect(settled).not.toContain("正在执行");
+    expect(settled).toContain(ONE_CALL);
     for (const [index, printed] of view.frames.entries()) {
       expect(
         countOccurrences(printed, "先跑一遍"),
@@ -188,26 +215,25 @@ describe("MessageList focus view", () => {
       ]),
     ];
 
-    const view = render(<MessageList messages={live} focusView isStreaming />);
+    const view = render(<FocusList messages={live} isStreaming />);
     await view.settle();
     expect(view.lastFrame()).toContain("第一段");
-    expect(view.lastFrame()).not.toContain(FOLD_LINE);
+    expect(view.lastFrame()).not.toContain("tool call");
 
-    view.rerender(<MessageList messages={settled} focusView />);
+    view.rerender(<FocusList messages={settled} />);
     await view.settle();
-    expect(view.lastFrame()).toContain(`${FOLD_LINE}1 条过程`);
+    expect(view.lastFrame()).toContain(ONE_CALL);
 
-    view.rerender(<MessageList messages={nextRound} focusView isStreaming />);
+    view.rerender(<FocusList messages={nextRound} isStreaming />);
     await view.settle();
     const frame = view.lastFrame() ?? "";
     expect(frame).toContain("第二问");
     expect(frame).toContain("第二段");
-    expect(frame).toContain("· 正在执行 Read…");
     // Every row of the settled round is printed exactly once, and the live round
     // appended its own question and kept its paragraph in the dynamic zone.
     expect(countOccurrences(frame, "第一问")).toBe(1);
     expect(countOccurrences(frame, "第一段")).toBe(1);
-    expect(countOccurrences(frame, `${FOLD_LINE}1 条过程`)).toBe(1);
+    expect(countOccurrences(frame, ONE_CALL)).toBe(1);
     expect(countOccurrences(frame, "第二问")).toBe(1);
     for (const [index, printed] of view.frames.entries()) {
       expect(
@@ -234,12 +260,12 @@ describe("MessageList focus view", () => {
       assistant("a1", [text("The answer is 42", "end")]),
     ];
 
-    const view = render(<MessageList messages={settled} focusView />);
+    const view = render(<FocusList messages={settled} />);
     await view.settle();
-    view.rerender(<MessageList messages={reopened} focusView isStreaming />);
+    view.rerender(<FocusList messages={reopened} isStreaming />);
     await view.settle();
     expect(view.lastFrame()).toContain("is 42");
-    view.rerender(<MessageList messages={refinalized} focusView />);
+    view.rerender(<FocusList messages={refinalized} />);
     await view.settle();
     // 已经打印的行走不了，动态区那一截尾巴在块结束时必须落到屏幕上，
     // 否则正文就被永久吞掉了。
@@ -262,31 +288,19 @@ describe("MessageList focus view", () => {
       assistant("a1", [text(content, stage)]),
     ];
 
-    const view = render(
-      <MessageList messages={round("甲甲", "end")} focusView />,
-    );
+    const view = render(<FocusList messages={round("甲甲", "end")} />);
     await view.settle();
     view.rerender(
-      <MessageList
-        messages={round("甲甲乙乙", "streaming")}
-        focusView
-        isStreaming
-      />,
+      <FocusList messages={round("甲甲乙乙", "streaming")} isStreaming />,
     );
     await view.settle();
-    view.rerender(
-      <MessageList messages={round("甲甲乙乙", "end")} focusView />,
-    );
+    view.rerender(<FocusList messages={round("甲甲乙乙", "end")} />);
     await view.settle();
     // 续行已经落到历史里了。
     expect(view.lastFrame()).toContain("乙乙");
 
     view.rerender(
-      <MessageList
-        messages={round("甲甲乙乙丙丙", "streaming")}
-        focusView
-        isStreaming
-      />,
+      <FocusList messages={round("甲甲乙乙丙丙", "streaming")} isStreaming />,
     );
     await view.settle();
     const frame = view.lastFrame() ?? "";
@@ -297,7 +311,7 @@ describe("MessageList focus view", () => {
   it("adds no explanatory line of its own", async () => {
     const messages = answeredRound(1);
 
-    const focus = render(<MessageList messages={messages} focusView />);
+    const focus = render(<FocusList messages={messages} />);
     await focus.settle();
     const frame = focus.lastFrame() ?? "";
     // 屏幕上只有 welcome 和这一轮自己打印的行：怎么切换、当前开没开，
@@ -310,15 +324,13 @@ describe("MessageList focus view", () => {
   it("Ctrl+O still shows the whole process in focus mode", async () => {
     const messages = answeredRound(1);
 
-    const view = render(
-      <MessageList messages={messages} focusView isExpanded />,
-    );
+    const view = render(<MessageList messages={messages} isExpanded />);
     await view.settle();
     const frame = view.lastFrame() ?? "";
     // Expanded rows spell the process out: the paragraph, the call, the answer.
     expect(frame).toContain("过程 1");
     expect(frame).toContain("● Bash");
-    expect(frame).not.toContain(FOLD_LINE);
+    expect(frame).not.toContain("tool call");
   });
 
   it("still cuts on the message count, and never cuts a round in half", async () => {
@@ -326,7 +338,7 @@ describe("MessageList focus view", () => {
       answeredRound(i + 1),
     ).flat();
 
-    const view = render(<MessageList messages={messages} focusView />);
+    const view = render(<FocusList messages={messages} />);
     await view.settle();
     const frame = view.lastFrame() ?? "";
     // 40 messages, 30 kept: the first five rounds are gone as a whole.
@@ -337,7 +349,7 @@ describe("MessageList focus view", () => {
     expect(frame).toContain("答案[6]");
     expect(frame).toContain("第[20]问");
     expect(frame).toContain("答案[20]");
-    expect(countOccurrences(frame, `${FOLD_LINE}1 条过程`)).toBe(15);
+    expect(countOccurrences(frame, `${ONE_CALL}`)).toBe(15);
   });
 
   it("does not reprint a round that compaction keeps", async () => {
@@ -348,7 +360,7 @@ describe("MessageList focus view", () => {
       ...answeredRound(2),
       ...answeredRound(3),
     ];
-    const view = render(<MessageList messages={before} focusView />);
+    const view = render(<FocusList messages={before} />);
     await view.settle();
 
     const compacted = [
@@ -358,7 +370,7 @@ describe("MessageList focus view", () => {
       ...answeredRound(2),
       ...answeredRound(3),
     ];
-    view.rerender(<MessageList messages={compacted} focusView />);
+    view.rerender(<FocusList messages={compacted} />);
     await view.settle();
 
     const frame = view.lastFrame() ?? "";

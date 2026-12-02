@@ -149,6 +149,99 @@ describe("ChatInterface Loading State", () => {
     expect(output).toContain("✻ Command is running...");
   });
 
+  it("names the running call in the state line in focus view", () => {
+    const messages = [
+      {
+        id: "u1",
+        role: "user",
+        blocks: [{ type: "text", content: "跑一下测试" }],
+        timestamp: "2026-01-01T00:00:00.000Z",
+      },
+      {
+        id: "a1",
+        role: "assistant",
+        blocks: [
+          { type: "text", content: "先跑一遍" },
+          {
+            type: "tool",
+            name: "Bash",
+            compactParams: "Bash pnpm test",
+            stage: "running",
+          },
+        ],
+        timestamp: "2026-01-01T00:00:01.000Z",
+      },
+    ] as unknown as ChatContextType["messages"];
+
+    vi.mocked(useChat).mockReturnValue({
+      ...mockChatContext,
+      messages,
+      focusView: true,
+      isLoading: true,
+      latestTotalTokens: 1234,
+    } as unknown as ChatContextType);
+    vi.mocked(useInputManager).mockReturnValue(
+      mockInputManager as unknown as ReturnType<typeof useInputManager>,
+    );
+    vi.mocked(useTasks).mockReturnValue(
+      [] as unknown as ReturnType<typeof useTasks>,
+    );
+
+    const view = render(<ChatInterface />);
+    const running = view.lastFrame() ?? "";
+    // Focus view: what the turn is doing is the label of the one state line, not
+    // a second row of its own.
+    expect(running).toContain("✻ Running Bash…");
+    expect(running).toContain("1,234");
+    expect(running).toContain("Esc to abort");
+    expect(running.split("✻").length - 1).toBe(1);
+
+    // The call is done and the model is reasoning again: the line stays, it only
+    // changes what it says.
+    vi.mocked(useChat).mockReturnValue({
+      ...mockChatContext,
+      messages: [
+        messages[0],
+        {
+          ...messages[1],
+          blocks: [
+            { type: "reasoning", content: "琢磨中", stage: "streaming" },
+          ],
+        },
+      ],
+      focusView: true,
+      isLoading: true,
+    } as unknown as ChatContextType);
+    view.rerender(<ChatInterface />);
+    const thinking = view.lastFrame() ?? "";
+    expect(thinking).toContain("✻ Thinking");
+    expect(thinking).not.toContain("Running");
+
+    // An automatic compaction in between: the compaction takes the state row
+    // over (no tokens, no abort hint) instead of a second row appearing next to
+    // it — one row on screen, saying the one thing that is happening.
+    vi.mocked(useChat).mockReturnValue({
+      ...mockChatContext,
+      messages: [
+        messages[0],
+        {
+          ...messages[1],
+          blocks: [
+            { type: "reasoning", content: "琢磨中", stage: "streaming" },
+          ],
+        },
+      ],
+      focusView: true,
+      isLoading: true,
+      isCompacting: true,
+    } as unknown as ChatContextType);
+    view.rerender(<ChatInterface />);
+    const compacting = view.lastFrame() ?? "";
+    expect(compacting).toContain("✻ Compacting");
+    expect(compacting).not.toContain("Thinking");
+    expect(compacting.split("✻").length - 1).toBe(1);
+  });
+
   it("should show compacting message when isCompacting is true", () => {
     vi.mocked(useChat).mockReturnValue({
       ...mockChatContext,

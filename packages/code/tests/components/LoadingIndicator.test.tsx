@@ -63,6 +63,47 @@ describe("LoadingIndicator", () => {
     expect(lastFrame()).toContain("line one\\nline two");
   });
 
+  it("names what the turn is doing instead of adding a second line", () => {
+    const { lastFrame } = render(
+      <LoadingIndicator
+        isLoading
+        latestTotalTokens={1234}
+        activity="Running Bash…"
+      />,
+    );
+    const frame = lastFrame();
+    // One state row for the whole turn: the activity replaces the plain
+    // "Thinking" label here, and the tokens / abort hint stay on it.
+    expect(frame).toContain("✻ Running Bash…");
+    expect(frame).not.toContain("Thinking");
+    expect(frame).toContain("1,234");
+    expect(frame).toContain("Esc");
+    expect(frame).toContain("to abort");
+  });
+
+  it("hands the row over to Compacting during an automatic compaction", () => {
+    const { lastFrame } = render(
+      <LoadingIndicator
+        isLoading
+        isCompacting
+        latestTotalTokens={1234}
+        activity="Running Bash…"
+        compactionStream="summarizing"
+      />,
+    );
+    const frame = lastFrame() ?? "";
+    // One row on screen either way: the compaction takes the row over instead
+    // of standing next to the activity, and neither the token count nor the
+    // abort hint belongs to a compaction.
+    expect(frame).toContain("✻ Compacting");
+    expect(frame).toContain("summarizing");
+    expect(frame).not.toContain("Running Bash…");
+    expect(frame).not.toContain("Thinking");
+    expect(frame).not.toContain("1,234");
+    expect(frame).not.toContain("to abort");
+    expect(frame.split("✻").length - 1).toBe(1);
+  });
+
   it("should show the command running indicator", () => {
     const { lastFrame } = render(<LoadingIndicator isCommandRunning />);
     expect(lastFrame()).toContain("✻ Command is running...");
