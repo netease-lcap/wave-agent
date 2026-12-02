@@ -51,37 +51,9 @@ const assistant = (id: string, blocks: MessageBlock[]): Message =>
 
 const kinds = (rows: FocusRow[]) => rows.map((row) => row.kind);
 
-const folds = (rows: FocusRow[]) =>
-  rows.flatMap((row) => (row.kind === "fold" ? [row.count] : []));
-
-/** Rows that stand for a block of the transcript rather than for a count. */
-const residentRows = (rows: FocusRow[]) =>
-  rows.filter((row) => row.kind !== "fold").length;
-
-/**
- * How many rows the full (non-focus) view prints for these messages.
- *
- * This is the definition the folded count has to add up to: a block the full
- * view renders is either still on screen in focus mode or covered by the count.
- */
-const fullViewRows = (messages: Message[]): number =>
-  messages.reduce(
-    (total, m) =>
-      total +
-      m.blocks.filter((block) => {
-        switch (block.type) {
-          case "text":
-          case "reasoning":
-            return block.content.trim() !== "";
-          case "file_history":
-          case "task_notification":
-            return false;
-          default:
-            return true;
-        }
-      }).length,
-    0,
-  );
+/** The call count each folded line reports, in row order. */
+const foldCalls = (rows: FocusRow[]) =>
+  rows.flatMap((row) => (row.kind === "fold" ? [row.toolCalls] : []));
 
 describe("projectFocusView", () => {
   it("keeps every text block and folds each process segment between them", () => {
@@ -117,7 +89,7 @@ describe("projectFocusView", () => {
     });
     expect(rows[5]).toMatchObject({ kind: "text", content: "测试全绿。" });
     // Read+Edit, then Bash: one entry per folded block.
-    expect(folds(rows)).toEqual([2, 1]);
+    expect(foldCalls(rows)).toEqual([2, 1]);
     // Every row carries the round's LAST message index: that is what keeps a
     // round atomic under the message-count truncation.
     expect(rows.map((row) => row.messageIndex)).toEqual([3, 3, 3, 3, 3, 3]);
@@ -134,7 +106,7 @@ describe("projectFocusView", () => {
     const { rows } = projectFocusView({ messages, isStreaming: false });
 
     expect(kinds(rows)).toEqual(["question", "text", "text"]);
-    expect(folds(rows)).toEqual([]);
+    expect(foldCalls(rows)).toEqual([]);
   });
 
   it("leaves a blank thinking block out of the split and out of the count", () => {
@@ -174,7 +146,7 @@ describe("projectFocusView", () => {
       "kept",
       "notice",
     ]);
-    expect(folds(rows)).toEqual([1, 1]);
+    expect(foldCalls(rows)).toEqual([1, 1]);
     expect(rows[2]).toMatchObject({ kind: "kept" });
     expect(rows[4]).toMatchObject({ kind: "kept" });
     expect(rows[5]).toMatchObject({ kind: "notice" });
@@ -194,7 +166,7 @@ describe("projectFocusView", () => {
 
     // Nothing reached the user, so it is process like any other call.
     expect(kinds(rows)).toEqual(["question", "fold", "text"]);
-    expect(folds(rows)).toEqual([1]);
+    expect(foldCalls(rows)).toEqual([1]);
   });
 
   it("holds an unfinished delivery back until it has a file to show", () => {
@@ -209,10 +181,10 @@ describe("projectFocusView", () => {
     // Printing it now would freeze a row the upload has not earned yet; until
     // it lands it is process, and the open segment is what the live zone shows.
     expect(kinds(rows)).toEqual(["question"]);
-    expect(live.status).toBe("正在执行 SendUserFile…");
+    expect(live.activity).toBe("Running SendUserFile…");
   });
 
-  it("counts a compaction block as one entry of its segment", () => {
+  it("folds a compaction block without counting it as a call", () => {
     const messages = [
       prompt("继续"),
       assistant("a1", [tool("Bash")]),
@@ -223,7 +195,61 @@ describe("projectFocusView", () => {
     const { rows } = projectFocusView({ messages, isStreaming: false });
 
     expect(kinds(rows)).toEqual(["question", "fold", "text"]);
-    expect(folds(rows)).toEqual([2]);
+    // The line reports calls, like the webview's card header: the compaction in
+    // the same segment does not raise the number.
+    expect(foldCalls(rows)).toEqual([1]);
+    expect(rows[1]).toMatchObject({ failures: 0, hasReasoning: false });
+  });
+
+  it("counts failed calls apart from the calls themselves", () => {
+    const messages = [
+      prompt("跑"),
+      assistant("a1", [
+        tool("Bash"),
+        tool("Bash", { success: false, error: "exit 1" }),
+        tool("Read"),
+      ]),
+      assistant("a2", [text("跑完了")]),
+    ];
+
+    const { rows } = projectFocusView({ messages, isStreaming: false });
+
+    // "3 tool calls · 1 failed" once the row is worded (MessageList).
+    expect(foldCalls(rows)).toEqual([3]);
+    expect(rows[1]).toMatchObject({ failures: 1, hasReasoning: false });
+  });
+
+  it("separates a thinking-only segment from a compaction-only one", () => {
+    const thinkingOnly = projectFocusView({
+      messages: [
+        prompt("想"),
+        assistant("a1", [reasoning("琢磨"), text("想好了")]),
+      ],
+      isStreaming: false,
+    });
+    // These two booleans are what the folded line reads as "Thinking" and, with
+    // neither, "Process".
+    expect(thinkingOnly.rows[1]).toMatchObject({
+      kind: "fold",
+      toolCalls: 0,
+      hasReasoning: true,
+    });
+
+    const compactOnly = projectFocusView({
+      messages: [
+        prompt("压"),
+        assistant("a1", [
+          { type: "compact", content: "前面的对话摘要" },
+          text("接着干。"),
+        ]),
+      ],
+      isStreaming: false,
+    });
+    expect(compactOnly.rows[1]).toMatchObject({
+      kind: "fold",
+      toolCalls: 0,
+      hasReasoning: false,
+    });
   });
 
   it("still folds a round that has no question of its own", () => {
@@ -239,13 +265,19 @@ describe("projectFocusView", () => {
     const { rows } = projectFocusView({ messages, isStreaming: false });
 
     expect(kinds(rows)).toEqual(["text", "fold", "question", "text"]);
-    expect(folds(rows)).toEqual([1]);
+    expect(foldCalls(rows)).toEqual([1]);
   });
 
-  it("adds up: what focus keeps plus what it counts is what the full view prints", () => {
-    const fixtures: { name: string; messages: Message[] }[] = [
+  it("counts every call it folded, once each", () => {
+    const fixtures: {
+      name: string;
+      messages: Message[];
+      /** Calls the folded lines must add up to (deliveries stay outside). */
+      calls: number;
+    }[] = [
       {
         name: "prose, thinking and tools",
+        calls: 3,
         messages: [
           prompt("把标题改成 A"),
           assistant("a1", [
@@ -263,6 +295,7 @@ describe("projectFocusView", () => {
       },
       {
         name: "one tool running many times",
+        calls: 3,
         messages: [
           prompt("跑"),
           assistant("a1", [
@@ -275,6 +308,7 @@ describe("projectFocusView", () => {
       },
       {
         name: "a delivery and a blank thinking block",
+        calls: 1,
         messages: [
           prompt("导出"),
           assistant("a1", [
@@ -287,13 +321,12 @@ describe("projectFocusView", () => {
       },
     ];
 
-    for (const { name, messages } of fixtures) {
+    for (const { name, messages, calls } of fixtures) {
       const { rows } = projectFocusView({ messages, isStreaming: false });
-      const counted = folds(rows).reduce((sum, count) => sum + count, 0);
-      expect(
-        residentRows(rows) + counted,
-        `${name}: focus rows plus folded entries must equal the full view`,
-      ).toBe(fullViewRows(messages));
+      const counted = foldCalls(rows).reduce((sum, count) => sum + count, 0);
+      expect(counted, `${name}: every folded call is reported once`).toBe(
+        calls,
+      );
     }
   });
 
@@ -313,7 +346,9 @@ describe("projectFocusView", () => {
       kind: "fold",
       key: expect.any(String),
       messageIndex: 2,
-      count: 3,
+      toolCalls: 3,
+      failures: 0,
+      hasReasoning: false,
     });
   });
 
@@ -336,7 +371,7 @@ describe("projectFocusView", () => {
     expect(kinds(whileRunning.rows)).toEqual(["question"]);
     expect(whileRunning.live).toEqual({
       text: { key: expect.any(String), content: "先跑一遍" },
-      status: "正在执行 Bash…",
+      activity: "Running Bash…",
     });
 
     const settled = projectFocusView({
@@ -352,7 +387,7 @@ describe("projectFocusView", () => {
     expect(settled.live).toEqual({});
   });
 
-  it("leaves the thinking state to LoadingIndicator when no tool runs", () => {
+  it("keeps naming what the turn is doing when no tool runs", () => {
     const { rows, live } = projectFocusView({
       messages: [
         prompt("想想"),
@@ -361,10 +396,11 @@ describe("projectFocusView", () => {
       isStreaming: true,
     });
 
-    // The turn's "✻ Thinking | tokens | Esc to abort" line already says it, so
-    // the live zone adds nothing and the segment is not printed while open.
+    // The activity is a label, not a row: the open segment is still withheld
+    // (its call count would grow), but the state line never goes blank — the
+    // terminal prints "✻ Thinking | tokens | Esc to abort" throughout.
     expect(kinds(rows)).toEqual(["question"]);
-    expect(live).toEqual({});
+    expect(live).toEqual({ activity: "Thinking" });
   });
 
   it("folds a segment that a later text block already closed, while the round runs", () => {
@@ -383,7 +419,7 @@ describe("projectFocusView", () => {
     // The finished paragraph and the segment behind it are final, so they are
     // printed; only the trailing segment (here: none) is left to the live zone.
     expect(kinds(rows)).toEqual(["question", "text", "fold"]);
-    expect(folds(rows)).toEqual([1]);
+    expect(foldCalls(rows)).toEqual([1]);
     expect(live.text?.content).toBe("查到了。");
   });
 
@@ -398,7 +434,7 @@ describe("projectFocusView", () => {
 
     // The count would still grow, and a printed count cannot be rewritten.
     expect(kinds(rows)).toEqual(["question"]);
-    expect(live.status).toBe("正在执行 Read…");
+    expect(live.activity).toBe("Running Read…");
   });
 
   it("keeps the settled rows as the prefix of the next projection", () => {

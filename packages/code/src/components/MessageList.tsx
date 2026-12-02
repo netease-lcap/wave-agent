@@ -5,10 +5,10 @@ import { useTerminalSize } from "../contexts/useTerminalSize.js";
 import type { Message, MessageBlock } from "wave-agent-sdk";
 import { MessageBlockItem } from "./MessageBlockItem.js";
 import { Markdown } from "./Markdown.js";
-import {
-  projectFocusView,
-  type FocusLive,
-  type FocusRow,
+import type {
+  FocusLive,
+  FocusProjection,
+  FocusRow,
 } from "../utils/focusProjection.js";
 
 const MAX_MESSAGES_COLLAPSED = 30;
@@ -23,15 +23,30 @@ export interface MessageListProps {
    * Focus view (settings `viewMode: "focus"`, or `/focus` for this session):
    * every assistant text block stays, and the process between two of them
    * folds into one grey line.
+   *
+   * Projected by the caller — `ChatInterface` owns it because the live
+   * activity it carries is shown in `LoadingIndicator`'s line, outside this
+   * list. Absent means the full view.
    */
-  focusView?: boolean;
-  /**
-   * The runtime's live-turn signal (`useChat`'s `isLoading`). Focus view only
-   * settles a round once the turn is over — what it printed into the
-   * append-only `<Static>` zone can never change.
-   */
-  isStreaming?: boolean;
+  focusProjection?: FocusProjection;
 }
+
+/**
+ * A folded segment's line, worded exactly like the webview's card header (CLI
+ * copy stays English): calls first, then failures, then the two fallbacks.
+ *
+ * The number counts tool calls only — thinking and compaction blocks are
+ * folded too but are not what the line reports.
+ */
+const foldLabel = (row: FocusRow & { kind: "fold" }): string => {
+  const base =
+    row.toolCalls > 0
+      ? `${row.toolCalls} tool call${row.toolCalls === 1 ? "" : "s"}`
+      : row.hasReasoning
+        ? "Thinking"
+        : "Process";
+  return row.failures > 0 ? `${base} · ${row.failures} failed` : base;
+};
 
 const FocusRowItem = ({ row }: { row: FocusRow }) => {
   switch (row.kind) {
@@ -55,29 +70,10 @@ const FocusRowItem = ({ row }: { row: FocusRow }) => {
     case "fold":
       return (
         <Box paddingTop={1}>
-          <Text color="gray" dimColor>{`· 隐藏 ${row.count} 条过程`}</Text>
+          <Text color="gray" dimColor>{`· ${foldLabel(row)}`}</Text>
         </Box>
       );
   }
-};
-
-/** The dynamic zone of the round that is still running. */
-const FocusLiveView = ({ text, status }: { text: string; status?: string }) => {
-  if (!text.trim() && !status) return null;
-  return (
-    <Box flexDirection="column">
-      {text.trim() && (
-        <Box paddingTop={1}>
-          <Markdown>{text}</Markdown>
-        </Box>
-      )}
-      {status && (
-        <Box paddingTop={1}>
-          <Text color="gray" dimColor>{`· ${status}`}</Text>
-        </Box>
-      )}
-    </Box>
-  );
 };
 
 /**
@@ -110,8 +106,7 @@ export const MessageList = React.memo(
     isExpanded = false,
     version,
     workdir,
-    focusView = false,
-    isStreaming = false,
+    focusProjection,
   }: MessageListProps) => {
     const maxMessages = isExpanded
       ? MAX_MESSAGES_EXPANDED
@@ -138,15 +133,6 @@ export const MessageList = React.memo(
 
     // Filter out meta messages
     const visibleMessages = messages.filter((m) => !m.isMeta);
-
-    // Focus view keeps every assistant text block and folds the process between
-    // them into one line each. Ctrl+O ("expand") deliberately falls through to
-    // the full view: that is the only way back to the process, so it must not
-    // be folded.
-    const focusProjection =
-      focusView && !isExpanded
-        ? projectFocusView({ messages: visibleMessages, isStreaming })
-        : undefined;
 
     // Focus rows are committed into the append-only zone by key, never replaced:
     // `<Static>` finds its frozen prefix by position (`items.slice(index)`), so a
@@ -250,6 +236,12 @@ export const MessageList = React.memo(
       { isWelcome: true, key: "welcome" },
       ...committedFocusRowsRef.current.values(),
     ];
+
+    // The paragraph still being written, minus whatever already reached the
+    // screen (see `liveTail`).
+    const liveText = focusProjection
+      ? liveTail(focusProjection.live, committedTextLengthRef.current)
+      : "";
 
     // Truncation keeps cutting on the message count (not on rows): a focus row
     // carries the index of its round's last message, so a round is dropped or
@@ -371,32 +363,28 @@ export const MessageList = React.memo(
           )
         )}
 
-        {/* The dynamic zone: focus view streams the text being written plus the
-            state of the open process segment (the same two things the webview's
-            last card shows), the full view its running blocks. */}
-        {focusProjection ? (
-          <FocusLiveView
-            text={liveTail(
-              focusProjection.live,
-              committedTextLengthRef.current,
+        {/* The dynamic zone: focus view streams the text being written (what the
+            turn is doing is a label in LoadingIndicator's line, outside this
+            list), the full view its running blocks. */}
+        {focusProjection
+          ? liveText.trim() !== "" && (
+              <Box paddingTop={1}>
+                <Markdown>{liveText}</Markdown>
+              </Box>
+            )
+          : dynamicBlocksWithDelta.length > 0 && (
+              <Box flexDirection="column">
+                {dynamicBlocksWithDelta.map((item) => (
+                  <MessageBlockItem
+                    key={item.key}
+                    block={item.block}
+                    message={item.message}
+                    isExpanded={isExpanded}
+                    paddingTop={1}
+                  />
+                ))}
+              </Box>
             )}
-            status={focusProjection.live.status}
-          />
-        ) : (
-          dynamicBlocksWithDelta.length > 0 && (
-            <Box flexDirection="column">
-              {dynamicBlocksWithDelta.map((item) => (
-                <MessageBlockItem
-                  key={item.key}
-                  block={item.block}
-                  message={item.message}
-                  isExpanded={isExpanded}
-                  paddingTop={1}
-                />
-              ))}
-            </Box>
-          )
-        )}
       </Box>
     );
   },

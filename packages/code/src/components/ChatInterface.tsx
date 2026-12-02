@@ -3,6 +3,7 @@ import { Box } from "ink";
 import { useTerminalSize } from "../contexts/useTerminalSize.js";
 import { authService } from "wave-agent-sdk";
 import { MessageList } from "./MessageList.js";
+import { projectFocusView } from "../utils/focusProjection.js";
 import { InputBox } from "./InputBox.js";
 import { LoadingIndicator } from "./LoadingIndicator.js";
 import { TaskList } from "./TaskList.js";
@@ -46,6 +47,20 @@ export const ChatInterface: React.FC = () => {
 
   const displayMessages = messages;
 
+  // Focus view keeps every assistant text block and folds the process between
+  // them into a line each. Ctrl+O ("expand") deliberately falls through to the
+  // full view: that is the only way back to the process, so it must not be
+  // folded. Projected here rather than inside MessageList because the live
+  // activity it carries is rendered by `LoadingIndicator`, outside the list.
+  const focusProjection =
+    focusView && !isExpanded
+      ? projectFocusView({
+          // Meta messages never print, and a meta one must not split a round.
+          messages: displayMessages.filter((message) => !message.isMeta),
+          isStreaming: isLoading,
+        })
+      : undefined;
+
   const { rows } = useTerminalSize();
 
   // Reserve terminal rows for the pending tool block in the message list and
@@ -88,8 +103,7 @@ export const ChatInterface: React.FC = () => {
         isExpanded={isExpanded}
         version={version}
         workdir={workdir}
-        focusView={focusView}
-        isStreaming={isLoading}
+        focusProjection={focusProjection}
       />
 
       {!isConfirmationVisible && !isExpanded && (
@@ -101,6 +115,7 @@ export const ChatInterface: React.FC = () => {
               isCompacting={isCompacting}
               latestTotalTokens={latestTotalTokens}
               compactionStream={compactionStream}
+              activity={focusProjection?.live.activity}
             />
           )}
           <TaskList />

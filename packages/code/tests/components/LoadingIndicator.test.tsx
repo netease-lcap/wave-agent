@@ -63,6 +63,35 @@ describe("LoadingIndicator", () => {
     expect(lastFrame()).toContain("line one\\nline two");
   });
 
+  it("names what the turn is doing instead of adding a second line", () => {
+    const { lastFrame } = render(
+      <LoadingIndicator
+        isLoading
+        latestTotalTokens={1234}
+        activity="Running Bash…"
+      />,
+    );
+    const frame = lastFrame();
+    // One state row for the whole turn: the activity replaces the plain
+    // "Thinking" label here, and the tokens / abort hint stay on it.
+    expect(frame).toContain("✻ Running Bash…");
+    expect(frame).not.toContain("Thinking");
+    expect(frame).toContain("1,234");
+    expect(frame).toContain("Esc");
+    expect(frame).toContain("to abort");
+  });
+
+  it("keeps the activity line through an automatic compaction", () => {
+    const { lastFrame } = render(
+      <LoadingIndicator isLoading isCompacting activity="Thinking" />,
+    );
+    const frame = lastFrame();
+    // The turn is still doing the same thing while the transcript is being
+    // compacted, so the state line does not blink out; compaction joins it.
+    expect(frame).toContain("✻ Thinking");
+    expect(frame).toContain("✻ Compacting");
+  });
+
   it("should show the command running indicator", () => {
     const { lastFrame } = render(<LoadingIndicator isCommandRunning />);
     expect(lastFrame()).toContain("✻ Command is running...");

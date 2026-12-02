@@ -44,8 +44,25 @@ export type FocusRow =
       message: Message;
       block: MessageBlock;
     }
-  /** One process segment, folded into a single line carrying its block count. */
-  | { kind: "fold"; key: string; messageIndex: number; count: number };
+  /**
+   * One process segment, folded into a single line summarised the same way the
+   * webview's card header is: tool calls, plus failures, plus whether the
+   * segment holds thinking (a segment with neither falls back to "Process").
+   *
+   * Thinking blocks and compaction blocks are *in* the segment but are not
+   * counted: the line reports calls, like the webview, not every folded entry.
+   */
+  | {
+      kind: "fold";
+      key: string;
+      messageIndex: number;
+      /** Tool calls folded in here; a kept delivery never enters a segment. */
+      toolCalls: number;
+      /** Calls that failed or were interrupted. */
+      failures: number;
+      /** Any non-blank thinking block here, for a segment without calls. */
+      hasReasoning: boolean;
+    };
 
 /**
  * What the dynamic zone shows for the round that is still running.
@@ -66,13 +83,16 @@ export interface FocusLive {
    */
   text?: { key: string; content: string };
   /**
-   * `正在执行 Bash…` — the call the open process segment is running.
+   * What the turn is doing right now: `Running Bash…` while a call is in
+   * flight, `Thinking` otherwise (model reasoning, between two calls, nothing
+   * sent yet in this turn, an automatic compaction in between).
    *
-   * Absent when no tool is in flight: `LoadingIndicator` already renders the
-   * turn's "✻ Thinking | tokens | Esc to abort" line, and a second "thinking"
-   * line under it would only be noise.
+   * Always set while the round is live. It is a *label*, not a row: the
+   * terminal shows it inside `LoadingIndicator`'s own line
+   * (`✻ Running Bash… | 1,234 tokens | Esc to abort`), so the line is there for
+   * the whole turn instead of blinking in and out with each tool call.
    */
-  status?: string;
+  activity?: string;
 }
 
 export interface FocusProjection {
@@ -192,8 +212,8 @@ const isKeptTool = (block: MessageBlock): boolean =>
   KEPT_TOOL_NAMES.has(block.name);
 
 /**
- * Classify one block. Both the rows and the counts go through this, so a folded
- * count can never disagree with what the rows actually show.
+ * Classify one block. Both the rows and the segment summary go through this, so
+ * a folded line can never disagree with what the rows actually show.
  */
 const classifyBlock = (message: Message, block: MessageBlock): BlockRole => {
   if (!isRenderedInFullView(block)) return "invisible";
@@ -269,6 +289,10 @@ const projectRound = (
    * is still going to grow.
    */
   let segment: string[] = [];
+  /** What the open segment will report once it closes (webview's card header). */
+  let segmentToolCalls = 0;
+  let segmentFailures = 0;
+  let segmentHasReasoning = false;
   let liveText: FocusLive["text"];
   let liveTool: string | undefined;
 
@@ -280,9 +304,14 @@ const projectRound = (
       kind: "fold",
       key: `${segment[0]}:fold`,
       messageIndex: round.end,
-      count: segment.length,
+      toolCalls: segmentToolCalls,
+      failures: segmentFailures,
+      hasReasoning: segmentHasReasoning,
     });
     segment = [];
+    segmentToolCalls = 0;
+    segmentFailures = 0;
+    segmentHasReasoning = false;
   };
 
   for (const message of roundMessages) {
@@ -297,9 +326,16 @@ const projectRound = (
 
       if (role === "process") {
         segment.push(key);
-        // Only a call that is still running names the state line; once it is
-        // done the segment is just waiting for the model again, and
-        // `LoadingIndicator` already says so.
+        if (block.type === "tool") {
+          segmentToolCalls += 1;
+          if (block.success === false || block.error !== undefined) {
+            segmentFailures += 1;
+          }
+        } else if (block.type === "reasoning" && block.content.trim() !== "") {
+          segmentHasReasoning = true;
+        }
+        // Only a call that is still running changes what the turn is doing;
+        // once it is done the turn is back to thinking until the next call.
         liveTool =
           pending && block.type === "tool" && block.name
             ? block.name
@@ -361,8 +397,8 @@ const projectRound = (
     });
   }
 
-  // The tail segment of a running round stays open: the live status line is
-  // what the user sees, and its count would still grow before it is final.
+  // The tail segment of a running round stays open: what the user sees is the
+  // live activity, and its summary would still grow before it is final.
   if (!isLive) closeSegment();
 
   if (!isLive) return { rows, live: {} };
@@ -371,7 +407,9 @@ const projectRound = (
     rows,
     live: {
       ...(liveText ? { text: liveText } : {}),
-      ...(liveTool ? { status: `正在执行 ${liveTool}…` } : {}),
+      // A running round always has an activity: the line must never go blank
+      // between two calls, only change what it says.
+      activity: liveTool ? `Running ${liveTool}…` : "Thinking",
     },
   };
 };
@@ -385,9 +423,9 @@ const projectRound = (
  * - `rows` go to Ink's append-only `<Static>` zone. Everything they contain is
  *   final; a settled round's rows never change, and a running round only adds
  *   at the end — that is what lets `<Static>` keep its frozen prefix.
- * - `live` is the dynamic zone of the round that is still running: the text
- *   being written and the one-line state of the open segment. Empty once that
- *   round settles.
+ * - `live` is what the round that is still running is doing: the text being
+ *   written, and the activity the turn shows in `LoadingIndicator`'s own line
+ *   (`Running Bash…` / `Thinking`). Empty once that round settles.
  */
 export const projectFocusView = ({
   messages,

@@ -11,6 +11,14 @@ export interface LoadingIndicatorProps {
    * characters render after the compacting hint (same tail style as the
    * main-loop streaming blocks). */
   compactionStream?: string;
+  /**
+   * What the turn is doing right now, replacing the plain `Thinking` label
+   * (focus view: `Running Bash…`, or `Thinking` itself). It labels *this*
+   * line instead of adding one, so the terminal keeps a single state row for
+   * the whole turn — the line never blinks out between two tool calls — and it
+   * keeps its tokens and `Esc` hint while a call runs.
+   */
+  activity?: string;
 }
 
 export const LoadingIndicator = ({
@@ -19,12 +27,15 @@ export const LoadingIndicator = ({
   isCompacting = false,
   latestTotalTokens = 0,
   compactionStream = "",
+  activity,
 }: LoadingIndicatorProps) => {
   return (
     <Box flexDirection="column">
-      {isLoading && !isCompacting && (
+      {/* An activity outlives an automatic compaction: the turn is still doing
+          the same thing, so the line stays and `✻ Compacting` joins it. */}
+      {isLoading && (!isCompacting || activity !== undefined) && (
         <Box>
-          <Text color="yellow">✻ Thinking </Text>
+          <Text color="yellow">✻ {activity ?? "Thinking"} </Text>
           {latestTotalTokens > 0 && (
             <>
               <Text color="gray" dimColor>
