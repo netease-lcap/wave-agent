@@ -4,21 +4,24 @@ import { waitForLayoutStable } from "./utils/settle.js";
 import type { Message } from "wave-agent-sdk";
 
 /**
- * 流式中「本轮改动条」不抖。
+ * 「本轮改动条」在轮末插入时不抖。
  *
- * 现象：一轮还没结束时，对话流底部的改动条会窜一下再弹回原位（极快）。
+ * 现象：改动条落进列表末尾的那一下，对话流会窜一下再弹回原位（极快）。
  * 来源在虚拟列表内核：滚动区（spacer）比真实内容底矮一帧，浏览器把 scrollTop
  * 夹住，内容整体上移一截、下一帧再补回来。
  *
  * 采样点在**每帧画完之后**（rAF 里排一个 0ms 任务）：在 rAF 里直接量到的是
  * 「布局已变、ResizeObserver 补偿还没跑」的中间态，会把内部时序当成抖动。
  *
- * 断言三件事：
+ * 取样：先流式推 60 步（这期间改动条整条不出现，spec「时机」），再 endStreaming
+ * —— 卡片就在这一刻插入列表末尾，抖动只可能出在这次落位上。采样一直跑到测试在
+ * 落位阶段量够之后**显式收尾**，不按固定时长：泵跑多久都不该挤掉落位那一截。
+ * 断言四件事：
  * 1. 贴底始终成立（scrollHeight - scrollTop - clientHeight <= 1）—— 落后一帧
  *    就是「先欠一截、下一帧再补」的那种抖；
- * 2. 尾部改动条的高没变时，它的位置不动（这一条抓的就是夹取导致的那一下）；
- * 3. 尾部改动条的**底边**不动 —— 卡片自己长高时顶边会上移，那是内容变化，
- *    不是抖动。
+ * 2. 卡片出现之后，同一高度的位置不动（这一条抓的就是夹取导致的那一下）；
+ * 3. 卡片的**底边**不动；
+ * 4. 而且卡片必须真的被量到过 —— 一张都没量到时上面三条恒为 0，等于什么都没测。
  */
 
 const DIR = "/Users/dev/projects/wave-agent";
@@ -119,13 +122,16 @@ type Frame = {
   st: number;
   sh: number;
   ch: number;
-  cards: { rowKey: string; top: number; h: number }[];
+  /** 本轮那一条（`turn-changes-tail` 行里的卡片）：轮末才出现，历史轮没有它。 */
+  tail: { top: number; h: number } | null;
+  /** 这一刻宿主是否在推「这一轮正在跑」（容器上的 `streaming` class）。 */
+  streaming: boolean;
 };
 
 test.setTimeout(120000);
 
-test.describe("流式中改动条抖动", () => {
-  test("贴底不落后，尾部改动条不动", async ({ webviewPage }) => {
+test.describe("轮末插入改动条抖动", () => {
+  test("贴底不落后，轮末插入的卡片不动", async ({ webviewPage }) => {
     const injector = new MessageInjector(webviewPage);
     await webviewPage.setViewportSize({ width: 1280, height: 720 });
 
@@ -147,77 +153,98 @@ test.describe("流式中改动条抖动", () => {
     const history = historyMessages(12);
     await injector.updateMessages(history);
     await waitForLayoutStable(webviewPage, { minWaitMs: 400 });
-    await injector.startStreaming();
+    // 这颗窗格有 paneId，带 pane 的消息才会被它接住（`forThisPane`）—— 不带的
+    // `startStreaming` 会被丢掉，isStreaming 一直 false，这条用例就成了空测。
+    await injector.simulateExtensionMessage("startStreaming", {
+      paneId: "pane-1",
+    });
 
     await webviewPage.evaluate(() => {
       const c = document.getElementById("messagesContainer")!;
-      const w = window as unknown as { __frames: Frame[] };
+      const w = window as unknown as {
+        __frames: Frame[];
+        /** 采样收尾开关：测试在落位阶段量够之后自己关，不靠固定时长。 */
+        __stopSampling?: boolean;
+      };
       w.__frames = [];
+      w.__stopSampling = false;
       const t0 = performance.now();
       const sample = () => {
-        const cards: { rowKey: string; top: number; h: number }[] = [];
-        for (const row of Array.from(
-          document.querySelectorAll("[data-virtual-key]"),
-        ) as HTMLElement[]) {
-          const key = row.getAttribute("data-virtual-key")!;
-          for (const card of Array.from(
-            row.querySelectorAll('[data-testid="turn-changes"]'),
-          ) as HTMLElement[]) {
-            const rect = card.getBoundingClientRect();
-            cards.push({
-              rowKey: key,
-              top: Math.round(rect.top),
-              h: Math.round(rect.height),
-            });
-          }
-        }
+        const tailEl = document.querySelector(
+          '[data-testid="turn-changes-tail"] [data-testid="turn-changes"]',
+        ) as HTMLElement | null;
+        const tailRect = tailEl?.getBoundingClientRect();
         w.__frames.push({
           t: Math.round(performance.now() - t0),
           st: Math.round(c.scrollTop),
           sh: Math.round(c.scrollHeight),
           ch: Math.round(c.clientHeight),
-          cards,
+          tail: tailRect
+            ? {
+                top: Math.round(tailRect.top),
+                h: Math.round(tailRect.height),
+              }
+            : null,
+          streaming: c.classList.contains("streaming"),
         });
       };
       const tick = () => {
         window.setTimeout(() => {
           sample();
-          if (performance.now() - t0 < 9000) requestAnimationFrame(tick);
+          // 上界只为防跑飞（测试中途失败、来不及收尾）；正常路径由测试显式关掉
+          // —— 按固定时长收尾会把「泵跑完之后还剩多少」当成落位阶段的预算，
+          // 慢机上泵超时，落位一帧都采不到，红的是采样守卫而不是抖动。
+          if (!w.__stopSampling && performance.now() - t0 < 60000)
+            requestAnimationFrame(tick);
         }, 0);
       };
       requestAnimationFrame(tick);
     });
 
-    let stop = false;
+    // 流式阶段：改动条整条不出现（spec「时机」），采样里这一段一张卡片都量不到。
     const pump = (async () => {
-      for (let step = 1; step <= 120 && !stop; step++) {
+      for (let step = 1; step <= 60; step++) {
         await injector.updateMessages([...history, ...buildStreaming(step)]);
         await webviewPage.waitForTimeout(60);
       }
     })();
-    await webviewPage.waitForTimeout(9000);
-    stop = true;
     await pump;
-    await injector.endStreaming();
+    // 本轮结束：改动条在这一刻才插入列表末尾 —— 抖动只可能出在这次落位上。
+    await injector.simulateExtensionMessage("endStreaming", {
+      paneId: "pane-1",
+    });
+    await webviewPage.waitForTimeout(3000);
+    // 落位阶段量够了再收尾（这一段与泵的耗时无关，见 tick 里的注释）。
+    await webviewPage.evaluate(() => {
+      (window as unknown as { __stopSampling?: boolean }).__stopSampling = true;
+    });
 
     const frames = await webviewPage.evaluate(
       () => (window as unknown as { __frames: Frame[] }).__frames,
     );
     expect(frames.length).toBeGreaterThan(20);
+    // 本轮的条必须真的被量到：一次都没量到时下面三条恒为 0，等于什么都没测。
+    // 只认 `turn-changes-tail`（当前轮那一行）—— 历史轮的条一直在屏上，拿它们
+    // 当样本等于永远量到「有卡片」，而真正要看的就是轮末插进来的这一张。
+    const framesWithTail = frames.filter((f) => f.tail !== null).length;
+    expect(framesWithTail).toBeGreaterThan(10);
+    // 这一轮还在跑的那些帧（宿主推着 isStreaming）：本轮的条必须一张都不在。
+    const streamingFrames = frames.filter((f) => f.streaming);
+    expect(streamingFrames.length).toBeGreaterThan(10);
+    expect(streamingFrames.filter((f) => f.tail !== null)).toHaveLength(0);
 
     let worstGap = 0;
-    /** 尾部卡片（同一行、同一高度）的位置变化 —— 夹取造成的抖动只看这一条。 */
+    /** 本轮卡片（同一高度）的位置变化 —— 夹取造成的抖动只看这一条。 */
     let worstSameHeightMove = 0;
-    /** 尾部卡片的底边变化 —— 卡片自己长高时底边应当钉住。 */
+    /** 本轮卡片的底边变化。 */
     let worstBottomMove = 0;
-    /** 换了行 / 换了高度的那一下（内容变化，不算抖动），只用于诊断。 */
+    /** 高度变了一次（出现后又被量高/量矮），只用于诊断。 */
     let contentChanges = 0;
-    type Tail = { rowKey: string; top: number; h: number };
-    let prevTail: Tail | undefined;
+    let prevTail: { top: number; h: number } | undefined;
     for (const f of frames) {
       worstGap = Math.max(worstGap, f.sh - f.st - f.ch);
-      const tail = f.cards[f.cards.length - 1];
-      if (tail && prevTail && prevTail.rowKey === tail.rowKey) {
+      const tail = f.tail ?? undefined;
+      if (tail && prevTail) {
         worstBottomMove = Math.max(
           worstBottomMove,
           Math.abs(tail.top + tail.h - (prevTail.top + prevTail.h)),
@@ -238,6 +265,8 @@ test.describe("流式中改动条抖动", () => {
       "METRICS " +
         JSON.stringify({
           frames: frames.length,
+          framesWithTail,
+          streamingFrames: streamingFrames.length,
           worstGap,
           worstSameHeightMove,
           worstBottomMove,
