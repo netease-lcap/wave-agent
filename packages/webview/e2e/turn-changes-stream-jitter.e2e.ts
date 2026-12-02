@@ -14,10 +14,12 @@ import type { Message } from "wave-agent-sdk";
  * 「布局已变、ResizeObserver 补偿还没跑」的中间态，会把内部时序当成抖动。
  *
  * 取样：先流式推 60 步（这期间改动条整条不出现，spec「时机」），再 endStreaming
- * —— 卡片就在这一刻插入列表末尾，抖动只可能出在这次落位上。断言四件事：
+ * —— 卡片就在这一刻插入列表末尾，抖动只可能出在这次落位上。采样一直跑到测试在
+ * 落位阶段量够之后**显式收尾**，不按固定时长：泵跑多久都不该挤掉落位那一截。
+ * 断言四件事：
  * 1. 贴底始终成立（scrollHeight - scrollTop - clientHeight <= 1）—— 落后一帧
  *    就是「先欠一截、下一帧再补」的那种抖；
- * 2. 卡片出现之后，同一行、同一高度的位置不动（这一条抓的就是夹取导致的那一下）；
+ * 2. 卡片出现之后，同一高度的位置不动（这一条抓的就是夹取导致的那一下）；
  * 3. 卡片的**底边**不动；
  * 4. 而且卡片必须真的被量到过 —— 一张都没量到时上面三条恒为 0，等于什么都没测。
  */
@@ -120,7 +122,6 @@ type Frame = {
   st: number;
   sh: number;
   ch: number;
-  cards: { rowKey: string; top: number; h: number }[];
   /** 本轮那一条（`turn-changes-tail` 行里的卡片）：轮末才出现，历史轮没有它。 */
   tail: { top: number; h: number } | null;
   /** 这一刻宿主是否在推「这一轮正在跑」（容器上的 `streaming` class）。 */
@@ -160,26 +161,15 @@ test.describe("轮末插入改动条抖动", () => {
 
     await webviewPage.evaluate(() => {
       const c = document.getElementById("messagesContainer")!;
-      const w = window as unknown as { __frames: Frame[] };
+      const w = window as unknown as {
+        __frames: Frame[];
+        /** 采样收尾开关：测试在落位阶段量够之后自己关，不靠固定时长。 */
+        __stopSampling?: boolean;
+      };
       w.__frames = [];
+      w.__stopSampling = false;
       const t0 = performance.now();
       const sample = () => {
-        const cards: { rowKey: string; top: number; h: number }[] = [];
-        for (const row of Array.from(
-          document.querySelectorAll("[data-virtual-key]"),
-        ) as HTMLElement[]) {
-          const key = row.getAttribute("data-virtual-key")!;
-          for (const card of Array.from(
-            row.querySelectorAll('[data-testid="turn-changes"]'),
-          ) as HTMLElement[]) {
-            const rect = card.getBoundingClientRect();
-            cards.push({
-              rowKey: key,
-              top: Math.round(rect.top),
-              h: Math.round(rect.height),
-            });
-          }
-        }
         const tailEl = document.querySelector(
           '[data-testid="turn-changes-tail"] [data-testid="turn-changes"]',
         ) as HTMLElement | null;
@@ -189,7 +179,6 @@ test.describe("轮末插入改动条抖动", () => {
           st: Math.round(c.scrollTop),
           sh: Math.round(c.scrollHeight),
           ch: Math.round(c.clientHeight),
-          cards,
           tail: tailRect
             ? {
                 top: Math.round(tailRect.top),
@@ -202,7 +191,11 @@ test.describe("轮末插入改动条抖动", () => {
       const tick = () => {
         window.setTimeout(() => {
           sample();
-          if (performance.now() - t0 < 9000) requestAnimationFrame(tick);
+          // 上界只为防跑飞（测试中途失败、来不及收尾）；正常路径由测试显式关掉
+          // —— 按固定时长收尾会把「泵跑完之后还剩多少」当成落位阶段的预算，
+          // 慢机上泵超时，落位一帧都采不到，红的是采样守卫而不是抖动。
+          if (!w.__stopSampling && performance.now() - t0 < 60000)
+            requestAnimationFrame(tick);
         }, 0);
       };
       requestAnimationFrame(tick);
@@ -221,6 +214,10 @@ test.describe("轮末插入改动条抖动", () => {
       paneId: "pane-1",
     });
     await webviewPage.waitForTimeout(3000);
+    // 落位阶段量够了再收尾（这一段与泵的耗时无关，见 tick 里的注释）。
+    await webviewPage.evaluate(() => {
+      (window as unknown as { __stopSampling?: boolean }).__stopSampling = true;
+    });
 
     const frames = await webviewPage.evaluate(
       () => (window as unknown as { __frames: Frame[] }).__frames,
