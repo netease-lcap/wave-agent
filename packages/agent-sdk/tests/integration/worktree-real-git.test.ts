@@ -18,6 +18,10 @@ import {
   removeWorktree,
   countWorktreeChanges,
 } from "../../src/utils/worktreeUtils.js";
+import {
+  dropWorktreeRegistration,
+  probeWorktreePointer,
+} from "../../src/utils/worktreeRemoval.js";
 
 function git(cwd: string, args: string[]): string {
   return execFileSync("git", args, {
@@ -117,6 +121,55 @@ describe("worktreeUtils with real git", () => {
     } finally {
       await removeWorktree(info);
       git(repoRoot, ["remote", "remove", "origin"]);
+    }
+  });
+
+  it("drops the registration so git stops listing a half-deleted worktree and frees its branch", async () => {
+    // The state issue #3280 is about: the content pass deleted part of the tree
+    // and then hit a held file, so the directory is not a checkout any more.
+    // Keeping the registration adds one permanent entry to `git worktree list`
+    // per failed delete — no session is left to retrigger a cleanup — and keeps
+    // `branch -D` refusing the branch the removal deliberately kept.
+    const info = createWorktree("real-git-drop", repoRoot, { baseRef: "head" });
+    // Both sides of the comparison have to be in git's own path form: mkdtemp
+    // yields 8.3 short names on some Windows machines, git prints long ones.
+    const worktreePath = fs.realpathSync(info.path);
+    const longRepoRoot = git(repoRoot, ["rev-parse", "--show-toplevel"]);
+    // Stand in for the half-deleted tree: one entry gone, real work still in it.
+    fs.rmSync(path.join(worktreePath, "file.txt"), { force: true });
+    const leftover = path.join(worktreePath, "local-work.txt");
+    fs.writeFileSync(leftover, "uncommitted\n");
+
+    try {
+      // Before the drop git both lists it and refuses its branch.
+      expect(git(longRepoRoot, ["worktree", "list"])).toContain(
+        path.basename(worktreePath),
+      );
+      expect(() => git(longRepoRoot, ["branch", "-D", info.branch])).toThrow();
+
+      const probe = probeWorktreePointer(worktreePath);
+      expect(probe.kind).toBe("pointer");
+      const outcome = await dropWorktreeRegistration({
+        worktreePath,
+        repoRoot: longRepoRoot,
+        pointer: probe.kind === "pointer" ? probe.pointer : null,
+      });
+
+      expect(outcome.dropped).toBe(true);
+      // Measured against real git: the entry leaves the listing the moment its
+      // `gitdir` file goes, and the branch is no longer checked out anywhere.
+      expect(git(longRepoRoot, ["worktree", "list"])).not.toContain(
+        path.basename(worktreePath),
+      );
+      expect(() =>
+        git(longRepoRoot, ["branch", "-D", info.branch]),
+      ).not.toThrow();
+      // What the user still has on disk is untouched: dropping the registration
+      // deregisters the directory, it does not empty it.
+      expect(fs.readFileSync(leftover, "utf8")).toBe("uncommitted\n");
+    } finally {
+      git(repoRoot, ["worktree", "prune"]);
+      fs.rmSync(info.path, { recursive: true, force: true });
     }
   });
 

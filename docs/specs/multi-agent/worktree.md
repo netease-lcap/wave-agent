@@ -101,6 +101,23 @@ order: 90
 
 ---
 
+### 用户故事：删除失败不留 git 登记（优先级：P1）
+
+作为开发者，我希望删除 worktree 失败时不要给仓库留下一条指向空目录的 git 登记，以便 `git worktree list` 不随失败次数累积、`git branch -D` 也不因为这条登记而拒绝删除。
+
+**为什么是这个优先级**：删除失败一次就多一条登记，而登记指向的目录已经不是一个 checkout——没有会话再触发清理，用户只能手工 `git worktree prune`（本机就是这么攒到 26 个的）。Claude Code 的做法是在"删除已经开始且内容已经动过"时撤销登记（`deregisterIfStopped` 语义），而不是把 `.git` 指针写回去。
+
+**独立测试**：在 Windows 上让内容删除中途失败（占用其中的文件），删除结束后 `git worktree list` 不再列出该 worktree、`git -C <repoRoot> branch -D worktree-<name>` 能成功、目录残留里的未提交文件仍在且内容不变；再让内容阶段一个条目都没删掉就失败，验证登记保留（`.git` 指针仍在，`git worktree list` 仍列出）。
+
+**验收场景**：
+
+1. **假设** 内容删除阶段已经删掉过至少一个条目后失败（目录已不是 checkout），**当** 删除流程结束，**则** 撤销 git 对该 worktree 的登记——`git worktree list` 不再列出它、`branch -D` 因登记而产生的拒绝消失；目录残留与其中的文件原样保留（撤销登记不等于清空目录），其后一次 `git worktree prune` 清掉登记目录。
+2. **假设** 内容删除阶段一个条目都没删掉（目录仍是完整 checkout），**当** 删除失败，**则** 保留登记，不写回也不删除 `.git`——目录仍可被 git 当作该 worktree 使用。
+3. **假设** 登记无法确证属于该 worktree（`<commonGitDir>/worktrees/<entry>/gitdir` 的反指针不指回它的 `.git`、被 `git worktree lock` 锁定、或其目录下出现 `objects` / `config` / `packed-refs` / `hooks` / `worktrees` 这类 git 目录自有文件、或这些检查无法完成），**当** 删除失败，**则** 保留登记并在结果里写明保留原因，不做撤销。
+4. **假设** 登记已被撤销，**当** 删除流程结束，**则** 临时分支与 checkout 分支都保留——已提交的工作仍可按分支名找回，未提交的改动只在残留目录里。
+
+---
+
 ### 用户故事：Worktree 删除进度提示（优先级：P2）
 
 作为在 Windows 上使用 Wave 的开发者，我希望删除 worktree 时能看到"正在删除"和"完成"的进度提示，以便我了解 CLI 正在执行删除而不是卡死。
@@ -113,7 +130,7 @@ order: 90
 
 1. **假设** CLI 退出对话框选择 "Remove worktree"，**当** 删除执行前，**则** 终端显示删除进度提示（如 `Deleting worktree ...`），且提示持续显示直到删除结束。
 2. **假设** 删除成功完成（目录确实消失），**当** 删除结束时，**则** 终端显示完成提示（如 `Done.`），随后进程退出。
-3. **假设** 删除失败（git 与 fs.rmSync 兜底均失败，或移除路径被拒），**当** 删除结束时，**则** 显示目录残留位置、被保留的分支（`worktree-<name>` 不删，残留 checkout 才仍可经 git 到达）与手动清理命令（`rm -rf <path>`，必要时再加 `git -C <repoRoot> branch -D <branch>`），**不得**打印完成提示；进程照常退出（删除为 best-effort，不阻塞退出，退出码仍按本次会话运行结果）。`wave daemon destroy --remove-worktree` 采用同一判定与同一套文案。
+3. **假设** 删除失败（git 与 fs.rmSync 兜底均失败，或移除路径被拒），**当** 删除结束时，**则** 显示目录残留位置、被保留的分支（`worktree-<name>` 不删——残留目录里可能还有未提交的工作，分支保留才能按名字找回）与手动清理命令（`rm -rf <path>`，必要时再加 `git -C <repoRoot> branch -D <branch>`），**不得**打印完成提示；进程照常退出（删除为 best-effort，不阻塞退出，退出码仍按本次会话运行结果）。`wave daemon destroy --remove-worktree` 采用同一判定与同一套文案。
 4. **假设** 由 `WorktreeRemove` hook 接管删除（hook 脚本可能耗时），**当** CLI 退出对话框选择 "Remove worktree" 时，**则** 同样显示删除进度提示与完成提示；hook 未真正删掉目录时（无 hook 配置 / hook 未删除）按场景 3 处理——结论只认文件系统，不认「hook 跑了」。
 5. **假设** print 模式（`wave -p`）下 clean worktree 自动删除，**当** 删除执行时，**则** 同样显示删除进度提示，并按场景 2 / 3 区分完成与残留。
 6. **假设** 退出对话框选择 "Keep worktree"，**当** 退出时，**则** 不显示任何删除提示（worktree 未被删除）。
