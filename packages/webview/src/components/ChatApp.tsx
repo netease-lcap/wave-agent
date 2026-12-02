@@ -34,7 +34,6 @@ import RemoteNewSessionDialog from "./RemoteNewSessionDialog";
 import RemoteSessionListPage from "./RemoteSessionListPage";
 import RemoteResumeListPage from "./RemoteResumeListPage";
 import WelcomeView from "./WelcomeView";
-import QuickStartTemplates from "./QuickStartTemplates";
 import LoadingLogo from "./LoadingLogo";
 import { SidebarExpandIcon, CloseIcon } from "./HeaderIcons";
 import { useDesktopChrome } from "./DesktopChromeContext";
@@ -7343,18 +7342,6 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     );
   })();
 
-  // 空态「快捷方式」区块：只在空态（尚无消息且初始状态就绪）出现，点了把整段
-  // 模板填进输入框（与设置页「新建/编辑」预填走同一个 loadDraft）。桌面端与插件端
-  // 的位置不同（见 chatBodyContent 里两处渲染点），这里只构造一次避免两份 props。
-  // 远控页在「电脑侧一条会话都没有」时不渲染：那里输入框是禁用的（见
-  // `remotePageWithoutSession`），点模板只会往一个发不出去的框里塞文本。
-  const quickStartBlock =
-    showWelcomeReady && !remotePageWithoutSession ? (
-      <QuickStartTemplates
-        onApplyTemplate={(prompt) => messageInputRef.current?.loadDraft(prompt)}
-      />
-    ) : null;
-
   // ── IDE 插件端的 mod 面板（spec ecosystem/plugin-mods.md「在 IDE 插件里画」）──
   // 数据源与桌面端同一个（`tabs` 里的 mod tab，由 `desktopMod*` 那套消息喂进来），
   // 只是摆法不同：宽面板 dock 在对话右侧、窄面板落到输入框上方；桌面端由右侧面板
@@ -7605,16 +7592,18 @@ export const ChatApp: React.FC<ChatAppProps> = ({
 
       {/* 「回到最新」入口的定位锚：零高度、紧贴输入区上沿，MessageList 把那一层
           portal 到这里（`jumpToBottomHost`）。不挂在 `.input-area-container` 里面
-          —— 那个容器在确认卡模式下是 `overflow: hidden`，会把这一层裁掉。 */}
-      <div
-        className="jump-to-bottom-anchor"
-        ref={setJumpToBottomAnchor}
-        aria-hidden="true"
-      />
+          —— 那个容器在确认卡模式下是 `overflow: hidden`，会把这一层裁掉。
 
-      {/* 插件端的「快捷方式」仍在输入卡上方（与桌面端分叉排布，原因见下方
-          桌面端那处的注释）。 */}
-      {!isDesktop && quickStartBlock}
+          空态不渲染：零高度也是一个 flex item，会照样吃掉父级（`.ide-chat-main` /
+          `.desktop-chat-main`）的 `gap`，把品牌标与输入卡之间撑成两倍间距、整组
+          重心连带下移。欢迎页没有 MessageList，也就没有人往这里 portal。 */}
+      {!showWelcome && (
+        <div
+          className="jump-to-bottom-anchor"
+          ref={setJumpToBottomAnchor}
+          aria-hidden="true"
+        />
+      )}
 
       {/* 扫光加载动画期间（初始状态尚未就绪且无消息）不展示输入区域，
           只让 LoadingLogo 单独占据主体；就绪后由欢迎页/消息列表带出输入框。 */}
@@ -7837,14 +7826,6 @@ export const ChatApp: React.FC<ChatAppProps> = ({
           )}
         </div>
       ) : null}
-
-      {/* 空态「快捷方式」：12 个开发场景分类 → 该分类的模板，点模板整段填进
-          输入框（与设置页「新建/编辑」预填走同一个 loadDraft）。只在空态出现，
-          有对话历史后它是「第一次怎么开口」的入口，常驻只会挤掉消息区高度。
-          位置只在**桌面端**挪到输入卡下方（设计师 1022 评论「这块放在输入框
-          下面间距先不改」）；插件端仍在输入卡上方（原地不动）。两处留白都由
-          父级 flex 的 gap 提供，未额外加 margin/padding。 */}
-      {isDesktop && quickStartBlock}
     </>
   );
 
