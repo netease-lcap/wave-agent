@@ -322,9 +322,3 @@
   flex-direction: column;
   gap: 2px;
 }
-
-.context-footer {
-  margin-top: auto;
-  color: var(--vscode-descriptionForeground);
-  font-size: 11px;
-}

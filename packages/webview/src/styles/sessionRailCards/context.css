@@ -95,16 +95,14 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* 「最后更新 {time}。…」那一行（spec 场景 86）：交代手上这份构成是什么时候取的、
-   下一次什么时候刷新。与 /context 浮层底部同一套文案与时间格式（`formatClock`），
-   字号取图例那一档 —— 它是注释，不与 tokens 行抢亮度。列只有 280 宽，长句在这里
-   会折成两行，折就折，不截断（截掉「什么时候刷新」这半句就白写了）。 */
-.session-rail-context-updated {
+/* 「用量还不知道」那行灰字（spec 场景 44/87）：压缩刚收尾、或宿主还没推过用量时，
+   卡里不画条、不写假数字，只留这一句说明什么时候会有数。字号取图例那一档 ——
+   它是注释，不与 tokens 行抢亮度。列只有 280 宽，长句会折成两行，折就折，不截断。 */
+.session-rail-context-hint {
   margin-top: 2px;
   font-size: 11px;
   line-height: 16px;
   color: var(--vscode-descriptionForeground, #999);
-  font-variant-numeric: tabular-nums;
 }
 
 /* 「压缩对话」（spec 场景 79/80）：/compact 的第二个入口，样子是列里的**次级

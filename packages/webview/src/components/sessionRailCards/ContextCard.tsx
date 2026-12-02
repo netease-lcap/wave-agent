@@ -7,7 +7,6 @@ import {
   formatCompactTokens,
   legendRows,
 } from "../../utils/contextCategories";
-import { formatClock } from "../../utils/formatClock";
 import "../../styles/sessionRailCards/context.css";
 
 /**
@@ -30,10 +29,16 @@ import "../../styles/sessionRailCards/context.css";
  * 卡片自己不取数，只画调用方给的数：用量来自宿主推送的那一份（百分比、条、tokens
  * 行同一来源），构成报告由调用方另取（缺了就退回单色条，见场景 77）。
  *
- * usedPercent 缺省或为 0 都整卡不渲染（返回 null）：列里「没数据不占位」由调用方
- * 的条件包裹负责（spec desktop-session-rail.md 场景 8），这里再兜一层，避免接线时
- * 先渲染出一个空盒子。0 是「没有数据」而不是「用了 0%」——压缩刚结束、还没有新一轮
- * 响应时宿主推的就是 0，照它画就是一张「0% 已用」的假卡。
+ * 用量还不知道时（宿主一次都没推过，或推来的就是 0 —— 压缩刚收尾就是这一档），
+ * 卡片**不消失**，只把正文换成一行灰字（spec 场景 44/87）：卡头不写百分比，不画条、
+ * 不画图例、不画 tokens 行，也不挂「压缩对话」。落成「卡消失几秒再回来」时，列里
+ * 下面那几张卡会跟着上下跳一次（2026-12-02 现场反馈）；而 0 照数字画又是一张
+ * 「0% 已用」的假卡 —— 两头都不对，只有换文案这一条路。空会话看不到这张卡是因为
+ * 整列在新对话页不出现（场景 51），不是这张卡自己躲起来。
+ *
+ * 卡里**不**出现「最后更新 {time}／本轮结束后自动刷新」这类尾行（场景 86）：百分比
+ * 是实时推的（每完成一次模型请求就一份），构成报告才是这一轮结束或发下一条消息时
+ * 取一次，两种节奏写在同一行里就成了自相矛盾的话。
  */
 export interface ContextCardProps extends SessionRailCardSlots {
   usedPercent?: number; // 0–100
@@ -42,15 +47,11 @@ export interface ContextCardProps extends SessionRailCardSlots {
   /** 宿主算好的构成报告；缺省 = 只画单色用量条 + tokens 行（场景 78）。 */
   breakdown?: ContextBreakdown;
   /**
-   * 这份报告的取数时刻（ms）：卡里那行「最后更新 {time}」读它（场景 86）。
-   * 缺省 = 调用方没给时刻，那时整行不画 —— 宁可少一行，也不写一个编出来的时间。
+   * 这一轮还在进行（生成 / 压缩中）：用量未知时那行灰字改说「下一次响应后显示新的
+   * 用量。」，空闲时说「发送一条消息后显示用量。」—— 百分比是实时推的，压缩收尾后
+   * 缺的只是「下一次请求的用量」，不是要等这一轮结束（场景 44）。
    */
-  breakdownAt?: number;
-  /**
-   * 这一轮还在进行（生成 / 压缩中）：那一行改说「本轮结束后自动刷新」，与
-   * `/context` 浮层底部同一档文案。
-   */
-  refreshAfterTurn?: boolean;
+  turnRunning?: boolean;
   /** 「压缩对话」：与敲 `/compact`（不带附加指令）发的是同一条请求（场景 79）。 */
   onCompact?: () => void;
 }
@@ -108,16 +109,36 @@ export const ContextCard: React.FC<ContextCardProps> = ({
   usedTokens,
   windowTokens,
   breakdown,
-  breakdownAt,
-  refreshAfterTurn,
+  turnRunning,
   onCompact,
   onHide,
   onMoveUp,
   onMoveDown,
 }) => {
-  // 0 / NaN 与缺省同义（都是「没有数据」），不能照数字画。写成 `!(x > 0)` 而不是
-  // `x <= 0`：NaN 也要落进「不渲染」这一档。
-  if (usedPercent === undefined || !(usedPercent > 0)) return null;
+  // 用量还不知道：0 / NaN 与缺省同义（都还没有一个能画的数），不能照数字画，但也
+  // **不**把整卡撤掉 —— 只把正文换成一行灰字（场景 44/87）。写成 `!(x > 0)` 而不是
+  // `x <= 0`：NaN 也要落进这一档。这一档不写卡头摘要、不挂「压缩对话」：还没有一个
+  // 数能说明为什么要压缩，而压缩往往刚刚发生过。
+  if (usedPercent === undefined || !(usedPercent > 0)) {
+    return (
+      <SessionRailCard
+        id={id}
+        onHide={onHide}
+        onMoveUp={onMoveUp}
+        onMoveDown={onMoveDown}
+        title="上下文"
+      >
+        <div
+          className="session-rail-context-hint"
+          data-testid="session-rail-context-hint"
+        >
+          {turnRunning
+            ? "下一次响应后显示新的用量。"
+            : "发送一条消息后显示用量。"}
+        </div>
+      </SessionRailCard>
+    );
+  }
   const percent = clampPercent(usedPercent);
   const tokens = tokensLabel(usedTokens, windowTokens);
   const segmented = canSegment(breakdown);
@@ -206,15 +227,6 @@ export const ContextCard: React.FC<ContextCardProps> = ({
               </span>
             </div>
           ))}
-        </div>
-      )}
-      {segmented && breakdownAt !== undefined && (
-        <div
-          className="session-rail-context-updated"
-          data-testid="session-rail-context-updated"
-        >
-          最后更新 {formatClock(new Date(breakdownAt))}。
-          {refreshAfterTurn ? "本轮结束后自动刷新。" : "发一条消息即可刷新。"}
         </div>
       )}
       {/* 卡底只有「压缩对话」这一颗（场景 79/80/83）：卡里不另放明细入口，逐条清单
