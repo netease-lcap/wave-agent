@@ -367,10 +367,10 @@ describe("projectFocusView", () => {
     });
 
     // Nothing that is still moving reaches the append-only zone: the question is
-    // all this round has printed so far.
+    // all this round has printed so far, and the paragraph that is still being
+    // written is not on screen at all (only the state line is).
     expect(kinds(whileRunning.rows)).toEqual(["question"]);
     expect(whileRunning.live).toEqual({
-      text: { key: expect.any(String), content: "先跑一遍" },
       activity: "Running Bash…",
     });
 
@@ -417,10 +417,11 @@ describe("projectFocusView", () => {
     });
 
     // The finished paragraph and the segment behind it are final, so they are
-    // printed; only the trailing segment (here: none) is left to the live zone.
+    // printed; the paragraph still being written stays off screen and the open
+    // segment here has no call in flight to report, so the line says Thinking.
     expect(kinds(rows)).toEqual(["question", "text", "fold"]);
     expect(foldCalls(rows)).toEqual([1]);
-    expect(live.text?.content).toBe("查到了。");
+    expect(live).toEqual({ activity: "Thinking" });
   });
 
   it("leaves the trailing segment of a running round open", () => {
@@ -460,7 +461,9 @@ describe("projectFocusView", () => {
     // prefix of the next projection.
     expect(later.rows.slice(0, first.rows.length)).toEqual(first.rows);
     expect(kinds(later.rows.slice(first.rows.length))).toEqual(["question"]);
-    expect(later.live.text?.content).toBe("在写");
+    // The paragraph in flight is not projected anywhere until it ends; the line
+    // only says what the turn is doing.
+    expect(later.live).toEqual({ activity: "Thinking" });
   });
 
   it("anchors each round's rows on that round's last message", () => {

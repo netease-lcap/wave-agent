@@ -6,7 +6,6 @@ import type { Message, MessageBlock } from "wave-agent-sdk";
 import { MessageBlockItem } from "./MessageBlockItem.js";
 import { Markdown } from "./Markdown.js";
 import type {
-  FocusLive,
   FocusProjection,
   FocusRow,
 } from "../utils/focusProjection.js";
@@ -74,30 +73,6 @@ const FocusRowItem = ({ row }: { row: FocusRow }) => {
         </Box>
       );
   }
-};
-
-/**
- * The part of the streaming text that is not on screen yet.
- *
- * A text block can reopen (`stage "end"` → `"streaming"`) after its row was
- * handed to `<Static>`, which never rewrites a printed row: the frozen prefix
- * stays in the terminal output. The live zone must therefore render only what
- * came after **everything already printed**, or the first words appear twice
- * (the same reopen the normal view handles with `frozenContentRef`).
- *
- * The baseline is the accumulated printed length rather than the first row's
- * length: a block that reopens a second time already had its tail printed as a
- * `#n` row, so slicing from the first row would replay that middle tail.
- */
-const liveTail = (
-  live: FocusLive | undefined,
-  printedLength: Map<string, number>,
-): string => {
-  if (!live?.text) return "";
-  const printed = printedLength.get(live.text.key);
-  return printed === undefined
-    ? live.text.content
-    : live.text.content.slice(printed);
 };
 
 export const MessageList = React.memo(
@@ -237,12 +212,6 @@ export const MessageList = React.memo(
       ...committedFocusRowsRef.current.values(),
     ];
 
-    // The paragraph still being written, minus whatever already reached the
-    // screen (see `liveTail`).
-    const liveText = focusProjection
-      ? liveTail(focusProjection.live, committedTextLengthRef.current)
-      : "";
-
     // Truncation keeps cutting on the message count (not on rows): a focus row
     // carries the index of its round's last message, so a round is dropped or
     // kept whole.
@@ -363,28 +332,23 @@ export const MessageList = React.memo(
           )
         )}
 
-        {/* The dynamic zone: focus view streams the text being written (what the
-            turn is doing is a label in LoadingIndicator's line, outside this
-            list), the full view its running blocks. */}
-        {focusProjection
-          ? liveText.trim() !== "" && (
-              <Box paddingTop={1}>
-                <Markdown>{liveText}</Markdown>
-              </Box>
-            )
-          : dynamicBlocksWithDelta.length > 0 && (
-              <Box flexDirection="column">
-                {dynamicBlocksWithDelta.map((item) => (
-                  <MessageBlockItem
-                    key={item.key}
-                    block={item.block}
-                    message={item.message}
-                    isExpanded={isExpanded}
-                    paddingTop={1}
-                  />
-                ))}
-              </Box>
-            )}
+        {/* The dynamic zone: in focus view nothing lives here — a text block
+            lands whole when it ends, and the turn's state line is
+            `LoadingIndicator`'s, outside this list. The full view streams its
+            running blocks. */}
+        {!focusProjection && dynamicBlocksWithDelta.length > 0 && (
+          <Box flexDirection="column">
+            {dynamicBlocksWithDelta.map((item) => (
+              <MessageBlockItem
+                key={item.key}
+                block={item.block}
+                message={item.message}
+                isExpanded={isExpanded}
+                paddingTop={1}
+              />
+            ))}
+          </Box>
+        )}
       </Box>
     );
   },

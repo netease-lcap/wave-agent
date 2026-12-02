@@ -70,18 +70,16 @@ export type FocusRow =
  * Only the last round can be live, and only while it has not settled
  * (`isStreaming`, or a block of it still in flight). A settled round leaves
  * this empty: its text has become a row by then.
+ *
+ * The body being written is deliberately absent. A text block reaches the
+ * screen exactly once, when it ends (`stage "end"`); nothing of it is drawn
+ * while it grows. Redrawing a growing paragraph moves rows that are already
+ * visible, and on a Windows pseudo-console the in-between frames are pushed
+ * into the scrollback, so scrolling up shows the same paragraph over and over
+ * (docs/specs/ui/focus-view.md, 「CLI 的正文不流式渲染」).
  */
 export interface FocusLive {
   /**
-   * The assistant text block being written right now, in full.
-   *
-   * `key` is the row key the block gets once it is final. It is needed because
-   * a block can reopen (`stage "end"` → `"streaming"`, the same reopen the
-   * normal view's `frozenContentRef` handles) after its row was printed: the
-   * renderer then shows only the tail beyond the frozen row instead of the
-   * whole block a second time.
-   */
-  text?: { key: string; content: string };
   /**
    * What the turn is doing right now: `Running Bash…` while a call is in
    * flight, `Thinking` otherwise (model reasoning, between two calls, nothing
@@ -271,7 +269,7 @@ interface RoundProjection {
 
 /**
  * Project one round: resident rows in place, process segments folded into one
- * line each, and the still-moving tail handed to `live`.
+ * line each, and the state of the open segment handed to `live`.
  */
 const projectRound = (
   roundMessages: Message[],
@@ -293,7 +291,6 @@ const projectRound = (
   let segmentToolCalls = 0;
   let segmentFailures = 0;
   let segmentHasReasoning = false;
-  let liveText: FocusLive["text"];
   let liveTool: string | undefined;
 
   const closeSegment = () => {
@@ -379,13 +376,10 @@ const projectRound = (
           // `role` came from the block, so this only narrows the type: a
           // non-text block never classifies as `text`.
           if (block.type !== "text") return;
-          if (pending) {
-            // Still growing: printing it now would freeze a prefix and lose the
-            // rest. It is the live zone's job until the block ends.
-            liveText = { key, content: block.content };
-            return;
-          }
-          liveText = undefined;
+          // Still growing: none of it reaches the screen until it ends.
+          // Printing it now would freeze a prefix and lose the rest, and
+          // redrawing it every frame moves rows that are already visible.
+          if (pending) return;
           rows.push({
             kind: "text",
             key,
@@ -406,7 +400,6 @@ const projectRound = (
   return {
     rows,
     live: {
-      ...(liveText ? { text: liveText } : {}),
       // A running round always has an activity: the line must never go blank
       // between two calls, only change what it says.
       activity: liveTool ? `Running ${liveTool}…` : "Thinking",
@@ -423,9 +416,9 @@ const projectRound = (
  * - `rows` go to Ink's append-only `<Static>` zone. Everything they contain is
  *   final; a settled round's rows never change, and a running round only adds
  *   at the end — that is what lets `<Static>` keep its frozen prefix.
- * - `live` is what the round that is still running is doing: the text being
- *   written, and the activity the turn shows in `LoadingIndicator`'s own line
- *   (`Running Bash…` / `Thinking`). Empty once that round settles.
+ * - `live` is the activity line of the round that is still running
+ *   (`Running Bash…` / `Thinking`). Empty once that round settles; the body
+ *   stays off screen until each text block ends.
  */
 export const projectFocusView = ({
   messages,
