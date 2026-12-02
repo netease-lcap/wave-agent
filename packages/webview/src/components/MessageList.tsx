@@ -397,21 +397,30 @@ export const MessageList = forwardRef<
     // —— 三处读的都是这张表，不必各自再套一次宿主判断。
     if (!showTurnChanges) return { tail: undefined, byRow };
     const entries = collectTurnChangesByTail(visibleMessages);
-    const tail = entries.find((entry) => entry.current);
+    const current = entries.find((entry) => entry.current);
     for (const entry of entries) {
       // 当前轮的条在列表末尾自成一行，其余按轮尾消息的虚拟行号入表。
-      if (entry === tail) continue;
+      if (entry === current) continue;
       // 这一轮最后一条消息的**最后一行**：折叠后一条消息可能被切成多段，
       // 改动条属于这一轮结果的收尾，要挂在轮末而不是某一段的中间。
       const rowIndex = focusLayout.lastRowByMessageIndex[entry.messageIndex];
       if (rowIndex === undefined || rowIndex < 0) continue;
       byRow.set(rowIndex, { key: entry.key, changes: entry.changes });
     }
+    // 这一轮**还在生成**时整条不出现（spec「时机」）：条是这一轮的结果汇总，
+    // 摆在一个还在长的回合里，每完成一次写文件就多一行、条自身的高度也跟着变，
+    // 正在读的内容被它顶来顶去。判据是宿主的运行时信号 `isStreaming`，不按消息
+    // 形状推断 —— 用户按 Esc 中断时 SDK 不会再补消息，按形状判会让那一轮永远停在
+    // 「没结束」、条再也不出现（#3159 同款坑）。中断 / 出错同样算一轮结束，此时
+    // 按这一轮已经成功完成的写调用出条。
     return {
-      tail: tail && { key: tail.key, changes: tail.changes },
+      tail:
+        current === undefined || isStreaming
+          ? undefined
+          : { key: current.key, changes: current.changes },
       byRow,
     };
-  }, [visibleMessages, focusLayout, showTurnChanges]);
+  }, [visibleMessages, focusLayout, showTurnChanges, isStreaming]);
 
   const items = useMemo<FocusItem[]>(
     () =>

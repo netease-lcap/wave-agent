@@ -1131,6 +1131,54 @@ describe("对话流本轮的改动条 · 点一行打开差异面板", () => {
     expect(expandedOf("main.ts")).toBe("true");
     expect(expandedOf("other.ts")).toBe("false");
   });
+
+  it("这一轮还在生成时整条不出现，本轮结束之后才出条", async () => {
+    await page.viewport(1280, 900);
+    renderDesktopApp();
+    // 宿主说这一轮还在跑（模型正写着、工具刚落了几个）：条是这一轮的结果汇总，
+    // 此刻不画 —— 否则每完成一次写文件它就多一行、高度一路跳，正在读的内容被顶
+    // 来顶去（spec「时机」）。
+    bootDesktopInSession({
+      workdir: "/work/a",
+      isStreaming: true,
+      messages: [
+        {
+          id: "u1",
+          role: "user",
+          blocks: [{ type: "text", content: "改一下" }],
+        },
+        {
+          id: "a1",
+          role: "assistant",
+          blocks: [
+            {
+              type: "tool",
+              id: "t1",
+              name: "Edit",
+              stage: "end",
+              success: true,
+              data: {
+                filePath: "src/main.ts",
+                linesAdded: 3,
+                linesRemoved: 1,
+              },
+            },
+          ],
+        },
+      ],
+    });
+    await twoFrames();
+    expect(screen.queryByTestId("turn-changes")).toBeNull();
+
+    // 本轮结束（宿主推 isStreaming = false）：按这一轮已经完成的写调用出条。
+    act(() => sendCommand("endStreaming"));
+    await twoFrames();
+    const bar = screen.getByTestId("turn-changes");
+    expect(bar).toHaveTextContent("main.ts");
+    expect(bar).toHaveTextContent("+3");
+    expect(bar).toHaveTextContent("−1");
+  });
+
   it("历史轮的条留在自己那一轮里，本轮的条自成列表最后一行", async () => {
     await page.viewport(1280, 900);
     renderDesktopApp();
