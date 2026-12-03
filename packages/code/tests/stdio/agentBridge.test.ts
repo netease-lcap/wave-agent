@@ -171,7 +171,12 @@ function createMockAgent(overrides: Record<string, unknown> = {}) {
     // 本会话的附加目录（CLI 的 `/add-dir`）：环境卡读它、并让用户从卡上加一条。
     // 桥只负责把这两个方法递出去 —— 去重与「会话级生效」都在 SDK 里。
     getAdditionalDirectories: vi.fn().mockReturnValue([]),
-    addAdditionalDirectory: vi.fn().mockResolvedValue(undefined),
+    addAdditionalDirectory: vi
+      .fn()
+      .mockResolvedValue({
+        resultType: "success",
+        absolutePath: "/work/shared",
+      }),
     getMcpServers: vi.fn().mockReturnValue([]),
     connectMcpServer: vi.fn().mockResolvedValue(true),
     disconnectMcpServer: vi.fn().mockResolvedValue(true),
@@ -1898,9 +1903,13 @@ test("addAdditionalDirectory adds to the session and answers with the new list",
   );
 
   // 加进会话 = 交给 SDK 那个方法（安全区 / 系统提示词 / 子代理继承都由它负责），
-  // 回包是**加完之后**的整份列表 —— 界面照它画，不再自己问一次。
+  // 回包是**加完之后**的整份列表 —— 界面照它画，不再自己问一次；同时带上 SDK 的
+  // 判定，桌面端的 `/add-dir <路径>` 照它说一句人话（宿主不再自己 stat 一遍）。
   expect(mockAgent.addAdditionalDirectory).toHaveBeenCalledWith("/work/shared");
-  expect(r).toEqual({ directories: ["/work/shared"] });
+  expect(r).toEqual({
+    directories: ["/work/shared"],
+    result: { resultType: "success", absolutePath: "/work/shared" },
+  });
 });
 
 test("addAdditionalDirectory without a directory is rejected", async () => {

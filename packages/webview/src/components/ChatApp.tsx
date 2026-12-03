@@ -4867,6 +4867,20 @@ export const ChatApp: React.FC<ChatAppProps> = ({
         postToHost({ command: "desktopExportSessionTranscript" });
         return;
       }
+      // `/add-dir` 只列给桌面端（见 `hostSlashCommands.ts`）：加目录这件事在桌面上
+      // 只有一个宿主动作，与环境卡「附加目录」行尾那颗「+」落到**同一条**消息上
+      // （spec desktop/desktop-session-rail.md「/add-dir —— 同一个能力的第二个入口」）。
+      // 空参数 → 宿主弹系统目录选择器；带路径 → 参数原样递过去，路径判定与去重都在
+      // 会话那一侧（与 CLI 的 `/add-dir` 同一套），前端不自己 stat、也不自己攒列表。
+      // 插件端与远控页手打不拦 —— 按普通消息处理，与 `/diff` `/export` 同口径。
+      const addDirectoryArg = /^\/add-dir(?:\s+([\s\S]*))?$/.exec(trimmedText);
+      if (isDesktop && addDirectoryArg) {
+        postToHost({
+          command: "desktopAddAdditionalDirectory",
+          directory: addDirectoryArg[1]?.trim() || undefined,
+        });
+        return;
+      }
       if (interceptHostLocalCommand && trimmedText === "/remote-control") {
         // 手机接管本机会话（远端控制面）：不再弹窗，而是唤起设置页并选中
         // 「远程控制」选项卡（2026-10-17 用户拍板，与 /agents → subagents、

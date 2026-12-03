@@ -71,6 +71,7 @@ import type {
   ModToastPayload,
 } from "../types/index.js";
 import type { BtwAskOptions, BtwHistoryTurn } from "../types/btw.js";
+import type { AddDirectoryResult } from "../utils/additionalDirectoryValidation.js";
 import type { RpcClient } from "./rpcClient.js";
 import type { NotificationRouter } from "./notificationRouter.js";
 import type { HostEntrypoint } from "../constants/telemetry.js";
@@ -1068,15 +1069,18 @@ export class StdioAgent {
    * Add a directory to this session's Safe Zone and system prompt (session
    * level, in memory — the CLI's `/add-dir` without `--remember`). Resolves
    * with the full list after the add so the caller does not need a second
-   * round trip.
+   * round trip, plus the SDK's verdict (`success` / `pathNotFound` /
+   * `notADirectory` / `alreadyInWorkingDirectory`) — the desktop `/add-dir`
+   * turns it into one plain sentence instead of stat'ing the path itself.
    */
-  async addAdditionalDirectory(directory: string): Promise<string[]> {
-    const result = (await this.client.request(
+  async addAdditionalDirectory(
+    directory: string,
+  ): Promise<{ directories: string[]; result: AddDirectoryResult }> {
+    return (await this.client.request(
       "addAdditionalDirectory",
       { directory },
       this.sessionId,
-    )) as { directories: string[] };
-    return result.directories;
+    )) as { directories: string[]; result: AddDirectoryResult };
   }
 
   // ── MCP ───────────────────────────────────────────────────────
