@@ -1587,7 +1587,15 @@ export const Message: React.FC<MessageProps> = React.memo(
 
       // Only render shell-specific content if we have a valid command and appropriate stage
       if ((stage === "running" || stage === "end") && hasValidCommand) {
-        const result = (toolBlock.result || toolBlock.shortResult || "").trim();
+        // 输出首尾的空行是终端回显的残留，不该变成输出区里多出来的空行；
+        // 但首行缩进要留住（缩进是排版的语义），所以用 stripBlankEdges 而不是 trim。
+        // 先归一 `\r\n`：输出里带 CR 时行尾的 \r 会留成看不见的字符。
+        const result = stripBlankEdges(
+          (toolBlock.result || toolBlock.shortResult || "").replace(
+            /\r\n?/g,
+            "\n",
+          ),
+        );
         // 命令按 shell 语法着色（specs/ui/message-rendering-system.md「Bash 工具
         // 命令行的语法高亮」）：所有 shell 工具（Bash / PowerShell）与 bash 模式的
         // `!` 命令都落在这里，含输出与只有命令两种形态共用这一份 HTML。
@@ -1685,11 +1693,25 @@ export const Message: React.FC<MessageProps> = React.memo(
         ? data.stdout.filter((line): line is string => typeof line === "string")
         : [];
       // 一股流一段（`self.log` 的每一条），与 SDK 渲染器同一取法。
-      const logText = logs.join("\n");
+      //
+      // 首尾空行只在这一层剥：流里的 `\n` 是真实数据（`repl.ts` 的 stdout 就是
+      // 流的原文），但元素边缘那一行在 `pre-wrap` 下会渲染成实打实的空行。判据
+      // 仍是 `logs.length`——纯空行流剥完归零也照样画输出区，它确实产出了一段空的流。
+      const logText = stripBlankEdges(logs.join("\n"));
       const rawResult = typeof data?.result === "string" ? data.result : "";
       // `undefined` 是没有 `return` 的脚本序列化出来的样子，读作「没有返回值」。
       const resultText =
-        rawResult && rawResult !== "undefined" ? rawResult : "";
+        rawResult && rawResult !== "undefined"
+          ? stripBlankEdges(rawResult)
+          : "";
+      // 宿主注记（不是控制台 stderr）。SDK 的渲染器给每条加 `[stderr] ` 前缀
+      // （`repl.ts` 的 logParts），这里跟着加，用户与模型看到的是同一份文本。
+      const stderr = Array.isArray(data?.stderr)
+        ? data.stderr.filter((line): line is string => typeof line === "string")
+        : [];
+      const stderrText = stripBlankEdges(
+        stderr.map((line) => `[stderr] ${line}`).join("\n"),
+      );
       const dispatched = data?.asyncDispatched === true;
       const evalId = typeof data?.evalId === "number" ? data.evalId : undefined;
       const contextReset = data?.contextReset === true;
@@ -1713,7 +1735,9 @@ export const Message: React.FC<MessageProps> = React.memo(
       );
 
       // 还没有输出时只画脚本（场景 10）：外壳照留，理由与 Bash 那份相同。
-      if (!logText && !resultText && !notice) {
+      // 判据用 `logs.length` 而不是 `logText`：剥完首尾空行后归零的空流仍然是
+      // 「脚本产出了一段空的流」，与「什么也没产出」不是同一件事。
+      if (logs.length === 0 && !stderrText && !resultText && !notice) {
         return <div className="bash-command-unified repl-block">{input}</div>;
       }
 
@@ -1730,9 +1754,16 @@ export const Message: React.FC<MessageProps> = React.memo(
             className="bash-command-output"
             tabIndex={isDesktopHost() ? 0 : undefined}
           >
-            {logText && (
+            {logs.length > 0 && (
               <div
                 dangerouslySetInnerHTML={{ __html: linkifyAnsiText(logText) }}
+              />
+            )}
+            {stderrText && (
+              <div
+                dangerouslySetInnerHTML={{
+                  __html: linkifyAnsiText(stderrText),
+                }}
               />
             )}
             {resultText && (

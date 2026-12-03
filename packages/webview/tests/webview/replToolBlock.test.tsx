@@ -187,6 +187,48 @@ describe("REPL tool block", () => {
     expect(getComputedStyle(output as HTMLElement).whiteSpace).toBe("pre-wrap");
   });
 
+  it("strips blank edges from a log stream instead of drawing blank lines", () => {
+    // 流里的 \n 是真实数据（`repl.ts` 的 stdout 就是流原文），但元素边缘那一行
+    // 在 `pre-wrap` 下会渲染成实打实的空行——那正是「REPL 渲染多了一行」。
+    const { output } = renderRepl({
+      code: "self.log('\\nbuilding\\ndone\\n');",
+      data: { ok: true, stdout: ["\nbuilding\ndone\n"] },
+    });
+
+    const logLine = output?.firstElementChild as HTMLElement | null;
+    expect(logLine?.textContent).toBe("building\ndone");
+  });
+
+  it("still renders the output area for a stream that is only a blank line", () => {
+    // 纯空行流是「脚本产出了一段空的流」，与「什么也没产出」不是同一件事：
+    // 剥完归零后元素照留，只是不占可见的行。
+    const { output } = renderRepl({
+      code: "self.log('');",
+      data: { ok: true, stdout: ["\n"] },
+    });
+
+    expect(output).not.toBeNull();
+    expect(output?.children.length).toBe(1);
+    expect(output?.textContent).toBe("");
+  });
+
+  it("renders host stderr notes between the log and the result", () => {
+    const { output } = renderRepl({
+      code: "self.log('building');\nreturn 42;",
+      data: {
+        ok: true,
+        stdout: ["building"],
+        stderr: ["cannot open /tmp/x"],
+        result: "42",
+      },
+    });
+
+    const lines = Array.from(output?.children ?? []).map(
+      (child) => child.textContent,
+    );
+    expect(lines).toEqual(["building", "[stderr] cannot open /tmp/x", "=> 42"]);
+  });
+
   it("linkifies urls in the output but never in the script", () => {
     const { code, output } = renderRepl({
       code: "const r = await fetch('http://localhost:3000/x');",
