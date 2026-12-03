@@ -71,7 +71,6 @@ import type {
   ModToastPayload,
 } from "../types/index.js";
 import type { BtwAskOptions, BtwHistoryTurn } from "../types/btw.js";
-import type { AddDirectoryResult } from "../utils/additionalDirectoryValidation.js";
 import type { RpcClient } from "./rpcClient.js";
 import type { NotificationRouter } from "./notificationRouter.js";
 import type { HostEntrypoint } from "../constants/telemetry.js";
@@ -1049,12 +1048,14 @@ export class StdioAgent {
     return { activity: result?.activity ?? "" };
   }
 
-  // ── Additional directories (CLI `/add-dir`) ──────────────────
+  // ── Additional directories ────────────────────────────────────
 
   /**
-   * Directories this session may read/write outside its workdir — the config
-   * list plus the ones added with `/add-dir`, deduplicated. Exactly what the
-   * system prompt lists and what the Safe Zone check uses.
+   * Directories this session may read/write outside its workdir — the
+   * `permissions.additionalDirectories` entries plus any granted for the
+   * session only, deduplicated. Exactly what the system prompt lists and what
+   * the Safe Zone check uses; the desktop host pushes it to the rail so the
+   * turn-changes rows can tell an in-workspace file from an outside one.
    */
   async getAdditionalDirectories(): Promise<string[]> {
     const result = (await this.client.request(
@@ -1063,24 +1064,6 @@ export class StdioAgent {
       this.sessionId,
     )) as { directories: string[] };
     return result.directories;
-  }
-
-  /**
-   * Add a directory to this session's Safe Zone and system prompt (session
-   * level, in memory — the CLI's `/add-dir` without `--remember`). Resolves
-   * with the full list after the add so the caller does not need a second
-   * round trip, plus the SDK's verdict (`success` / `pathNotFound` /
-   * `notADirectory` / `alreadyInWorkingDirectory`) — the desktop `/add-dir`
-   * turns it into one plain sentence instead of stat'ing the path itself.
-   */
-  async addAdditionalDirectory(
-    directory: string,
-  ): Promise<{ directories: string[]; result: AddDirectoryResult }> {
-    return (await this.client.request(
-      "addAdditionalDirectory",
-      { directory },
-      this.sessionId,
-    )) as { directories: string[]; result: AddDirectoryResult };
   }
 
   // ── MCP ───────────────────────────────────────────────────────

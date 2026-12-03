@@ -722,7 +722,7 @@ export interface UpdateWorkdirMessage extends HostToWebviewMessageBase {
 }
 
 /**
- * 一个分屏会话的附加目录（CLI `/add-dir` 那一条），推给对话信息栏的「环境」卡。
+ * 一个分屏会话的附加目录，推给界面（改动条的根目录判据用）。
  *
  * 与 `desktopGitBranches` 同构：这是**会话状态**，不是布局，所以不走
  * `desktopPanes`/`setInitialState`，自己一条消息 —— 用户点卡上的「+」加完目录时，
@@ -736,7 +736,7 @@ export interface DesktopAdditionalDirectoriesMessage
   command: "desktopAdditionalDirectories";
   /** 这份列表属于哪条会话。 */
   sessionId: string;
-  /** 本会话此刻生效的附加目录（绝对路径，配置里的与 `/add-dir` 加进来的合并去重）。 */
+  /** 本会话此刻生效的附加目录（绝对路径，配置里的与本会话临时授权的合并去重）。 */
   directories: string[];
 }
 

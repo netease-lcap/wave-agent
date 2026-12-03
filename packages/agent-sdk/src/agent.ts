@@ -38,10 +38,6 @@ import { MOD_LIMITS } from "./types/mods.js";
 import { HookManager } from "./managers/hookManager.js";
 import { ReversionManager } from "./managers/reversionManager.js";
 import { PermissionManager } from "./managers/permissionManager.js";
-import {
-  validateAdditionalDirectory,
-  type AddDirectoryResult,
-} from "./utils/additionalDirectoryValidation.js";
 import { PlanManager } from "./managers/planManager.js";
 import {
   SlashCommand,
@@ -2514,59 +2510,6 @@ export class Agent {
   }
 
   // ========== Additional Directories ==========
-
-  /**
-   * Add an additional directory to the Safe Zone for this session.
-   *
-   * The directory immediately becomes part of the Safe Zone (permission
-   * checks and the system prompt) and brings its own project skills in (the
-   * skill manager rescans, so they are usable this turn). With
-   * `remember: true` it is also persisted to `.wave/settings.local.json`
-   * `permissions.additionalDirectories` so future sessions pick it up
-   * automatically.
-   *
-   * Nothing joins the Safe Zone unless it is a readable directory that the
-   * session cannot already reach: the verdict comes back so the caller can
-   * say why.
-   *
-   * @param directory Path of the directory to add (relative paths resolve against the workdir).
-   * @param options.remember Whether to persist the directory across sessions.
-   */
-  public async addAdditionalDirectory(
-    directory: string,
-    options?: { remember?: boolean },
-  ): Promise<AddDirectoryResult> {
-    const validated = await validateAdditionalDirectory(directory, {
-      workdir: this.workdir,
-      workingDirectories:
-        this.permissionManager.getEffectiveAdditionalDirectories(),
-    });
-    if (validated.resultType !== "success") {
-      return validated;
-    }
-
-    this.permissionManager.addInstanceAdditionalDirectory(
-      validated.absolutePath,
-    );
-    if (options?.remember) {
-      await this.configurationService.addAdditionalDirectory(
-        this.workdir,
-        validated.absolutePath,
-      );
-    }
-
-    // A scan failure must not undo the permission grant: the directory is
-    // already in the Safe Zone, so this is logged rather than thrown.
-    await this.skillManager
-      .setAdditionalDirectories(
-        this.permissionManager.getEffectiveAdditionalDirectories(),
-      )
-      .catch((error) => {
-        this.logger?.error("Failed to rescan skills after add-dir:", error);
-      });
-
-    return validated;
-  }
 
   /**
    * Get the effective additional directories for this session (config +

@@ -323,17 +323,17 @@ monorepo 场景里，子系统/子包会自带技能（`packages/api/.wave/skill
 
 **为什么是这个优先级**：它不影响任何默认行为，只服务技能评测、插件 CI 与「只想验证某一个技能」的调试；但它必须在技能这一层可表达，因为唯一的替代手段是换 `HOME`，而那会牵动 `~/.wave` 下的登录态与配置。
 
-**独立测试**：在 `~/.wave/skills/` 与项目 `.wave/skills/` 各放一个技能，用 `--skills-sources project` 起会话，确认模型技能清单与 `/` 建议里都只剩项目级那个；再用 `--add-dir /tmp/eval`（其中 `/tmp/eval/.wave/skills/` 放一个技能）确认它被额外加载。
+**独立测试**：在 `~/.wave/skills/` 与项目 `.wave/skills/` 各放一个技能，用 `--skills-sources project` 起会话，确认模型技能清单与 `/` 建议里都只剩项目级那个；再把 `/tmp/eval` 写进 `settings.json` 的 `permissions.additionalDirectories`（其中 `/tmp/eval/.wave/skills/` 放一个技能），确认它被额外加载。
 
 **验收场景**：
 
 1. **假设**没有给出 `--skills-sources`（SDK 为 `skillsSources`），**当**会话启动时，**则**行为与现在完全一致：用户级、项目级、插件、内置四类技能全部加载。
 2. **假设**给出 `--skills-sources project`，**当**会话启动时，**则** `~/.wave/skills`、`~/.claude/skills`、`~/.agents/skills` 三个用户级目录一个都不加载，模型技能清单与 `/` 建议里只剩项目级、插件、内置技能。
 3. **假设**给出 `--skills-sources ""`，**当**会话启动时，**则**用户级与项目级都不加载，只剩插件与内置技能——与 Claude Code 的 `--setting-sources ""` 作用在技能上的结果一致。
-4. **假设**给出 `--add-dir <dir>`，**当**会话启动时，**则**额外扫描 `<dir>/.wave/skills`、`<dir>/.claude/skills`、`<dir>/.agents/skills`（存在才扫），加载到的技能按项目级归类——因此 `--skills-sources project` 也管得住它们。
+4. **假设** `settings.json` 的 `permissions.additionalDirectories` 里有一条 `<dir>`，**当**会话启动时，**则**除工作目录外还扫描 `<dir>/.wave/skills`、`<dir>/.claude/skills`、`<dir>/.agents/skills`（存在才扫），加载到的技能按项目级归类——因此 `--skills-sources project` 也管得住它们。
 5. **假设**给出了 `--skills-sources` 里不认识的值（如 `foo`），**当**启动时，**则**直接报错退出并列出合法值 `user, project`，不静默忽略（与 Claude Code `Invalid setting source: … Valid options are: …` 的口径一致）。
 6. **假设**某来源被关掉，**当**热加载监视建立时，**则**这些目录不被监视（关掉的来源新装技能不会触发重扫，也不需要立刻生效）。
-7. **假设**会话进行中用户执行 `/add-dir &lt;dir&gt;`（无论带不带 `--remember`），**当**该目录下存在技能目录时，**则**这些技能在当前会话立即可用——模型技能清单与 `/` 建议同时更新，无需重启；热加载监视也随之覆盖该目录。
+7. **假设**会话进行中用户往 `permissions.additionalDirectories` 加/删一条 `<dir>`，**当**配置热重载完成，**则**该目录下的技能在当前会话立即可用/立即消失——模型技能清单与 `/` 建议同时更新，无需重启；热加载监视也随之覆盖该目录。
 
 ---
 
@@ -358,6 +358,6 @@ monorepo 场景里，子系统/子包会自带技能（`packages/api/.wave/skill
 - **为什么内置技能能有代码解释参数、外部 markdown 技能不行？** 因为这是两套装载来源共用一个命名空间：代码来源（编译进包体、运行时物化成 SKILL.md 供扫描）除了正文还带着可执行逻辑，文件来源只有 frontmatter 与正文。想给外部也开，就得往公开 schema 加一份要长期兼容的字段，而 Claude Code 本身也没有——它的 markdown skill 同样只有 frontmatter + 正文，`getPromptForCommand` / `onUserTypedArgs` 只挂在内置注册对象上。能力不对称是设计，不是缺口。
 - **为什么不直接抄 Claude Code 的 `--setting-sources`？** Claude Code 的技能来源本身挂在 setting source 上（`~/.claude/skills` 由 `isSettingSourceEnabled('userSettings')` 门控），所以它不需要技能专属开关；代价是关掉用户级技能会连带关掉 `~/.claude/settings.json`（模型、env、权限、hooks、CLAUDE.md 一起走）。我方配置链没有 policy/managed/flag 分层，技能目录也不是来源的函数，照抄要先把这套分层引进配置链，影响面覆盖权限、MCP、hooks 与 CLAUDE.md。技能评测要的是「模型看到的技能集合可控」，不是「整份用户配置消失」，所以开关收到技能这一层；值域与命名沿用 Claude Code 内部已有的来源归类（User / Project / Plugin / Built-in），不造新词汇。
 - **关掉一个来源后，同名技能的去重怎么算？** 被关掉的来源直接不参与发现，因此也不参与同名覆盖：用户级与项目级都有 `foo` 时，`--skills-sources project` 得到的是项目级那份（不是「被关掉的那份仍占着位置」）。
-- **`--add-dir` 加载技能是不是行为变更？** 是，且是刻意对齐 Claude Code 的：它的 `--add-dir` 除了放行工具访问，还会扫该目录下的 `.claude/skills`。对现有用户的影响是「`--add-dir` 的目录里如果有技能，现在会出现在清单里」；不想要就同时收窄 `--skills-sources`。
+- **`permissions.additionalDirectories` 里的目录也会加载技能吗？** 会，且是刻意对齐 Claude Code 的：它的 `--add-dir` 除了放行工具访问，还会扫该目录下的 `.claude/skills`。我方唯一的入口是配置键（没有启动旗标、没有斜杠命令），所以规则落在它上面：列进去的目录，其 `.wave` / `.claude` / `.agents` 技能目录按项目级加载，热重载即时生效；不想要就同时收窄 `--skills-sources`。
 - **评审目标写成裸数字时，怎么知道是哪个平台？** 按 GitHub PR 处理。Claude Code 能靠当前仓库的 `git remote` 认出托管方（`TA(LRn())`）再决定用 `gh` 还是 `glab`；我方渲染正文时拿不到远端地址，所以这一层推断给不了——要评 GitLab 的合并请求就写 `!12` 或整条 GitLab 链接。宁可给一条能执行的明确命令，也不猜。
 - **发评论的命令为什么写进 `allowed-tools` 预授权？** 用户敲了 `--comment` 就是明确要把结论发出去，不预授权会让每条内联评论都弹一次确认。放行范围只覆盖这两个动作本身（`gh api repos/*/pulls/*`、`glab mr note*`），不含其它 API 写操作。

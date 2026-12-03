@@ -74,11 +74,10 @@ export type RequestMethod =
   // shape as `getImagePreview`, different gate: that one is authorised by the
   // decoded raster container, this one by "are these bytes text at all".
   | "getTextPreview"
-  // 会话的附加目录（CLI 的 `/add-dir` 那一条）：桌面端环境卡列出它们，并在卡上
-  // 把用户选的目录加进来。加进来即进本会话的安全区与系统提示词，写回
-  // `permissionManager` 的实例级列表 —— 会话级生效、不落配置文件。
+  // 会话此刻生效的附加目录（读侧）：安全区检查、系统提示词与桌面端改动条判根
+  // 用的是同一份并集 —— `permissions.additionalDirectories` 加上会话内批准
+  // （越界确认弹窗）临时加进来的那些。
   | "getAdditionalDirectories"
-  | "addAdditionalDirectory"
   | "getMcpServers"
   | "connectMcpServer"
   | "disconnectMcpServer"

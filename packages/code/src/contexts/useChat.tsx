@@ -39,7 +39,6 @@ import type {
   ModPaneLayout,
   ModPanelScrollRequest,
   TranscriptExportStats,
-  AddDirectoryResult,
 } from "wave-agent-sdk";
 import {
   Agent,
@@ -71,7 +70,7 @@ import {
 import { remoteNotifications } from "../remote/remoteNotifications.js";
 import type { RemoteNotify } from "../remote/remoteNotifications.js";
 import { readFile, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 
 import { BaseAppProps } from "../types.js";
 
@@ -200,7 +199,6 @@ export interface ChatContextType {
   ) => Promise<string>;
   clearMessages: () => Promise<void>;
   compact: (instructions?: string) => Promise<void>;
-  addDir: (args?: string) => Promise<void>;
   /**
    * Append a read-only report of the context window's composition (`/context`).
    * UI-only: the report is never sent to the model.
@@ -593,38 +591,11 @@ const appendBlockToLastAssistant = (
   ];
 };
 
-/**
- * `/add-dir` 的台词：成功与四类拒绝一一对应。判定在 SDK 侧
- * （`validateAdditionalDirectory`），这里只管措辞。
- */
-function formatAddDirectoryResult(
-  result: AddDirectoryResult,
-  remember: boolean,
-): string {
-  switch (result.resultType) {
-    case "success":
-      return `Added ${result.absolutePath} to the session Safe Zone${remember ? " (remembered)" : ""}.`;
-    case "emptyPath":
-      return "Usage: /add-dir <path> [--remember]";
-    case "pathNotFound":
-      return `Path ${result.absolutePath} was not found.`;
-    case "notADirectory":
-      return `${result.directoryPath} is not a directory. Did you mean to add the parent directory ${dirname(result.absolutePath)}?`;
-    case "alreadyInWorkingDirectory":
-      return `${result.directoryPath} is already accessible within the working directory ${result.workingDir}.`;
-    default: {
-      const unhandled: never = result;
-      throw new Error(`Unhandled add-dir result: ${String(unhandled)}`);
-    }
-  }
-}
-
 export const ChatProvider: React.FC<ChatProviderProps> = ({
   children,
   bypassPermissions,
   permissionMode: initialPermissionMode,
   pluginDirs,
-  additionalDirectories,
   skillsSources,
   tools,
   allowedTools,
@@ -1196,7 +1167,6 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({
           canUseTool: permissionCallback,
           stream: true,
           plugins: pluginDirs?.map((path) => ({ type: "local", path })),
-          additionalDirectories,
           skillsSources,
           tools,
           allowedTools,
@@ -1299,7 +1269,6 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({
       bypassPermissions,
       showConfirmation,
       pluginDirs,
-      additionalDirectories,
       skillsSources,
       tools,
       allowedTools,
@@ -1599,50 +1568,6 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({
     [refreshMessages, forceRemount],
   );
 
-  // /add-dir: add a directory to the session Safe Zone (session-level, with
-  // optional --remember persistence). Bare command shows usage + current list.
-  const addDir = useCallback(async (args?: string) => {
-    const agent = agentRef.current;
-    if (!agent) return;
-
-    // Show the result as a UI-only assistant text message (same display path
-    // as error blocks; not persisted to session history).
-    const showResult = (content: string) => {
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`,
-          role: "assistant",
-          timestamp: new Date().toISOString(),
-          blocks: [{ type: "text", content, stage: "end" }],
-        },
-      ]);
-    };
-
-    const rawArgs = (args ?? "").trim();
-    if (!rawArgs) {
-      const dirs = agent.getAdditionalDirectories();
-      const list =
-        dirs.length > 0
-          ? dirs.map((dir) => `  - ${dir}`).join("\n")
-          : "  (none)";
-      showResult(
-        `Usage: /add-dir <path> [--remember]\n\nAdditional working directories:\n${list}`,
-      );
-      return;
-    }
-
-    const remember = rawArgs.includes("--remember");
-    const dir = rawArgs.replace("--remember", "").trim();
-    if (!dir) {
-      showResult("Usage: /add-dir <path> [--remember]");
-      return;
-    }
-
-    const result = await agent.addAdditionalDirectory(dir, { remember });
-    showResult(formatAddDirectoryResult(result, remember));
-  }, []);
-
   // /rename: set the current conversation's custom title. The title is stored
   // as a reserved `custom-title` entry appended to the session's own JSONL
   // file, so `wave -r` and every GUI host read the same value. A blank title
@@ -1684,8 +1609,8 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({
 
   // /context: append a read-only report of what is occupying the context
   // window (spec: commands/context-command.md). It is a UI-only assistant text
-  // message — same display path as /add-dir — so it never enters the model's
-  // context and never blocks the next turn.
+  // message — same display path as /context's notice — so it never enters the
+  // model's context and never blocks the next turn.
   const showContextBreakdown = useCallback(async () => {
     const agent = agentRef.current;
     if (!agent) return;
@@ -1850,8 +1775,8 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({
           resumeWorkdir ? { workdir: resumeWorkdir } : undefined,
         );
       } catch (error) {
-        // UI-only notice (same display path as /add-dir): nothing was switched,
-        // so nothing about the failed target is persisted.
+        // UI-only notice (same display path as /context's report): nothing was
+        // switched, so nothing about the failed target is persisted.
         setMessages((prev) => [
           ...prev,
           {
@@ -2229,7 +2154,6 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({
     askBtw,
     clearMessages,
     compact,
-    addDir,
     showContextBreakdown,
     renameSession,
     resumeSession,

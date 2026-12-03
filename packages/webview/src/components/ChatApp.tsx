@@ -804,10 +804,10 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     workdir: string;
     timer: ReturnType<typeof setTimeout>;
   } | null>(null);
-  // 环境卡「附加目录」行的宿主回推值（消息 `desktopAdditionalDirectories`）。按
-  // **会话**归属：只认本分屏此刻绑定的那个会话推回来的那份，切走再切回来时别人的
-  // 列表不会画到这里。前端不攒自己的列表 —— 点「+」之后也不乐观造行，加成功的
-  // 唯一凭据是宿主随后推回来的这份（spec desktop-session-rail.md 环境卡各行）。
+  // 本会话附加目录的宿主回推值（消息 `desktopAdditionalDirectories`）。按**会话**
+  // 归属：只认本分屏此刻绑定的那个会话推回来的那份，切走再切回来时别人的列表不会
+  // 画到这里。前端不攒自己的列表 —— 唯一凭据是宿主推回来的这份。唯一的消费方是
+  // 改动条的根目录判据（`turnChangesRoots`）。
   const [paneAdditionalDirectories, setPaneAdditionalDirectories] = useState<{
     sessionId: string;
     directories: string[];
@@ -1235,8 +1235,8 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   const paneHasContent = paneId
     ? host?.panes?.find((p) => p.paneId === paneId)?.hasContent
     : undefined;
-  // 环境卡「附加目录」行的数据：宿主推回来的那份列表，按会话归属。会话还没绑定
-  // （新对话）或对不上时视作「没有」—— 不拿上一个会话的列表充数。
+  // 附加目录的数据：宿主推回来的那份列表，按会话归属。会话还没绑定（新对话）或
+  // 对不上时视作「没有」—— 不拿上一个会话的列表充数。
   const additionalDirectories =
     boundSessionId !== undefined &&
     paneAdditionalDirectories?.sessionId === boundSessionId
@@ -2644,9 +2644,9 @@ export const ChatApp: React.FC<ChatAppProps> = ({
         }
         break;
       case "desktopAdditionalDirectories":
-        // 本会话的附加目录（CLI `/add-dir` 那一份）。按 paneId 归本分屏、按 sessionId
-        // 归会话：晚到的回复落不到已经换掉的会话上（渲染期还会再校一次，见
-        // `additionalDirectories`）。
+        // 本会话的附加目录（配置里的 `permissions.additionalDirectories` 那一份）。
+        // 按 paneId 归本分屏、按 sessionId 归会话：晚到的回复落不到已经换掉的会话上
+        // （渲染期还会再校一次，见 `additionalDirectories`）。
         if (!forThisPane(message)) break;
         setPaneAdditionalDirectories({
           sessionId: message.sessionId,
@@ -4863,20 +4863,6 @@ export const ChatApp: React.FC<ChatAppProps> = ({
       // `showToast`（窗口级，不需要 pane 归属）。
       if (isDesktop && trimmedText === "/export") {
         postToHost({ command: "desktopExportSessionTranscript" });
-        return;
-      }
-      // `/add-dir` 只列给桌面端（见 `hostSlashCommands.ts`）：加目录这件事在桌面上
-      // 只有一个宿主动作，与环境卡「附加目录」行尾那颗「+」落到**同一条**消息上
-      // （spec desktop/desktop-session-rail.md「/add-dir —— 同一个能力的第二个入口」）。
-      // 空参数 → 宿主弹系统目录选择器；带路径 → 参数原样递过去，路径判定与去重都在
-      // 会话那一侧（与 CLI 的 `/add-dir` 同一套），前端不自己 stat、也不自己攒列表。
-      // 插件端与远控页手打不拦 —— 按普通消息处理，与 `/diff` `/export` 同口径。
-      const addDirectoryArg = /^\/add-dir(?:\s+([\s\S]*))?$/.exec(trimmedText);
-      if (isDesktop && addDirectoryArg) {
-        postToHost({
-          command: "desktopAddAdditionalDirectory",
-          directory: addDirectoryArg[1]?.trim() || undefined,
-        });
         return;
       }
       if (interceptHostLocalCommand && trimmedText === "/remote-control") {

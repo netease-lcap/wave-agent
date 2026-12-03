@@ -165,14 +165,6 @@ export const AVAILABLE_COMMANDS: SlashCommand[] = [
     handler: () => {}, // Handler here won't be used, actual processing is in the hook
   },
   {
-    id: "add-dir",
-    name: "add-dir",
-    description: "Add a directory to the session Safe Zone",
-    // 与 `Usage: /add-dir <path> [--remember]` 逐字一致。
-    argumentHint: "<path> [--remember]",
-    handler: () => {}, // Handler here won't be used, actual processing is in the hook
-  },
-  {
     id: "subtask",
     name: "subtask",
     // 与 CC 的命令描述逐字一致；执行在 agent 侧（SDK 命令表），这里只为补全。

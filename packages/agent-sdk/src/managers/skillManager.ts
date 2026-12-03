@@ -1,5 +1,5 @@
 import { readdir, stat, rm } from "fs/promises";
-import { join, resolve } from "path";
+import { join } from "path";
 import { homedir } from "os";
 import { EventEmitter } from "events";
 import {
@@ -21,6 +21,7 @@ import type {
 import { parseSkillFile, formatSkillError } from "../utils/skillParser.js";
 import { splitFrontmatter } from "../utils/frontmatterYaml.js";
 import { findNestedSkillRoots } from "../utils/nestedSkills.js";
+import { resolveAdditionalDirectory } from "../utils/additionalDirectoryValidation.js";
 import { substituteDirectoryPlaceholders } from "../utils/directoryPlaceholders.js";
 import { substituteCommandParameters } from "../utils/commandArgumentParser.js";
 import { HOOK_SOURCE_LIMITS } from "../types/hooks.js";
@@ -94,7 +95,7 @@ export class SkillManager extends EventEmitter {
   private workdir: string;
   /** 允许加载的来源；undefined = 全开，[] = user 与 project 都关。 */
   private skillsSources: SkillSource[] | undefined;
-  /** `--add-dir` 的额外目录，project 档开启时一并扫描。 */
+  /** `permissions.additionalDirectories` 的目录，project 档开启时一并扫描。 */
   private additionalDirectories: string[];
   /** 只保留这些技能（`--skills`）；undefined = 不限定，[] = 一个都不留。 */
   private skillsAllowlist: string[] | undefined;
@@ -602,7 +603,8 @@ export class SkillManager extends EventEmitter {
       "personal",
     );
 
-    // 项目档：先扫 `--add-dir` 的目录，最后扫 `workdir`——合并时后 set 的覆盖
+    // 项目档：先扫 `permissions.additionalDirectories` 的目录，最后扫 `workdir`——
+    // 合并时后 set 的覆盖
     // 先 set 的，于是同名技能始终是项目自己的那份胜出，与 Claude Code 的
     // project > additional 去重顺序一致。这些技能按项目级归类，所以 project
     // 档关掉时它们也不加载。
@@ -834,13 +836,16 @@ export class SkillManager extends EventEmitter {
   /**
    * Replace the extra directories scanned for project skills and rescan.
    *
-   * `/add-dir` extends the Safe Zone mid-session; without this, skills sitting
-   * in that directory would stay invisible until the next start. A no-op when
-   * the list is unchanged, and deferred before `initialize()` — that scan
-   * already reads whatever list is installed by then.
+   * Fed from `permissions.additionalDirectories`: once at construction and
+   * again on every live config reload, so adding an entry to settings.json also
+   * makes the skills sitting in that directory usable without a restart. A
+   * no-op when the list is unchanged, and deferred before `initialize()` — that
+   * scan already reads whatever list is installed by then.
    */
   async setAdditionalDirectories(directories: string[]): Promise<void> {
-    const next = directories.map((directory) => resolve(directory));
+    const next = directories.map((directory) =>
+      resolveAdditionalDirectory(directory, this.workdir),
+    );
     const unchanged =
       next.length === this.additionalDirectories.length &&
       next.every(

@@ -81,16 +81,10 @@ wave --skills-sources project
 
 ### 2.3 权限与安全 {#permission-options}
 
-| 选项                             | 描述                                                                                                                    |
-| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `--permission-mode <mode>`       | 设置权限模式：`default`、`acceptEdits`、`bypassPermissions`、`dontAsk`、`plan`                                          |
-| `--dangerously-skip-permissions` | 跳过所有权限检查（危险）                                                                                                |
-| `--add-dir <path>`               | 将目录加入会话安全区域，可重复指定（仅当前会话生效）；目录下的 `.wave`/`.claude`/`.agents` 技能目录会作为项目级技能加载 |
-
-```bash
-# 将 /data/exports 加入当前会话的安全区域
-wave --add-dir /data/exports
-```
+| 选项                             | 描述                                                                           |
+| -------------------------------- | ------------------------------------------------------------------------------ |
+| `--permission-mode <mode>`       | 设置权限模式：`default`、`acceptEdits`、`bypassPermissions`、`dontAsk`、`plan` |
+| `--dangerously-skip-permissions` | 跳过所有权限检查（危险）                                                       |
 
 ### 2.4 工作目录 {#worktree-options}
 
@@ -241,7 +235,6 @@ wave daemon restart
 | `/clear`           | 清除当前对话历史                                               |
 | `/compact`         | 压缩对话历史，减少 Token 占用                                  |
 | `/focus [on\|off]` | 切换聚焦视图（正文全留、过程折一行）；裸 `/focus` 取反，不落盘 |
-| `/add-dir`         | 将目录加入会话安全区域（可带 `--remember` 持久化）             |
 | `/agents`          | 查看当前会话可见的所有 agent（子代理）定义，按来源分组展示     |
 | `/skills`          | 查看当前会话可见的所有技能，按来源分组展示并可查看详情         |
 | `/hooks`           | 查看当前生效的钩子配置                                         |
@@ -420,17 +413,19 @@ wave -r <id>      # 恢复指定会话
 
 默认情况下，Agent 只能在当前工作目录内读写文件。通过附加目录（additional working directories）将安全区域扩展到工作目录之外，目录内的文件操作不再触发权限确认，并在系统提示词中列出。
 
-```bash
-# 启动时加入（仅当前会话生效，可重复指定）
-wave --add-dir /data/exports
+入口只有一个：`settings.json` 里的 `permissions.additionalDirectories`，各端（CLI、VS Code、JetBrains、桌面端）共用。以 `~` 开头的路径按用户主目录展开，相对路径按工作目录解析。
 
-# 会话进行中加入（--remember 追加到 .wave/settings.local.json 的
-# permissions.additionalDirectories，后续会话自动加载）
-/add-dir /data/exports
-/add-dir --remember /data/exports
+```json
+{
+  "permissions": {
+    "additionalDirectories": ["/data/exports", "~/work/shared", "../shared-lib"]
+  }
+}
 ```
 
-无参数执行 `/add-dir` 显示用法及当前会话的附加目录列表。路径为空、不存在、指向文件、或本就在安全区域内时不会加入：命令回一句原因（例如 `Path /data/missing was not found.`），安全区域与配置文件都不动。加入成功时该目录下的项目技能立即对本会话可用，无需重启。此功能为 CLI 专属入口；配置键 `permissions.additionalDirectories` 为通用配置，各端（CLI、VS Code 等）均生效。
+改完即时生效（配置热重载，不用重启）：目录下的 `.wave` / `.claude` / `.agents` 技能目录在同一会话里就作为项目级技能加载。没有启动旗标、也没有斜杠命令——一次配置，长期有效。
+
+只在本次会话里要用的目录不必写配置：越界（安全区域之外）的权限确认弹窗里有「是，并允许本会话编辑 `<目录名>/`」，选中它就把那个目录加进当前会话的安全区。它只写在内存里，不落配置文件，会话结束即失效。
 
 ### 7.14 Token 用量统计 {#token-stats}
 
