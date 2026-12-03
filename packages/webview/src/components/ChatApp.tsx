@@ -8192,20 +8192,6 @@ export const ChatApp: React.FC<ChatAppProps> = ({
       hostLabel={effectiveHostLabel}
       worktree={paneWorktreePath}
       branch={sessionBranch}
-      additionalDirectories={additionalDirectories}
-      // 「+」只在桌面端的**本地**会话给：加目录 = 往这台机器上这个会话的安全区里
-      // 加一条，选择器是宿主的系统对话框、加进安全区也在宿主那边。远端会话（SSH /
-      // WSL）的安全区在远端，宿主那边不支持（它会回一条 toast）；插件宿主与远控页
-      // 没有这条命令，连按钮都不该出现。判据与卡里「只画本地会话的附加目录」同源。
-      onAddDirectory={
-        isDesktop &&
-        (effectiveHostKind ?? "local") === "local" &&
-        boundSessionId
-          ? () => {
-              postToHost({ command: "desktopAddAdditionalDirectory" });
-            }
-          : undefined
-      }
       onCopyPath={
         paneSessionRoot
           ? () => {
