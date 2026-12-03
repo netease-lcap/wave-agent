@@ -2,10 +2,9 @@ import { describe, expect, it, vi } from "vitest";
 import React from "react";
 import { fireEvent, render, screen } from "./test-utils";
 import { EnvironmentCard } from "../../src/components/sessionRailCards/EnvironmentCard";
-import { SettingsCard } from "../../src/components/sessionRailCards/SettingsCard";
 
 /**
- * 对话信息栏的两张纯展示卡（spec desktop-session-rail.md「列里的一块内容」）。
+ * 对话信息栏的环境卡（spec desktop-session-rail.md「列里的一块内容」）。
  *
  * 这里钉三件事：正常数据下关键文本落在哪一行、缺字段时那一行整个不出现（而不是
  * 留一条空行）、一行正文都没有时组件返回 null（卡片壳的注释明确要求调用方别发空
@@ -248,90 +247,6 @@ describe("对话信息栏 · 环境卡", () => {
 
   it("目录为空且没有任何其它字段时整卡不渲染", () => {
     const { container } = render(<EnvironmentCard workdir="   " />);
-    expect(container.innerHTML).toBe("");
-  });
-});
-
-describe("对话信息栏 · 设置卡", () => {
-  it("按 rows 逐行渲染名称与值，摘要给行数", () => {
-    render(
-      <SettingsCard
-        rows={[
-          { label: "模型", value: "sonnet" },
-          { label: "权限模式", value: "default" },
-        ]}
-      />,
-    );
-
-    expect(screen.getByTestId("session-rail-card-settings")).toBeTruthy();
-    expect(screen.getByText("设置")).toBeTruthy();
-    expect(screen.getByText("2 项")).toBeTruthy();
-    expect(screen.getByText("模型")).toBeTruthy();
-    expect(screen.getByText("sonnet")).toBeTruthy();
-    expect(screen.getByText("权限模式")).toBeTruthy();
-    expect(screen.getByText("default")).toBeTruthy();
-  });
-
-  it("有 onSelect 的行是可点的按钮，没有的是静态行", () => {
-    const onSelect = vi.fn();
-    render(
-      <SettingsCard
-        rows={[
-          { label: "模型", value: "sonnet" },
-          { label: "权限模式", value: "default", onSelect },
-        ]}
-      />,
-    );
-
-    const clickable = screen.getByTestId("settings-row-1");
-    expect(clickable.tagName).toBe("BUTTON");
-    fireEvent.click(clickable);
-    expect(onSelect).toHaveBeenCalledTimes(1);
-
-    const staticRow = screen.getByTestId("settings-row-0");
-    expect(staticRow.tagName).toBe("DIV");
-    expect(staticRow.classList.contains("session-rail-row--static")).toBe(true);
-  });
-
-  it("同名行各自渲染，不会互相吞掉", () => {
-    render(
-      <SettingsCard
-        rows={[
-          { label: "模型", value: "sonnet" },
-          { label: "模型", value: "opus" },
-        ]}
-      />,
-    );
-
-    expect(screen.getAllByText("模型")).toHaveLength(2);
-    expect(screen.getByText("sonnet")).toBeTruthy();
-    expect(screen.getByText("opus")).toBeTruthy();
-  });
-
-  it("给了 control 的行渲染控件、值那一列让位，且整行不是按钮", () => {
-    render(
-      <SettingsCard
-        rows={[
-          {
-            label: "模型",
-            value: "sonnet",
-            control: <button type="button">切换模型</button>,
-          },
-        ]}
-      />,
-    );
-
-    const row = screen.getByTestId("settings-row-0");
-    // 行里有控件时不能把整行包成 button：按下去要有意义的是控件本身。
-    expect(row.tagName).toBe("DIV");
-    expect(screen.getByRole("button", { name: "切换模型" })).toBeTruthy();
-    // 值那一列让位给控件，不再重复一份文本（否则同一行里模型名会出现两次）。
-    expect(row.querySelector(".session-rail-setting-value")).toBeNull();
-    expect(row.querySelector(".session-rail-setting-control")).toBeTruthy();
-  });
-
-  it("rows 为空时返回 null", () => {
-    const { container } = render(<SettingsCard rows={[]} />);
     expect(container.innerHTML).toBe("");
   });
 });

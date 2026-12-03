@@ -78,7 +78,7 @@ const SESSION_RAIL_KEY = "wave.chat.sessionRailShown";
 const sessionRailPreference = createBooleanPreference(SESSION_RAIL_KEY, true);
 
 /**
- * 对话信息栏是否显示。默认**显示**（2026-12 用户拍板翻过默认值：八张卡的形态
+ * 对话信息栏是否显示。默认**显示**（2026-12 用户拍板翻过默认值：七张卡的形态
  * 已经跑稳，常驻显示才有意义）；收起后落 `"0"`，跨窗口靠 storage 事件同步。
  */
 export const readSessionRailPreference = (): boolean =>

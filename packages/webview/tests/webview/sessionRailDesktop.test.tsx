@@ -211,17 +211,18 @@ describe("对话信息栏 · 桌面端落位", () => {
 });
 
 /**
- * 八张卡的装配（spec desktop-session-rail.md「列里首批承载的卡片」）。
+ * 七张卡的装配（spec desktop-session-rail.md「列里首批承载的卡片」）。
  *
  * 卡的内部样式与判空在各自的单测里钉；这里钉的是**接线**：ChatApp 把这一轮的
- * 状态摆进列里之后，八张卡是不是真的各就各位。数据一律从既有消息注入 —— 与真机
- * 同一条路（configuredModels / updateTasks / updateBackgroundTasks /
- * mcpServersResponse / contextUsage，外加桌面 RPC 的回包）。
+ * 状态摆进列里之后，七张卡是不是真的各就各位。数据一律从既有消息注入 —— 与真机
+ * 同一条路（updateTasks / updateBackgroundTasks / mcpServersResponse /
+ * contextUsage，外加桌面 RPC 的回包）。模型与权限模式只在输入框底栏改，不占列里
+ * 的卡（同一个故事：列里不出现设置卡）。
  *
  * 「本次用量」卡已被删掉（用户拍板：不补任何替代入口），所以这里顺带钉住它不再
  * 出现在列里。
  */
-describe("对话信息栏 · 八张卡在真桌面布局里", () => {
+describe("对话信息栏 · 七张卡在真桌面布局里", () => {
   /** 一条「本会话动过这个文件」的助手消息：产出卡靠它。 */
   const fileTouched = {
     id: "m1",
@@ -243,7 +244,6 @@ describe("对话信息栏 · 八张卡在真桌面布局里", () => {
 
   const CARD_IDS = [
     "environment",
-    "settings",
     "progress",
     "backgroundTasks",
     "outputs",
@@ -251,7 +251,7 @@ describe("对话信息栏 · 八张卡在真桌面布局里", () => {
     "connectors",
   ];
 
-  it("八类数据都有时八张卡都画出来，顺序就是装配顺序", async () => {
+  it("七类数据都有时七张卡都画出来，顺序就是装配顺序", async () => {
     const { vscode } = renderDesktopApp();
     bootDesktopInSession({
       workdir: "/Users/dev/projects/wave-agent",
