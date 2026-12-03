@@ -953,7 +953,7 @@ async function readLocalUploadFile(
   ) {
     return {
       kind: "error",
-      error: `only files this session is allowed to read can be uploaded — ${filePath} is outside the working directory. Add its folder with /add-dir, or copy it into the working directory first.`,
+      error: `only files this session is allowed to read can be uploaded — ${filePath} is outside the working directory. Add its folder to \`permissions.additionalDirectories\` in settings.json, or copy it into the working directory first.`,
     };
   }
 

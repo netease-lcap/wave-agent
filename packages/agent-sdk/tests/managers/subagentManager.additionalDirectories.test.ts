@@ -1,6 +1,7 @@
 /**
  * @file Tests that subagents inherit instance additional directories from the
- * parent PermissionManager (session-level /add-dir directories).
+ * parent PermissionManager (session-level directories granted by the
+ * out-of-Safe-Zone confirmation).
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";

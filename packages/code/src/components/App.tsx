@@ -85,7 +85,6 @@ const AppWithProviders: React.FC<AppWithProvidersProps> = ({
   bypassPermissions,
   permissionMode,
   pluginDirs,
-  additionalDirectories,
   skillsSources,
   tools,
   allowedTools,
@@ -122,7 +121,6 @@ const AppWithProviders: React.FC<AppWithProvidersProps> = ({
         bypassPermissions={bypassPermissions}
         permissionMode={permissionMode}
         pluginDirs={pluginDirs}
-        additionalDirectories={additionalDirectories}
         skillsSources={skillsSources}
         tools={tools}
         allowedTools={allowedTools}
@@ -145,7 +143,6 @@ const AppWithProviders: React.FC<AppWithProvidersProps> = ({
       bypassPermissions={bypassPermissions}
       permissionMode={permissionMode}
       pluginDirs={pluginDirs}
-      additionalDirectories={additionalDirectories}
       skillsSources={skillsSources}
       tools={tools}
       allowedTools={allowedTools}
@@ -169,7 +166,6 @@ export const App: React.FC<AppProps> = ({
   bypassPermissions,
   permissionMode,
   pluginDirs,
-  additionalDirectories,
   skillsSources,
   tools,
   allowedTools,
@@ -193,7 +189,6 @@ export const App: React.FC<AppProps> = ({
           bypassPermissions={bypassPermissions}
           permissionMode={permissionMode}
           pluginDirs={pluginDirs}
-          additionalDirectories={additionalDirectories}
           skillsSources={skillsSources}
           tools={tools}
           allowedTools={allowedTools}

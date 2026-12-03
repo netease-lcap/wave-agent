@@ -1758,8 +1758,8 @@ describe("对话信息栏 · 面板占宽到剩余不足 900 时整列让位", (
  * 环境卡不列附加目录的接线（spec desktop-session-rail.md 场景 68–74）。
  *
  * 卡里不再有附加目录段：宿主推来列表、会话绑在本地还是远端，卡上都只剩主机 /
- * 文件夹 / 工作树 / 分支，也没有那颗「+」—— 加目录的唯一入口是输入框的
- * `/add-dir`；列表仍照旧推给界面（改动条判根要用，场景 34）。
+ * 文件夹 / 工作树 / 分支，也没有那颗「+」—— 加目录只有配置里的
+ * `permissions.additionalDirectories`；列表仍照旧推给界面（改动条判根要用，场景 34）。
  */
 describe("对话信息栏 · 附加目录的接线", () => {
   /** 把分屏绑到一条会话上（`boundSessionId` 是列表归属与卡上各行的唯一依据）。 */
@@ -1790,7 +1790,7 @@ describe("对话信息栏 · 附加目录的接线", () => {
     act(() => sendCommand("contextUsage", { percent: 42 }));
     await twoFrames();
 
-    // 卡上没有任何加目录的入口：唯一入口是输入框的 `/add-dir`（spec 场景 70）。
+    // 卡上没有任何加目录的入口（spec 场景 70）。
     expect(screen.queryByTestId("environment-add-directory")).toBeNull();
 
     act(() =>
@@ -1862,8 +1862,7 @@ describe("对话信息栏 · 附加目录的接线", () => {
     act(() => sendCommand("contextUsage", { percent: 42 }));
     await twoFrames();
 
-    // 远端会话卡上与本地长得一样：不列、也没有加目录的入口（加只能敲 /add-dir，
-    // 由宿主按 spec 场景 93 挡下）。
+    // 远端会话卡上与本地长得一样：不列、也没有加目录的入口。
     expect(screen.queryByTestId("environment-row-extra-folder-0")).toBeNull();
     expect(screen.queryByTestId("environment-add-directory")).toBeNull();
   });

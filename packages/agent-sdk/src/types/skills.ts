@@ -177,9 +177,9 @@ export interface SkillManagerOptions {
    */
   skillsSources?: SkillSource[];
   /**
-   * `--add-dir` 给出的额外目录。project 档开启时，除 `workdir` 外还会扫每个
-   * 目录下的 `.agents/skills` / `.claude/skills` / `.wave/skills`，加载到的技能
-   * 按项目级归类。
+   * `permissions.additionalDirectories` 给出的额外目录。project 档开启时，除
+   * `workdir` 外还会扫每个目录下的 `.agents/skills` / `.claude/skills` /
+   * `.wave/skills`，加载到的技能按项目级归类。
    */
   additionalDirectories?: string[];
   /**

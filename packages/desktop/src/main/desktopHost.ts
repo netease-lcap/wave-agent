@@ -60,7 +60,6 @@ import {
   MESSAGE_PAGE_SIZE,
   describeUserPreferencePatch,
   startupStageText,
-  type AddDirectoryResult,
   type ModPanelUpdatePayload,
   type ModPanelEventPayload,
   type ModPaneViewPayload,
@@ -476,63 +475,6 @@ interface PluginListRow {
  *   pane 里报过（`新建对话失败: …`），调用方只需别接着往下做。
  */
 type NewSessionOutcome = "ok" | "no-workdir" | "failed";
-
-/** 远端会话被挡住时说的那句话：「+」与 `/add-dir` 共用，不各说各话（场景 93）。 */
-const REMOTE_ADD_DIRECTORY_HINT =
-  "远端会话暂不支持添加附加目录（目录选择器只能选本机目录，远端目录浏览还没接）";
-
-/**
- * 加目录的结果提示（两个入口共用一套措辞）：判定来自 SDK 的
- * `Agent.addAdditionalDirectory`（与 CLI 的 `/add-dir` 同一个方法、同四类拒绝），
- * 宿主只负责把它翻成一句话 —— 不自己 stat 路径，也不拿列表长度反推结果。
- *
- * `--remember` 在桌面端不生效（这一版只做会话级，与「+」同一口径）：用户写了就
- * 在成功那句后面补一句，而不是静默降级。
- */
-function addDirectoryToast(
-  verdict: AddDirectoryResult | undefined,
-  picked: string,
-  remembers: boolean,
-): { message: string; type: "info" | "error" } {
-  // 写成一串 if 而不是 switch：这个文件里的 `case "字面量"` 会被
-  // `scripts/audit-webview-commands.mjs` 当成「webview 会发的命令」扫走，判定类型
-  // （这不是命令）就会以「死注册」报红。
-  const noRemember = remembers
-    ? "（桌面端不支持 --remember，本次未写入配置）"
-    : "";
-  if (verdict?.resultType === "success") {
-    return {
-      message: `已把 ${path.basename(verdict.absolutePath) || picked} 加进本会话的安全区${noRemember}`,
-      type: "info",
-    };
-  }
-  if (verdict?.resultType === "alreadyInWorkingDirectory") {
-    return {
-      message: `这个会话已经能用 ${verdict.directoryPath} 了`,
-      type: "info",
-    };
-  }
-  if (verdict?.resultType === "pathNotFound") {
-    return {
-      message: `找不到 ${verdict.absolutePath} 这个目录`,
-      type: "error",
-    };
-  }
-  if (verdict?.resultType === "notADirectory") {
-    return {
-      message: `${verdict.directoryPath} 不是目录。想加的是它的上级目录 ${path.dirname(verdict.absolutePath)} 吗？`,
-      type: "error",
-    };
-  }
-  if (verdict?.resultType === "emptyPath") {
-    return { message: "用法：/add-dir [路径]", type: "error" };
-  }
-  // 老 CLI 只回列表、没有判定：结果说不准就照实说，不假装成功。
-  return {
-    message: "加目录的请求已经发出，但会话没有回执判定结果",
-    type: "error",
-  };
-}
 
 export class DesktopHost {
   /**
@@ -5118,9 +5060,9 @@ export class DesktopHost {
     if (agent) {
       void this.refreshWorkflowRuns(paneId);
     }
-    // 环境卡的附加目录同样是「这条会话的事实」，与工作流运行一起在换会话时补一次。
-    // 它自带 sessionId 归属键，晚到的旧列表会被渲染端丢掉，所以不必等它、也不占
-    // 首屏那一次推送（spec desktop-session-rail.md「环境卡的各行」）。
+    // 附加目录同样是「这条会话的事实」，与工作流运行一起在换会话时补一次（改动条
+    // 用它判「这一行点不点得开」）。它自带 sessionId 归属键，晚到的旧列表会被渲染端
+    // 丢掉，所以不必等它、也不占首屏那一次推送。
     void this.refreshAdditionalDirectories(paneId);
     // 现取首屏那一页（spec ui/message-rendering-system.md「首屏一页，上翻按需
     // 取更早」）——回包直接进快照，宿主不留引用。更早的历史由用户上翻时按游标
@@ -6467,12 +6409,12 @@ export class DesktopHost {
   }
 
   /**
-   * 回推一个分屏会话的附加目录（环境卡「附加目录」那些行）。
+   * 回推一个分屏会话的附加目录（改动条的根目录判据用它）。
    *
-   * 单独一条推送、不塞进 `setInitialState`：用户点「+」加完目录时，界面要当场多一
-   * 行，为这个还得把整份会话快照再发一遍才夸张。归属键带 `sessionId` —— 加目录 /
-   * 拉列表途中分屏可能换了会话，晚到的旧列表按会话号在渲染期被丢掉，不会被画到
-   * 新会话上（与 `desktopGitBranches` 按 workdir 过滤同一条做法）。
+   * 单独一条推送、不塞进 `setInitialState`：换会话时要当场刷新，为这个把整份会话
+   * 快照再发一遍才夸张。归属键带 `sessionId` —— 拉列表途中分屏可能换了会话，晚到的
+   * 旧列表按会话号在渲染期被丢掉，不会被画到新会话上（与 `desktopGitBranches` 按
+   * workdir 过滤同一条做法）。
    *
    * 失败就什么都不推：留着上一次的列表比推一份空列表诚实（空列表会被读成「这个
    * 会话没有附加目录」）。
@@ -6627,19 +6569,6 @@ export class DesktopHost {
 
       case "desktopSelectWorkdir":
         await this.handleSelectWorkdir();
-        break;
-
-      // 环境卡「附加目录」那一行尾的「+」：弹系统目录选择器，把选中的目录加进
-      // 这个分屏的会话（spec desktop/desktop-session-rail.md「环境卡的各行」）。
-      // 结果一律以宿主回推的 `desktopAdditionalDirectories` 为准，前端不自己攒。
-      case "desktopAddAdditionalDirectory":
-        // 环境卡上的「+」不带 `directory`（要弹选择器）；输入框里的
-        // `/add-dir <路径>` 带着路径来，宿主不弹框、直接交给会话
-        // （spec desktop/desktop-session-rail.md「/add-dir —— 同一个能力的第二个入口」）。
-        await this.handleAddAdditionalDirectory(
-          pid,
-          (msg.directory as string) || undefined,
-        );
         break;
 
       case "desktopSelectHost":
@@ -8757,97 +8686,6 @@ export class DesktopHost {
         error: error instanceof Error ? error.message : String(error),
       });
     }
-  }
-
-  /**
-   * 附加目录的**两个入口**：环境卡「附加目录」行尾的「+」与输入框里的 `/add-dir`
-   * （spec desktop/desktop-session-rail.md「附加目录」与「/add-dir —— 同一个能力的
-   * 第二个入口」两段故事）。
-   *
-   * - `directory` 缺席（「+」，或裸 `/add-dir`）：弹系统目录选择器；
-   * - `directory` 有值（`/add-dir <路径>`）：不弹框，直接把它交给会话。
-   *
-   * 两条最后都走同一个 `addAdditionalDirectory` RPC —— 语义与 CLI 的 `/add-dir`
-   * 完全相同：加进来即进本会话的安全区与系统提示词，会话级生效、不写
-   * `.wave/settings.local.json`。
-   *
-   * 加成功后回推整份新列表（`desktopAdditionalDirectories`）；被拒、拿不到目录
-   * 清单、远端会话都走全局 toast —— 用户敲了命令不能什么都没发生。只有用户自己
-   * 取消选择器时是静默的：那是他把弹窗关掉了，不需要再解释一遍（与
-   * `handleSelectWorkdir` 同一口径）。
-   *
-   * 这一版**只做会话级**、不碰持久化（spec 非目标「这一版不动附加目录的持久化
-   * 语义」）：两个入口都不带 `--remember`，也不新造「记住」开关 —— 入口上现成的
-   * 那颗「加进安全区」在权限确认对话框里（`outsideSafeZoneDirectory`），同样只是
-   * 内存级，不是持久化开关。写配置只有 CLI 的 `/add-dir --remember` 一条路。
-   */
-  private async handleAddAdditionalDirectory(
-    paneId: string,
-    directory?: string,
-  ): Promise<void> {
-    const agent = this.agentForPane(paneId);
-    if (!agent) {
-      this.showToast({
-        message: "这个分屏还没有会话，先发一条消息再添加目录",
-        type: "error",
-      });
-      return;
-    }
-    // 系统目录选择器只能选本机目录。远端会话（SSH / WSL）的安全区在远端，得用
-    // 远端那套目录浏览器 —— 这一版没接，明说而不是让用户选完一个本机路径后
-    // 在远端找不到它。两个入口（「+」与 `/add-dir`）被挡住时说的是**同一句话**，
-    // 否则同一个能力在两条路上各说各话（场景 93）。
-    if (this.hostForAgent(agent) !== LOCAL_HOST) {
-      this.showToast({ message: REMOTE_ADD_DIRECTORY_HINT, type: "error" });
-      return;
-    }
-    // 命令带了路径就不弹框（CC 的同一个分支）。`--remember` 桌面端不支持：剥掉它、
-    // 只做会话级（与「+」同一口径），提示里说明白，而不是把旗标当成路径的一部分
-    // 拿去校验、再报一句看不懂的「找不到目录」。
-    const rawArgs = directory?.trim() ?? "";
-    const remembers = /(^|\s)--remember(\s|$)/.test(rawArgs);
-    let picked = rawArgs.replace(/(^|\s)--remember(\s|$)/g, " ").trim();
-    if (!picked) {
-      if (!this.mainWindow) return;
-      const result = await dialog.showOpenDialog(this.mainWindow, {
-        title: "添加目录到本会话",
-        // `createDirectory` 与 CC 同一条：允许在选择器里现建一个目录再加进来。
-        properties: ["openDirectory", "createDirectory"],
-      });
-      if (result.canceled || result.filePaths.length === 0) return;
-      picked = result.filePaths[0];
-    }
-    // 弹窗是模态的，但会话仍可能在它开着的时候被换掉（侧栏点另一条会话）。加目录
-    // 只认**这一刻**绑在这个分屏上的 agent，加错了会话比多加一次更难收场。
-    const target = this.agentForPane(paneId);
-    if (!target) {
-      this.showToast({
-        message: "这个分屏还没有会话，先发一条消息再添加目录",
-        type: "error",
-      });
-      return;
-    }
-    // 判定与去重都在 SDK 里（`Agent.addAdditionalDirectory` —— 与 CLI 的 `/add-dir`
-    // 同一个方法）：宿主只把回执翻成一句人话，不自己 stat、也不自己比列表长度。
-    let verdict: AddDirectoryResult | undefined;
-    try {
-      verdict = (await target.addAdditionalDirectory(picked)).result;
-    } catch (error) {
-      this.showToast({
-        message: `添加目录失败：${error instanceof Error ? error.message : String(error)}`,
-        type: "error",
-      });
-      return;
-    }
-    // 加进去了（或本来就能用）才重推列表：界面那几行只认推过去的列表，宿主和
-    // 前端都不乐观造行。被拒（不存在 / 不是目录）时列表没变，不必白闪一次。
-    const accepted =
-      verdict?.resultType === "success" ||
-      verdict?.resultType === "alreadyInWorkingDirectory";
-    if (accepted) {
-      void this.refreshAdditionalDirectories(paneId);
-    }
-    this.showToast(addDirectoryToast(verdict, picked, remembers));
   }
 
   private async handleSelectWorkdir(): Promise<void> {

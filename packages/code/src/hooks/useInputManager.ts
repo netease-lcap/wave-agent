@@ -57,7 +57,6 @@ export const useInputManager = (
     onClearMessages,
     onCompact,
     onReloadPlugins,
-    onAddDir,
     onRenameSession,
     onPlanCommand,
     onContextCommand,
@@ -296,8 +295,6 @@ export const useInputManager = (
                 await onCompact?.(effect.args);
               } else if (command === "reload-plugins") {
                 await onReloadPlugins?.();
-              } else if (command === "add-dir") {
-                await onAddDir?.(effect.args);
               } else if (command === "rename") {
                 await onRenameSession?.(effect.args);
               } else if (command === "remote-control") {
@@ -338,7 +335,6 @@ export const useInputManager = (
     onClearMessages,
     onCompact,
     onReloadPlugins,
-    onAddDir,
     onRenameSession,
     onPlanCommand,
     onContextCommand,

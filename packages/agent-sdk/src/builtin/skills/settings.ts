@@ -840,12 +840,12 @@ The Safe Zone is the set of paths where Wave may perform sensitive operations (e
 
 - The session's working directory.
 - Every entry of \`permissions.additionalDirectories\`. A leading \`~\` expands to your home directory and a relative path resolves against the working directory; the resolved paths are also listed in the system prompt so the agent knows they exist.
-- Directories granted for the current session only: \`wave --add-dir <path>\` at startup, \`/add-dir <path>\` mid-session, or the "Yes, and allow all edits in \`<dir>/\`" answer in an out-of-zone confirmation. None of these are written to a config file.
+- Directories granted for the current session only: the "Yes, and allow all edits in \`<dir>/\`" answer in an out-of-zone confirmation. It is not written to a config file — to keep a directory across sessions, add it to \`permissions.additionalDirectories\` instead.
 - While auto-memory is on: the auto-memory directory and the user memory file \`~/.wave/AGENTS.md\`, so the agent can maintain its own memory without prompting. These are permission grants only — they are not user-declared working directories, and a \`cd\` there is reset to the session's directory.
 
 Nothing else is inside it: \`.wave/\`, \`~/.wave/\` as a whole and the system temporary directory are ordinary paths that still need approval.
 
-You can extend the Safe Zone by adding \`additionalDirectories\` to your \`permissions\` configuration in \`settings.json\`.
+You can extend the Safe Zone by adding \`additionalDirectories\` to your \`permissions\` configuration in \`settings.json\`. This is the only persistent way to grant a directory — there is no slash command or startup flag for it. Entries take effect immediately (live reload), and the skills shipped under a listed directory (\`.wave/skills\`, \`.claude/skills\`, \`.agents/skills\`) load as project skills in the same session. If the user only needs a directory for right now, the out-of-zone confirmation's "Yes, and allow all edits in \`<dir>/\`" answer grants it for the current session without touching config.
 
 ## Permission Modes
 

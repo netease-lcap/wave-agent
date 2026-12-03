@@ -753,10 +753,10 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
   }, [onConfirm, confirmation.confirmationId, restoreFocus]);
 
   // Approve this operation and add the out-of-Safe-Zone target directory to the
-  // session Safe Zone — in-memory only (the user can persist it via /add-dir
-  // --remember). The SDK also registers session-level Edit/Write rules for that
-  // directory, so later edits there are not prompted again. Only offered when
-  // the host reports such a directory.
+  // session Safe Zone — in-memory only; to keep it across sessions the user adds
+  // `permissions.additionalDirectories` to settings.json. The SDK also registers
+  // session-level Edit/Write rules for that directory, so later edits there are
+  // not prompted again. Only offered when the host reports such a directory.
   const handleAddDirConfirm = useCallback(() => {
     restoreFocus();
     onConfirm(confirmation.confirmationId, {

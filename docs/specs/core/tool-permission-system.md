@@ -288,18 +288,13 @@ order: 130
 1. **假设** `settings.json` 的 `permissions.additionalDirectories` 包含 `/data/exports`，**当** agent 启动时，**则** `/data/exports` 属于安全区域，且主 agent 系统提示词的 `# Environment` 段包含 `Additional working directories:` 及其下的目录列表。
 2. **假设** 主 agent 系统提示词已列出附加目录，**当** agent 处于 `acceptEdits` 模式并尝试 `Edit`、`Delete` 或 `Write` 附加目录内的文件时，**则** 操作立即执行，无需权限提示。
 3. **假设** 目录不在安全区域内，**当** agent 尝试修改该目录内的文件时，**则** 即使处于 `acceptEdits` 模式仍显示确认提示（与"越界安全确认"一致）。
-4. **假设** 用户以 `wave --add-dir /data/exports` 启动 CLI，**当** agent 运行时，**则** `/data/exports` 仅在当前会话内属于安全区域并在提示词中列出，会话结束后不写入任何配置文件。
-5. **假设** CLI 会话进行中，**当** 用户输入 `/add-dir /data/exports` 时，**则** `/data/exports` 在当前会话立即加入安全区域，系统提示词在下一次构建时包含该目录。
-6. **假设** 用户输入 `/add-dir --remember /data/exports`，**当** 命令执行后，**则** `/data/exports` 除当前会话生效外，还被追加到 `.wave/settings.local.json` 的 `permissions.additionalDirectories`，后续会话自动加载。
-7. **假设** 用户输入无参数的 `/add-dir`，**当** 命令执行时，**则** 显示用法说明及当前会话的附加目录列表。
-8. **假设** agent 派生子 agent，**当** 子 agent 的系统提示词构建时，**则** `<env>` 中包含单行 `Additional working directories: /data/exports`（附加目录并集），且子 agent 的权限检查同样将附加目录视为安全区域。
-9. **假设** `permissions.additionalDirectories` 的某项路径以 `~` 或 `~/` 开头（如 `~/github`），**当** 该路径被解析进安全区域时，**则** 按当前用户主目录展开为绝对路径（`~/github` → `<主目录>/github`，对齐 Claude Code），安全区域判定与系统提示词均使用展开后的路径；配置文件中保留 `~` 写法，不暴露本机用户名。
-10. **假设** agent 处于确认流程且 `Write`/`Edit` 的目标文件位于安全区域之外，**当** 确认弹窗展示时（三端 GUI 或交互式 CLI），**则** 弹窗在"批准并继续"之外额外提供"允许本会话编辑 `<目录名>/`"选项（`<目录名>` 为目标文件所在目录的末级目录名）——GUI 文案为"是，且允许本会话编辑 `<目录名>/`"，CLI 文案为 `Yes, and allow all edits in <目录名>/ this session`；该选项仅在目标文件越界时出现。
-11. **假设** 用户在越界确认弹窗中选择"是，且允许本会话编辑 `<目录名>/`"，**当** 操作执行后，**则** 目标文件所在目录立即加入当前会话的安全区域（仅内存，不写入任何配置文件），本会话内该目录下的后续 `Edit`/`Write` 不再触发确认，且主 agent 系统提示词在下一次构建时列出该目录。
-12. **假设** 用户在越界确认弹窗中选择"批准并继续"，**当** 操作执行后，**则** 仅本次操作放行，该目录不加入安全区域，后续对该目录内文件的编辑仍显示确认弹窗。
-13. **假设** `Write`/`Edit` 的目标文件位于安全区域内（例如 `default` 模式下安全区内文件的首次写入），**当** 确认弹窗展示时，**则** 不出现"是，且允许本会话编辑"选项。
-14. **假设** 用户输入 `/add-dir /data/missing`（路径不存在，或指向一个文件而非目录），**当** 命令执行时，**则** 该目录不加入安全区域、不写任何配置文件，并给出对应提示——不存在回 `Path <路径> was not found.`，不是目录则点名它并建议其父目录（`<路径> is not a directory. Did you mean to add the parent directory <父目录>?`）。
-15. **假设** 用户输入的目录已在安全区域内（工作目录本身，或某个已加入的附加目录之下），**当** 命令执行时，**则** 不重复加入、不写配置文件，并提示它已包含在哪个工作目录内（`<路径> is already accessible within the working directory <工作目录>.`）。
+4. **假设** 会话进行中用户往 `settings.json` 的 `permissions.additionalDirectories` 加一条 `/data/exports`，**当** 配置热重载完成，**则** `/data/exports` 当场属于安全区域、系统提示词在下一次构建时列出它，且该目录下的 `.wave` / `.claude` / `.agents` 技能目录在同一会话里就作为项目级技能可用——三者都不需要重启；从配置里删掉这一条则三者同步收回。
+5. **假设** agent 派生子 agent，**当** 子 agent 的系统提示词构建时，**则** `<env>` 中包含单行 `Additional working directories: /data/exports`（附加目录并集），且子 agent 的权限检查同样将附加目录视为安全区域。
+6. **假设** `permissions.additionalDirectories` 的某项路径以 `~` 或 `~/` 开头（如 `~/github`），**当** 该路径被解析进安全区域时，**则** 按当前用户主目录展开为绝对路径（`~/github` → `<主目录>/github`，对齐 Claude Code），安全区域判定与系统提示词均使用展开后的路径；配置文件中保留 `~` 写法，不暴露本机用户名。
+7. **假设** agent 处于确认流程且 `Write`/`Edit` 的目标文件位于安全区域之外，**当** 确认弹窗展示时（三端 GUI 或交互式 CLI），**则** 弹窗在"批准并继续"之外额外提供"允许本会话编辑 `<目录名>/`"选项（`<目录名>` 为目标文件所在目录的末级目录名）——GUI 文案为"是，且允许本会话编辑 `<目录名>/`"，CLI 文案为 `Yes, and allow all edits in <目录名>/ this session`；该选项仅在目标文件越界时出现。
+8. **假设** 用户在越界确认弹窗中选择"是，且允许本会话编辑 `<目录名>/`"，**当** 操作执行后，**则** 目标文件所在目录立即加入当前会话的安全区域（仅内存，不写入任何配置文件），本会话内该目录下的后续 `Edit`/`Write` 不再触发确认，且主 agent 系统提示词在下一次构建时列出该目录。
+9. **假设** 用户在越界确认弹窗中选择"批准并继续"，**当** 操作执行后，**则** 仅本次操作放行，该目录不加入安全区域，后续对该目录内文件的编辑仍显示确认弹窗。
+10. **假设** `Write`/`Edit` 的目标文件位于安全区域内（例如 `default` 模式下安全区内文件的首次写入），**当** 确认弹窗展示时，**则** 不出现"是，且允许本会话编辑"选项。
 
 ### 用户故事：CLI 模式切换（优先级：P2）
 
@@ -357,7 +352,7 @@ _已移除。基于 Heredoc 的 bash 命令不再被自动拒绝。用户应依�
 - **两档危险命令集合（shell 工具共用同一套语义）**：`NO_PREFIX_SUGGEST` 只抑制通配**前缀**（建议值退化为这条精确命令，「不再询问」仍可点）；`BLOCK_PERSIST` 是其子集，额外抑制**整个「不再询问」选项**（判据是破坏性且不可逆）。两套集合都做别名展开。Bash 侧由 `DANGEROUS_COMMANDS` 等黑名单承担同一角色，PowerShell 侧见 `packages/agent-sdk/src/utils/powershellStructure/dangerousCmdlets.ts:257-261`、`:278-279`。
 - **PermissionDecision**：权限检查的结果，扩展为包含可选的 `newPermissionMode`、`newPermissionRule` 与 `newAdditionalDirectory`（会话级地把指定目录加入安全区域）以通知系统更新其状态。`newAdditionalDirectory` 同时登记该目录下 `Edit`/`Write` 的会话级允许规则，使"允许本会话编辑"的承诺对后续编辑同样成立（`default` 模式本就对每次 `Edit`/`Write` 要求确认，仅加入安全区域不足以免除后续确认）。
 - **安全区域**：允许 agent 执行文件操作而无需每次操作都经用户明确确认的文件系统路径集合。
-- **附加目录**：用户可配置的路径列表，将安全区域扩展到默认工作目录之外。可通过 `settings.json` 的 `permissions.additionalDirectories`、CLI 的 `--add-dir` 启动选项、`/add-dir` 斜杠命令（会话级）或越界确认弹窗的"允许本会话编辑 `<目录名>/`"选项（会话级）加入；其中 `--add-dir` 与 `/add-dir` 为 CLI 专属入口，弹窗选项为三端 GUI 与交互式 CLI 共有（两者都不写配置文件）。路径支持相对路径（相对工作目录解析）与 `~`/`~/` 前缀（按用户主目录展开）。
+- **附加目录**：用户可配置的路径列表，将安全区域扩展到默认工作目录之外。持久入口只有一个：`settings.json` 的 `permissions.additionalDirectories`（各端共用，热重载生效；该目录下的技能目录同会话即可用）。会话级入口是越界确认弹窗的"允许本会话编辑 `<目录名>/`"选项（三端 GUI 与交互式 CLI 共有，只写内存、不写配置文件）。路径支持相对路径（相对工作目录解析）与 `~`/`~/` 前缀（按用户主目录展开）。
 - **删除自身工作区域的硬闸**：作用于 shell 工具（Bash 的 `rm`/`rmdir`、PowerShell 的破坏性 cmdlet）。保护根 = 会话工作目录 ∪ 附加目录；目标是保护根本身或它的祖先即命中。判据是纯路径算术 + realpath，不识别「仓库」；变量/命令替换等无法静态确定的目标按命中处理。Bash 侧落在 `permissions.ask` 同一档，且排在 `allow` 规则与 `acceptEdits` 之前（`packages/agent-sdk/src/managers/permissionManager.ts:1203`）；`bypassPermissions`（及 `plan` 下持有绕过授权的会话）也豁免不了它——CC 靠 `bypassImmune` 在这里保留询问，`waivableInBypass` 指的是一个默认不存在的显式逃生开关，本实现不提供。PowerShell 侧落在硬拒绝档。
 - **绕过授权（会话级）**：会话创建时的有效权限模式为 `bypassPermissions` 时获得，用于在 `plan` 模式下替代绕过判定（见 `plan-mode.md`「计划模式继承会话的绕过授权」）。会话中途切换到 `bypassPermissions` 不会获得该授权；仅按用户配置自动放行的场景不受影响，常驻的 `default`/`acceptEdits`/`dontAsk` 会话行为不变。
 
@@ -378,5 +373,5 @@ _已移除。基于 Heredoc 的 bash 命令不再被自动拒绝。用户应依�
 - **受限与不受限工具**：不受限工具（不在 `RESTRICTED_TOOLS` 中的工具）仍应被自动允许，即使在 `dontAsk` 模式下。
 - **符号链接**：系统应该解析真实路径并对照安全区域检查，以防止通过符号链接绕过。
 - **嵌套目录**：列出目录或其子目录内的任何文件都应被视为安全。
-- **重复附加目录**：同一目录通过配置、`--add-dir`、`/add-dir` 与越界确认弹窗选项等多个入口重复加入时，系统提示词列表与 `--remember` 持久化均应去重，不产生重复项。
+- **重复附加目录**：同一目录既写在配置里、又被越界确认弹窗的选项加进本会话时，系统提示词列表应去重，不产生重复项。
 - **`REPL` 嵌套调用与规则匹配**：权限规则按**叶子 MCP 工具全名**（`mcp__server__tool`）匹配，不按外层 `REPL` 匹配；拒绝 `REPL` 只影响 `REPL` 自身是否声明与可调用，不得连带拒绝其池中的 MCP 工具（此时它们退回扁平声明，安全语义不变）。

@@ -52,7 +52,7 @@ import { parseSkillFile } from "../../src/utils/skillParser.js";
 import { findNestedSkillRoots } from "../../src/utils/nestedSkills.js";
 
 /**
- * `--skills-sources` 与 `--add-dir` 对技能发现的收窄（spec
+ * `--skills-sources` 与 `permissions.additionalDirectories` 对技能发现的收窄（spec
  * ecosystem/agent-skills 用户故事「按来源限定本次会话加载哪些技能」）。
  *
  * 与 `skillManager.test.ts` 同一套做法：单元测试不碰真磁盘（`.wave/rules/testing.md`），
@@ -287,7 +287,7 @@ describe("SkillManager skill sources", () => {
     );
   });
 
-  it("同名技能：项目工作目录的版本优先于 --add-dir 目录", async () => {
+  it("同名技能：项目工作目录的版本优先于附加目录", async () => {
     // 与 Claude Code 的 project > additional 去重顺序一致。只在这个用例里
     // 覆写磁盘，免得 "dup" 混进其它用例的名单断言。
     mockDisk({
@@ -324,7 +324,7 @@ describe("SkillManager skill sources", () => {
     expect(findNestedSkillRoots).toHaveBeenCalled();
   });
 
-  it("setAdditionalDirectories 让会话中途 /add-dir 的目录技能立即可用", async () => {
+  it("setAdditionalDirectories 让配置热重载加进来的目录技能立即可用", async () => {
     const manager = await initialize();
     expect(names(manager)).not.toContain("extra-skill");
 

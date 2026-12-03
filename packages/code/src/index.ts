@@ -155,13 +155,6 @@ export async function main() {
         string: true,
         global: false,
       })
-      .option("add-dir", {
-        description:
-          "Add a directory to the session Safe Zone (repeatable). Skills under its .wave/.claude/.agents skills directories load as project skills.",
-        type: "array",
-        string: true,
-        global: false,
-      })
       .option("skills-sources", {
         description:
           "Comma-separated skill sources to load (e.g. 'user,project'). Use \"\" to load neither. Builtin and plugin skills are always loaded.",
@@ -795,12 +788,6 @@ export async function main() {
       path.resolve(originalCwd, dir),
     );
 
-    // Resolve additional directories to absolute paths (relative to the
-    // original working directory, before any worktree change)
-    const additionalDirectories = (argv.addDir as string[] | undefined)?.map(
-      (dir) => path.resolve(originalCwd, dir),
-    );
-
     let skillsSources: SkillSource[] | undefined;
     try {
       skillsSources = parseSkillSourcesFlag(argv.skillsSources);
@@ -920,7 +907,6 @@ export async function main() {
         bypassPermissions: argv.dangerouslySkipPermissions as boolean,
         permissionMode: argv.permissionMode as PermissionMode | undefined,
         pluginDirs,
-        additionalDirectories,
         skillsSources,
         tools,
         allowedTools,
@@ -985,7 +971,6 @@ export async function main() {
           | undefined,
         permissionMode: argv.permissionMode as PermissionMode | undefined,
         pluginDirs,
-        additionalDirectories,
         skillsSources,
         tools,
         allowedTools,
@@ -1017,7 +1002,6 @@ export async function main() {
       bypassPermissions: argv.dangerouslySkipPermissions as boolean | undefined,
       permissionMode: argv.permissionMode as PermissionMode | undefined,
       pluginDirs,
-      additionalDirectories,
       skillsSources,
       tools,
       allowedTools,

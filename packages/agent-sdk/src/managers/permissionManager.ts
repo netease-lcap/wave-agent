@@ -505,7 +505,8 @@ export class PermissionManager {
   }
 
   /**
-   * Get all instance-specific additional directories (session-level, from AgentOptions or /add-dir)
+   * Get all instance-specific additional directories (session-level, e.g. the
+   * out-of-Safe-Zone confirmation's "allow all edits in <dir>/" answer)
    */
   public getInstanceAdditionalDirectories(): string[] {
     return [...this.instanceAdditionalDirectories];
@@ -611,7 +612,8 @@ export class PermissionManager {
   }
 
   /**
-   * Add an instance-level additional directory (session-level, e.g. /add-dir command)
+   * Add an instance-level additional directory (session-level, e.g. the
+   * out-of-Safe-Zone confirmation's "allow all edits in <dir>/" answer)
    */
   public addInstanceAdditionalDirectory(directory: string): void {
     const resolvedPath = resolveAdditionalDirectory(directory, this.workdir);
@@ -685,7 +687,7 @@ export class PermissionManager {
   /**
    * Is this path one a `cd` may persist into? This is Claude Code's "working
    * directories": the session workdir plus the directories the user added
-   * explicitly (config `additionalDirectories`, `/add-dir`, session approval).
+   * explicitly (config `additionalDirectories`, session approval).
    *
    * System additional directories are deliberately excluded. They exist so the
    * agent can read and write auto-memory files without a prompt; treating them

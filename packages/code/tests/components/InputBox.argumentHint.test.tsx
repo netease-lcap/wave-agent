@@ -138,16 +138,14 @@ describe("InputBox 参数提示", () => {
     );
   });
 
-  it("内置命令也有提示：手打 /add-dir 后给出参数形状", async () => {
+  it("内置命令也有提示：手打 /rename 后给出参数形状", async () => {
     // 内置命令不走 `slashCommands`（那是 SDK 与插件下发的），提示来自 CLI 自己
     // 那张表；这里不传 `slashCommands`，提示仍然要出现。
     const { stdin, lastFrame } = render(<InputBox />);
 
-    stdin.write("/add-dir ");
+    stdin.write("/rename ");
     await vi.waitFor(() =>
-      expect(stripAnsiColors(lastFrame() ?? "")).toContain(
-        "<path> [--remember]",
-      ),
+      expect(stripAnsiColors(lastFrame() ?? "")).toContain("<title>"),
     );
   });
 
@@ -160,7 +158,6 @@ describe("InputBox 参数提示", () => {
     // `/export <filename>` 与 CC 一样直接落盘、跳过选择浮层，所以它有提示；
     // `/focus [on|off]` 真的读参数（裸命令才是取反），提示写的是可选值。
     expect(hinted.sort()).toEqual([
-      "add-dir",
       "btw",
       "compact",
       "export",

@@ -398,10 +398,23 @@ export function setupAgentContainer(
   const lspManager = options.lspManager || new LspManager(container);
   container.register("LspManager", lspManager);
 
+  // 技能发现只认配置里的附加目录。用户往 settings.json 的
+  // `permissions.additionalDirectories` 里加一条，那个目录下的
+  // `.wave`/`.claude`/`.agents` 技能当场可用，不用重启。越界确认弹窗那种
+  // 会话级授权只放宽权限，不额外扫技能（与它只写内存的口径一致）。
+  //
+  // 这里的构造期读其实是**空读**：`SkillManager` 在 `Agent` 的私有构造函数里建，
+  // 那一刻 `configurationService` 还没加载任何配置（`currentConfiguration` 初值
+  // null，`loadMergedConfiguration` 要等到 `Agent.create` → initialize 才跑），
+  // 拿到的必然是空数组。真正的首次填充是 LiveConfigManager 启动监听时那次
+  // reloadConfiguration —— 它把刚加载的配置当参数交给下面的 onReload。
+  const configAdditionalDirectories = () =>
+    configurationService.getCurrentConfiguration()?.permissions
+      ?.additionalDirectories ?? [];
+
   const permissionManager = new PermissionManager(container, {
     instanceAllowedRules: options.allowedTools,
     instanceDeniedRules: options.disallowedTools,
-    instanceAdditionalDirectories: options.additionalDirectories,
   });
   if (configurationService.resolveAutoMemoryEnabled()) {
     const autoMemoryDir = memoryService.getAutoMemoryDirectory(workdir);
@@ -427,7 +440,7 @@ export function setupAgentContainer(
     workdir,
     watch: options.watchSkills ?? true,
     skillsSources: options.skillsSources,
-    additionalDirectories: options.additionalDirectories,
+    additionalDirectories: configAdditionalDirectories(),
     skillsAllowlist: options.skillsAllowlist,
   });
   container.register("SkillManager", skillManager);
@@ -578,7 +591,7 @@ export function setupAgentContainer(
 
   const liveConfigManager = new LiveConfigManager(container, {
     workdir,
-    onReload: async () => {
+    onReload: async (config) => {
       const models = configurationService.getConfiguredModels();
       callbacks.onConfiguredModelsChange?.(models);
       // Re-evaluate feature-gated tools (e.g. Artifact behind
@@ -592,6 +605,21 @@ export function setupAgentContainer(
       await skillManager.reloadFeatureGatedSkills().catch((error) => {
         logger.error("Failed to reload feature-gated skills:", error);
       });
+      // 附加目录同样要跟着配置走：settings.json 里加/删一条
+      // `permissions.additionalDirectories`，那个目录下的项目技能当场可（不）用。
+      // 用 reload 传进来的这份新配置，**不要**回读
+      // `configurationService.getCurrentConfiguration()`：turn 进行中它返回的是本轮
+      // 起点的快照（LiveConfigManager 在 onTurnStart 里 structuredClone 的那份），
+      // 回读会把「agent 正跑着、用户顺手改 settings」这条路径的改动当成没变，
+      // 而 reload 只在文件变化时触发一次 ⇒ 那个技能要等重启才出现。
+      // 列表没变时这一步是空操作。
+      await skillManager
+        .setAdditionalDirectories(
+          config.permissions?.additionalDirectories ?? [],
+        )
+        .catch((error) => {
+          logger.error("Failed to rescan skills after config reload:", error);
+        });
     },
   });
   container.register("LiveConfigManager", liveConfigManager);
