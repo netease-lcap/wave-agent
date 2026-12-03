@@ -1087,7 +1087,7 @@ Artifact：把本地 HTML 或 Markdown 文件发布成一个可分享的网页�
 | code2spec       | 从代码库生成 requirements / plan / tasks 等规格文档                 |
 | commit-skills   | Git 工作流技能集（commit / push MR / push PR / 等待合并）           |
 | deep-wiki       | AI Wiki 生成器（Mermaid 图表、源码引用、llms.txt，含 3 个子代理）   |
-| tavily-search   | Tavily 搜索引擎 MCP，为 Agent 提供实时网络搜索能力                  |
+| tavily-search   | Tavily 搜索引擎 MCP（私有化未开通内置联网搜索时的替代）             |
 | frontend-design | 生产级前端界面设计技能                                              |
 
 #### 1）安装插件
