@@ -64,6 +64,7 @@ import type {
 } from "wave-agent-sdk/types";
 import { PluginMarketPage } from "./PluginMarketPage";
 import { ArtifactsPage } from "./ArtifactsPage";
+import { ScheduledTasksPage } from "./ScheduledTasksPage";
 import { DesktopWorkdirSelector } from "./DesktopWorkdirSelector";
 import { DesktopWorktreeControls } from "./DesktopWorktreeControls";
 import { PreviewPane, type PreviewPaneProps } from "./PreviewPane";
@@ -993,6 +994,9 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   // 创作集整页（spec desktop/desktop-artifacts.md）：与插件市场同为账号级整页，
   // 两者互斥（同一时刻只覆盖 pane 行一次）。
   const [artifactsOpen, setArtifactsOpen] = useState(false);
+  // 定时任务整页（spec automation/scheduled-tasks.md）：与设置页 / 插件市场 /
+  // 创作集一样是「替换 pane 行」的整页视图，四者互斥。
+  const [scheduledTasksOpen, setScheduledTasksOpen] = useState(false);
   // 桌面端主题偏好（host 为真源）：**只**由未打标签的窗口级广播
   // desktopThemeSource 驱动（启动时 host 会随其它窗口级状态推一次）。曾经的
   // setInitialState.theme 副本已删除——那是 pane 作用域消息，而渲染设置页的是
@@ -1784,7 +1788,8 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   // market / artifacts full page, which replace the rows and unmount the pane
   // ChatApps).
   const rowsVisibleRef = useRef(!settingsOpen && !pluginMarketOpen);
-  rowsVisibleRef.current = !settingsOpen && !pluginMarketOpen && !artifactsOpen;
+  rowsVisibleRef.current =
+    !settingsOpen && !pluginMarketOpen && !artifactsOpen && !scheduledTasksOpen;
 
   // Keep stateRef in sync with state
   useEffect(() => {
@@ -4594,6 +4599,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     setPluginMarketOpen((prev) => !prev);
     setSettingsOpen(false);
     setArtifactsOpen(false);
+    setScheduledTasksOpen(false);
   }, []);
 
   const handleClosePluginMarket = useCallback(() => {
@@ -4604,10 +4610,22 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     setArtifactsOpen((prev) => !prev);
     setSettingsOpen(false);
     setPluginMarketOpen(false);
+    setScheduledTasksOpen(false);
   }, []);
 
   const handleCloseArtifacts = useCallback(() => {
     setArtifactsOpen(false);
+  }, []);
+
+  const handleToggleScheduledTasks = useCallback(() => {
+    setScheduledTasksOpen((prev) => !prev);
+    setSettingsOpen(false);
+    setPluginMarketOpen(false);
+    setArtifactsOpen(false);
+  }, []);
+
+  const handleCloseScheduledTasks = useCallback(() => {
+    setScheduledTasksOpen(false);
   }, []);
 
   /**
@@ -4633,6 +4651,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     setPluginMarketOpen(true);
     setSettingsOpen(false);
     setArtifactsOpen(false);
+    setScheduledTasksOpen(false);
   }, []);
 
   /**
@@ -7955,6 +7974,20 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     />
   ) : null;
 
+  // 定时任务整页（desktop，spec automation/scheduled-tasks.md）：任务表与调度器都
+  // 在主进程，页面只收宿主推来的快照；表单的默认工作位置取「当前项目」。
+  const scheduledTasks = isDesktop ? (
+    <ScheduledTasksPage
+      onBack={handleCloseScheduledTasks}
+      collapsed={sidebarCollapsed}
+      onExpandSidebar={() => setSidebarCollapsed(false)}
+      macTrafficSpacer={macTrafficSpacer}
+      vscode={vscode}
+      defaultHost={effectiveHost}
+      defaultWorkdir={settingsWorkdir ?? ""}
+      models={configuredModelNames}
+    />
+  ) : null;
   // Dialogs render at the component root — not inside chatContainer — so they
   // stay visible in every layout, including the desktop split-view shell.
   const dialogs = (
@@ -8661,6 +8694,11 @@ export const ChatApp: React.FC<ChatAppProps> = ({
             artifacts={artifacts}
             artifactsActive={artifactsOpen}
             onToggleArtifacts={handleToggleArtifacts}
+            scheduledTasksOpen={scheduledTasksOpen}
+            onCloseScheduledTasks={handleCloseScheduledTasks}
+            scheduledTasks={scheduledTasks}
+            scheduledTasksActive={scheduledTasksOpen}
+            onToggleScheduledTasks={handleToggleScheduledTasks}
             prefillRequest={pendingPrefill}
             onPrefillApplied={handlePrefillApplied}
             findSeed={findSeed}

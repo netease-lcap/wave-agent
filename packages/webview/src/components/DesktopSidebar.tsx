@@ -17,6 +17,7 @@ import {
   LoadingRingIcon,
   SettingsPluginsIcon,
   ArtifactsIcon,
+  ClockIcon,
   StatusDotIcon,
 } from "./HeaderIcons";
 import { useRovingMenu } from "../utils/useRovingMenu";
@@ -272,6 +273,10 @@ export interface DesktopSidebarProps {
    *  开关语义同前两者——未打开则打开，已打开则关闭。 */
   artifactsActive?: boolean;
   onToggleArtifacts?: () => void;
+  /** 定时任务整页（spec automation/scheduled-tasks.md）：「创作集」下方的入口，
+   *  开关语义同前几者 —— 未打开则打开，已打开则关闭。 */
+  scheduledTasksActive?: boolean;
+  onToggleScheduledTasks?: () => void;
 }
 
 /**
@@ -342,6 +347,8 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
   onTogglePluginMarket,
   artifactsActive = false,
   onToggleArtifacts,
+  scheduledTasksActive = false,
+  onToggleScheduledTasks,
 }) => {
   // 「创作集」入口的可见性（spec desktop/desktop-artifacts.md 场景 14）：创作集
   // 是账号级整页，未登录企业账号时入口不出现 —— 判据与账户卡片上的「登录 /
@@ -1075,6 +1082,21 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
         >
           <SettingsPluginsIcon className="" />
           <span>插件市场</span>
+        </button>
+      )}
+      {onToggleScheduledTasks && (
+        <button
+          className={
+            "desktop-sidebar-new-chat" +
+            (scheduledTasksActive ? " is-active" : "")
+          }
+          onClick={onToggleScheduledTasks}
+          data-testid="desktop-scheduled-tasks"
+          aria-label="定时任务"
+          aria-pressed={scheduledTasksActive}
+        >
+          <ClockIcon className="" />
+          <span>定时任务</span>
         </button>
       )}
       {onToggleArtifacts && artifactsEntryVisible && (

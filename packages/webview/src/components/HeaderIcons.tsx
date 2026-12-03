@@ -2351,6 +2351,25 @@ export const BellRingIcon: React.FC<IconProps> = ({
  *  （设计稿 2026-10-22 提供，16×16 / 描边 1.4）：右下圆角方 + 上方三角 + 左下圆，
  *  与插件市场的齿轮、活动的折线区分开。源文件里右下圆角方那条 path 重复导出了两次，
  *  这里去重（渲染逐像素不变），其余路径坐标原样保留。 */
+/** 时钟（定时任务入口）：圆 + 两根指针，与同族侧栏图标一样 16×16 描边。 */
+export const ClockIcon: React.FC<IconProps> = ({
+  className = "header-icon",
+}) => (
+  <svg
+    width={16}
+    height={16}
+    viewBox="0 0 16 16"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={1.4}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={className}
+  >
+    <circle cx="8" cy="8" r="5.6" />
+    <path d="M8 4.9V8l2.1 1.3" />
+  </svg>
+);
 export const ArtifactsIcon: React.FC<IconProps> = ({
   className = "header-icon",
 }) => (
