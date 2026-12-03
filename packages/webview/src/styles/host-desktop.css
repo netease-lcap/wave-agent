@@ -442,6 +442,14 @@
   padding: 0 4px;
 }
 
+/* 桌面端 rail 在屏时环不写数字（spec desktop-session-rail.md 场景 99）：那时它是
+   一枚纯图标按钮，按底栏同排图标按钮的 32×32 定宽 —— 下面那条「59×32」的 Figma
+   尺寸算的是「环 + 百分比」两段的宽度，少了数字再沿用就只剩一条窄边。 */
+[data-host="desktop"] .compress-context-button.is-icon-only {
+  width: 32px;
+  justify-content: center;
+}
+
 /* ── 第三十六轮：context-usage 环形进度对齐 Figma 13438:8668「功能」组件集 ──
    类型=压缩上下文（59×32）：图标 16×16（track 半环 #D4D7DE + fill 弧 #565A60）、
    文字 14px/400 #565A60（原 base 11px/vscode-foreground 过小过深，与
@@ -457,6 +465,19 @@
 }
 [data-host="desktop"] .compress-context-ring-fill {
   stroke: #565a60;
+}
+/* 分档着色要走描边：桌面端把 fill 的 stroke 钉在上面的固定色，base 那条
+   `stroke: currentColor` 被它盖掉了 —— 不补这两条，环在 84% 仍是 #565a60，
+   只有卡头变色（2026-12-08 真机截图发现）。normal 档不写规则，沿用上面的固定色。 */
+[data-host="desktop"]
+  .compress-context-button.is-warning
+  .compress-context-ring-fill {
+  stroke: var(--vscode-list-warningForeground, #e5ba7d);
+}
+[data-host="desktop"]
+  .compress-context-button.is-danger
+  .compress-context-ring-fill {
+  stroke: var(--vscode-errorForeground, #f48771);
 }
 [data-host="desktop"] .compress-context-pct {
   font-size: 14px;
