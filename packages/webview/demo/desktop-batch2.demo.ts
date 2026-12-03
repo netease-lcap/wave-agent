@@ -117,13 +117,11 @@ test.describe("Desktop batch 2 feature screenshots", () => {
     await webviewPage.setViewportSize({ width: 1000, height: 720 });
     await setupSinglePane(injector);
 
-    // 1. 上下文用量指示器：host 推送 contextUsage 后输入框工具栏显示
-    //    圆环进度 + 百分比数字（「64%」），悬停弹出气泡说明这是上下文用量。
+    // 1. 上下文用量指示器：host 推送 contextUsage 后输入框工具栏出现圆环。
+    //    百分比数字是否画在环上，取决于 rail 是否在屏（桌面端 rail 在场时环只画环、
+    //    数字由 rail 的上下文卡头给出），所以这里只锚气泡与 aria-label —— 两种形态都带。
     await injector.simulateExtensionMessage("contextUsage", { percent: 64 });
     await expect(webviewPage.locator(".compress-context-button")).toBeVisible();
-    await expect(webviewPage.locator(".compress-context-button")).toContainText(
-      "64%",
-    );
     await expect(
       webviewPage.locator(".compress-context-button"),
     ).toHaveAttribute("aria-label", "上下文已使用 64%");
