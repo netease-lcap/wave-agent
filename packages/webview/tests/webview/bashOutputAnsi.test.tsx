@@ -50,7 +50,7 @@ describe("bash output ANSI colors", () => {
       "- removed line",
     );
     // 转义序列不显示成任何可见字符
-    // 容器渲染前对 result 做了 trim（Message.tsx），末尾换行不在
+    // 容器渲染前剥掉了 result 的首尾空行（Message.tsx 的 stripBlankEdges），末尾换行不在
     expect(output.textContent).toBe("+ added line\n- removed line");
     expect(output.innerHTML).not.toContain(ESC);
   });
