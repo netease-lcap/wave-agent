@@ -25,6 +25,9 @@
 export * from "../constants/index.js";
 export * from "../stdio/index.js";
 export * from "../types/index.js";
+// 加目录的判定联合（`success` / `pathNotFound` / …）：宿主把 RPC 回执原样声明成
+// 这个类型，再据此说一句人话（桌面端的 `/add-dir`）。type-only，运行时零成本。
+export type { AddDirectoryResult } from "../utils/additionalDirectoryValidation.js";
 export * from "../utils/errorUtils.js";
 export * from "../utils/execFileHidden.js";
 export * from "../utils/loginShellEnv.js";

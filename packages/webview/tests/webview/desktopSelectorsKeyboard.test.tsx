@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect } from "vitest";
 import { render, fireEvent, screen, act } from "@testing-library/react";
 import React from "react";
 import { DesktopApp } from "../../src/components/DesktopApp";
@@ -9,6 +9,12 @@ function renderDesktopApp() {
   const result = render(<DesktopApp vscode={vscode} />);
   return { ...result, vscode };
 }
+
+// worktree 勾选是设备级记忆（localStorage）：不清掉的话前一个用例勾上的状态会
+// 让后一个用例的「点一下 = 勾上」变成「点一下 = 取消」。
+afterEach(() => {
+  localStorage.clear();
+});
 
 /** Flushes the hook's rAF-deferred initial item focus. */
 const flushOpenFocus = () =>
@@ -705,6 +711,8 @@ describe("desktop worktree checkbox indicator", () => {
     window.waveHostType = "desktop";
     try {
       const label = openWorktreeControls();
+      // 勾选默认关（设备级记忆），勾矢量只在勾态下渲染 —— 先勾上再验结构。
+      fireEvent.click(label.querySelector('input[type="checkbox"]')!);
 
       // 原生控件还在（语义 / 键盘 / 命中层），状态仍归它
       const input = label.querySelector('input[type="checkbox"]');
@@ -729,6 +737,7 @@ describe("desktop worktree checkbox indicator", () => {
 
   it("keeps the bare native checkbox outside the desktop host", () => {
     const label = openWorktreeControls();
+    fireEvent.click(label.querySelector('input[type="checkbox"]')!);
 
     expect(label.querySelector('input[type="checkbox"]')).toBeChecked();
     expect(label.querySelector(".desktop-worktree-check")).toBeNull();

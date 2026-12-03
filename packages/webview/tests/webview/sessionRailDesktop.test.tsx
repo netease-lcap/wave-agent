@@ -1755,25 +1755,14 @@ describe("对话信息栏 · 面板占宽到剩余不足 900 时整列让位", (
 });
 
 /**
- * 环境卡「附加目录」的接线（spec desktop-session-rail.md 场景 66–72）。
+ * 环境卡不列附加目录的接线（spec desktop-session-rail.md 场景 68–74）。
  *
- * 卡里那一行只画**宿主推来的**列表，所以这一组钉的是接线本身：推了才出行、
- * 点「+」不多出行（行只在宿主回推之后出现）、命令带上了这个分屏的 paneId，
- * 以及别的会话推来的列表不会被画到当前会话上。
+ * 卡里不再有附加目录段：宿主推来列表、会话绑在本地还是远端，卡上都只剩主机 /
+ * 文件夹 / 工作树 / 分支，也没有那颗「+」—— 加目录的唯一入口是输入框的
+ * `/add-dir`；列表仍照旧推给界面（改动条判根要用，场景 34）。
  */
 describe("对话信息栏 · 附加目录的接线", () => {
-  // 名字那一段：复制键包着 Tooltip，气泡文案（「复制路径」）常驻 DOM，直接读整格
-  // textContent 会连它一起读进来。没有复制键的行（分支）就退回整格。
-  const primaryOf = (testid: string) => {
-    const primary = document.querySelector(
-      `[data-testid="${testid}"] .session-rail-row-primary`,
-    );
-    return (
-      primary?.querySelector(".session-rail-env-row-text") ?? primary
-    )?.textContent?.trim();
-  };
-
-  /** 把分屏绑到一条会话上（`boundSessionId` 是「+」与列表归属的唯一依据）。 */
+  /** 把分屏绑到一条会话上（`boundSessionId` 是列表归属与卡上各行的唯一依据）。 */
   const bindPane = (sessionId: string) => {
     act(() =>
       sendHostMessage(
@@ -1793,17 +1782,16 @@ describe("对话信息栏 · 附加目录的接线", () => {
     );
   };
 
-  it("宿主推来列表才画行；点「+」只发命令，界面不多行", async () => {
+  it("宿主推来附加目录列表，环境卡也不画行、卡上没有「+」", async () => {
     await page.viewport(2100, 900);
-    const { vscode } = renderDesktopApp();
+    renderDesktopApp();
     bootDesktopInSession({});
     bindPane("s1");
     act(() => sendCommand("contextUsage", { percent: 42 }));
     await twoFrames();
 
-    // 还没推过列表：一行都没有，但「+」在（这个分屏有会话）。
-    expect(screen.queryByTestId("environment-row-extra-folder-0")).toBeNull();
-    const addButton = screen.getByTestId("environment-add-directory");
+    // 卡上没有任何加目录的入口：唯一入口是输入框的 `/add-dir`（spec 场景 70）。
+    expect(screen.queryByTestId("environment-add-directory")).toBeNull();
 
     act(() =>
       sendHostMessage({
@@ -1815,42 +1803,13 @@ describe("对话信息栏 · 附加目录的接线", () => {
     );
     await twoFrames();
 
-    expect(primaryOf("environment-row-extra-folder-0")).toBe("notes");
-    expect(primaryOf("environment-row-extra-folder-1")).toBe("datasets");
-
-    // 点「+」：只发一条命令，且带上本分屏的 paneId（宿主据此找到这个会话）。
-    fireEvent.click(addButton);
-    await twoFrames();
-    const sent = lastSent(vscode, "desktopAddAdditionalDirectory");
-    expect(sent).toBeTruthy();
-    expect(sent?.paneId).toBe("pane-1");
-    // 点完照旧两行 —— 界面不乐观造行，等宿主把新列表推回来。
-    expect(screen.queryByTestId("environment-row-extra-folder-2")).toBeNull();
-  });
-
-  it("别的会话推来的列表不画到当前会话上（按 sessionId 归属）", async () => {
-    await page.viewport(2100, 900);
-    renderDesktopApp();
-    bootDesktopInSession({});
-    bindPane("s1");
-    act(() => sendCommand("contextUsage", { percent: 42 }));
-    await twoFrames();
-
-    act(() =>
-      sendHostMessage({
-        command: "desktopAdditionalDirectories",
-        paneId: "pane-1",
-        sessionId: "s0",
-        directories: ["/home/dev/stale"],
-      }),
-    );
-    await twoFrames();
-
-    // 晚到的旧会话列表（比如切会话途中发出的那次取数）：一行都不画。
+    // 列表推回来了也不画（spec 场景 68/69）：卡只回答主机 / 文件夹 / 工作树 / 分支。
     expect(screen.queryByTestId("environment-row-extra-folder-0")).toBeNull();
+    expect(screen.queryByTestId("environment-row-extra-folder-1")).toBeNull();
+    expect(screen.getByTestId("environment-row-directory")).toBeTruthy();
   });
 
-  it("远端（SSH）会话：附加目录照列，但没有「+」", async () => {
+  it("远端（SSH）会话：同样不画附加目录行、也没有「+」", async () => {
     await page.viewport(2100, 900);
     renderDesktopApp();
     bootDesktopInSession({});
@@ -1903,9 +1862,9 @@ describe("对话信息栏 · 附加目录的接线", () => {
     act(() => sendCommand("contextUsage", { percent: 42 }));
     await twoFrames();
 
-    // 列表照画（远端会话的附加目录仍然是「这个会话能碰哪些目录」），但系统目录
-    // 选择器只选得了本机目录，所以这颗「+」不给。
-    expect(primaryOf("environment-row-extra-folder-0")).toBe("shared");
+    // 远端会话卡上与本地长得一样：不列、也没有加目录的入口（加只能敲 /add-dir，
+    // 由宿主按 spec 场景 93 挡下）。
+    expect(screen.queryByTestId("environment-row-extra-folder-0")).toBeNull();
     expect(screen.queryByTestId("environment-add-directory")).toBeNull();
   });
 });

@@ -157,8 +157,10 @@ import { isMacHiddenTitlebar, isRemotePageHost } from "../utils/platform";
 import { useMediaQuery } from "../utils/useMediaQuery";
 import {
   readSessionRailPreference,
+  readWorktreePreference,
   subscribeSessionRailPreference,
   writeSessionRailPreference,
+  writeWorktreePreference,
 } from "../utils/displayPreferences";
 import { undoTurnChangesPrompt, type TurnChange } from "../utils/turnChanges";
 import {
@@ -752,9 +754,13 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   // 才 `compactionStateChange(false)`，只按 isCompacting 判会让「正在压缩对话」
   // 与「对话已压缩」短暂并存成两行（spec message-compact 场景 5）。
   const [compactionLanded, setCompactionLanded] = useState(false);
-  // Desktop new-session worktree controls (FR-022/FR-023).
+  // Desktop new-session worktree controls (FR-022/FR-023). 基准分支跟目录走，
+  // 勾选跟**设备级记忆**走（默认不勾选，用户拨过一次就沿用；spec
+  // desktop/desktop-sessions.md 场景 11–14）。
   const [worktreeBranch, setWorktreeBranch] = useState<string>("");
-  const [worktreeChecked, setWorktreeChecked] = useState(true);
+  const [worktreeChecked, setWorktreeChecked] = useState(() =>
+    readWorktreePreference(),
+  );
   // True while the host is creating the worktree after the first message was
   // sent with the checkbox on — shows "worktree 创建中…" next to the checkbox.
   // Cleared by the host's desktopWorktreeCreated ack (success or failure).
@@ -2107,13 +2113,14 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     return () => clearTimeout(timer);
   }, [queueEditWarning]);
 
-  // Desktop: reset the worktree controls when the branch list changes (i.e. the
-  // workdir was re-queried). Default to the repo's current branch, checked.
+  // Desktop: reset the worktree *branch* when the branch list changes (i.e. the
+  // workdir was re-queried). Default to the new repo's current branch — but the
+  // checked state is the user's device-level memory, so switching directories
+  // must not touch it (spec desktop/desktop-sessions.md 场景 13).
   const [worktreeSource, setWorktreeSource] = useState<unknown>(undefined);
   if (worktreeSource !== gitBranches) {
     setWorktreeSource(gitBranches);
     setWorktreeBranch(gitBranches?.current ?? "");
-    setWorktreeChecked(true);
   }
 
   // Handle messages from VS Code extension. The listener is registered once
@@ -4856,6 +4863,20 @@ export const ChatApp: React.FC<ChatAppProps> = ({
       // `showToast`（窗口级，不需要 pane 归属）。
       if (isDesktop && trimmedText === "/export") {
         postToHost({ command: "desktopExportSessionTranscript" });
+        return;
+      }
+      // `/add-dir` 只列给桌面端（见 `hostSlashCommands.ts`）：加目录这件事在桌面上
+      // 只有一个宿主动作，与环境卡「附加目录」行尾那颗「+」落到**同一条**消息上
+      // （spec desktop/desktop-session-rail.md「/add-dir —— 同一个能力的第二个入口」）。
+      // 空参数 → 宿主弹系统目录选择器；带路径 → 参数原样递过去，路径判定与去重都在
+      // 会话那一侧（与 CLI 的 `/add-dir` 同一套），前端不自己 stat、也不自己攒列表。
+      // 插件端与远控页手打不拦 —— 按普通消息处理，与 `/diff` `/export` 同口径。
+      const addDirectoryArg = /^\/add-dir(?:\s+([\s\S]*))?$/.exec(trimmedText);
+      if (isDesktop && addDirectoryArg) {
+        postToHost({
+          command: "desktopAddAdditionalDirectory",
+          directory: addDirectoryArg[1]?.trim() || undefined,
+        });
         return;
       }
       if (interceptHostLocalCommand && trimmedText === "/remote-control") {
@@ -7741,7 +7762,11 @@ export const ChatApp: React.FC<ChatAppProps> = ({
                             worktreeChecked={worktreeChecked}
                             creating={worktreeCreating}
                             onBranchChange={setWorktreeBranch}
-                            onWorktreeChange={setWorktreeChecked}
+                            onWorktreeChange={(checked) => {
+                              setWorktreeChecked(checked);
+                              // 拨动即写设备级记忆：新建对话沿用，不随目录重置。
+                              writeWorktreePreference(checked);
+                            }}
                           />
                         ) : branchesLoading ? (
                           // 分支查询在等的是「主机连上」（首次连远程主机要建隧道、推
@@ -8148,20 +8173,6 @@ export const ChatApp: React.FC<ChatAppProps> = ({
       hostLabel={effectiveHostLabel}
       worktree={paneWorktreePath}
       branch={sessionBranch}
-      additionalDirectories={additionalDirectories}
-      // 「+」只在桌面端的**本地**会话给：加目录 = 往这台机器上这个会话的安全区里
-      // 加一条，选择器是宿主的系统对话框、加进安全区也在宿主那边。远端会话（SSH /
-      // WSL）的安全区在远端，宿主那边不支持（它会回一条 toast）；插件宿主与远控页
-      // 没有这条命令，连按钮都不该出现。判据与卡里「只画本地会话的附加目录」同源。
-      onAddDirectory={
-        isDesktop &&
-        (effectiveHostKind ?? "local") === "local" &&
-        boundSessionId
-          ? () => {
-              postToHost({ command: "desktopAddAdditionalDirectory" });
-            }
-          : undefined
-      }
       onCopyPath={
         paneSessionRoot
           ? () => {

@@ -15,12 +15,17 @@
  * `listGitBranches` 的回执本身——回执是**一对 `{branches, current}`**（宿主
  * `AgentBridge.listGitBranches` 的形状，与桌面端 `desktopGitBranches` 同一份），
  * 拿到它才渲染，非仓库/无 git 时宿主回错 ⇒ 静默不渲染，创建仍然可用。默认值与
- * 桌面端新建会话页一致：基准分支取 `current`，worktree 开关默认勾选。
+ * 桌面端新建会话页一致：基准分支取 `current`，worktree 开关读**设备级记忆**
+ * （默认不勾选，用户拨过一次就沿用；spec desktop/desktop-sessions.md 场景 11–14）。
  */
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useHostMessage } from "../utils/useHostMessage";
 import { splitWorkdir } from "../utils/workdirPath";
+import {
+  readWorktreePreference,
+  writeWorktreePreference,
+} from "../utils/displayPreferences";
 import { DirectoryBrowser } from "./DirectoryBrowser";
 import "../styles/ConfigurationDialog.css";
 import "../styles/DesktopApp.css";
@@ -59,7 +64,9 @@ const RemoteNewSessionDialog: React.FC<RemoteNewSessionDialogProps> = ({
   const [branches, setBranches] = useState<string[] | null>(null);
   const [branchesLoading, setBranchesLoading] = useState(false);
   const [baseBranch, setBaseBranch] = useState("");
-  const [useWorktree, setUseWorktree] = useState(false);
+  const [useWorktree, setUseWorktree] = useState(() =>
+    readWorktreePreference(),
+  );
   const [worktreeName, setWorktreeName] = useState("");
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -93,10 +100,11 @@ const RemoteNewSessionDialog: React.FC<RemoteNewSessionDialogProps> = ({
       setError(null);
       setBranches(null);
       setBranchesLoading(true);
-      // 与桌面端新建会话页同一条默认：worktree 开关**默认勾选**（桌面端在拿到
-      // 分支列表时 setWorktreeChecked(true)）。非仓库目录下控件不渲染，
+      // 与桌面端新建会话页同一份**设备级记忆**（默认不勾选，用户拨过一次就
+      // 沿用；spec desktop/desktop-sessions.md 场景 11、14）——弹窗可能开很久，
+      // 所以每次换目录都重新读一次，别缓存挂载时的值。非仓库目录下控件不渲染，
       // handleCreate 里的 `useWorktree && !!baseBranch` 也会把它挡掉。
-      setUseWorktree(true);
+      setUseWorktree(readWorktreePreference());
       setWorktreeName("");
       const requestId = `remote-new-session-${++requestSeqRef.current}`;
       branchesRequestRef.current = requestId;
@@ -266,7 +274,11 @@ const RemoteNewSessionDialog: React.FC<RemoteNewSessionDialogProps> = ({
                         <input
                           type="checkbox"
                           checked={useWorktree}
-                          onChange={(e) => setUseWorktree(e.target.checked)}
+                          onChange={(e) => {
+                            setUseWorktree(e.target.checked);
+                            // 拨动即写设备级记忆（与桌面端新会话页同一颗键）。
+                            writeWorktreePreference(e.target.checked);
+                          }}
                           data-testid="remote-new-session-worktree-check"
                         />
                         在独立 worktree 中打开

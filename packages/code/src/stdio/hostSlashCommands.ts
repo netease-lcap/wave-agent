@@ -140,6 +140,17 @@ export const HOST_SLASH_COMMANDS: readonly HostSlashCommandSpec[] = [
     surfaces: ["desktop"],
   },
   {
+    id: "add-dir",
+    // 与 CC 桌面端同一条命令（它那里描述是 "Add another folder to this session"、
+    // 参数提示 `[path]`）。只列给桌面端：空参数要主进程的系统目录选择器，带路径要
+    // 桌面宿主的加目录动作（spec desktop/desktop-session-rail.md「/add-dir —— 同一个
+    // 能力的第二个入口」）。不标 `runOnSelect`：选中只把 `/add-dir ` 插进输入框，
+    // 带路径那一半才用得上。CLI 自己那条提示还带 `--remember`，桌面端不支持它。
+    description: "把一个目录加进本会话",
+    argumentHint: "[path]",
+    surfaces: ["desktop"],
+  },
+  {
     id: "workflows",
     // 与 `/tasks` 都落到后台任务面（spec multi-agent/workflow.md「工作流管理入口」）。
     description: "在后台任务里查看工作流运行",

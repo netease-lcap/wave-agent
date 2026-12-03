@@ -54,6 +54,7 @@ import {
   validateWorktreeRemovalPath,
   type HostSurface,
   type SlashCommandInfo,
+  type AddDirectoryResult,
   type ConfiguredModel,
   loadUserConfigEnv,
   onHostNotice,
@@ -2859,17 +2860,19 @@ export class AgentBridge {
    * 会话级生效、不写配置文件（`remember` 只有 CLI 的 `--remember` 才带）。
    *
    * 回包带**加完之后**的整份列表：调用方（桌面端环境卡）拿它直接画，不必再问一次。
+   * SDK 的判定（`success` / `pathNotFound` / …）也一起带回去：桌面端的
+   * `/add-dir <路径>` 照它说一句人话，宿主那边不再自己 stat 一遍 —— 判定只有一处。
    */
   private async addAdditionalDirectory(
     directory: string,
     sessionId?: string,
-  ): Promise<{ directories: string[] }> {
+  ): Promise<{ directories: string[]; result: AddDirectoryResult }> {
     const entry = this.requireSession(sessionId);
     if (!directory) {
       throw new Error("addAdditionalDirectory: directory is required");
     }
-    await entry.agent.addAdditionalDirectory(directory);
-    return { directories: entry.agent.getAdditionalDirectories() };
+    const result = await entry.agent.addAdditionalDirectory(directory);
+    return { directories: entry.agent.getAdditionalDirectories(), result };
   }
 
   /**
