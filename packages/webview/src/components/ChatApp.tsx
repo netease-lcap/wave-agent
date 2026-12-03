@@ -164,8 +164,10 @@ import { isMacHiddenTitlebar, isRemotePageHost } from "../utils/platform";
 import { useMediaQuery } from "../utils/useMediaQuery";
 import {
   readSessionRailPreference,
+  readWorktreePreference,
   subscribeSessionRailPreference,
   writeSessionRailPreference,
+  writeWorktreePreference,
 } from "../utils/displayPreferences";
 import { undoTurnChangesPrompt, type TurnChange } from "../utils/turnChanges";
 import {
@@ -759,9 +761,13 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   // 才 `compactionStateChange(false)`，只按 isCompacting 判会让「正在压缩对话」
   // 与「对话已压缩」短暂并存成两行（spec message-compact 场景 5）。
   const [compactionLanded, setCompactionLanded] = useState(false);
-  // Desktop new-session worktree controls (FR-022/FR-023).
+  // Desktop new-session worktree controls (FR-022/FR-023). 基准分支跟目录走，
+  // 勾选跟**设备级记忆**走（默认不勾选，用户拨过一次就沿用；spec
+  // desktop/desktop-sessions.md 场景 11–14）。
   const [worktreeBranch, setWorktreeBranch] = useState<string>("");
-  const [worktreeChecked, setWorktreeChecked] = useState(true);
+  const [worktreeChecked, setWorktreeChecked] = useState(() =>
+    readWorktreePreference(),
+  );
   // True while the host is creating the worktree after the first message was
   // sent with the checkbox on — shows "worktree 创建中…" next to the checkbox.
   // Cleared by the host's desktopWorktreeCreated ack (success or failure).
@@ -2116,13 +2122,14 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     return () => clearTimeout(timer);
   }, [queueEditWarning]);
 
-  // Desktop: reset the worktree controls when the branch list changes (i.e. the
-  // workdir was re-queried). Default to the repo's current branch, checked.
+  // Desktop: reset the worktree *branch* when the branch list changes (i.e. the
+  // workdir was re-queried). Default to the new repo's current branch — but the
+  // checked state is the user's device-level memory, so switching directories
+  // must not touch it (spec desktop/desktop-sessions.md 场景 13).
   const [worktreeSource, setWorktreeSource] = useState<unknown>(undefined);
   if (worktreeSource !== gitBranches) {
     setWorktreeSource(gitBranches);
     setWorktreeBranch(gitBranches?.current ?? "");
-    setWorktreeChecked(true);
   }
 
   // Handle messages from VS Code extension. The listener is registered once
@@ -7760,7 +7767,11 @@ export const ChatApp: React.FC<ChatAppProps> = ({
                             worktreeChecked={worktreeChecked}
                             creating={worktreeCreating}
                             onBranchChange={setWorktreeBranch}
-                            onWorktreeChange={setWorktreeChecked}
+                            onWorktreeChange={(checked) => {
+                              setWorktreeChecked(checked);
+                              // 拨动即写设备级记忆：新建对话沿用，不随目录重置。
+                              writeWorktreePreference(checked);
+                            }}
                           />
                         ) : branchesLoading ? (
                           // 分支查询在等的是「主机连上」（首次连远程主机要建隧道、推

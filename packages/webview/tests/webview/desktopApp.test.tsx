@@ -1921,10 +1921,12 @@ describe("DesktopApp", () => {
       expect(screen.getByTestId("desktop-branch-selector")).toHaveTextContent(
         "main",
       );
+      // 勾选读设备级记忆，首次使用（没有记忆）时**不勾选**：不替用户复制仓库
+      // （spec desktop/desktop-sessions.md 场景 11、场景 1）。
       const checkbox = screen
         .getByTestId("desktop-worktree-checkbox")
         .querySelector("input");
-      expect(checkbox).toBeChecked();
+      expect(checkbox).not.toBeChecked();
     });
 
     it("stays hidden when the workdir is not a git repo (result null)", () => {
@@ -2247,7 +2249,11 @@ describe("DesktopApp", () => {
       });
       vscode.postMessage.mockClear();
 
-      // Pick dev as the base branch (the checkbox is on by default)
+      // The checkbox is off by default (device-level memory) — turn it on, then
+      // pick dev as the base branch.
+      fireEvent.click(
+        screen.getByTestId("desktop-worktree-checkbox").querySelector("input")!,
+      );
       fireEvent.click(screen.getByTestId("desktop-branch-selector"));
       fireEvent.click(screen.getAllByTestId("desktop-branch-item")[1]);
 
@@ -2274,7 +2280,7 @@ describe("DesktopApp", () => {
         text: "hello worktree",
         images: undefined,
       });
-      // Checkbox stays at its checked default for the next session
+      // The user's choice stays put for the next session (it is remembered)
       expect(
         screen.getByTestId("desktop-worktree-checkbox").querySelector("input"),
       ).toBeChecked();
@@ -2334,10 +2340,10 @@ describe("DesktopApp", () => {
       });
       vscode.postMessage.mockClear();
 
-      // Untick the default-checked checkbox
-      fireEvent.click(
-        screen.getByTestId("desktop-worktree-checkbox").querySelector("input")!,
-      );
+      // Nothing to click: with no remembered choice the checkbox starts off.
+      expect(
+        screen.getByTestId("desktop-worktree-checkbox").querySelector("input"),
+      ).not.toBeChecked();
 
       const input = screen.getByTestId("message-input");
       input.textContent = "plain message";
@@ -2355,6 +2361,60 @@ describe("DesktopApp", () => {
           (m: Record<string, unknown>) => m.command === "sendMessage",
         ),
       ).toBeDefined();
+    });
+
+    it("remembers the checkbox choice across new sessions and workdir switches", () => {
+      const { unmount } = renderDesktopApp();
+      sendCommand("desktopWorkdirState", {
+        workdir: "/work/a",
+        recentWorkdirs: ["/work/a"],
+      });
+      sendCommand("setInitialState", { messages: [], isAuthenticated: true });
+      sendCommand("desktopGitBranches", {
+        workdir: "/work/a",
+        result: branches,
+      });
+
+      const checkboxInput = () =>
+        screen.getByTestId("desktop-worktree-checkbox").querySelector("input")!;
+
+      // 拨动即写设备级偏好（spec desktop/desktop-sessions.md 场景 11）
+      fireEvent.click(checkboxInput());
+      expect(checkboxInput()).toBeChecked();
+      expect(localStorage.getItem("wave.chat.worktreeDefault")).toBe("1");
+
+      // 切目录：基准分支跟着新目录走，勾选保持记忆值（场景 13）
+      sendCommand("desktopWorkdirState", {
+        workdir: "/work/b",
+        recentWorkdirs: ["/work/b"],
+      });
+      sendCommand("desktopGitBranches", {
+        workdir: "/work/b",
+        result: { branches: ["main", "release"], current: "release" },
+      });
+      expect(screen.getByTestId("desktop-branch-selector")).toHaveTextContent(
+        "release",
+      );
+      expect(checkboxInput()).toBeChecked();
+
+      // 重新挂载（等价于重启应用后回到新会话页）仍读到记忆值（场景 12）
+      unmount();
+      renderDesktopApp();
+      sendCommand("desktopWorkdirState", {
+        workdir: "/work/a",
+        recentWorkdirs: ["/work/a"],
+      });
+      sendCommand("setInitialState", { messages: [], isAuthenticated: true });
+      sendCommand("desktopGitBranches", {
+        workdir: "/work/a",
+        result: branches,
+      });
+      expect(checkboxInput()).toBeChecked();
+
+      // 取消勾选：键被删掉（回到默认不勾选），下一次新建对话自然也是关的
+      fireEvent.click(checkboxInput());
+      expect(checkboxInput()).not.toBeChecked();
+      expect(localStorage.getItem("wave.chat.worktreeDefault")).toBeNull();
     });
 
     it("hides the controls once the conversation starts", () => {

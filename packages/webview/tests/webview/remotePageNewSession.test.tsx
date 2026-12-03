@@ -108,6 +108,8 @@ function renderRemotePage() {
 
 afterEach(() => {
   delete window.waveRemotePage;
+  // worktree 开关是设备级记忆（localStorage），不清会串到下一个用例。
+  localStorage.clear();
 });
 
 describe("remote page new-session dialog", () => {
@@ -267,13 +269,23 @@ describe("remote page new-session dialog", () => {
     // 基准分支默认 = 该目录的当前分支（不是列表第一项）。
     expect(select.value).toBe("main");
 
-    // 与桌面端新建会话页同一条默认：worktree 开关默认勾选，名称输入随之出现。
+    // 与桌面端同一份设备级记忆：首次使用（没有记忆）时**不勾选**，名称输入也
+    // 不出现（spec desktop/desktop-sessions.md 场景 11、14）。
     expect(
       screen.getByTestId("remote-new-session-worktree-check"),
-    ).toBeChecked();
+    ).not.toBeChecked();
+    expect(
+      screen.queryByTestId("remote-new-session-worktree-name"),
+    ).not.toBeInTheDocument();
+
+    // 拨一次就沿用：勾上后名称输入出现，基准分支仍取 current。
+    act(() => {
+      fireEvent.click(screen.getByTestId("remote-new-session-worktree-check"));
+    });
     expect(
       screen.getByTestId("remote-new-session-worktree-name"),
     ).toBeInTheDocument();
+    expect(localStorage.getItem("wave.chat.worktreeDefault")).toBe("1");
 
     act(() => {
       fireEvent.click(screen.getByTestId("remote-new-session-create"));
@@ -332,7 +344,10 @@ describe("remote page new-session dialog", () => {
       });
     });
 
-    // worktree 默认勾选，这里只需换分支 + 起名。
+    // 勾选读设备级记忆（默认不勾），先勾上，再换分支 + 起名。
+    act(() => {
+      fireEvent.click(screen.getByTestId("remote-new-session-worktree-check"));
+    });
     fireEvent.change(screen.getByTestId("remote-new-session-worktree-name"), {
       target: { value: "spike" },
     });
@@ -351,7 +366,7 @@ describe("remote page new-session dialog", () => {
     });
   });
 
-  it("creates without a worktree when the toggle is switched off", () => {
+  it("creates without a worktree by default (no remembered choice)", () => {
     const { vscode } = renderRemotePage();
     openDialog(vscode);
     act(() => {
@@ -369,9 +384,10 @@ describe("remote page new-session dialog", () => {
       });
     });
 
-    act(() => {
-      fireEvent.click(screen.getByTestId("remote-new-session-worktree-check"));
-    });
+    // 没有任何记忆 ⇒ 默认不勾选，直接创建就是普通会话。
+    expect(
+      screen.getByTestId("remote-new-session-worktree-check"),
+    ).not.toBeChecked();
     act(() => {
       fireEvent.click(screen.getByTestId("remote-new-session-create"));
     });
