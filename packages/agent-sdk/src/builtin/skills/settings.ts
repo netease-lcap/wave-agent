@@ -1470,7 +1470,7 @@ A command shipped by a plugin is namespaced (\`/my-plugin:review\`). \`\${WAVE_P
 `,
   "skills/settings/SKILL.md": `---
 name: settings
-description: Use this when the user wants to view, update, or learn how to configure Wave — settings.json, hooks, env vars, permissions, MCP servers, memory, skills, subagents, slash commands, plugins, marketplaces, sandbox, telemetry, model / completion toggles.
+description: Use this when the user wants to view, update, or learn how to configure Wave — settings.json, hooks, env vars, permissions, MCP servers, memory, skills, subagents, slash commands, plugins, marketplaces, sandbox, telemetry, model / completion toggles, or the managed / organization-pushed config an enterprise admin pushes to its members.
 ---
 
 # Wave Settings Skill
@@ -1488,7 +1488,7 @@ Changes to \`settings.json\` take effect immediately without restarting Wave: ho
 Two kinds of keys are the exception and say so where they are documented: \`cleanupPeriodDays\` is read once at startup, and \`enabledPlugins\` / \`marketplaces\` are re-read by the plugin subsystem rather than by this watch.
 
 Wave looks for \`settings.json\` in three scopes, with one server-managed layer on top:
-1.  **Remote (managed)**: settings pushed by the organization from the server. Only the keys it declares win over local files; the settings page shows them locked, marked "managed by your organization".
+1.  **Remote (managed)**: settings pushed by the organization from the server — a platform body plus, in SaaS, the enterprise's own body, merged server-side into one. Only the keys it declares win over local files; the settings page shows them locked, marked "managed by your organization". See [MANAGED.md](\${WAVE_SKILL_DIR}/MANAGED.md) for what may go in, how the two bodies merge, and why list-shaped keys are add-only.
 2.  **User Scope**: Global settings for all projects. Located at \`~/.wave/settings.json\`.
 3.  **Project Scope**: Settings specific to the current project. Located at \`.wave/settings.json\` in your project root.
 4.  **Local Scope**: Local overrides for the current project (not committed to git). Located at \`.wave/settings.local.json\`.
@@ -1613,7 +1613,11 @@ The top-level \`sandbox\` key runs Bash commands inside an OS-level sandbox (fil
 
 \`DISABLE_TELEMETRY\` stops every reporting pipeline; \`OTEL_EXPORTER_OTLP_*\` points Wave at your own collector; the top-level \`otelHeadersHelper\` supplies a rotating credential. See the Telemetry section of [ENV.md](\${WAVE_SKILL_DIR}/ENV.md).
 
-### 14. Other Settings
+### 14. Managed Configuration (organization-pushed)
+
+Settings an enterprise admin maintains in the enterprise console: the keys that may go in, how the platform body and the enterprise body merge, why \`permissions\` / \`hooks\` are add-only once pushed, and how to produce a body a human can paste into the console. See [MANAGED.md](\${WAVE_SKILL_DIR}/MANAGED.md).
+
+### 15. Other Settings
 - \`language\`: Preferred language for agent communication, injected verbatim into the system prompt. The settings page offers \`zh-CN\` / \`en-US\`; the default is \`zh-CN\`.
 - \`model\` / \`fastModel\` / \`completionModel\`: Model scalars, each winning over its \`WAVE_*\` environment variable.
 - \`autoMemoryEnabled\`: Enable or disable auto-memory (default: \`true\`).
@@ -1642,6 +1646,8 @@ You can ask me to:
 - "How do I sandbox Bash commands?"
 - "How do I turn off telemetry?"
 - "How do I enable inline completion?"
+- "How do I push a config to everyone in my enterprise?"
+- "How do I write a managed config for the console?"
 
 I will guide you through the process and ensure your configuration is valid.
 `,
@@ -1834,5 +1840,71 @@ After loading, \`\${WAVE_PLUGIN_ROOT}\` is replaced with \`/path/to/my-plugin/\`
 - **Focused Expertise**: Define subagents with clear, specific roles (e.g., "Testing Expert", "Refactoring Specialist").
 - **Detailed System Prompts**: Provide clear instructions and guidelines in the system prompt to ensure consistent behavior.
 - **Tool Selection**: Only provide the tools that are necessary for the subagent's role.
+`,
+  "skills/settings/MANAGED.md": `# Managed (Organization-Pushed) Configuration
+
+A session's configuration is not only what the files say. A **managed layer** is pushed from the server and merged on top of every local scope; this page covers what may go in it, how it merges, and what a member cannot undo from \`settings.json\`.
+
+## Two sources, one body
+
+- **Platform (global)** — maintained by whoever operates the deployment; every enterprise receives it.
+- **Enterprise layer** — in SaaS deployments, maintained by the enterprise admin in the enterprise console (「配置下发」), and reaching only that enterprise's members. A private deployment has no second layer: its console page edits the platform body itself.
+
+The client never sees two layers: the server merges them and the session receives **one body**, so every rule below applies to the result, not to a layer.
+
+## What can be pushed
+
+Every key \`settings.json\` accepts, in the same shape: \`env\`, \`models\`, \`permissions\`, \`hooks\`, \`enabledPlugins\`, \`marketplaces\`, the feature toggles (\`enableArtifact\`, \`enableWebSearch\`, \`enableRepl\`, …), \`model\` / \`fastModel\`, \`language\`, \`sandbox\`, \`otelHeadersHelper\`.
+
+Two things the layer does not give you:
+
+- **Models are still filtered by the operator's catalog.** A model that is disabled, or outside the enterprise's visibility scope, is dropped before delivery; a model with an alias arrives under that alias, and \`model\` / \`env.WAVE_MODEL\` are rewritten with it. A body cannot widen what an enterprise is allowed to bill.
+- **Unknown keys are stored and ignored.** The console validates "valid JSON, top-level object" and nothing else, so a typo saves fine and silently does nothing.
+
+## How the layers merge
+
+The same rules as "managed vs. your own file":
+
+| Key shape | Result |
+| :--- | :--- |
+| scalars (\`model\`, \`language\`, toggles) | enterprise overwrites platform; the managed layer overwrites every local scope |
+| maps (\`env\`, \`marketplaces\`, \`enabledPlugins\`) | merged per key, the higher layer wins a collision |
+| lists (\`permissions.allow\` / \`deny\` / \`ask\` / \`additionalDirectories\`, \`hooks\` per event) | **concatenated and deduplicated** — never replaced |
+
+## What a member cannot do locally
+
+- A managed scalar cannot be overridden from \`settings.json\`. The settings page shows it locked, marked "managed by your organization".
+- A managed list entry cannot be removed locally — lists concatenate. **The same holds one level up**: an enterprise admin who rewrites \`permissions.deny\` cannot delete an entry the platform pushed; the result is both lists joined. Managed lists are add-only in both directions, so never promise a user that an entry can be taken out.
+- The project scope can never set \`otelHeadersHelper\` — only the user file and the managed layer may name a command that runs on this machine.
+
+## Writing a body for the console
+
+A session has no write access to the managed layer. What you can do is produce the JSON for a human to paste into the enterprise console:
+
+1. Look the keys up first — [ENV.md](\${WAVE_SKILL_DIR}/ENV.md), [PERMISSIONS.md](\${WAVE_SKILL_DIR}/PERMISSIONS.md), [HOOKS.md](\${WAVE_SKILL_DIR}/HOOKS.md), [MODELS.md](\${WAVE_SKILL_DIR}/MODELS.md), [PLUGINS.md](\${WAVE_SKILL_DIR}/PLUGINS.md). Never guess a key name.
+2. Output one top-level JSON object, in the shape \`settings.json\` uses.
+3. For each key, say whether a member's own \`settings.json\` can override it (the table above).
+4. Say when it lands: within the polling window (up to an hour), or immediately on the member's next sign-in / restart.
+
+\`\`\`json
+{
+  "model": "gemini-3-flash",
+  "env": { "WAVE_FAST_MODEL": "gemini-2.5-flash" },
+  "permissions": { "deny": ["WebFetch"] },
+  "enabledPlugins": { "code-review@internal": true }
+}
+\`\`\`
+
+## Failure and staleness
+
+- Endpoint unreachable: the cached copy is used; with no cache the session runs on local settings alone — a broken endpoint never blocks startup.
+- Nothing configured (no platform body and no enterprise body): the cache is cleared and local settings apply.
+- Signing out clears the layer; signing back in re-fetches it.
+
+## Things not to tell a user
+
+- Not "change it in your \`settings.json\`" — for a managed scalar that is false.
+- Not "you can drop the platform's deny rule" — managed lists are add-only.
+- Not "it takes effect right away" — the poll is up to an hour unless they sign in again.
 `,
 };
