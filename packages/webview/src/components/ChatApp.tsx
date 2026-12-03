@@ -9,11 +9,6 @@ import React, {
 } from "react";
 import { MessageList } from "./MessageList";
 import { MessageInput } from "./MessageInput";
-import { ModelPicker } from "./ModelPicker";
-import {
-  PermissionModePicker,
-  permissionModeLabel,
-} from "./PermissionModePicker";
 import type { MessageInputHandle } from "./MessageInput";
 import { ChatHeader } from "./ChatHeader";
 import { Tooltip } from "./Tooltip";
@@ -75,7 +70,6 @@ import { DesktopPanelTabs } from "./DesktopPanelTabs";
 import { PanelEmptyState } from "./PanelEmptyState";
 import { SessionRail, isSessionRailVisible } from "./SessionRail";
 import { EnvironmentCard } from "./sessionRailCards/EnvironmentCard";
-import { SettingsCard } from "./sessionRailCards/SettingsCard";
 import { ProgressCard } from "./sessionRailCards/ProgressCard";
 import { BackgroundTasksCard } from "./sessionRailCards/BackgroundTasksCard";
 import { OutputsCard } from "./sessionRailCards/OutputsCard";
@@ -112,7 +106,6 @@ import type {
   NotificationSound,
   OpenFileTab,
   PanelTab,
-  PermissionMode,
   PrefillDraftRequest,
   PushNotificationControl,
   ThemeSource,
@@ -1668,8 +1661,6 @@ export const ChatApp: React.FC<ChatAppProps> = ({
    */
   const sessionRailLocalContent =
     Boolean(effectiveWorkdir) ||
-    currentModel !== undefined ||
-    state.permissionMode !== undefined ||
     state.tasks.length > 0 ||
     state.backgroundTasks.length > 0 ||
     conversationFiles.length > 0 ||
@@ -5522,16 +5513,6 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     [isRemotePage, postToHost],
   );
 
-  // 对话信息栏「设置」卡里权限模式那一行（spec desktop-session-rail.md 场景 57–60）：
-  // 与底栏那颗是同一个组件、同一条宿主命令。改完两边一起变，因为读的是同一份
-  // `state.permissionMode`（宿主用 `updatePermissionMode` 回推，不在本地各存一份）。
-  const handlePermissionModeChange = useCallback(
-    (mode: PermissionMode) => {
-      vscode.postMessage({ command: "setPermissionMode", mode });
-    },
-    [vscode],
-  );
-
   // 对话信息栏「后台任务」卡行内那颗「停止」：与右侧面板同一个 hook —— 同一条命令、
   // 同一套「停止中...」的置位与解除（spec 场景 53–56）。通道走 `postToHost`（带
   // `paneId`，多窗格时这条会话级别的命令要落到本窗格的那个 agent 上）。
@@ -8171,11 +8152,11 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   );
 
   // ---- 对话信息栏的各张卡（spec desktop-session-rail.md 故事 2）-----------------
-  // 顺序就是列里的顺序：先说「我在哪」（环境 / 设置），再说「这一轮在干什么」
+  // 顺序就是列里的顺序：先说「我在哪」（环境），再说「这一轮在干什么」
   // （进度 / 后台任务 / 产出），最后是上下文与连接。每张卡自己判空 ——
   // 没数据的那张返回 null，Children.toArray 会把它丢掉，整列跟着「一张都不剩」
   // 一起消失，不会留下空列或分隔线。
-  // 「这一列现在有没有内容」按**数据**判，不按节点判：八张卡都是无条件挂上去的
+  // 「这一列现在有没有内容」按**数据**判，不按节点判：七张卡都是无条件挂上去的
   // 元素（各自内部返回 null），Children.toArray 永远非空，用它判会让一张卡都没
   // 内容时也画出一条空列。判据与各卡自己那条判空逐条对应。
   const sessionRailHasContent =
@@ -8206,40 +8187,6 @@ export const ChatApp: React.FC<ChatAppProps> = ({
             }
           : undefined
       }
-    />,
-    <SettingsCard
-      key="settings"
-      id="settings"
-      rows={[
-        {
-          label: "模型",
-          // 就地改（spec desktop-session-rail.md 场景 57–60）：控件就是底栏那颗
-          // `ModelPicker` —— 同一份清单、同一份当前值、同一条 `setModel`。清单还没
-          // 回来时它自己不渲染（场景 59），这一行退回显示当前模型名的纯文本。
-          value: currentModel ?? "默认",
-          control:
-            configuredModels.length > 0 ? (
-              <ModelPicker
-                models={configuredModels}
-                currentModel={currentModel}
-                disabled={inputDisabled}
-                onSelect={handleModelSelect}
-              />
-            ) : undefined,
-        },
-        {
-          label: "权限模式",
-          // 同上：与底栏共用 `PermissionModePicker`，改完两边一起变。
-          value: permissionModeLabel(state.permissionMode),
-          control: (
-            <PermissionModePicker
-              permissionMode={state.permissionMode}
-              disabled={inputDisabled}
-              onChange={handlePermissionModeChange}
-            />
-          ),
-        },
-      ]}
     />,
     <ProgressCard
       id="progress"
@@ -8602,7 +8549,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
             </div>
           ) : null}
           {/* 对话信息栏（spec desktop-session-rail.md）：常驻在面板槽位右侧 —— 面板
-              开着时它在最右，面板关掉时顶到行右缘。八张卡在 `sessionRailChildren`
+              开着时它在最右，面板关掉时顶到行右缘。七张卡在 `sessionRailChildren`
               里装配（各自判空），列本身只管宽度、滚动与收起。 */}
           {showSessionRail && <SessionRail>{sessionRailChildren}</SessionRail>}
         </div>

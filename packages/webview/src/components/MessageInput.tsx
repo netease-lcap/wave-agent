@@ -480,8 +480,9 @@ export const MessageInput = forwardRef<
     };
   }, [contextRingRef]);
 
-  // 权限模式下拉的实现搬到了 `PermissionModePicker`（与对话信息栏「设置」卡的那一行
-  // 共用同一份实现，spec desktop-session-rail.md 场景 57），这里只留一个 ref 给快捷键。
+  // 权限模式下拉的实现搬到了 `PermissionModePicker`（底栏这一处是唯一入口，对话信息栏
+  // 里不再重复一份，spec desktop-session-rail.md「模型与权限模式只在输入框底栏改」），
+  // 这里只留一个 ref 给快捷键。
   const permPickerRef = useRef<PermissionModePickerHandle>(null);
 
   // Open the permission-mode dropdown. Shared by the in-DOM Cmd/Ctrl+Shift+M
@@ -2745,8 +2746,9 @@ export const MessageInput = forwardRef<
       ? commandArgumentHint.hint
       : null;
 
-  // 权限模式下拉本体在 `PermissionModePicker` 里（与对话信息栏「设置」卡共用同一份实现，
-  // spec desktop-session-rail.md 场景 57），这里只剩快捷键打开它这一件事。
+  // 权限模式下拉本体在 `PermissionModePicker` 里（底栏这一处是唯一入口，对话信息栏
+  // 里不再重复一份，spec desktop-session-rail.md「模型与权限模式只在输入框底栏改」），
+  // 这里只剩快捷键打开它这一件事。
 
   return (
     <div className="input-container" data-testid="input-container">
