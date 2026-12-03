@@ -25,10 +25,10 @@ function idsForAllSurfaces(): string[] {
   return HOST_SLASH_COMMANDS.map((command) => command.id);
 }
 
-test("每个入口拿到的正是它那份表：桌面 20 / VS Code 19 / JB 18 / 远控页 10", () => {
+test("每个入口拿到的正是它那份表：桌面 21 / VS Code 19 / JB 18 / 远控页 10", () => {
   // 数字是**能力盘点**，不是排版偏好：改动这张表就要连带确认对应入口真的能执行
   // 新加的那条（见下面的对齐用例），否则就是把一条点了没反应的行塞给用户。
-  expect(idsFor("desktop")).toHaveLength(20);
+  expect(idsFor("desktop")).toHaveLength(21);
   expect(idsFor("vscode")).toHaveLength(19);
   expect(idsFor("jetbrains")).toHaveLength(18);
   // 10 条，但**前台 CLI 承接时会少一条**（`/resume`，宿主在回包前自己删）：
@@ -36,7 +36,7 @@ test("每个入口拿到的正是它那份表：桌面 20 / VS Code 19 / JB 18 /
   expect(idsFor("remote-page")).toHaveLength(10);
 });
 
-test("各 GUI 入口的差异只有拍板的这四条", () => {
+test("各 GUI 入口的差异只有拍板的这五条", () => {
   const desktop = idsFor("desktop");
   const vscode = idsFor("vscode");
   const jetbrains = idsFor("jetbrains");
@@ -65,11 +65,20 @@ test("各 GUI 入口的差异只有拍板的这四条", () => {
   expect(vscode).not.toContain("export");
   expect(jetbrains).not.toContain("export");
 
+  // `/add-dir` 只给桌面端（spec desktop/desktop-session-rail.md「/add-dir ——
+  // 同一个能力的第二个入口」）：空参数要主进程的系统目录选择器、带路径要桌面宿主
+  // 的加目录动作，插件端与远控页没有这两样 —— 列给它们就是点了没反应的行。
+  expect(desktop).toContain("add-dir");
+  expect(vscode).not.toContain("add-dir");
+  expect(jetbrains).not.toContain("add-dir");
+
   // 其余完全一致 —— 三个 GUI 入口之间不再有第六种差异：桌面端 = VS Code 去掉
-  // `/clear`、加上 `/diff` 与 `/export`，JB = VS Code 去掉 `/config`。
-  expect(desktop.filter((id) => id !== "diff" && id !== "export")).toEqual(
-    vscode.filter((id) => id !== "clear"),
-  );
+  // `/clear`、加上 `/diff` `/export` `/add-dir`，JB = VS Code 去掉 `/config`。
+  expect(
+    desktop.filter(
+      (id) => id !== "diff" && id !== "export" && id !== "add-dir",
+    ),
+  ).toEqual(vscode.filter((id) => id !== "clear"));
   expect(jetbrains).toEqual(vscode.filter((id) => id !== "config"));
 });
 
@@ -193,13 +202,15 @@ test("回包形状只带白名单字段（id / name / description / runOnSelect 
   }
 });
 
-test("只有 /btw 不是选中即执行", () => {
+test("插入型只有 /add-dir 与 /btw", () => {
   // 选中行为的唯一判据是 `runOnSelect`（webview 不再自带命令名名单）：`/btw` 要
-  // 让用户接着补问题，所以只插 `/btw `；其余都是打开某个界面或直接执行。
+  // 让用户接着补问题、`/add-dir` 的路径要用户自己挑或敲，所以只插 `/btw `
+  // `/add-dir `；其余都是打开某个界面或直接执行（裸 `/add-dir` 的空参数分支由
+  // 宿主在收到这条文本时才弹选择器，见 desktop/desktop-session-rail.md 场景 90）。
   const insertOnly = HOST_SLASH_COMMANDS.filter(
     (command) => !command.runOnSelect,
   ).map((command) => command.id);
-  expect(insertOnly).toEqual(["btw"]);
+  expect(insertOnly).toEqual(["add-dir", "btw"]);
 });
 
 test("表里的 id 不重复，且每个入口的排列顺序与表一致", () => {
@@ -259,14 +270,19 @@ test("argumentHint 随命令一起过线，没写就不带这个键", () => {
     argumentHint: "[环境]",
   });
 
-  // 宿主表里接受参数的两条才带提示：`/btw` 要把问题补完（插入型），
-  // `/focus` 要选 on/off（选中即执行，参数是可选的）。其余都是「点了就打开
-  // 某个界面」，给它挂个提示反而误导。
+  // 宿主表里接受参数的三条才带提示：`/add-dir` 能带路径（不带就弹选择器）、
+  // `/btw` 要把问题补完（插入型）、`/focus` 要选 on/off（选中即执行，参数是
+  // 可选的）。其余都是「点了就打开某个界面」，给它挂个提示反而误导。
   const hinted = hostSlashCommandsFor("desktop").filter(
     (command) => command.argumentHint !== undefined,
   );
-  expect(hinted.map((command) => command.id)).toEqual(["btw", "focus"]);
+  expect(hinted.map((command) => command.id)).toEqual([
+    "add-dir",
+    "btw",
+    "focus",
+  ]);
   expect(hinted.map((command) => command.argumentHint)).toEqual([
+    "[path]",
     "[你的问题]",
     "[on|off]",
   ]);
