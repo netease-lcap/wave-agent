@@ -377,6 +377,14 @@
   white-space: nowrap;
 }
 
+/* 不写数字时按钮里只剩环：热区收成正圆（左右 padding 归零、图标居中），
+   否则 16px 的环带单侧 4px padding 会缩成一条窄边、点击区也跟着歪。桌面端再按
+   底栏那排图标按钮的 32×32 定宽（host-desktop.css）。 */
+.compress-context-button.is-icon-only {
+  justify-content: center;
+  padding-inline: 0;
+}
+
 .compress-context-ring {
   width: 14px;
   height: 14px;
@@ -396,6 +404,17 @@
   stroke: currentColor;
   stroke-width: 2.6;
   stroke-linecap: round;
+}
+
+/* 阈值分档（spec ui/context-usage-indicator.md 场景 8）：≥75 warning、≥90 danger，
+   与 rail 卡头那行百分比同一套阈值。环的描边是 `currentColor`，所以只改按钮的文字
+   色就能把环与数字一起染色；normal 档不写规则，沿用底栏前景色。 */
+.compress-context-button.is-warning {
+  color: var(--vscode-list-warningForeground, #e5ba7d);
+}
+
+.compress-context-button.is-danger {
+  color: var(--vscode-errorForeground, #f48771);
 }
 
 .compress-context-pct {

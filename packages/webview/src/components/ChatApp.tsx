@@ -1687,6 +1687,21 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     sessionRailDataEnabled,
     vscode,
   );
+  // 「这一列此刻在不在屏上」：判据与列自己的渲染闸同一条（不在这里算，下面的
+  // 输入框就取不到它 —— 环要不要写百分比看的就是「rail 在不在屏上」）。放在这里
+  // 是因为它依赖的两样都在上面：本机侧的内容（`sessionRailLocalContent`）与连接器
+  // RPC 的产物。
+  const sessionRailHasContent =
+    sessionRailLocalContent || sessionRailConnectors.length > 0;
+  // 这一列只长在桌面端的布局里（插件端 / 远控页没有这条列），所以 `isDesktop` 是
+  // 这条闸的一部分：几何判据在插件端的实例上也可能算出「放得下」，而那里根本没有
+  // 列 —— 少了这一段，输入框那颗环会以为「rail 在屏上」而把百分比藏掉。
+  const showSessionRail =
+    isDesktop &&
+    !previewFullscreen &&
+    !showWelcome &&
+    sessionRailHasContent &&
+    sessionRailFits;
   // The shared panel slot; its left-edge drag handle (rendered once on the slot,
   // see .panel-slot-drag-handle) anchors on this element's fixed right edge.
   const panelSlotRef = useRef<HTMLDivElement>(null);
@@ -7692,6 +7707,11 @@ export const ChatApp: React.FC<ChatAppProps> = ({
                   paneId={paneId}
                   contextUsage={contextUsage?.percent}
                   showContextUsage={hasVisibleMessages}
+                  // 环上写不写百分比：桌面端的 rail 在屏时由上下文卡的卡头承担这个
+                  // 读数（同一个数写两遍，还会让人以为两处口径不同），环只画环 ——
+                  // 照 CC 桌面端的环本来就不带数字。插件端与远控页没有 rail，环是
+                  // 那一屏上唯一的读数，照旧写。
+                  showContextUsagePercent={!showSessionRail}
                   onOpenContextPanel={toggleContextPanel}
                   contextPanelOpen={state.activeDialog === "context"}
                   contextRingRef={contextRingRef}
@@ -8145,8 +8165,6 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   // 「这一列现在有没有内容」按**数据**判，不按节点判：七张卡都是无条件挂上去的
   // 元素（各自内部返回 null），Children.toArray 永远非空，用它判会让一张卡都没
   // 内容时也画出一条空列。判据与各卡自己那条判空逐条对应。
-  const sessionRailHasContent =
-    sessionRailLocalContent || sessionRailConnectors.length > 0;
   const sessionRailChildren = [
     <EnvironmentCard
       key="environment"
@@ -8241,11 +8259,6 @@ export const ChatApp: React.FC<ChatAppProps> = ({
       onOpenSettings={() => handleOpenSettings("mcp")}
     />,
   ];
-  const showSessionRail =
-    !previewFullscreen &&
-    !showWelcome &&
-    sessionRailHasContent &&
-    sessionRailFits;
   const chatContainer = (
     <div
       className={`chat-container${
