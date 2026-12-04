@@ -1345,11 +1345,18 @@ button.reasoning-header {
   padding-right: 44px;
 }
 
-/* Markdown Lists */
+/* Markdown Lists
+   padding 得容下序号本身：marker 是 outside，浏览器把它右对齐到列表文字的
+   左边界，宽度超出的部分往左长。序号盒宽 = 数字 + 数字后的间隔，随字体与
+   位数变 —— 13px 系统 sans 下「1.」14.6px、「10.」22.2px，远控页的等宽
+   字体（Menlo）下「1.」23.4px、「10.」31.2px。原来写 20px，十位序号就长到
+   正文左边界外面（远控页「10.」左缘到 −1.2px，整颗被切掉）。2.6em 按字号
+   缩放，13px → 33.8px，最宽的 31.2px 也留得出余量；ul 与 ol 同缩进，两种
+   列表的文字起点才对得齐。 */
 .markdown-content ul,
 .markdown-content ol {
   margin: 8px 0;
-  padding-left: 20px;
+  padding-left: 2.6em;
 }
 
 .markdown-content ul {
@@ -1375,7 +1382,11 @@ button.reasoning-header {
 }
 
 .markdown-content .task-list-item input[type="checkbox"] {
-  margin: 0 8px 0 -20px;
+  /* 与上面的列表缩进同一口径：负边距把勾选框从列表文字起点拉回列表左缘
+     （原来列表缩进 20px，所以是 −20px）。font-size 显式继承，让这里的 em
+     跟 li 同基准算，不要按 input 的 UA 字号。 */
+  font-size: inherit;
+  margin: 0 8px 0 -2.6em;
   vertical-align: middle;
 }
 
