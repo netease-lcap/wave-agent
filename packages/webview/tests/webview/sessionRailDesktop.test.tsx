@@ -676,6 +676,37 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
     expect(card()!.textContent).toContain("94K / 200K");
   });
 
+  it("rail 在屏时环只画环、百分比只写在卡头（同一个数不写两遍）", async () => {
+    await page.viewport(2100, 900);
+    renderDesktopApp();
+    bootDesktopInSession({});
+    act(() =>
+      sendCommand("contextUsage", {
+        percent: 42,
+        tokens: 84_000,
+        window: 200_000,
+      }),
+    );
+    await twoFrames();
+
+    // 环照旧在屏上（它是 `/context` 浮层的入口），但环旁不写百分比 —— 照 CC 桌面端：
+    // 同一个数已经写在上下文卡的卡头上，环再写一遍就是同一个读数出现两次，还可能被
+    // 当成两处口径不同的数（spec ui/context-usage-indicator.md 场景 8）。
+    const ring = document.querySelector(".compress-context-button");
+    expect(ring).not.toBeNull();
+    expect(document.querySelector(".compress-context-pct")).toBeNull();
+    // 数字没画，但读得到：无障碍名与悬停气泡都还是那一句。
+    expect(ring?.getAttribute("aria-label")).toBe("上下文已使用 42%");
+
+    const card = document.querySelector(CARD) as HTMLElement | null;
+    const summary = card?.querySelector(".session-rail-context-summary");
+    expect(summary?.textContent).toBe("42% 已用");
+    // 两处同一个数：环的无障碍名里那个百分比，正是卡头那行去掉后缀。
+    expect(ring?.getAttribute("aria-label")).toBe(
+      `上下文已使用 ${summary?.textContent?.replace(" 已用", "")}`,
+    );
+  });
+
   it("老宿主只发 percent：百分比照常，tokens 行不画", async () => {
     await page.viewport(2100, 900);
     renderDesktopApp();

@@ -27,9 +27,42 @@
   transition: width 0.2s ease;
 }
 
+/* 阈值分档（spec desktop-session-rail.md 场景 98）：与用量环同一套阈值
+   —— ≥75 warning、≥90 danger。单色条的填充与卡头那行百分比文字都按它取色；
+   有构成报告时条本身是分类色（那一段的信息量在「谁最大」），分档只落在卡头文字上。 */
+.session-rail-context-meter-fill.is-warning {
+  background-color: var(--vscode-list-warningForeground, #e5ba7d);
+}
+
+.session-rail-context-meter-fill.is-danger {
+  background-color: var(--vscode-errorForeground, #f48771);
+}
+
+.session-rail-context-summary.is-warning {
+  color: var(--vscode-list-warningForeground, #e5ba7d);
+}
+
+.session-rail-context-summary.is-danger {
+  color: var(--vscode-errorForeground, #f48771);
+}
+
 .session-rail-context-tokens {
   font-size: 12px;
   line-height: 20px;
+  color: var(--vscode-descriptionForeground, #999);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 「离自动压缩还有 N」（spec 场景 97）：tokens 行下面那一行小字。压缩阈值只以
+   绝对 token 数出现（不折算第二个百分比，见 core/message-compact.md），所以这一行
+   是「还剩多少 token」，不是「还剩百分之几」。取不到构成报告（= 没有阈值）时整行
+   不出现，不留占位。 */
+.session-rail-context-auto-compact {
+  font-size: 11px;
+  line-height: 16px;
   color: var(--vscode-descriptionForeground, #999);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;

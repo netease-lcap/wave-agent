@@ -104,13 +104,13 @@ async function switchPaneSession(
   });
 }
 
-function contextPct(webviewPage: Page, paneId: string) {
-  return webviewPage
-    .getByTestId(`desktop-pane-${paneId}`)
-    .locator(".compress-context-pct");
-}
-
-function contextButton(webviewPage: Page, paneId: string) {
+/**
+ * 环的读数锚在**无障碍名**上，不锚环旁那串数字：桌面端 rail 在屏时环只画环、百分比
+ * 写在上下文卡的卡头上（spec ui/context-usage-indicator.md 场景 8），而气泡与
+ * `aria-label` 始终是「上下文已使用 N%」。这套回归关心的是「哪个数落在哪个 pane
+ * 上」，与数字画在环旁还是卡头无关。
+ */
+function contextRing(webviewPage: Page, paneId: string) {
   return webviewPage
     .getByTestId(`desktop-pane-${paneId}`)
     .locator(".compress-context-button");
@@ -172,7 +172,10 @@ test.describe("桌面会话切换状态收敛", () => {
       paneId: "pane-1",
       percent: 45,
     });
-    await expect(contextPct(webviewPage, "pane-1")).toHaveText("45%");
+    await expect(contextRing(webviewPage, "pane-1")).toHaveAttribute(
+      "aria-label",
+      "上下文已使用 45%",
+    );
     // 轨道是整圈而非半环（Chromium 实测：整圈 getTotalLength ≈ 49.9，原半环
     // 25.1）——进度超过 50% 时弧不再长到没有轨道的位置（设计师 0916：「100% 时
     // 应该是进度沾满，而不是半圈轨道」）。
@@ -184,9 +187,8 @@ test.describe("桌面会话切换状态收敛", () => {
 
     // 切到会话 B：host 先推 setInitialState（同步清空用量）再 replay 缓存用量
     await switchPaneSession(injector, "pane-1", "sess-b1");
-    await expect(contextPct(webviewPage, "pane-1")).toHaveCount(0);
     // 无用量即整块不渲染（不占位、无 aria-label、无空提示框，spec 场景 4）。
-    await expect(contextButton(webviewPage, "pane-1")).toHaveCount(0);
+    await expect(contextRing(webviewPage, "pane-1")).toHaveCount(0);
     await expect(
       webviewPage
         .getByTestId("desktop-pane-pane-1")
@@ -197,11 +199,17 @@ test.describe("桌面会话切换状态收敛", () => {
       paneId: "pane-1",
       percent: 12,
     });
-    await expect(contextPct(webviewPage, "pane-1")).toHaveText("12%");
+    await expect(contextRing(webviewPage, "pane-1")).toHaveAttribute(
+      "aria-label",
+      "上下文已使用 12%",
+    );
 
     // 同一会话重推 setInitialState（host 刷新）不得把用量清掉
     await switchPaneSession(injector, "pane-1", "sess-b1");
-    await expect(contextPct(webviewPage, "pane-1")).toHaveText("12%");
+    await expect(contextRing(webviewPage, "pane-1")).toHaveAttribute(
+      "aria-label",
+      "上下文已使用 12%",
+    );
   });
 
   test("上下文用量：双 pane 各自独立，不互相泄漏", async ({ webviewPage }) => {
@@ -219,13 +227,25 @@ test.describe("桌面会话切换状态收敛", () => {
       percent: 88,
     });
 
-    await expect(contextPct(webviewPage, "pane-1")).toHaveText("30%");
-    await expect(contextPct(webviewPage, "pane-2")).toHaveText("88%");
+    await expect(contextRing(webviewPage, "pane-1")).toHaveAttribute(
+      "aria-label",
+      "上下文已使用 30%",
+    );
+    await expect(contextRing(webviewPage, "pane-2")).toHaveAttribute(
+      "aria-label",
+      "上下文已使用 88%",
+    );
 
     // 切换焦点 pane 不改变任一 pane 的用量
     await webviewPage.getByTestId("desktop-pane-pane-2").click();
-    await expect(contextPct(webviewPage, "pane-1")).toHaveText("30%");
-    await expect(contextPct(webviewPage, "pane-2")).toHaveText("88%");
+    await expect(contextRing(webviewPage, "pane-1")).toHaveAttribute(
+      "aria-label",
+      "上下文已使用 30%",
+    );
+    await expect(contextRing(webviewPage, "pane-2")).toHaveAttribute(
+      "aria-label",
+      "上下文已使用 88%",
+    );
   });
 
   test("右面板 tab + 折叠态逐会话记忆：切走再切回恢复", async ({

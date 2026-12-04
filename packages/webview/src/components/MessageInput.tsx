@@ -58,6 +58,8 @@ import {
   DesktopComposerSlashIcon,
   SendArrowIcon,
 } from "./HeaderIcons";
+import { ContextUsage } from "./ContextUsage";
+import { toContextPercent } from "../utils/contextUsage";
 import "../styles/MessageInput.css";
 
 /** 发送时取 IDE 上下文的等待上限：超时按「不可用」写一行说明并照常发送。 */
@@ -73,6 +75,14 @@ interface MessageInputPropsWithCompress extends MessageInputProps {
   contextUsage?: number;
   /** Show the context-usage indicator (hidden on the welcome composer). */
   showContextUsage?: boolean;
+  /**
+   * 环旁要不要写百分比（默认为写）。
+   *
+   * 桌面端 rail 在屏时由调用方传 false：同一个百分比已经写在「上下文」卡头上了，
+   * 环再写一遍就是同一个数出现两次（CC 桌面端的环本来就不带数字）。插件端与远控页
+   * 没有 rail，环是那一屏上唯一的读数，照旧写。
+   */
+  showContextUsagePercent?: boolean;
   /** 点用量环 → 打开 `/context` 浮层（spec commands/context-command.md 场景 1）。 */
   onOpenContextPanel?: () => void;
   /** 浮层当前是否开着：只用于环的 `aria-expanded`。 */
@@ -334,6 +344,7 @@ export const MessageInput = forwardRef<
     paneId,
     contextUsage,
     showContextUsage,
+    showContextUsagePercent,
     onOpenContextPanel,
     contextPanelOpen,
     contextRingRef,
@@ -372,22 +383,15 @@ export const MessageInput = forwardRef<
     return () => clearTimeout(timer);
   }, [isDraft, isStreaming, onRequestModHint]);
 
-  // Context-usage indicator: the ring fill and the trailing number both
-  // reflect the current usage (rounded up per spec); hovering pops a
-  // design-system tooltip naming the number as the context usage (the same
-  // text is the aria-label). Clicking it opens the `/context` popover
-  // (a separate click target from the tooltip, which stays hover-only).
-  // Both readings below are only consumed where the indicator is rendered,
-  // i.e. when the host has reported a non-zero usage (see the JSX gate).
-  const contextUsagePct =
-    contextUsage !== undefined
-      ? Math.min(100, Math.max(0, Math.ceil(contextUsage)))
-      : undefined;
-  const contextUsageLabel =
-    contextUsagePct !== undefined && contextUsagePct > 0
-      ? `上下文已使用 ${contextUsagePct}%`
-      : "";
-  const ringCircumference = 2 * Math.PI * 8;
+  // Context-usage indicator: the ring fill reflects the current usage and the
+  // percentage + tooltip wording come from `utils/contextUsage` — the same view
+  // the rail's context card renders (one rounding rule for both; the ring used
+  // to ceil while the card rounded, so 42.4% showed up as 43% and 42%).
+  // `showContextUsagePercent` only drops the trailing number (desktop, where the
+  // rail card carries it); the tooltip and aria-label keep naming it.
+  // The gate below only looks at the shared percentage: 0 and "unknown" are the
+  // same state (spec ui/context-usage-indicator 场景 4).
+  const contextUsagePct = toContextPercent(contextUsage);
 
   // ── 底栏「空间不足 → 图标档」（1023 评论：参考 codex，模型和权限都只显示图标）──
   // 纯 CSS 判断不了「放不放得下」：文字档的自然宽度随模型名 / 权限文案 / 上下文档位
@@ -2916,48 +2920,17 @@ export const MessageInput = forwardRef<
                   on /compact and auto compaction — the ring is a trigger, not
                   a compress action. */}
             {!workdirSelector && showContextUsage && !!contextUsagePct && (
-              <Tooltip text={contextUsageLabel} position="top">
-                <button
-                  type="button"
-                  ref={contextRingRef}
-                  className="compress-context-button"
-                  aria-label={contextUsageLabel}
-                  aria-haspopup="dialog"
-                  aria-expanded={!!contextPanelOpen}
-                  onClick={onOpenContextPanel}
-                >
-                  <svg
-                    className="compress-context-ring"
-                    viewBox="0 0 24 24"
-                    aria-hidden="true"
-                  >
-                    {/* Track = full ring（设计师 0916：「100% 时应该是进度沾满，
-                        而不是半圈轨道」——原先是左半环 path，进度一旦超过 50%
-                        就长到没有轨道的位置（64% 时弧长 32.17 > 轨道 25.14））。 */}
-                    <circle
-                      className="compress-context-ring-track"
-                      cx="12"
-                      cy="12"
-                      r="8"
-                    />
-                    <circle
-                      className="compress-context-ring-fill"
-                      cx="12"
-                      cy="12"
-                      r="8"
-                      strokeDasharray={`${
-                        (ringCircumference * contextUsagePct) / 100
-                      } ${ringCircumference}`}
-                      // Mirror the circle so its stroke sweeps
-                      // counter-clockwise from 3 o'clock like the designer's.
-                      transform="scale(-1, 1) translate(-24, 0)"
-                    />
-                  </svg>
-                  <span className="compress-context-pct">
-                    {contextUsagePct}%
-                  </span>
-                </button>
-              </Tooltip>
+              // 环本身是 `ContextUsage` 的 `presentation="ring"`：与 rail 的上下文卡
+              // 同一个组件、同一份取数（百分比取整与 75/90 分档都在那里）。这里只管
+              // 「摆不摆」与浮层的开关状态。
+              <ContextUsage
+                presentation="ring"
+                percent={contextUsage}
+                showPercent={showContextUsagePercent}
+                open={!!contextPanelOpen}
+                onOpen={() => onOpenContextPanel?.()}
+                buttonRef={contextRingRef}
+              />
             )}
 
             {/* 图标档只剩盾牌，含义不直观 → 挂可见气泡；文字档不包（保持零位移） */}
