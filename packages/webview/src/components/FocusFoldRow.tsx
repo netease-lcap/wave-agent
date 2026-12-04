@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { FocusFoldItem } from "../utils/focusItems";
 import { QueueChevronIcon } from "./HeaderIcons";
 import "../styles/FocusFoldRow.css";
@@ -14,10 +14,13 @@ function foldLabel(item: FocusFoldItem): string {
   // 进行态只有两种文案：在跑具体工具，或者「没有工具在跑」（模型推理、两次
   // 工具之间）的兜底 —— 后者就是桌面端 focus 行的 Thinking… 口径。兜底只有
   // 一条，避免再出一种「进行中…」让同一轮多跳一次文案。
+  // 两种都不带省略号（2026-12-04 用户点名去掉）：这句是完整文案，不是被截断
+  // 的一截 —— 省略号会让人以为后面还有内容没露出来。文案真的被宽度截断时，
+  // 省略号由 `text-overflow` 自己出，不需要写进字符串里。
   if (item.live) {
     return item.runningToolName
-      ? "正在执行 " + item.runningToolName + "…"
-      : "正在思考…";
+      ? "正在执行 " + item.runningToolName
+      : "正在思考";
   }
   if (item.callCount > 0) return item.callCount + " 次工具调用";
   if (item.hasReasoning) return "思考过程";
@@ -79,6 +82,37 @@ export const FocusFoldRow: React.FC<FocusFoldRowProps> = ({
       ? `${elapsedSeconds}s`
       : foldMeta(item);
   const label = foldLabel(item);
+
+  // 卡头文案在轮内会换（「正在思考」↔「正在执行 Bash」），一换宽度就跳一格，
+  // 右边那一段（秒数、折叠箭头）跟着瞬移。2026-12-04 用户点名「左边的文字数量
+  // 变化时计时会左右移动，能搞个过渡动画吗」。这里只给文案的宽度补过渡：宽度
+  // 自己从旧值插值到新值，右侧沿用原来的 flex 排布自然跟着滑过去 —— 不去动它们
+  // 自己的 transform，免得和每秒重绘的秒数打架。
+  //
+  // 记住的是「上一次的目标宽度」而不是某个中间值：文案两次变化之间隔着一整次
+  // 工具调用，远长于这 160ms。
+  const labelRef = useRef<HTMLSpanElement | null>(null);
+  const labelWidthRef = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const el = labelRef.current;
+    if (!el) return;
+    // 上一次过渡还在跑就先收掉：否则 offsetWidth 读到的是它中间帧的宽度，下一次
+    // 过渡会从一个错的宽度起跳（实测 96 → 82 → 松手跳回真实的 128.5）。
+    el.getAnimations?.().forEach((animation) => animation.cancel());
+    const width = el.offsetWidth;
+    const previous = labelWidthRef.current;
+    labelWidthRef.current = width;
+    if (previous === null || previous === width) return;
+    // 纯观感：jsdom 没有布局（宽度恒 0）也没有 Element.animate，缺了照常渲染。
+    if (typeof el.animate !== "function") return;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches)
+      return;
+    el.animate([{ width: previous + "px" }, { width: width + "px" }], {
+      duration: 160,
+      easing: "ease",
+    });
+  }, [label]);
+
   return (
     <div
       className={
@@ -100,7 +134,7 @@ export const FocusFoldRow: React.FC<FocusFoldRowProps> = ({
             `aria-hidden` 让读屏只读一遍摘要 —— `::after { content: attr(…) }`
             做不到这一点，伪元素的内容会计入按钮的 accessible name（摘要会被
             读两遍）。文案仍只在这里算一次、两处共用。 */}
-        <span className="focus-fold-label">
+        <span className="focus-fold-label" ref={labelRef}>
           {label}
           {item.live && (
             <span className="live-sweep focus-fold-sweep" aria-hidden="true">
@@ -122,8 +156,9 @@ export const FocusFoldRow: React.FC<FocusFoldRowProps> = ({
             排在文案之后，与 CC 桌面端一致：它的折叠箭头是内容之后的一个
             独立 shrink-0 小按钮（desktop 6.28899.6 ion-dist.asar
             assets/v1/shared-9-BGHwpAny.js 的 mF / gF），不做行尾对齐。所以
-            文案在轮内换（正在思考… ↔ 正在执行 Bash…）时箭头会跟着挪一点 ——
-            与 CC 同样接受这点，不为它另加钉死规则。 */}
+            文案在轮内换（正在思考 ↔ 正在执行 Bash）时箭头会跟着挪一点 ——
+            与 CC 同样接受这点，不为它另加钉死规则。挪动不是瞬移：上面那段给
+            文案宽度的过渡把行尾这两段一起带着平移过去。 */}
         <QueueChevronIcon
           className={`focus-fold-chevron${expanded ? " expanded" : ""}`}
         />

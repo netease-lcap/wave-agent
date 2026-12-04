@@ -337,7 +337,7 @@ function endsWithErrorNotice(message: Message): boolean {
   return last?.type === "notice" && last.level === "error";
 }
 
-/** 最后一块还没结束的工具名（文案「正在执行 X…」用它）。 */
+/** 最后一块还没结束的工具名（文案「正在执行 X」用它）。 */
 function openToolName(message: Message): string | undefined {
   let name: string | undefined;
   for (const block of message.blocks ?? []) {

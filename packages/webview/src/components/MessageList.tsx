@@ -281,7 +281,7 @@ export const MessageList = forwardRef<
   const focusLayout = useMemo(
     // `isStreaming` 是折叠行进行态的**运行时信号**：只看末条消息形状的话，
     // 中断那一轮（工具块被 finalize 成 end、SDK 不再补消息）会永久停在
-    // 「正在思考…」（spec ui/focus-view.md「失败与中断」要求按已结束处理）。
+    // 「正在思考」（spec ui/focus-view.md「失败与中断」要求按已结束处理）。
     //
     // 展开的卡要把卡里的活动拆成独立的行，所以布局项也依赖 `expandedFolds`：
     // 一行收起态卡与「卡头 + N 条活动行」是两次不同的布局，不是同一批行上的
