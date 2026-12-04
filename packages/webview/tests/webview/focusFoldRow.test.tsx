@@ -242,4 +242,53 @@ describe("FocusFoldRow", () => {
       expect(text).not.toMatch(/\d+s/);
     });
   });
+
+  describe("卡头文案换宽度时的过渡", () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it("过渡期间禁掉省略号，动画结束交回 CSS", async () => {
+      // `text-overflow: ellipsis` 会给插值出来的窄宽度补省略号：文案换成更长的
+      // 头几帧卡头成了「正在执…」，看着就是那句早已去掉的「点点点」又回来了
+      // （2026-12-05 用户报「工具和思考互切的瞬间能看到点点点」）。过渡期间改走
+      // clip，动画结束再交回 CSS —— 真超宽时那条省略号照旧。
+      // 「减少动效」开着时不动画，这条判据也就不存在 —— 固定成不开。
+      vi.spyOn(window, "matchMedia").mockReturnValue({
+        matches: false,
+      } as unknown as MediaQueryList);
+
+      const label = () =>
+        screen
+          .getByTestId("focus-fold-head")
+          .querySelector(".focus-fold-label") as HTMLElement;
+
+      const view = renderRow(foldItem({ live: true }));
+      // 首帧没有「上一档宽度」：不动画，overflow 口径也不改。
+      expect(label().style.textOverflow).toBe("");
+      expect(label().getAnimations()).toHaveLength(0);
+
+      view.rerender(
+        <FocusFoldRow
+          item={foldItem({ live: true, runningToolName: "WebFetch" })}
+          expanded={false}
+          onToggle={vi.fn()}
+        />,
+      );
+
+      const [animation] = label().getAnimations();
+      expect(animation).toBeTruthy();
+      // 停在过渡中段：这一帧的宽度还停在旧文案那一档，新文案放不下 —— 不给
+      // clip 的话，省略号正好在这里出现。
+      animation.pause();
+      animation.currentTime = 20;
+      expect(label().scrollWidth).toBeGreaterThan(label().clientWidth);
+      expect(getComputedStyle(label()).textOverflow).toBe("clip");
+
+      animation.finish();
+      await vi.waitFor(() => {
+        expect(label().style.textOverflow).toBe("");
+      });
+    });
+  });
 });

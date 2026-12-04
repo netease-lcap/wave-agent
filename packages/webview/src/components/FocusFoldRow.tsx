@@ -91,8 +91,14 @@ export const FocusFoldRow: React.FC<FocusFoldRowProps> = ({
   //
   // 记住的是「上一次的目标宽度」而不是某个中间值：文案两次变化之间隔着一整次
   // 工具调用，远长于这 160ms。
+  //
+  // 也别改成「文案立即换长、只让行尾 FLIP 平移」：文字变长后行尾的旧位置落在
+  // 文字中间，秒数与箭头会从字上滑过去（重叠 160ms），比省略号更难看。宽度
+  // 插值让行尾**跟着排版**一起走，是唯一不重叠的做法。
   const labelRef = useRef<HTMLSpanElement | null>(null);
   const labelWidthRef = useRef<number | null>(null);
+  /** 正在跑的宽度过渡：只有它仍是「当前这一个」时才轮到它恢复省略号。 */
+  const labelAnimationRef = useRef<Animation | null>(null);
   useLayoutEffect(() => {
     const el = labelRef.current;
     if (!el) return;
@@ -107,10 +113,30 @@ export const FocusFoldRow: React.FC<FocusFoldRowProps> = ({
     if (typeof el.animate !== "function") return;
     if (window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches)
       return;
-    el.animate([{ width: previous + "px" }, { width: width + "px" }], {
-      duration: 160,
-      easing: "ease",
-    });
+    // 过渡期间禁掉省略号：这几帧的宽度是插值出来的中间值，比新文案的自然宽窄，
+    // `text-overflow: ellipsis` 会把它当成「内容被截断」而在末尾吐出省略号 ——
+    // 文案换长的头几帧卡头就成了「正在执…」，正是那句早已去掉的「点点点」又
+    // 回来了（2026-12-05 用户报「工具和思考互切的瞬间能看到点点点」）。这段宽度
+    // 差只存在 160ms、不是内容真的超宽，所以过渡期间换成 clip（末尾切掉一点、
+    // 不吐省略号），动画结束再交回 CSS —— 真超宽时那条省略号照旧。
+    el.style.textOverflow = "clip";
+    const animation = el.animate(
+      [{ width: previous + "px" }, { width: width + "px" }],
+      {
+        duration: 160,
+        easing: "ease",
+      },
+    );
+    labelAnimationRef.current = animation;
+    const restoreEllipsis = () => {
+      // 下一次切换可能已经取消这一条、接上了新动画：那种情况下 clip 由新动画
+      // 负责，这里不能清（cancel 事件可能晚于那次 effect 派发）。
+      if (labelAnimationRef.current !== animation) return;
+      labelAnimationRef.current = null;
+      el.style.textOverflow = "";
+    };
+    animation.onfinish = restoreEllipsis;
+    animation.oncancel = restoreEllipsis;
   }, [label]);
 
   return (
