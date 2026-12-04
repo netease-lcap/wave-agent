@@ -147,7 +147,7 @@ describe("改动条的估高与路径拆分", () => {
     expect(fileNameOf("C:\\work\\main.ts")).toBe("main.ts");
     expect(fileNameOf("main.ts")).toBe("main.ts");
   });
-  it("工作区外的文件：这行只作记录，不给点击入口（spec 场景 34）", () => {
+  it("工作区外的文件：这行只作记录，不给点击入口（spec 场景 36）", () => {
     const onOpenFile = vi.fn();
     render(
       <Controlled

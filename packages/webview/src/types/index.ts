@@ -407,7 +407,7 @@ export interface DesktopPane {
   /**
    * 会话起点本身是一个 linked git worktree 时（勾 worktree 新建 / 恢复的会话，
    * 会话目录就是那个工作树），这里是它 fork 出来的主仓；否则不下发。环境卡的
-   * 「文件夹」行拿它当起点目录（spec desktop/desktop-session-rail.md 场景 35）。
+   * 「文件夹」行拿它当起点目录（spec desktop/desktop-session-rail.md 场景 39）。
    * 缺省（老宿主不下发）= 起点退回 `sessionCwd`。
    */
   repoRoot?: string;
@@ -793,7 +793,7 @@ export interface MessageListProps {
    * 改动条用来判「这个文件在不在会话的目录里」的根目录集合（工作目录 + 附加
    * 目录，工作目录在第一个）。不在里面的行只作记录、不给点击入口：差异面板走
    * git 树，工作区外的文件在那棵树里没有位置（spec
-   * desktop/desktop-session-rail.md 场景 34，口径同 CC 桌面端）。
+   * desktop/desktop-session-rail.md 场景 36，口径同 CC 桌面端）。
    * 缺席或空数组 = 不判，每一行都可点。
    */
   turnChangesRoots?: readonly string[];

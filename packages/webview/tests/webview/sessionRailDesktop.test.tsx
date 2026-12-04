@@ -85,7 +85,7 @@ describe("对话信息栏 · 桌面端落位", () => {
     await twoFrames();
 
     // 还没有可见消息＝新对话页：这一列此刻不可能出现，所以列本身、顶栏那颗开关、
-    // 以及它自己的取数三样都不该发生（spec desktop-session-rail.md 场景 51）。
+    // 以及它自己的取数三样都不该发生（spec desktop-session-rail.md 场景 55）。
     expect(document.querySelector(RAIL)).toBeNull();
     expect(screen.queryByTestId("rail-toggle-btn")).toBeNull();
     expect(
@@ -95,7 +95,7 @@ describe("对话信息栏 · 桌面端落位", () => {
     ).toBe(false);
 
     // 发出第一条消息后，列按偏好（这个套件开着它）与行宽照常出现，不需要用户再点
-    // 一次开关（场景 52）。
+    // 一次开关（场景 54）。
     act(() =>
       sendCommand("updateMessages", { messages: [FIRST_USER_MESSAGE] }),
     );
@@ -341,7 +341,7 @@ describe("对话信息栏 · 七张卡在真桌面布局里", () => {
     expect(drawn).toEqual(CARD_IDS);
   });
 
-  it("产出卡只列写出的文件，行尾是本会话写它的增删行数（场景 61–63）", async () => {
+  it("产出卡只列写出的文件，行尾是本会话写它的增删行数（场景 65–66）", async () => {
     renderDesktopApp();
     bootDesktopInSession({
       workdir: "/Users/dev/projects/wave-agent",
@@ -399,7 +399,7 @@ describe("对话信息栏 · 七张卡在真桌面布局里", () => {
     expect(within(card).getByText("1 个")).toBeTruthy();
   });
 
-  it("后台任务就地停：走的是与右侧面板同一条宿主命令（场景 53–56）", async () => {
+  it("后台任务就地停：走的是与右侧面板同一条宿主命令（场景 57–60）", async () => {
     const { vscode } = renderDesktopApp();
     bootDesktopInSession({ workdir: "/Users/dev/projects/wave-agent" });
     act(() =>
@@ -427,12 +427,12 @@ describe("对话信息栏 · 七张卡在真桌面布局里", () => {
       command: "stopBackgroundTask",
       taskId: "b1",
     });
-    // 命令已发出、回执未到：图标换转圈并禁用，同一时刻只有这一条（场景 54/56）。
+    // 命令已发出、回执未到：图标换转圈并禁用，同一时刻只有这一条（场景 58/60）。
     expect(stop.getAttribute("data-stopping")).toBe("true");
     expect(stop.getAttribute("aria-label")).toBe("正在停止任务");
     expect(stop.hasAttribute("disabled")).toBe(true);
 
-    // 宿主回执到了就恢复可点的「停止」—— 状态以宿主为准，不在本地自己猜（场景 55）。
+    // 宿主回执到了就恢复可点的「停止」—— 状态以宿主为准，不在本地自己猜（场景 59）。
     act(() => sendCommand("backgroundTaskStopped", { taskId: "b1" }));
     await twoFrames();
     const restored = within(tasksCard).getByTestId(
@@ -491,7 +491,7 @@ describe("对话信息栏 · 七张卡在真桌面布局里", () => {
 });
 
 /**
- * 环境卡在一个**起手就在工作树里**的会话上的三行（spec 场景 35/38）。
+ * 环境卡在一个**起手就在工作树里**的会话上的三行（spec 场景 39/42）。
  *
  * 桌面端勾 worktree 新建 / 恢复的会话，CLI 的会话目录本身就是那个工作树 ——
  * 「起点目录」只能靠宿主随 pane 下发的 `repoRoot` 认，否则文件夹行会写成工作树
@@ -660,7 +660,7 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
     const card = () => document.querySelector(CARD) as HTMLElement | null;
     expect(card()).toBeTruthy();
     expect(card()!.textContent).toContain("42%");
-    // 卡里是紧凑写法（千分位留给 /context 浮层那份精确读数，场景 81）。
+    // 卡里是紧凑写法（千分位留给 /context 浮层那份精确读数，场景 83）。
     expect(card()!.textContent).toContain("84K / 200K");
 
     // 下一轮（流式途中也行）：宿主再推一份就够，两行一起前进。
@@ -723,7 +723,7 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
     ).toBeNull();
   });
 
-  it("压缩收尾推来 0 时卡留在原处换一行灰字，新用量落地就换回来（场景 44/87）", async () => {
+  it("压缩收尾推来 0 时卡留在原处换一行灰字，新用量落地就换回来（场景 46/88）", async () => {
     await page.viewport(2100, 900);
     renderDesktopApp();
     bootDesktopInSession({});
@@ -767,7 +767,7 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
     expect(screen.queryByTestId("session-rail-context-hint")).toBeNull();
   });
 
-  it("卡头只留折叠箭头：收起只收正文，卡里没有第二个通往明细的入口（场景 83）", async () => {
+  it("卡头只留折叠箭头：收起只收正文，卡里没有第二个通往明细的入口（场景 84）", async () => {
     await page.viewport(2100, 900);
     renderDesktopApp();
     bootDesktopInSession({});
@@ -830,7 +830,7 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
     errors: [],
   };
 
-  it("列在屏上时另取一份构成报告，回包后卡里出现分段条与图例（场景 75/78）", async () => {
+  it("列在屏上时另取一份构成报告，回包后卡里出现分段条与图例（场景 77/80）", async () => {
     await page.viewport(2100, 900);
     const { vscode } = renderDesktopApp();
     bootDesktopInSession({});
@@ -871,7 +871,7 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
     expect(screen.queryByRole("progressbar")).toBeNull();
   });
 
-  it("构成报告取不到时退回单色条，不报错也不整卡消失（场景 77）", async () => {
+  it("构成报告取不到时退回单色条，不报错也不整卡消失（场景 79）", async () => {
     await page.viewport(2100, 900);
     const { vscode } = renderDesktopApp();
     bootDesktopInSession({});
@@ -960,7 +960,7 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
       }),
     );
     // 切会话时宿主会清掉上一条的用量、再推这一条的：没有它上下文卡整卡不渲染
-    // （场景 44），也就无从断言报告画在哪儿。
+    // （场景 46），也就无从断言报告画在哪儿。
     act(() =>
       sendCommand("contextUsage", {
         percent: 14,
@@ -970,7 +970,7 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
     );
   }
 
-  it("切换会话不串台：上一条的构成不画到这一条上，切回来它自己那份还在（场景 84）", async () => {
+  it("切换会话不串台：上一条的构成不画到这一条上，切回来它自己那份还在（场景 85）", async () => {
     await page.viewport(2100, 900);
     const { vscode } = renderDesktopApp();
     bootDesktopInSession({});
@@ -1044,7 +1044,7 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
     expect(screen.queryByTestId("session-rail-context-updated")).toBeNull();
   });
 
-  it("这一轮刷新失败时保留手上那份报告，卡里也不出现错误文案（场景 85）", async () => {
+  it("这一轮刷新失败时保留手上那份报告，卡里也不出现错误文案（场景 86）", async () => {
     await page.viewport(2100, 900);
     const { vscode } = renderDesktopApp();
     bootDesktopInSession({});
@@ -1065,7 +1065,7 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
     expect(card.querySelectorAll(".session-rail-context-segment")).toHaveLength(
       4,
     );
-    // 卡里没有「最后更新／本轮结束后自动刷新」这类新鲜度尾行（场景 86）：百分比实时推、
+    // 卡里没有「最后更新／本轮结束后自动刷新」这类新鲜度尾行（场景 87）：百分比实时推、
     // 构成报告按轮取，写在一行里读起来自相矛盾。
     expect(screen.queryByTestId("session-rail-context-updated")).toBeNull();
     expect(card.textContent).not.toContain("最后更新");
@@ -1098,12 +1098,12 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
   });
 
   /**
-   * 场景 79：取数的理由是「这条会话进了屏」。真机上从侧栏切到一条正在跑的会话时，
+   * 场景 80：取数的理由是「这条会话进了屏」。真机上从侧栏切到一条正在跑的会话时，
    * 宿主一次 setInitialState 就带着 streaming 落地，中间没有任何空闲帧 —— 按「只在
    * 空闲取」判据，这张卡会整轮只剩单色条；而刚发起、恰好撞上「消息已到、流式未起」
    * 那一帧的会话又能立刻显示明细。同一个操作两种结果（2026-12-05 现场反馈）。
    */
-  it("跑动中切到一条正在跑的会话也取一次，明细不必等这一轮结束（场景 79）", async () => {
+  it("跑动中切到一条正在跑的会话也取一次，明细不必等这一轮结束（场景 80）", async () => {
     await page.viewport(2100, 900);
     const { vscode } = renderDesktopApp();
     bootDesktopInSession({});
@@ -1153,7 +1153,7 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
     );
   }
 
-  it("同一条会话生成中不重取，本轮结束回到空闲才刷新（场景 79）", async () => {
+  it("同一条会话生成中不重取，本轮结束回到空闲才刷新（场景 80）", async () => {
     await page.viewport(2100, 900);
     const { vscode } = renderDesktopApp();
     bootDesktopInSession({});
@@ -1176,7 +1176,7 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
     expect(breakdownCount(vscode)).toBe(before + 1);
   });
 
-  it("列收起再展开，这条会话重新进屏就再取一次（场景 79）", async () => {
+  it("列收起再展开，这条会话重新进屏就再取一次（场景 80）", async () => {
     await page.viewport(2100, 900);
     const { vscode } = renderDesktopApp();
     bootDesktopInSession({});
@@ -1202,7 +1202,7 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
     expect(breakdownCount(vscode)).toBe(before + 1);
   });
 
-  it("从正在跑的会话切走只取一次：宿主两拍推送不算两轮（场景 79）", async () => {
+  it("从正在跑的会话切走只取一次：宿主两拍推送不算两轮（场景 80）", async () => {
     await page.viewport(2100, 900);
     const { vscode } = renderDesktopApp();
     bootDesktopInSession({});
@@ -1739,7 +1739,7 @@ describe("对话流本轮的改动条 · 点一行打开差异面板", () => {
 });
 
 /**
- * 面板占宽之后列的去留（spec desktop-session-rail.md 场景 46/47）。
+ * 面板占宽之后列的去留（spec desktop-session-rail.md 场景 48/49）。
  *
  * 阈值本身由 sessionRail.test.tsx 的函数级用例穷举；这里在真布局里钉一件事：
  * 面板占宽使剩余行宽掉到 900 以下时**整列不渲染**（不是缩成一条窄栏），面板自己
@@ -1786,11 +1786,11 @@ describe("对话信息栏 · 面板占宽到剩余不足 900 时整列让位", (
 });
 
 /**
- * 环境卡不列附加目录的接线（spec desktop-session-rail.md 场景 68–74）。
+ * 环境卡不列附加目录的接线（spec desktop-session-rail.md 场景 70–76）。
  *
  * 卡里不再有附加目录段：宿主推来列表、会话绑在本地还是远端，卡上都只剩主机 /
  * 文件夹 / 工作树 / 分支，也没有那颗「+」—— 加目录只有配置里的
- * `permissions.additionalDirectories`；列表仍照旧推给界面（改动条判根要用，场景 34）。
+ * `permissions.additionalDirectories`；列表仍照旧推给界面（改动条判根要用，场景 36）。
  */
 describe("对话信息栏 · 附加目录的接线", () => {
   /** 把分屏绑到一条会话上（`boundSessionId` 是列表归属与卡上各行的唯一依据）。 */
@@ -1821,7 +1821,7 @@ describe("对话信息栏 · 附加目录的接线", () => {
     act(() => sendCommand("contextUsage", { percent: 42 }));
     await twoFrames();
 
-    // 卡上没有任何加目录的入口（spec 场景 70）。
+    // 卡上没有任何加目录的入口（spec 场景 72）。
     expect(screen.queryByTestId("environment-add-directory")).toBeNull();
 
     act(() =>
@@ -1834,7 +1834,7 @@ describe("对话信息栏 · 附加目录的接线", () => {
     );
     await twoFrames();
 
-    // 列表推回来了也不画（spec 场景 68/69）：卡只回答主机 / 文件夹 / 工作树 / 分支。
+    // 列表推回来了也不画（spec 场景 70/71）：卡只回答主机 / 文件夹 / 工作树 / 分支。
     expect(screen.queryByTestId("environment-row-extra-folder-0")).toBeNull();
     expect(screen.queryByTestId("environment-row-extra-folder-1")).toBeNull();
     expect(screen.getByTestId("environment-row-directory")).toBeTruthy();

@@ -3308,7 +3308,7 @@ export class DesktopHost {
           workspaceRoot: p.agent ? this.workspaceRootOf(p.agent) : undefined,
           // 起点本身是工作树时（勾 worktree 新建 / 恢复的会话，CLI 起手就在工作树
           // 里）它 fork 出来的主仓：环境卡靠它认「起点目录」，否则会把工作树自己
-          // 当成起点、工作树行整行不出现（spec desktop-session-rail.md 场景 35）。
+          // 当成起点、工作树行整行不出现（spec desktop-session-rail.md 场景 39）。
           repoRoot: p.agent?.sessionRepoRoot,
         };
       }),
