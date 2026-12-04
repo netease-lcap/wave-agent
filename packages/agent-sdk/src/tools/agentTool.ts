@@ -109,7 +109,7 @@ export const agentTool: ToolPlugin = {
           run_in_background: {
             type: "boolean",
             description:
-              "Set to true to run this command in the background. Use Read to read the output later.",
+              "Agents run in the background by default and you are notified when one completes. Set to false only when your very next action depends on this agent's result and nothing else could usefully happen while it runs.",
           },
           isolation: {
             type: "string",
@@ -132,7 +132,7 @@ You must specify a subagent_type from that list, choosing the one whose descript
 
 - For broad codebase exploration that is not a needle query for a specific file, class, or function, use the ${AGENT_TOOL_NAME} tool with subagent_type=${EXPLORE_SUBAGENT_TYPE} instead of running search commands directly.
 - Prefer this tool over direct search commands for open-ended exploration that would fill your context with raw output.
-- Use \`run_in_background\` for work you can do in parallel; you are notified when it completes — do not sleep, poll, or guess at what it found.
+- Agents run in the background by default; you are notified when one completes — do not sleep, poll, or guess at what it found. Pass \`run_in_background: false\` only when your very next action depends on the result.
 - Use \`isolation: "worktree"\` when several agents will edit files in parallel: each agent then runs in its own temporary git worktree and reports that worktree's path, branch and change counts instead of touching the parent working directory.
 - Avoid duplicating work a subagent is already doing.`;
   },
@@ -148,9 +148,9 @@ When using the Agent tool, you must specify a subagent_type parameter to select 
 - When doing file search, prefer to use the ${AGENT_TOOL_NAME} tool in order to reduce context usage.
 - You should proactively use the ${AGENT_TOOL_NAME} tool with specialized agents when the task at hand matches the agent's description.
 - VERY IMPORTANT: When exploring the codebase to gather context or to answer a question that is not a needle query for a specific file/class/function, it is CRITICAL that you use the ${AGENT_TOOL_NAME} tool with subagent_type=${EXPLORE_SUBAGENT_TYPE} instead of running search commands directly.
-- You can optionally run agents in the background using the run_in_background parameter. When an agent runs in the background, you will be automatically notified when it completes — do NOT sleep, poll, or proactively check on its progress. Continue with other work or respond to the user instead.
+- Agents run in the background by default. When an agent runs in the background, you will be automatically notified when it completes — do NOT sleep, poll, or proactively check on its progress. Continue with other work or respond to the user instead.
 - **Parallel edits**: pass \`isolation: "worktree"\` to run an agent in its own temporary git worktree. Use it when several agents will edit files in parallel (or when an agent's build/edit work must not touch the current checkout). A worktree with changes is kept after the agent finishes and its path, branch and change counts are reported in the result — nothing is applied to the parent working directory automatically.
-- **Foreground vs background**: Use foreground (default) when you need the agent's results before you can proceed — e.g., research agents whose findings inform your next steps. Use background when you have genuinely independent work to do in parallel.
+- **Foreground vs background**: Pass \`run_in_background: false\` only when your very next action depends on the agent's result and nothing else could usefully happen while it runs — e.g., a research agent whose finding gates the edit you are about to make. Otherwise let it run in the background (the default) — this includes fire-and-forget work, independent investigations, and anything where the user might hand you something else in the meantime. Wanting the result "next" is not enough on its own.
 - **Don't peek.** The tool result includes an output file path — do not Read or tail it unless the user explicitly asks for a progress check. You get a completion notification; trust it. Reading the transcript mid-flight pulls the agent's tool noise into your context, which defeats the point of backgrounding.
 - **Don't race.** After launching, you know nothing about what the agent found. Never fabricate or predict agent results in any format — not as prose, summary, or structured output. The notification arrives as a user-role message in a later turn; it is never something you write yourself. If the user asks a follow-up before the notification lands, tell them the agent is still running — give status, not a guess.`;
   },
@@ -173,7 +173,12 @@ When using the Agent tool, you must specify a subagent_type parameter to select 
     const description = args.description as string;
     const prompt = args.prompt as string;
     const subagent_type = args.subagent_type as string;
-    const run_in_background = args.run_in_background as boolean;
+    // 默认后台（spec multi-agent/subagent「子代理前后台默认值」）：只有显式传
+    // false 才在前台同步跑。子代理（context.agentId 有值）派下层时一律同步——
+    // 后台完成通知要回到它的父会话，而父会话可能在通知到达前就结束了。
+    const run_in_background: boolean = context.agentId
+      ? false
+      : args.run_in_background !== false;
     const isolationArg = args.isolation;
 
     if (!description || typeof description !== "string") {

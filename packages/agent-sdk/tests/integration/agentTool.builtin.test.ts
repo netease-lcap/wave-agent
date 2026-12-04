@@ -120,6 +120,7 @@ describe("Agent Tool Integration with Built-in Subagents", () => {
           description: "Find TypeScript files",
           prompt: "Search for all .ts files in the src directory",
           subagent_type: "Explore",
+          run_in_background: false,
         },
         mockToolContext,
       );
@@ -140,14 +141,14 @@ describe("Agent Tool Integration with Built-in Subagents", () => {
           // lands at 1（spec multi-agent/subagent「子代理嵌套委派」）。
           parentSpawnDepth: 0,
         },
-        undefined,
+        false,
         expect.any(Function),
       );
       expect(mockSubagentManager.executeAgent).toHaveBeenCalledWith(
         mockInstance,
         "Search for all .ts files in the src directory",
         mockToolContext.abortSignal,
-        undefined,
+        false,
       );
 
       // Explore 是一次性内置代理：报告后面不带 agentId/usage 尾部，正文就是报告本身。
@@ -210,6 +211,7 @@ describe("Agent Tool Integration with Built-in Subagents", () => {
           description: "Research auth",
           prompt: "Analyze auth flow",
           subagent_type: "general-purpose",
+          run_in_background: false,
         },
         mockToolContext,
       );
@@ -308,6 +310,7 @@ describe("Agent Tool Integration with Built-in Subagents", () => {
           description: "Design auth implementation",
           prompt: "Design implementation plan for adding authentication",
           subagent_type: "Plan",
+          run_in_background: false,
         },
         mockToolContext,
       );
@@ -324,14 +327,14 @@ describe("Agent Tool Integration with Built-in Subagents", () => {
           model: "inherit",
           parentSpawnDepth: 0,
         },
-        undefined,
+        false,
         expect.any(Function),
       );
       expect(mockSubagentManager.executeAgent).toHaveBeenCalledWith(
         mockInstance,
         "Design implementation plan for adding authentication",
         mockToolContext.abortSignal,
-        undefined,
+        false,
       );
 
       // Plan 与 Explore 同属一次性内置代理，同样跳过尾部。
