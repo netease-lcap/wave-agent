@@ -67,7 +67,7 @@ describe("对话信息栏「产出」卡", () => {
     const name = rows[0].querySelector(".session-rail-output-name")!;
     expect(getComputedStyle(name).fontFamily).toContain("monospace");
 
-    // 行尾增删数：增绿删红（outputs.css 里与改动条同一组 gitDecoration token）。
+    // 行尾增删数：增绿删红（outputs.css 里与工具块同一组 gitDecoration token）。
     const add = rows[0].querySelector(".session-rail-output-add")!;
     const del = rows[0].querySelector(".session-rail-output-del")!;
     expect(add.textContent).toBe("+12");
@@ -78,6 +78,36 @@ describe("对话信息栏「产出」卡", () => {
     expect(rows[1].textContent).toBe("util.ts+4−0");
     // label 落在右侧次要信息位（在增删数之前），行文案仍以文件名为首。
     expect(rows[2].textContent).toBe("index.html运营活动原型+40−12");
+  });
+
+  it("行首按扩展名给文件类型图标，认不出的扩展名落通用图标", () => {
+    render(
+      <OutputsCard
+        items={[
+          { path: "/repo/src/app.ts" },
+          { path: "/repo/pages/index.html" },
+          { path: "/repo/notes.unknownext" },
+          { path: "/repo/Makefile" },
+        ]}
+      />,
+    );
+
+    const rows = screen.getAllByTestId(/^outputs-row-/);
+    // 图标在行内、在文件名之前（行本身可点时，图标也落在可点区域里）。
+    expect(rows[0].firstElementChild?.className).toContain(
+      "session-rail-output-icon",
+    );
+    // 断言锚解析出来的图标名（FileTypeIcon 的 data-file-type-icon），与文件树 /
+    // 交付清单同一套图标集；认不出的扩展名与没有扩展名的文件落通用文件图标。
+    const icons = rows.map((row) => row.querySelector("[data-file-type-icon]"));
+    expect(
+      icons.map((icon) => icon?.getAttribute("data-file-type-icon")),
+    ).toEqual(["typescript", "html", "default", "default"]);
+    // 盒 16 与文件树一行同档；纯装饰（文件名本身就是这一行的可访问名）。
+    expect(icons[0]!.getAttribute("width")).toBe("16");
+    expect(icons[0]!.getAttribute("aria-hidden")).toBe("true");
+    // 图标不带文字，行文案与没加图标时逐字相同。
+    expect(rows[0].textContent).toBe("app.ts");
   });
 
   it("没有增删行数时不画（「不知道」不是「0 行」）", () => {

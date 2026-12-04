@@ -15,7 +15,7 @@ import "../../styles/sessionRailCards/backgroundTasks.css";
  * **只做摘要** —— 命令行、日志尾巴都在右侧面板的
  * 「后台任务」视图里，给了 `onOpen` 就把箭头交给卡片壳去开那块。
  *
- * 运行中的行尾还有一颗「停止」（spec 场景 53–56）：它发的是与面板里那颗**同一条**
+ * 运行中的行尾还有一颗「停止」（spec 场景 57–60）：它发的是与面板里那颗**同一条**
  * 宿主命令，点下去先转圈并禁用，等宿主回执或任务快照落定再解除 —— 这两件事都在
  * `useBackgroundTaskStop` 里，卡只管画。按钮是定宽图标钮，且**每一行都占同一个槽**
  * （不能停的行留空）：状态字右端因此由槽左缘决定，运行中与已完成逐行对齐。
@@ -30,7 +30,7 @@ export interface BackgroundTasksCardProps extends SessionRailCardSlots {
   onOpen?: () => void;
   /** 停一条任务。不给就不渲染「停止」按钮（纯摘要视图）。 */
   onStop?: (taskId: string) => void;
-  /** 正在停的那一条：按钮换文案并禁用。同一时刻只会有一条（spec 场景 56）。 */
+  /** 正在停的那一条：按钮换文案并禁用。同一时刻只会有一条（spec 场景 58）。 */
   stoppingId?: string | null;
   maxRows?: number;
 }

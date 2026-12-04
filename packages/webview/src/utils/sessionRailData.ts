@@ -10,15 +10,15 @@ import { useHostMessage } from "./useHostMessage";
  * 产出卡不在这里 —— 它直接用 `conversationFiles.ts` 的 `collectConversationFiles`
  * （文件面板「本会话的文件」就是那一份，两个入口不该各派生一遍）。
  *
- * 「改动」不在这里：它已经改挂到对话流每一轮的末尾（`utils/turnChanges.ts`），
- * 按这一轮的工具调用算，不再是列里的一张卡。
+ * 「改动」不在这里：本会话改过哪些文件在右侧的差异面板里看（见
+ * `docs/specs/desktop/desktop-diff-panel.md`）。
  *
  * 为什么集中在一个文件：这几张卡的取数判据（什么时候算「有内容」、清空条件、去重口径）
  * 必须一致，否则会出现「列说这一块有内容、卡里却画不出东西」这类空壳。
  */
 
 /**
- * 环境卡的两个路径（spec desktop/desktop-session-rail.md 场景 35/36）：
+ * 环境卡的两个路径（spec desktop/desktop-session-rail.md 场景 39/40）：
  * `folder` = 会话的**起点目录**（CC 的 `Folder` 行同样是 `originCwd`），
  * `worktree` = 此刻的工作树（起点不是它时才给）。
  *

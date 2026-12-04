@@ -393,9 +393,9 @@ test("host scrollToBottom request does not override the reading position", async
 /**
  * Setup for the two nested-region cases below: a long reasoning block sits in
  * the list (`.reasoning-content` carries a max-height + overflow-y, so it
- * scrolls on its own) with a live stream below it. The block is finished and
- * collapsed by default (see the "思考块全程收起 + 流式尾部" story in
- * docs/specs/core/stream-content-updates.md), so the case expands it first.
+ * scrolls on its own) with a live stream below it. Reason blocks open by
+ * default (spec core/stream-content-updates.md「思考块默认展开、不计时」), so
+ * the region is already there and needs no click.
  */
 async function setupNestedScroll(page: Page) {
   const injector = new MessageInjector(page);
@@ -434,11 +434,8 @@ async function setupNestedScroll(page: Page) {
   });
   await page.waitForTimeout(300);
 
-  // 折叠态没有正文节点；本用例要的是一个自身可纵向滚动的区域，先手动展开。
-  await page.locator(".reasoning-header").first().click();
-  // 展开是「就地长高」，会先解除钉底（ReasoningBlockView → ScrollHoldContext），
-  // 所以展开后列表**不再**贴底，得显式滚回去——本用例要从「跟随中」起手。
-  // 到底会重新钉上（useVirtualRows 的 scroll 分类）。
+  // 默认展开，正文节点直接就在。等它渲染出来，再把列表滚回底部——本用例要从
+  // 「跟随中」起手（到底会重新钉上，useVirtualRows 的 scroll 分类）。
   await page.waitForSelector(".reasoning-content");
   await page.evaluate(() => {
     const c = document.getElementById("messagesContainer") as HTMLElement;
@@ -604,6 +601,22 @@ test("expanding a block in place keeps the clicked row still instead of pinning"
   });
   await webviewPage.waitForTimeout(300);
 
+  // 思考块默认就是展开的（spec「思考块默认展开、不计时」）。这条用例要量的是
+  // 「点卡头就地变高」，所以先点一次把它收起，回到折叠起点。
+  await webviewPage.evaluate(() => {
+    const h = document.querySelector<HTMLElement>(".reasoning-header");
+    if (!h) throw new Error("no reasoning header");
+    h.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  });
+  await webviewPage.waitForSelector(".reasoning-content", {
+    state: "detached",
+  });
+  // 收起是就地变矮：钉底若已被解除，等列表自己贴回去（本用例从「跟随中」起手）。
+  await webviewPage.waitForFunction(() => {
+    const c = document.getElementById("messagesContainer") as HTMLElement;
+    return c.scrollHeight - c.scrollTop - c.clientHeight <= 2;
+  });
+
   // 卡头相对列表视口顶边的位置：视口坐标才是「被点的那一行有没有动」的判据
   // （钉底时 scrollTop 会跟着长高一起变，用内容坐标看不出差别）。
   const headerTop = () =>
@@ -621,7 +634,7 @@ test("expanding a block in place keeps the clicked row still instead of pinning"
   expect(before).not.toBeNull();
   expect(before!.gap).toBeLessThanOrEqual(2);
 
-  // 折叠态没有正文节点；点卡头把它就地展开。
+  // 此刻是折叠态（上面先收起了）；点卡头把它就地展开。
   await webviewPage.evaluate(() => {
     const h = document.querySelector<HTMLElement>(".reasoning-header");
     if (!h) throw new Error("no reasoning header");

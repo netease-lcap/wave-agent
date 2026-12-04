@@ -105,7 +105,7 @@ export interface ContextLegendRow {
 }
 
 /**
- * 卡里的分类图例（spec desktop-session-rail.md 场景 75/76）。
+ * 卡里的分类图例（spec desktop-session-rail.md 场景 77）。
  *
  * `used` 按体积降序 —— 列里只有几行，用户要的是「谁最大」；超过 `limit` 行时折成
  * 「前 `limit`-1 项 + 其他（N 项）」，tokens 取这几类的合计。`buffer` / `free` 不

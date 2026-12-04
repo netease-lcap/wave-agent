@@ -4,7 +4,6 @@ import {
 } from "wave-agent-sdk/constants";
 import type { Message, MessageBlock } from "../types";
 import { readDeliveredFiles } from "./deliveredFiles";
-import type { TurnChange } from "./turnChanges";
 
 /**
  * Focus 视图的布局项。
@@ -56,6 +55,16 @@ export interface FocusFoldItem {
    */
   live: boolean;
   runningToolName?: string;
+  /**
+   * 这一轮开始的时刻（Unix ms）：进行态卡头行尾的秒数从它算起（spec
+   * ui/focus-view.md 场景 3）。
+   *
+   * 只有 `live` 的卡带它；结算卡不带（时长只属于进行态）。起点取这一轮第一条
+   * 助手消息的 `timestamp`（SDK 在流开始时写入）——工具块没有开始时间，一轮里
+   * 也不一定有思考，消息时间是每一轮都有的那个。切会话再切回来时消息由宿主原样
+   * 重推，这个值不变，所以秒数接着累计，不归零。
+   */
+  liveStartedAt?: number;
 }
 
 export interface FocusMessageItem {
@@ -121,35 +130,11 @@ export interface FocusCompactionItem {
   foldKey?: string;
 }
 
-/**
- * 本轮的改动条（spec desktop/desktop-session-rail.md「对话流本轮的改动条」）。
- *
- * 它不是这一轮正文的一部分，而是这一轮的**结果汇总**，因此固定排在列表最后一行
- * —— 「正在压缩对话」这类不属于该轮、却在轮后出现的进行态行都排在它之上。它要是
- * 并进轮尾正文那一行，卡片所在的那段高度就没有时间线竖线（卡片不在
- * `.timeline-row` 里），后面的行还会被它顶到下面。
- *
- * 历史轮次的条不走这里：那些条挂在自己那一轮的行内（见 MessageList 的
- * turnChangesByRow），跟着消息一起滚。
- */
-export interface FocusTurnChangesItem {
-  kind: "turn-changes";
-  /** 虚拟列表的行 key：全局只有一个这一行。 */
-  key: string;
-  /**
-   * 展开态的 key = 这一轮的标识（轮首用户消息 id）：它跟着**轮**走，而 `key`
-   * 跟着**行**走 —— 新一轮开始时这是同一行，但已经不是同一轮了。
-   */
-  expandKey: string;
-  changes: TurnChange[];
-}
-
 export type FocusItem =
   | FocusFoldItem
   | FocusMessageItem
   | FocusNoticeItem
-  | FocusCompactionItem
-  | FocusTurnChangesItem;
+  | FocusCompactionItem;
 
 export interface FocusItems {
   items: FocusItem[];
@@ -158,11 +143,6 @@ export interface FocusItems {
    * 在卡里，这里就是卡头行；展开态下是卡内第一段的行。没有可见片段时为 -1。
    */
   rowIndexByMessageIndex: number[];
-  /**
-   * 可见消息下标 → 这条消息**最后一条可见片段**所在的行。历史轮的改动条挂在
-   * 这一行（它是那一轮结果的收尾），所以不能按「消息」的粗粒度取首行。
-   */
-  lastRowByMessageIndex: number[];
 }
 
 /**
@@ -368,6 +348,21 @@ function openToolName(message: Message): string | undefined {
   return name;
 }
 
+/**
+ * 这一轮开始的时刻（Unix ms）：这一轮第一条助手消息的 `timestamp`。
+ *
+ * 只给进行态卡头的秒数用（spec ui/focus-view.md 场景 3）。`timestamp` 由 SDK 在
+ * 流开始、建这条消息时写入（ISO 8601），切会话重推快照时原样带回来 —— 所以切走
+ * 再切回，秒数接着累计而不是从零重来。缺失或解析不出数字时返回 `undefined`
+ * （界面上就不显示时长，不显示 0s）。
+ */
+function turnStartedAt(run: Message[]): number | undefined {
+  const timestamp = run[0]?.timestamp;
+  if (typeof timestamp !== "string") return undefined;
+  const startedAt = Date.parse(timestamp);
+  return Number.isNaN(startedAt) ? undefined : startedAt;
+}
+
 function countToolBlocks(messages: Message[]): {
   calls: number;
   errors: number;
@@ -524,17 +519,15 @@ export function buildFocusItems(
 ): FocusItems {
   const items: FocusItem[] = [];
   const rowIndexByMessageIndex: number[] = new Array(messages.length).fill(-1);
-  const lastRowByMessageIndex: number[] = new Array(messages.length).fill(-1);
 
   if (notice)
     items.push({ kind: "notice", key: "transcript-notice", text: notice });
 
-  /** 记下「片段 → 行」：首行只认第一次，末行每段都覆盖。 */
+  /** 记下「片段 → 行」：首行只认第一次。 */
   const recordRow = (messageIndex: number, rowIndex: number) => {
     if (rowIndexByMessageIndex[messageIndex] < 0) {
       rowIndexByMessageIndex[messageIndex] = rowIndex;
     }
-    lastRowByMessageIndex[messageIndex] = rowIndex;
   };
 
   const pushMessage = (
@@ -588,7 +581,7 @@ export function buildFocusItems(
       pushMessage(message, index, index === messages.length - 1),
     );
     pushCompaction();
-    return { items, rowIndexByMessageIndex, lastRowByMessageIndex };
+    return { items, rowIndexByMessageIndex };
   }
 
   let index = 0;
@@ -713,6 +706,7 @@ export function buildFocusItems(
           recordRow(messageIndex, items.length);
         }
       }
+      const live = isLastFold && liveTurn;
       items.push({
         kind: "fold",
         key: foldKey,
@@ -723,8 +717,9 @@ export function buildFocusItems(
         callCount: calls,
         errorCount: errors,
         hasReasoning: hasReasoningBlock(folded),
-        live: isLastFold && liveTurn,
+        live,
         runningToolName,
+        liveStartedAt: live ? turnStartedAt(run) : undefined,
       });
       if (expanded) {
         // 展开态：卡里的过程片段各自成行，顺序与卡外同序；卡外那半仍留在卡外。
@@ -746,5 +741,5 @@ export function buildFocusItems(
 
   pushCompaction();
 
-  return { items, rowIndexByMessageIndex, lastRowByMessageIndex };
+  return { items, rowIndexByMessageIndex };
 }

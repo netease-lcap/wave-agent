@@ -346,8 +346,7 @@ export interface SessionRailExpanderProps {
  *
  * 这一行必须是按钮：折起来的行在列里没有第二个入口（列只有 280px，也没有悬停
  * 浮层），做成纯文字就等于那几条永远看不到。点一次把折起来的全展开，再点收回
- * —— 与对话流改动条（`turn-changes-more`）同一套口径与文案，界面上说中文，
- * 不搬 CC 的 `Show more / Show less`。
+ * —— 界面上说中文，不搬 CC 的 `Show more / Show less`。
  */
 export const SessionRailExpander: React.FC<SessionRailExpanderProps> = ({
   expanded,

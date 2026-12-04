@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, render, screen, fireEvent } from "@testing-library/react";
 import { FocusFoldRow } from "../../src/components/FocusFoldRow";
 import type { FocusFoldItem } from "../../src/utils/focusItems";
 import { MockDataGenerator } from "../fixtures/mockData";
@@ -167,5 +167,79 @@ describe("FocusFoldRow", () => {
   it("没有任何工具与思考的一轮退成「过程」", () => {
     renderRow(foldItem({ live: false, callCount: 0, hasReasoning: false }));
     expect(screen.getByTestId("focus-fold").textContent).toContain("过程");
+  });
+
+  describe("进行态运行时长", () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("进行态卡头行尾带这一轮已运行的秒数，并每秒递增", () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(10_000);
+      renderRow(
+        foldItem({
+          live: true,
+          liveStartedAt: 4_000,
+          runningToolName: "Bash",
+        }),
+      );
+
+      const text = () => screen.getByTestId("focus-fold").textContent ?? "";
+      expect(text()).toContain("正在执行 Bash…");
+      expect(text()).toContain("6s");
+
+      act(() => {
+        vi.advanceTimersByTime(3000);
+      });
+      expect(text()).toContain("9s");
+      // 秒数是新增的那一段，不是把进行态计数又放回来了。
+      expect(text()).not.toContain("次工具调用");
+      expect(text()).not.toContain("个失败");
+    });
+
+    it("切走再切回来时秒数接着累计，不从零计", () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(10_000);
+      const startedAt = 4_000;
+      const first = renderRow(
+        foldItem({ live: true, liveStartedAt: startedAt }),
+      );
+      expect(screen.getByTestId("focus-fold").textContent).toContain("6s");
+      first.unmount();
+
+      // 视口离开这一页过了一分钟：同一轮、同一条起点消息，重新挂载后继续累计。
+      vi.setSystemTime(64_000);
+      renderRow(foldItem({ live: true, liveStartedAt: startedAt }));
+      expect(screen.getByTestId("focus-fold").textContent).toContain("60s");
+    });
+
+    it("秒数不进按钮的可访问名（读屏只读一遍摘要）", () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(10_000);
+      renderRow(
+        foldItem({
+          live: true,
+          liveStartedAt: 4_000,
+          runningToolName: "Bash",
+        }),
+      );
+
+      expect(screen.getByRole("button", { name: "正在执行 Bash…" })).toBe(
+        screen.getByTestId("focus-fold-head"),
+      );
+    });
+
+    it("没有起点时间（缺 timestamp 的老转录）时不显示时长，不写 0s", () => {
+      renderRow(foldItem({ live: true, runningToolName: "Bash" }));
+      expect(screen.getByTestId("focus-fold").textContent).not.toMatch(/\d+s/);
+    });
+
+    it("结算态不带运行时长（时长只属于进行态）", () => {
+      renderRow(foldItem({ live: false, callCount: 3, liveStartedAt: 4_000 }));
+      const text = screen.getByTestId("focus-fold").textContent ?? "";
+      expect(text).toContain("3 次工具调用");
+      expect(text).not.toMatch(/\d+s/);
+    });
   });
 });

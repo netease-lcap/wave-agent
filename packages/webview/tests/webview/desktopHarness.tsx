@@ -101,7 +101,7 @@ export function bootDesktop(options: {
 
 /**
  * 一条最普通的用户消息。对话信息栏在「新对话页」（还没有任何可见消息）上整列
- * 不出现（spec desktop-session-rail.md 场景 51），所以凡是要量这一列的用例都得
+ * 不出现（spec desktop-session-rail.md 场景 55），所以凡是要量这一列的用例都得
  * 先让会话真正开始 —— 下面那个 helper 就是那条消息。
  */
 export const FIRST_USER_MESSAGE = {

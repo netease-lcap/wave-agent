@@ -58,6 +58,7 @@ export const useInputManager = (
     onCompact,
     onReloadPlugins,
     onRenameSession,
+    onBranchSession,
     onPlanCommand,
     onContextCommand,
     onToggleFocusView,
@@ -297,6 +298,8 @@ export const useInputManager = (
                 await onReloadPlugins?.();
               } else if (command === "rename") {
                 await onRenameSession?.(effect.args);
+              } else if (command === "branch") {
+                await onBranchSession?.(effect.args);
               } else if (command === "remote-control") {
                 dispatch({ type: "SET_SHOW_REMOTE_CONTROL", payload: true });
               } else if (command === "plan") {
@@ -336,6 +339,7 @@ export const useInputManager = (
     onCompact,
     onReloadPlugins,
     onRenameSession,
+    onBranchSession,
     onPlanCommand,
     onContextCommand,
     onToggleFocusView,

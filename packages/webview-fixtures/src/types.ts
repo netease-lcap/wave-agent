@@ -304,7 +304,7 @@ export interface DesktopPaneInfo {
    * 会话起点本身是一个 linked git worktree 时它 fork 出来的主仓（勾 worktree
    * 新建 / 恢复的会话，会话目录就是那个工作树）；否则缺省。环境卡的「文件夹」
    * 行拿它当起点目录，否则会把工作树自己当成起点（spec
-   * `desktop/desktop-session-rail.md` 场景 35）。缺省 = 旧宿主，渲染端回落
+   * `desktop/desktop-session-rail.md` 场景 39）。缺省 = 旧宿主，渲染端回落
    * `sessionCwd`。
    */
   repoRoot?: string;
@@ -719,25 +719,6 @@ export interface UpdateWorkdirMessage extends HostToWebviewMessageBase {
    * 缺省（老宿主 / 刚删光会话）：页面回落为原样显示绝对路径。
    */
   workdir?: string;
-}
-
-/**
- * 一个分屏会话的附加目录，推给界面（改动条的根目录判据用）。
- *
- * 与 `desktopGitBranches` 同构：这是**会话状态**，不是布局，所以不走
- * `desktopPanes`/`setInitialState`，自己一条消息 —— 用户点卡上的「+」加完目录时，
- * 界面要当场多一行，而重发整份会话快照只为这一个字段不合适。
- *
- * `sessionId` 是归属键（必填）：加目录 / 拉列表途中分屏可能换了会话，晚到的旧列表
- * 在渲染期按会话号过滤掉，不会被画到新会话上。
- */
-export interface DesktopAdditionalDirectoriesMessage
-  extends HostToWebviewMessageBase {
-  command: "desktopAdditionalDirectories";
-  /** 这份列表属于哪条会话。 */
-  sessionId: string;
-  /** 本会话此刻生效的附加目录（绝对路径，配置里的与本会话临时授权的合并去重）。 */
-  directories: string[];
 }
 
 export interface DesktopGitBranchesMessage extends HostToWebviewMessageBase {
@@ -2302,7 +2283,6 @@ export type HostToWebviewMessage =
   | UpdatePermissionModeMessage
   | UpdateWorkdirMessage
   | DesktopGitBranchesMessage
-  | DesktopAdditionalDirectoriesMessage
   | DesktopWorktreeCreatedMessage
   | DesktopForwardPortResultMessage
   | DesktopFileContentMessage
@@ -2430,10 +2410,6 @@ export type HostToWebviewMessage =
 type ReplyAttribution = {
   // 作用域查询：作用域字段作归属键（渲染期键控过滤或过期即弃均可）。
   desktopGitBranches: "workdir";
-  // 会话作用域查询：归属键是**会话号**而不是 requestId。取列表 / 加目录途中分屏可以
-  // 换绑，晚到的那份只属于它自己那条会话，落不到新会话上；会话没换时它就是要画的
-  // 那份，所以不需要「过期即弃」。
-  desktopAdditionalDirectories: "sessionId";
   projectSettings: "workdir";
   hooksConfigResponse: "scope";
   mcpConfigResponse: "scope";
@@ -2577,7 +2553,6 @@ type ReplyAttributionSatisfied = {
 // 吸收，整体检查恒绿（probe 验证过的坑）。
 export const replyAttributionLocked = {
   desktopGitBranches: true,
-  desktopAdditionalDirectories: true,
   projectSettings: true,
   hooksConfigResponse: true,
   mcpConfigResponse: true,

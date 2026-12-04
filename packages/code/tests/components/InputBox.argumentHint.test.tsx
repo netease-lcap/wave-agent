@@ -149,6 +149,15 @@ describe("InputBox 参数提示", () => {
     );
   });
 
+  it("`/branch` 的名字可选，手打后给出 [name] 形状", async () => {
+    const { stdin, lastFrame } = render(<InputBox />);
+
+    stdin.write("/branch ");
+    await vi.waitFor(() =>
+      expect(stripAnsiColors(lastFrame() ?? "")).toContain("[name]"),
+    );
+  });
+
   it("只打开选择器的内置命令不给提示——提示只写给真正接参数的那几条", () => {
     // CC 的 `/model` 收 `[model]`（它支持手打模型名），我们的 `/model` 只打开
     // 模型选择器：给它一句提示等于教用户往一个不会被读取的位置写字。
@@ -158,6 +167,7 @@ describe("InputBox 参数提示", () => {
     // `/export <filename>` 与 CC 一样直接落盘、跳过选择浮层，所以它有提示；
     // `/focus [on|off]` 真的读参数（裸命令才是取反），提示写的是可选值。
     expect(hinted.sort()).toEqual([
+      "branch",
       "btw",
       "compact",
       "export",

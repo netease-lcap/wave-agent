@@ -79,8 +79,8 @@ export type RequestMethod =
   // shape as `getImagePreview`, different gate: that one is authorised by the
   // decoded raster container, this one by "are these bytes text at all".
   | "getTextPreview"
-  // 会话此刻生效的附加目录（读侧）：安全区检查、系统提示词与桌面端改动条判根
-  // 用的是同一份并集 —— `permissions.additionalDirectories` 加上会话内批准
+  // 会话此刻生效的附加目录（读侧）：安全区检查与系统提示词用的是同一份并集 ——
+  // `permissions.additionalDirectories` 加上会话内批准
   // （越界确认弹窗）临时加进来的那些。
   | "getAdditionalDirectories"
   | "getMcpServers"

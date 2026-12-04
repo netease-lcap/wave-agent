@@ -100,7 +100,14 @@ import {
   type InteractionContext,
 } from "./services/interactionService.js";
 import { ConfigurationService } from "./services/configurationService.js";
-import { setSessionCustomTitle } from "./services/session.js";
+import {
+  branchSessionTranscript,
+  deriveBranchTitle,
+  generateSessionId,
+  getFirstMessageContent,
+  listSessions,
+  setSessionCustomTitle,
+} from "./services/session.js";
 import { Container } from "./utils/container.js";
 import { setupAgentContainer } from "./utils/containerSetup.js";
 import {
@@ -1938,6 +1945,64 @@ export class Agent {
     if (applied) {
       this.messageManager.setCustomTitle(applied);
     }
+  }
+
+  /**
+   * 派生当前对话：复制成一条新会话并切过去（`/branch`，spec
+   * `commands/branch-command.md`）。
+   *
+   * 复制从**转录文件**取，不从内存里的上下文取：内存里只剩最后一个压缩边界之后
+   * 的消息，而派生会话要能 `/rewind` 回压缩之前。原会话文件逐字节不变，派生出来
+   * 的就是一条普通会话——其余每个命令在它上面的行为与普通会话一致。
+   *
+   * @param name - 新会话的标题。不给时是 `<原标题> (Branch)`，被占用就递增成
+   *        `(Branch 2)`、`(Branch 3)`…
+   * @returns 新会话的 id 与标题；空对话或正在跑一轮时返回 null（什么都不做）。
+   */
+  public async branchSession(
+    name?: string,
+  ): Promise<{ sessionId: string; title: string } | null> {
+    // 与 `/clear`、`/rewind` 同一口径：不在回复中途把会话换走，直接忽略。
+    if (this.aiManager.isLoading) {
+      return null;
+    }
+    if (this.messageManager.getMessages().length === 0) {
+      return null;
+    }
+
+    // 复制之前，到目前为止产生的一切都得在盘上。
+    await this.messageManager.saveSession();
+
+    const sourceSessionId = this.sessionId;
+    // 会话起点（SessionWorkdir），不是「会动的」那个目录：派生会话要落在同一条
+    // 会话所属的项目里，而不是 agent 最后一次 `cd` 到的地方。
+    const workdir = this.sessionWorkdir;
+
+    const requestedName = (name ?? "").trim();
+    const title =
+      requestedName ||
+      deriveBranchTitle(
+        this.messageManager.getCustomTitle() ??
+          (await getFirstMessageContent(sourceSessionId, workdir)),
+        (await listSessions(workdir)).map(
+          (session) => session.customTitle ?? session.firstMessage ?? "",
+        ),
+      );
+
+    const newSessionId = generateSessionId();
+    await branchSessionTranscript(
+      sourceSessionId,
+      newSessionId,
+      workdir,
+      title,
+      // 会话可能从别的项目目录恢复进来：抄它真正所在的那个文件。
+      this.messageManager.getTranscriptPath(),
+    );
+
+    // 走 restore 才让新会话是一等公民：SessionStart（source: resume）照常触发，
+    // 各个 manager 也从这里起跟着新 id 走。
+    await this.restoreSession(newSessionId, { workdir });
+    return { sessionId: newSessionId, title };
   }
 
   /** Shared wiring for the InteractionService entry points. */

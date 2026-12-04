@@ -129,7 +129,7 @@ export function describeContextUsage(usage: {
 }): ContextUsageView | undefined {
   const percent = toContextPercent(usage.percent);
   // 0 与「未知」同义：宿主在压缩刚收尾时推的就是 0（spec ui/context-usage-indicator
-  // 场景 4 与 desktop-session-rail 场景 44/87），照数字画就是一张「0%」的假卡。
+  // 场景 4 与 desktop-session-rail 场景 46/88），照数字画就是一张「0%」的假卡。
   if (percent === undefined || percent <= 0) return undefined;
   return {
     percent,

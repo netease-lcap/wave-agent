@@ -539,10 +539,10 @@
   overflow-y: auto;
 }
 
-/* 思考块的头部在生成中与结束后必须**同高**：生成中是「标题 + 尾部」、结束后是
-   「标题 + 折叠箭头」，尾部消失、箭头出现只改变横向内容，行高恒定 18px（与
-   `.tool-block` 同口径）。否则生成结束的那一刻整行高矮变一次，它上方工具块里的
-   可点路径会跟着移位，点下去落到别的东西上。 */
+/* 头部恒定 18px（与 `.tool-block` 同口径）：生成中只有「思考」，结束后多一颗
+   折叠箭头，只改变横向内容、行高不变。正文默认展开（spec
+   core/stream-content-updates.md「思考块默认展开、不计时」），展开 / 收起由用户
+   决定。 */
 .reasoning-header {
   display: flex;
   align-items: center;
@@ -592,8 +592,9 @@ button.reasoning-header {
   color: var(--vscode-editor-foreground);
 }
 
-/* 生成中的尾部：与工具块 `.compact-params` 同一观感（11px、次要色、跟在标题
-   后面同一行）。不换行、超宽则在尾部裁掉，宽度变化不影响行高。 */
+/* 流式尾部（与工具块 `.compact-params` 同一观感：11px、次要色、跟在标题后面
+   同一行；不换行、超宽则在尾部裁掉）。思考块不再用它——它现在只由「正在压缩
+   对话」那颗临时块使用（见 MessageList 的压缩提示）。 */
 .reasoning-tail {
   flex: 1 1 auto;
   min-width: 0;

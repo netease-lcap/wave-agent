@@ -205,7 +205,7 @@ describe("对话信息栏 · 后台任务卡", () => {
 
     unmount();
 
-    // 命令已发出、回执未到：图标换转圈并禁用（spec 场景 54）。
+    // 命令已发出、回执未到：图标换转圈并禁用（spec 场景 58）。
     render(
       <BackgroundTasksCard tasks={tasks} onStop={onStop} stoppingId="t1" />,
     );

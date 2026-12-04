@@ -5,7 +5,7 @@ import { ContextCard } from "../../src/components/sessionRailCards/ContextCard";
 
 /**
  * 对话信息栏「上下文」卡的展示口径（spec desktop-session-rail.md「列里的一张卡」
- * 与「上下文卡里直接看构成、就地压缩」场景 75–81）。
+ * 与「上下文卡里直接看构成、就地压缩」场景 77–82）。
  *
  * 这一层只钉「给了数之后用户看到的字」：卡头的百分比文字、tokens 的紧凑写法、
  * 分段条与图例的行数与折行、压缩按钮的回调、空数据整卡不出现。数据从哪
@@ -63,7 +63,7 @@ describe("上下文卡", () => {
     ).toBe("42%");
   });
 
-  it("tokens 行写紧凑写法而不是千分位（场景 81）", () => {
+  it("tokens 行写紧凑写法而不是千分位（场景 82）", () => {
     render(
       <ContextCard usedPercent={42} usedTokens={12345} windowTokens={200000} />,
     );
@@ -74,7 +74,7 @@ describe("上下文卡", () => {
     );
   });
 
-  it("用量还没推过来时卡片仍在：卡头不写百分比，正文只留一行灰字（场景 44）", () => {
+  it("用量还没推过来时卡片仍在：卡头不写百分比，正文只留一行灰字（场景 46）", () => {
     // 这张卡回答的是「这条会话还有多少空间」，那个问题在拿到第一个数之前也存在 ——
     // 所以不是整卡不渲染，而是换一句话说（空会话看不到它，是整列在新对话页不出现）。
     render(<ContextCard usedTokens={12345} />);
@@ -90,7 +90,7 @@ describe("上下文卡", () => {
     );
   });
 
-  it("压缩刚收尾推来 0 时不消失，也不画「0% 已用」，且不挂「压缩对话」（场景 44/87）", () => {
+  it("压缩刚收尾推来 0 时不消失，也不画「0% 已用」，且不挂「压缩对话」（场景 46/88）", () => {
     // 宿主在压缩刚结束时推的是 0（SDK 用它表达「还没有实测用量」），照数字画是一张
     // 「0%」的假卡；整卡撤掉又是「压缩期间卡消失几秒再回来、下面几张卡跟着跳一次」
     // （2026-12-02 现场反馈）。两头都不对，所以留卡换文案。
@@ -103,7 +103,7 @@ describe("上下文卡", () => {
     expect(screen.getByTestId("session-rail-context-hint")).toBeInTheDocument();
   });
 
-  it("那一轮还在跑时灰字说「下一次响应后显示新的用量。」（场景 44）", () => {
+  it("那一轮还在跑时灰字说「下一次响应后显示新的用量。」（场景 46）", () => {
     // 百分比是实时推的（每完成一次模型请求就一份），压缩收尾后缺的只是「下一次请求
     // 的用量」—— 所以这一档不说「等本轮结束」，那是构成报告那条的口径。
     render(<ContextCard usedPercent={0} turnRunning />);
@@ -135,7 +135,7 @@ describe("上下文卡", () => {
     ).toBe("100%");
   });
 
-  it("卡头只有折叠箭头，卡里没有第二个通往明细的入口（场景 83）", () => {
+  it("卡头只有折叠箭头，卡里没有第二个通往明细的入口（场景 84）", () => {
     // 上下文卡的明细不是一个右侧面板：卡头那颗箭头按下去开的是输入框上方的浮层，
     // 与折叠箭头同族并排、落点却不同 —— 照着折叠去点会被浮层挡住（2026-12-01 现场
     // 反馈）。卡里也不另放「完整明细」：CC 桌面端的 rail 卡底只有「压缩对话」（同日
@@ -168,7 +168,7 @@ describe("上下文卡", () => {
     expect(screen.queryByTestId("session-rail-context-tokens")).toBeNull();
   });
 
-  it("有构成报告时分段条按分类切段，图例每行给色块+名称+tokens+百分比（场景 75）", () => {
+  it("有构成报告时分段条按分类切段，图例每行给色块+名称+tokens+百分比（场景 77）", () => {
     const breakdown = breakdownWith([
       category("systemPrompt", "used", 6000),
       category("messages", "used", 20000),
@@ -215,7 +215,7 @@ describe("上下文卡", () => {
     ).toHaveTextContent("—");
   });
 
-  it("used 分类多于 6 项时折成前 5 项 + 「其他（N 项）」（场景 76）", () => {
+  it("used 分类多于 6 项时折成前 5 项 + 「其他（N 项）」（场景 77）", () => {
     const breakdown = breakdownWith([
       category("systemPrompt", "used", 1000),
       category("systemTools", "used", 1000),
@@ -238,7 +238,7 @@ describe("上下文卡", () => {
     expect(other).toHaveTextContent("2K");
   });
 
-  it("构成报告取不到时退回单色条 + tokens 行，不报错也不整卡消失（场景 77）", () => {
+  it("构成报告取不到时退回单色条 + tokens 行，不报错也不整卡消失（场景 79）", () => {
     render(
       <ContextCard usedPercent={42} usedTokens={12345} windowTokens={200000} />,
     );
@@ -253,7 +253,7 @@ describe("上下文卡", () => {
     );
   });
 
-  it("卡里没有「最后更新 {time}／本轮结束后自动刷新」这类尾行（场景 86）", () => {
+  it("卡里没有「最后更新 {time}／本轮结束后自动刷新」这类尾行（场景 87）", () => {
     // 百分比实时推、构成报告按轮取，两种节奏写在同一行里就自相矛盾（2026-12-02
     // 现场反馈「到底是实时更新还是本轮结束后更新」）—— 卡到图例为止。
     render(
@@ -273,7 +273,7 @@ describe("上下文卡", () => {
     expect(card).not.toHaveTextContent("本轮结束后");
   });
 
-  it("给了 onCompact 才出现「压缩对话」，点了回调一次（场景 79/80）", () => {
+  it("给了 onCompact 才出现「压缩对话」，点了回调一次（场景 81）", () => {
     const onCompact = vi.fn();
     const { unmount } = render(<ContextCard usedPercent={42} />);
     expect(
@@ -281,7 +281,7 @@ describe("上下文卡", () => {
     ).not.toBeInTheDocument();
     unmount();
 
-    // 生成中照常可点：不自己发明禁用条件（场景 80）。
+    // 生成中照常可点：不自己发明禁用条件（场景 81）。
     render(<ContextCard usedPercent={42} onCompact={onCompact} />);
     const button = screen.getByRole("button", { name: "压缩对话" });
     expect(button).not.toBeDisabled();

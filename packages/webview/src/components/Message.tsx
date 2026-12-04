@@ -1754,6 +1754,11 @@ export const Message: React.FC<MessageProps> = React.memo(
       } catch {
         code = "";
       }
+      // 脚本首尾的空行与输出同一条规则：模型给的 `code` 常以 `\n` 开头（真实转录里
+      // 3.4% 的调用带前导换行、43% 带尾换行），`pre-wrap` 下脚本区顶上/底下就是
+      // 实打实一整行空白（specs/ui/message-rendering-system.md 场景 18）。只剥首尾
+      // 空行，内部换行与首行缩进逐字节保留；数据侧不改，转录里仍是模型原文。
+      code = stripBlankEdges(code);
       if (!code) return null;
 
       const data =
