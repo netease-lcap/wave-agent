@@ -120,6 +120,15 @@ export const AVAILABLE_COMMANDS: SlashCommand[] = [
     handler: () => {}, // Handler here won't be used, actual processing is in the hook
   },
   {
+    id: "branch",
+    name: "branch",
+    description: "Copy this conversation into a new session and switch to it",
+    // 名字可选：不给就按 `<原标题> (Branch)` 自动命名（spec
+    // commands/branch-command.md「给派生会话命名」）。
+    argumentHint: "[name]",
+    handler: () => {}, // Handler here won't be used, actual processing is in the hook
+  },
+  {
     id: "rename",
     name: "rename",
     description: "Set a custom title for the current conversation",
