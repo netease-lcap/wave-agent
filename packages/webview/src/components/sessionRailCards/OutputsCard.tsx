@@ -7,6 +7,7 @@ import {
 } from "../SessionRailCard";
 import { baseNameOf } from "../../utils/fileTreePaths";
 import type { FileLines } from "../../utils/conversationFiles";
+import { FileTypeIcon } from "../FileTypeIcon";
 import { normalizeFilePath } from "../../utils/messageUtils";
 import "../../styles/sessionRailCards/outputs.css";
 
@@ -18,7 +19,10 @@ import "../../styles/sessionRailCards/outputs.css";
  * 消息流派生，见 `utils/conversationFiles.ts`）。标题行、折叠、右端「打开面板」
  * 的箭头都由 `SessionRailCard` 兜住。
  *
- * 三件事定在这里：
+ * 四件事定在这里：
+ * - 行首一颗文件类型图标：按扩展名取，与文件面板的文件树、对话流交付清单同一套
+ *   图标集（`FileTypeIcon`），认不出的扩展名用通用文件图标 —— 图标只回答「这是
+ *   什么文件」，不带状态、不 hover 才出（对齐 CC 桌面端 Outputs 卡的行首图标）；
  * - 行文案取末段文件名（列只有 280 宽，完整路径放 `title`）；
  * - 行的右端给 `+N −M`：这份文件被写出时增删了多少行（与对话流改动条同一份
  *   判据、同一组增删配色）；
@@ -150,6 +154,9 @@ export const OutputsCard: React.FC<OutputsCardProps> = ({
         const secondary = secondaryLabels[index];
         const content = (
           <>
+            <span className="session-rail-output-icon">
+              <FileTypeIcon fileName={name} size={16} />
+            </span>
             <span className="session-rail-row-primary session-rail-output-name">
               {name}
             </span>
