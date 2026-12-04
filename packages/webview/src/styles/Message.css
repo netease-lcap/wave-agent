@@ -357,31 +357,11 @@
   align-items: center;
 }
 
-/* 紧凑档的状态标记（spec ui/compact-transcript.md 场景 10）：进行中只在文字上
-   扫一道光（画法在 styles/liveSweep.css，与 Focus 视图那一行同一套 —— 这里不再
-   有转圈），失败是一个红色「失败」词。成功什么都不加 —— 颜色只出现在失败这一处。 */
-
-/* 光带宽度按宿主宽度取值，所以这里要自己收窄一遍：Focus 那一行是「正在执行
-   Bash…」这样的短标签（一百来像素），40% 的光带正好是三四字宽的一道斜光；紧凑档
-   的宿主是参数摘要那半截（可能只有几十像素，也可能两百多），同一比例就成了一整片
-   亮块、看不出在走。这里收到 14% 的 mask 图宽（≈ 31% 宿主宽），任何长度的摘要上
-   都还是一道能看出方向的斜光。 */
-.messages-container[data-compact-transcript="true"]
-  .tool-block--compact
-  .live-sweep {
-  -webkit-mask-image: linear-gradient(
-    100deg,
-    transparent 43%,
-    #000 50%,
-    transparent 57%
-  );
-  mask-image: linear-gradient(
-    100deg,
-    transparent 43%,
-    #000 50%,
-    transparent 57%
-  );
-}
+/* 紧凑档的状态标记（spec ui/compact-transcript.md 场景 10）：进行中只在**参数
+   摘要**那段字上扫一道光（亮带涂在字本身，见下方 `.compact-params--live`；
+   Focus 视图那一行用的是盖一层替身的 `styles/liveSweep.css`，紧凑档这半截用不了
+   那份替身 —— 行框对不齐），失败是一个红色「失败」词。成功什么都不加 —— 颜色
+   只出现在失败这一处。 */
 
 /* 紧凑档的一行仍然是「标签 + 细节」两层，字号与颜色都跟关档时同源
    （spec ui/compact-transcript.md 场景 10）：行首工具名吃 `.tool-block` 那档
@@ -390,10 +370,55 @@
    只是下面那截细节被收起来了。 */
 .messages-container[data-compact-transcript="true"]
   .tool-block--compact
-  .compact-params {
-  /* 扫光那份文案（.tool-compact-sweep）只盖参数摘要这一截，所以定位宿主是它：
-     文字本身仍按 ellipsis 截断，超宽的光带跟着一起被裁掉。 */
-  position: relative;
+  .compact-params--live {
+  /* 进行中的那道光：亮带**直接涂在参数摘要这段字上**，不再盖一层替身文字。
+     替身（绝对定位的复制文本）的行框比摘要的内容框多出半行 leading，光扫到哪儿
+     那几个字就看着往下沉一像素（2026-12-12 报障「光经过的地方字符下移」）——
+     同一份文字、同一套字体度量，才谈得上逐字对齐。
+     画法：底色仍是次要色，中间一截提亮到主色，整条渐变按 220% 宿主宽铺开、
+     从右端滑到左端，露出来的就是一道横穿的斜光（节奏与方向跟 Focus 视图那一行
+     同一套 2.6s）。 */
+  /* 底色铺满整段（background-color 在底下，什么时候都在），亮带是上面一层
+     透明-主色-透明的斜带 —— 亮带滑出文字之外时只是回到纯底色，不会出现「字
+     没被画到」的空档（底色换成第一层渐变时，亮带滑到边界外那半截字就是透明的）。 */
+  background-color: var(--vscode-descriptionForeground);
+  background-image: linear-gradient(
+    100deg,
+    transparent 42%,
+    var(--vscode-foreground) 50%,
+    transparent 58%
+  );
+  background-size: 220% 100%;
+  background-repeat: no-repeat;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: compact-params-sweep 2.6s linear infinite;
+}
+
+/* 从 100% 走到 -120%：亮带从右端滑到左端、横穿整段摘要；首尾两帧亮带都在文字
+   之外，循环接缝看不见。 */
+@keyframes compact-params-sweep {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -120% 0;
+  }
+}
+
+/* 减少动效：不扫光，退回常态的次要色（与 `.compact-params` 一致）。 */
+@media (prefers-reduced-motion: reduce) {
+  .messages-container[data-compact-transcript="true"]
+    .tool-block--compact
+    .compact-params--live {
+    background-image: none;
+    background-color: transparent;
+    -webkit-background-clip: border-box;
+    background-clip: border-box;
+    color: var(--vscode-descriptionForeground);
+    animation: none;
+  }
 }
 
 .tool-compact-status {

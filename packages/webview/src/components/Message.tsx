@@ -1868,24 +1868,24 @@ export const Message: React.FC<MessageProps> = React.memo(
       // 折叠态把工具行以下的内容整体按住 —— 含错误块：收起就是收起。
       const foldDetails = (content: React.ReactNode) =>
         foldable && !expanded ? null : content;
-      // 进行中的唯一信号：一道光循环扫过**参数摘要**（与 Focus 视图那一行同一套
-      // 画法，见 styles/liveSweep.css）。工具名不上扫光 —— 它本来就在主色粗体那
-      // 一档，替身提亮到同一个颜色等于没扫；摘要为空的行（如 REPL 没写
-      // `description`）这一档也就没有这道光。这里**不放**转圈：参数还在流时行尾
-      // 那几个字自己在长，参数到齐、工具还在跑时这一道光就是全部信号。
-      // 替身是纯视觉的：aria-hidden，读屏只把上面那份正文读一遍。
-      const compactSweep =
-        compact && running && compactInfo !== "" ? (
-          <span className="live-sweep tool-compact-sweep" aria-hidden="true">
-            {compactInfo}
-          </span>
-        ) : null;
+      // 进行中的唯一信号：一道光循环扫过**参数摘要**本身（亮带直接涂在字上，见
+      // styles/Message.css）。工具名不上扫光 —— 它本来就在主色粗体那一档，提亮
+      // 到同一个颜色等于没扫；摘要为空的行（如 REPL 没写 `description`）这一档
+      // 也就没有这道光。这里**不放**转圈。
+      // 这道光**只属于真正在执行的 `running`**：参数还在流（`streaming`）时那一行
+      // 只有一个还在变长的 JSON 尾巴，它自己在长就是进度，再压一道光只是把「还没
+      // 开始跑」演成「正在跑」；`start`（调用已定、还没真正开跑）只存在一瞬，不值得
+      // 为它单独画一道光（用户 2026-12-12 定）。
+      const compactParamsClass =
+        compact && toolBlock.stage === "running" && compactInfo !== ""
+          ? "compact-params compact-params--live"
+          : "compact-params";
       const toolHeader = (
         <div
           key={index}
           className={compact ? "tool-block tool-block--compact" : "tool-block"}
-          // 进行中的视觉信号只有那道扫光（纯装饰、aria-hidden），对读屏就只剩
-          // 这一处状态；与 TranscriptOutline / ArtifactsPage 同一个用法。
+          // 进行中的视觉信号只有那道扫光（纯装饰），对读屏就只剩这一处状态；
+          // 与 TranscriptOutline / ArtifactsPage 同一个用法。
           aria-busy={compact && running ? "true" : undefined}
         >
           {/* 紧凑档里标识与参数摘要各用各的那档（工具名 13px/600/主色、摘要
@@ -1904,20 +1904,14 @@ export const Message: React.FC<MessageProps> = React.memo(
             {streamingRow ? (
               // 参数还在流：行首什么都不写，整行就是入参那截尾巴 —— 工具这时还没
               // 开始跑，那截 JSON 自己在长本身就是进度（用户 2026-12-04 定）。
-              <span className="compact-params">
-                {compactInfo}
-                {compactSweep}
-              </span>
+              <span className={compactParamsClass}>{compactInfo}</span>
             ) : (
               <>
                 {compactHead}
                 {compactInfo ? (
                   <>
                     {" "}
-                    <span className="compact-params">
-                      {compactInfo}
-                      {compactSweep}
-                    </span>
+                    <span className={compactParamsClass}>{compactInfo}</span>
                   </>
                 ) : (
                   ""
