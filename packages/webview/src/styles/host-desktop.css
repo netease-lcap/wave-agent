@@ -1828,14 +1828,11 @@
    ① 列表编号溢出：ol/ul padding-left 20px < outside marker 总宽
      （「1.」+ 后缀空格约 28px，双位数字更宽）→ 编号渲染在 ol 左边界
      左侧，溢出列表区域 → 加大 padding 到 28px 完整容纳 marker。
+     （2026-12-12 收进 base：Message.css 按最宽的等宽字体两位数算到
+     2.6em，插件端与远控页同样受益，这里不再单独覆盖。）
    ② diff-viewer-container 圆角 base 4px → 12px，与 bash/write/pre 统一。
    ③ compact-params 字号 base 11px → 12px（Figma 文件统计同档）。
    ④ write-preview-content 字号 base 12px → 13px，与 bash 输出 13px 统一。 */
-
-[data-host="desktop"] .markdown-content ul,
-[data-host="desktop"] .markdown-content ol {
-  padding-left: 28px;
-}
 
 [data-host="desktop"] .diff-viewer-container {
   border-radius: 12px;
