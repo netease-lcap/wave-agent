@@ -1748,10 +1748,6 @@ class MessageHandler(
             prefs["enableReplCoreTools"]?.let { put("enableReplCoreTools", it) }
             // 视图档位（顶层 viewMode，缺省为 default，spec ui/focus-view.md 场景 1）。
             prefs["viewMode"]?.let { put("viewMode", it) }
-            // 紧凑转录（顶层 compactTranscript，spec ui/compact-transcript.md）。与其它
-            // 键不同，它**不是**用户偏好键：由 CLI 侧从 env（WAVE_EXPERIMENTAL_COMPACT_TRANSCRIPT）
-            // 解析后随本回包下发，故只读、不进 writeUserSettings。
-            prefs["compactTranscript"]?.let { put("compactTranscript", it) }
             prefs["preferenceSources"]?.let { put("preferenceSources", it) }
         }
     }

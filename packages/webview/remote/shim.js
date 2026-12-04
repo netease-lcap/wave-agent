@@ -378,14 +378,6 @@
    */
   var viewMode;
   /**
-   * 紧凑转录档位（`WAVE_EXPERIMENTAL_COMPACT_TRANSCRIPT`，spec
-   * ui/compact-transcript.md）：机器级、进程级的事实，与看哪条会话无关。同样是
-   * 单独一份变量 —— `switchSession` 那份乐观快照不经过这次读，值不在手上时
-   * 页面就会把「不知道」当成「关」，换一次会话折叠状态就静默没了。
-   * `undefined` = 还没问过，或这台机器没有这个方法（`-32601`）。
-   */
-  var compactTranscript;
-  /**
    * 会话列表两类标记的原始事实：**有待确认请求**的会话 id、**注册表里
    * `isLoading`** 的会话 id（两个集合都含当前这条，标不标当前那条由列表自己定）。
    *
@@ -2163,23 +2155,6 @@
       },
     );
   }
-  /**
-   * 这台机器的紧凑转录档位（实验开关，spec ui/compact-transcript.md）。与
-   * `readViewMode` 同一形态：进程级读、与会话无关、老机器没有这个方法
-   * （`-32601`）时回 `undefined`（页面按「关」处理，即原样渲染），绝不让整份
-   * 快照挂掉。页面只认 `=== true`，别的值一律当关。
-   */
-  function readCompactTranscript() {
-    return request("getCompactTranscript", {}).then(
-      function (value) {
-        compactTranscript = value === true;
-        return compactTranscript;
-      },
-      function () {
-        return undefined;
-      },
-    );
-  }
 
   /** 首屏：一条会话的尾段（最近 `firstPageLimit` 条），加上此刻等着审批的卡。 */
   function pullSnapshot() {
@@ -2206,9 +2181,8 @@
           return Promise.all([
             request("listPendingPermissions", {}),
             readViewMode(),
-            readCompactTranscript(),
           ]).then(function (r) {
-            return [null, null, r[0], r[1], r[2]];
+            return [null, null, r[0], r[1]];
           });
         // 这几个读互不依赖（`sessionId` 已定就够并行）：串行会让一次切换变成几个
         // 往返，手机上就是几百毫秒到几秒的空等（`remote-web.md` 场景 10「切换
@@ -2218,10 +2192,8 @@
           request("getSessionInfo", {}),
           request("getMessages", { limit: CONFIG.firstPageLimit }),
           request("listPendingPermissions", {}),
-          // 进程级的第四、五个读：默认视图档位与紧凑转录档位都跟看哪条会话无关
-          // （见 readViewMode / readCompactTranscript）。
+          // 进程级的第四个读：默认视图档位与看哪条会话无关（见 readViewMode）。
           readViewMode(),
-          readCompactTranscript(),
         ]);
       })
       .then(function (replies) {
@@ -2239,10 +2211,6 @@
         var tail = replies ? replies[1] : null;
         var pending = replies ? replies[2] : null;
         var viewMode = replies ? replies[3] : undefined;
-        var compact = replies ? replies[4] : undefined;
-        // 读到就用读到的；这一拍没读到（老机器 / 刚换会话那份乐观快照）就照旧用上次
-        // 读到的那份，别把它当成「关」。
-        if (compact !== undefined) compactTranscript = compact;
         if (info) state = info;
         if (tail) {
           messages = tail.messages || [];
@@ -2303,10 +2271,6 @@
           // 因为它是**机器级偏好**，换会话不该算成「会话变了」。缺省（老机器）
           // 不设字段，页面按 `"default"` 处理。
           viewMode: viewMode,
-          // 紧凑转录档位（实验开关，spec ui/compact-transcript.md）：同样是机器级
-          // 事实，故与 `viewMode` 并列放在快照顶层、不进 `session`。还不知道
-          // （老机器）就不设字段，页面按「关」处理。
-          compactTranscript: compactTranscript,
           isStreaming: streaming,
           isCompacting: !!(state && state.isCompacting),
           isCommandRunning: !!(state && state.isCommandRunning),
@@ -3105,8 +3069,6 @@
       // 机器级偏好照旧带上（见 `viewMode`）：这份载荷不带它，页面就会把「没带」
       // 当成 `"default"`，换会话顺手把聚焦视图关了。还不知道就照旧不设字段。
       viewMode: viewMode,
-      // 同一条理由：机器级档位不跟着换会话变（见上面 `compactTranscript`）。
-      compactTranscript: compactTranscript,
       workdir: workdirOf(target.id) || undefined,
       isAuthenticated: true,
     });

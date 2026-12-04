@@ -97,10 +97,62 @@
    这一轮还活着；结算后文案换回「N 次工具调用」，也不再需要动。所以扫光只挂在
    进行态上（2026-11-27 设计师走查）。
 
-   怎么画（会移动的 mask + 复制一份文案）在共用的 `styles/liveSweep.css` —— 紧凑档
-   的工具行用的是同一套；这里只负责给文案一个定位宿主。 */
+   画法：底层是常态文字色（不动 color，hover 换色照旧），旁边的
+   `.focus-fold-sweep` 复制同一段文案、涂成正文色，再用一条会移动的 mask 只
+   露出其中一道斜光。mask 用 `no-repeat`，光带之外遮掉即等于透明 —— 底层基色
+   露出来，所以不需要保证渐变平铺满整行，也就不受文字变长（「正在思考…」↔
+   「正在执行 Xxx…」）影响。
+   那一份文案是纯视觉的：`aria-hidden` 让它不进可访问性树，读屏不会把摘要
+   读两遍（原因见 FocusFoldRow.tsx）。 */
 .focus-fold.is-live .focus-fold-label {
   position: relative;
+}
+
+.focus-fold.is-live .focus-fold-sweep {
+  position: absolute;
+  left: 0;
+  top: 0;
+  white-space: nowrap;
+  pointer-events: none;
+  color: var(--vscode-foreground);
+  /* 光带宽度按 mask 图（= 220% 行宽）的 30%~70% 取：落到 103px 的文案上大约
+     是 3~4 个字宽的一道斜光，窄了会看着像「某个字颜色深了」。 */
+  -webkit-mask-image: linear-gradient(
+    100deg,
+    transparent 30%,
+    #000 50%,
+    transparent 70%
+  );
+  mask-image: linear-gradient(
+    100deg,
+    transparent 30%,
+    #000 50%,
+    transparent 70%
+  );
+  -webkit-mask-size: 220% 100%;
+  mask-size: 220% 100%;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  animation: focus-fold-sweep 2.6s linear infinite;
+}
+
+/* 从 100% 走到 -120%：mask 图从右端滑到左端，那道高光正好横穿整行文字；
+   首尾两帧光带都在文字之外，循环接缝看不见。 */
+@keyframes focus-fold-sweep {
+  from {
+    -webkit-mask-position: 100% 0;
+    mask-position: 100% 0;
+  }
+  to {
+    -webkit-mask-position: -120% 0;
+    mask-position: -120% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .focus-fold.is-live .focus-fold-sweep {
+    display: none;
+  }
 }
 
 /* 与思考块 / 压缩块同一颗折叠图标（QueueChevronIcon，16px 盒）：收起指右、

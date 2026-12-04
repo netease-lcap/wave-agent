@@ -72,15 +72,11 @@ class FakeSocket {
   /**
    * 机器会自己答的那几个读：页面发出就回，省得每条用例都手答一遍。
    *
-   * `getViewMode` / `getCompactTranscript` 是快照里与其余几个读并行的第四、五个
-   * 读（`settings.json` 顶层 `viewMode` / 实验开关的紧凑转录档位）：真机器总会答，
-   * 不答的话整份快照就等在那里，`setInitialState` 永远不发出。要观察这几次读本身
-   * （取值、老机器 `-32601`）的用例自己接管。
+   * `getViewMode` 是快照里与其余三个读并行的第四个读（`settings.json` 顶层
+   * `viewMode`）：真机器总会答，不答的话整份快照就等在那里，`setInitialState`
+   * 永远不发出。要观察这一次读本身（取值、老机器 `-32601`）的用例自己接管。
    */
-  autoAnswer: Record<string, unknown> = {
-    getViewMode: "default",
-    getCompactTranscript: false,
-  };
+  autoAnswer: Record<string, unknown> = { getViewMode: "default" };
   onopen: (() => void) | null = null;
   onmessage: ((event: { data: string }) => void) | null = null;
   onclose: ((event: { code: number }) => void) | null = null;
@@ -149,7 +145,7 @@ function startPage(search: string, handshake = true) {
   // 这台机器认识「默认视图档位」这个读（`settings.json` 顶层 `viewMode`）：它是快照里
   // 与其余三个读并行的第四个读，机器总会答。用例只关心别的行为，所以默认自己答掉；
   // 要观察这一次读的用例（取值、老机器 `-32601`）自己接管。
-  socket.autoAnswer = { getViewMode: "default", getCompactTranscript: false };
+  socket.autoAnswer = { getViewMode: "default" };
   if (handshake) {
     socket.open();
     socket.receive({ type: "auth_ok" });
@@ -3531,9 +3527,8 @@ describe("remote page shim — 聚焦视图的默认档位", () => {
   /** 走到快照那一步，但把 `getViewMode` 的答复留给用例自己给。 */
   async function openUpToTheViewModeRead() {
     const page = startPage("?host=h-1");
-    // 这一组要看的就是这一次读本身，所以不吃默认答复（紧凑转录那一颗照旧自动答，
-    // 它在这几条用例里不是被观察的对象，不答就会把整份快照卡住）。
-    page.socket.autoAnswer = { getCompactTranscript: false };
+    // 这一组要看的就是这一次读本身，所以不吃默认答复。
+    page.socket.autoAnswer = {};
     await flush();
     page.api.postMessage({ command: "webviewReady" });
     await flush();
@@ -3586,72 +3581,6 @@ describe("remote page shim — 聚焦视图的默认档位", () => {
     expect(lastOf(page, "setInitialState")).toMatchObject({
       isRestoring: true,
       viewMode: "focus",
-    });
-  });
-});
-
-describe("remote page shim — 紧凑转录的实验开关", () => {
-  function lastCompactOf(page: { posted: Frame[] }, command: string) {
-    const found = page.posted.filter((message) => message.command === command);
-    return found[found.length - 1];
-  }
-
-  /** 走到快照那一步，但把 `getCompactTranscript` 的答复留给用例自己给。 */
-  async function openUpToTheCompactRead() {
-    const page = startPage("?host=h-1");
-    // 这一组要看的就是这一次读本身，所以不吃默认答复（viewMode 那一颗照旧自动答）。
-    page.socket.autoAnswer = { getViewMode: "default" };
-    await flush();
-    page.api.postMessage({ command: "webviewReady" });
-    await flush();
-    await page.answer("listDaemonSessions", { sessions: SESSIONS });
-    await page.answer("getSessionInfo", {
-      sessionId: "s-new",
-      permissionMode: "default",
-    });
-    await page.answer("getMessages", { messages: [SEED] });
-    await page.answer("listPendingPermissions", { requests: [] });
-    return page;
-  }
-
-  // 开关开着（会话进程的 env 里有 WAVE_EXPERIMENTAL_COMPACT_TRANSCRIPT）时，值随
-  // 快照下发给页面：它决定消息区去不去 timeline 圆点、四类重工具折没折叠。
-  test("开关打开时快照带上这一档", async () => {
-    const page = await openUpToTheCompactRead();
-    await page.answer("getCompactTranscript", true);
-
-    expect(lastCompactOf(page, "setInitialState")).toMatchObject({
-      command: "setInitialState",
-      compactTranscript: true,
-    });
-  });
-
-  // 老机器没有这个方法：回 `-32601` 只能当「开关没开」（原样渲染），绝不能因为
-  // 这一次读失败把整份快照丢掉 —— 那会让手机上什么都不显示。
-  test("老机器没有这个方法时，快照照发，档位按「关」处理", async () => {
-    const page = await openUpToTheCompactRead();
-    await page.refuse("getCompactTranscript", "Method not found", -32601);
-
-    const snapshot = lastCompactOf(page, "setInitialState");
-    expect(snapshot).toBeDefined();
-    expect(snapshot?.compactTranscript).toBeUndefined();
-  });
-
-  // 换会话那份乐观快照不走这次读（见 `switchSession`）：漏掉这一条字段，页面就会
-  // 把「没带」当成「关」—— 手机上切一次会话，折叠状态就静默恢复原样。
-  test("换会话那份乐观快照沿用已经读到的值", async () => {
-    const page = await openUpToTheCompactRead();
-    await page.answer("getCompactTranscript", true);
-    expect(lastCompactOf(page, "setInitialState")).toMatchObject({
-      compactTranscript: true,
-    });
-
-    page.api.postMessage({ command: "restoreSession", sessionId: "s-old" });
-    await flush();
-
-    expect(lastCompactOf(page, "setInitialState")).toMatchObject({
-      isRestoring: true,
-      compactTranscript: true,
     });
   });
 });

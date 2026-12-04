@@ -891,12 +891,6 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   // 于是「敲过 /focus on 之后设置页那一行仍显示原值」是刻意的两层语义，不是
   // 状态不同步。
   const [remoteViewMode, setRemoteViewMode] = useState<ViewMode | undefined>();
-  // 紧凑转录的实验开关（spec ui/compact-transcript.md）：机器级、只读，值由宿主
-  // 从 env（WAVE_EXPERIMENTAL_COMPACT_TRANSCRIPT）解析 —— webview 自己不读环境。
-  // 桌面端/插件端随 `configurationData` 到达；远控页没有设置页的数据源，值随
-  // `setInitialState` 到达（shim 的 `pullSnapshot` 单独问 `getCompactTranscript`）。
-  // 缺省（老宿主 / 开关没开）= 关，即原样渲染。
-  const [remoteCompactTranscript, setRemoteCompactTranscript] = useState(false);
   const [focusOverride, setFocusOverride] = useState<{
     sessionId?: string;
     value: boolean;
@@ -905,9 +899,6 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     ? remoteViewMode
     : state.configurationData?.viewMode;
   const focusViewDefault = persistentViewMode === "focus";
-  const compactTranscript = isRemotePage
-    ? remoteCompactTranscript
-    : state.configurationData?.compactTranscript === true;
   const focusSessionId = state.currentSession?.id;
   // 新会话的 id 要到第一轮才铸出来：那一刻把覆盖认领到这条会话名下，别让
   // 「先敲 /focus、再发第一条」的覆盖在半路丢掉（写进 state 的那次渲染即收敛）。
@@ -3492,12 +3483,6 @@ export const ChatApp: React.FC<ChatAppProps> = ({
         // 聚焦视图就静默没了。台面上的真相仍由撑得起的那份快照说。
         if (message.viewMode !== undefined) {
           setRemoteViewMode(message.viewMode);
-        }
-        // 紧凑转录档位同一条理由（机器级、与看哪条会话无关）：没带这条字段只
-        // 说明这一份快照没带上，不能当成「用户关掉了」，否则手机换一次会话折叠
-        // 状态就静默恢复原样。
-        if (message.compactTranscript !== undefined) {
-          setRemoteCompactTranscript(message.compactTranscript === true);
         }
         // The context-usage percentage is conversation-scoped (spec「上下文用量
         // 指示器」场景 6 + session isolation), and desktop panes key ChatApp by
@@ -7443,9 +7428,6 @@ export const ChatApp: React.FC<ChatAppProps> = ({
           messages={state.messages}
           jumpToBottomHost={jumpToBottomAnchor}
           focusView={focusView}
-          // 紧凑档（spec ui/compact-transcript.md）：实验开关，值由宿主从
-          // env 解析后随 configurationData 下发（webview 不自己读 env）。
-          compactTranscript={compactTranscript}
           expandedFolds={expandedFolds}
           onToggleFold={toggleFold}
           onExpandFolds={expandFolds}

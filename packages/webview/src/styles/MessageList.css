@@ -266,12 +266,6 @@
   height: 18px;
 }
 
-/* 紧凑档（spec ui/compact-transcript.md）：连接竖线也不要了 —— 圆点与左内衬
-   在 Message.css 里关掉。选择器特异性高于上面几条 run 规则，不必依赖顺序。 */
-.messages-container[data-compact-transcript="true"] .timeline-row::after {
-  display: none;
-}
-
 /* single run 不画竖线：这条规则必须只落在**行自己**上（直接子级），不能用后代
    选择器 —— 聚焦视图的折叠卡所在的 virtual-row 也可能被判成 single（卡不算圆点
    后，一轮只剩卡外答复一个点），后代选择器会把展开卡里那些真实活动的竖线一起

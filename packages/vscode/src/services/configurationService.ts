@@ -34,12 +34,6 @@ export interface ConfigurationData {
   /** 默认视图档位（顶层 `viewMode`，缺省为 `default`；spec ui/focus-view.md 场景 1）。 */
   viewMode?: ViewMode;
   /**
-   * 紧凑转录的实验开关（spec ui/compact-transcript.md）：**只读**，由 CLI 进程从
-   * env（`WAVE_EXPERIMENTAL_COMPACT_TRANSCRIPT`）解析后随 `getUserSettings` 回包
-   * 下发 —— 不是用户偏好键、设置页没有写入口，故也不在 `pickUserPreferences` 里。
-   */
-  compactTranscript?: boolean;
-  /**
    * 每个用户偏好键的来源层（`remote` / `user` / `env` / `default`）：回包带上
    * 它，设置页才能把被组织配置（Remote）覆盖的键显示为「生效值 + 置灰」而不是
    * 回退成用户文件里的值（spec core/agent-config.md 边界说明「用户偏好的层与来源」）。

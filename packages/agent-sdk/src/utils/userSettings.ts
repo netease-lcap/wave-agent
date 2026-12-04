@@ -413,40 +413,6 @@ export function readUserPreferenceView(
 }
 
 /**
- * 实验开关 `WAVE_EXPERIMENTAL_COMPACT_TRANSCRIPT`（spec ui/compact-transcript.md）：
- * 打开后 webview 的消息流换成一行式（无时间线节点与连接线、工具结果不铺开、
- * Bash / REPL / Edit / Write 默认折叠）。
- *
- * 这是**只读实验开关**，不属于用户偏好键：它不落 `~/.wave/settings.json` 的顶层，
- * 也无法从设置页写入。解析顺序与其它 `WAVE_*` 开关一致 —— remote 下发的
- * `env` > 用户级 settings.json 的 `env` 块 > 进程环境变量 > 关。
- * 项目级 `.wave/settings.json` 的 `env` 块不参与：`getUserSettings` 是刻意的
- * 无会话全局 RPC，拿不到 workdir。
- */
-export const COMPACT_TRANSCRIPT_ENV_VAR =
-  "WAVE_EXPERIMENTAL_COMPACT_TRANSCRIPT";
-
-/** `1` / `true` / `yes` / `on`（任意大小写、去空白）才算打开。 */
-const COMPACT_TRANSCRIPT_TRUTHY = ["1", "true", "yes", "on"];
-
-export function isCompactTranscriptEnabled(
-  remote: WaveConfiguration | null = getRemoteSettingsSync(),
-  filePath: string = userSettingsFilePath(),
-  env: Record<string, string | undefined> = process.env,
-): boolean {
-  const remoteEnv = asEnvBlock(remote?.env);
-  const userEnv = asEnvBlock(readSettingsFileTolerant(filePath).env);
-  const raw =
-    remoteEnv[COMPACT_TRANSCRIPT_ENV_VAR] ??
-    userEnv[COMPACT_TRANSCRIPT_ENV_VAR] ??
-    env[COMPACT_TRANSCRIPT_ENV_VAR];
-  return (
-    typeof raw === "string" &&
-    COMPACT_TRANSCRIPT_TRUTHY.includes(raw.trim().toLowerCase())
-  );
-}
-
-/**
  * 把 `patch` 里的键合并进用户级 settings.json，返回写入后的完整用户偏好。
  * 未提供的键保持文件中现值；`patch` 为空时只回读、不落盘（无差异保存）。
  */

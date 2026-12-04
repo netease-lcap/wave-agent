@@ -233,11 +233,6 @@ export const REMOTE_ALLOWED_METHODS: ReadonlySet<string> = new Set([
   // 只读：远控页换档只走 `/focus`（会话级、不落盘，拦在页面自己手里），
   // 没有任何写这个键的远端方法。
   "getViewMode",
-  // ── 第十批：紧凑转录的实验开关（spec ui/compact-transcript.md）──
-  // 只读一个布尔：值由会话进程从 env 解析，页面拿它决定消息区的渲染档位
-  // （去掉 timeline 圆点、四类重工具默认折叠）。与 `getViewMode` 同一条口径：
-  // 只放行这一颗开关，**不因此**开放 `getUserSettings` 那整面用户偏好。
-  "getCompactTranscript",
 ]);
 
 /**
