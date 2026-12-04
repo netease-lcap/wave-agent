@@ -74,14 +74,8 @@ const rows = () => [
   ),
 ];
 
-/** 这一行读出来的文字；扫光替身是 aria-hidden 的纯视觉层，不算进来。 */
-const rowText = (node: HTMLElement) => {
-  const clone = node.cloneNode(true) as HTMLElement;
-  clone
-    .querySelectorAll(".tool-compact-sweep")
-    .forEach((sweep) => sweep.remove());
-  return clone.textContent ?? "";
-};
+/** 这一行读出来的文字（扫光涂在摘要文字本身上，不再有第二份 aria-hidden 的替身）。 */
+const rowText = (node: HTMLElement) => node.textContent ?? "";
 
 describe("紧凑转录（实验开关）", () => {
   beforeEach(() => {
@@ -144,7 +138,7 @@ describe("紧凑转录（实验开关）", () => {
     ]);
     // 这一轮全是成功的工具 —— 成功不加任何标记。
     expect(document.querySelector(".tool-compact-status")).toBeNull();
-    expect(document.querySelector(".tool-compact-sweep")).toBeNull();
+    expect(document.querySelector(".compact-params--live")).toBeNull();
     // 场景 3：四类重工具后面紧跟一颗折叠箭头（普通工具没有 —— 它没有可展开的详情）。
     expect(document.querySelectorAll(".tool-fold-toggle")).toHaveLength(4);
     // 场景 4：折叠态不画详情（bash 卡片 / 写入预览 / diff 都不在）。
@@ -276,17 +270,15 @@ describe("紧凑转录（实验开关）", () => {
     expect(row.getAttribute("style")).toBeNull();
     // 子代理同样：工具名 + 摘要，没有动词。
     expect(rows().map(rowText)).toContain("Agent agent");
-    // 「还在跑」的信号是那道扫光（与 Focus 视图同一套画法），转圈已经不要了；
-    // 光带只压在**参数摘要**上，工具名那半不上扫光。
-    const sweep = row.querySelector(
-      ".tool-compact-sweep",
-    ) as HTMLElement | null;
-    expect(sweep).not.toBeNull();
-    // 扫光只是视觉替身：文字与摘要逐字一致（差一个字光带就跑到别的字上了），
-    // 且对读屏隐身（否则同一句话读两遍）。
-    expect(sweep?.textContent).toBe("npm install");
-    expect(sweep?.parentElement?.className).toContain("compact-params");
-    expect(sweep?.getAttribute("aria-hidden")).toBe("true");
+    // 「还在跑」的信号是那道扫光，转圈已经不要了；亮带涂在**参数摘要**这段字上
+    // （同一个元素，不再盖一层替身 —— 替身的行框对不齐，光扫过去字会往下沉），
+    // 工具名那半不上扫光。
+    const live = row.querySelector(".compact-params--live");
+    expect(live).not.toBeNull();
+    expect(live).toHaveTextContent("npm install");
+    // 扫光不额外造一份文字：读屏念到的还是那段摘要，一遍。
+    expect(row.querySelectorAll(".compact-params").length).toBe(1);
+    expect(row.querySelector(".compact-params .live-sweep")).toBeNull();
     // 进行中的状态对读屏只剩 aria-busy 这一处。
     expect(row.closest(".tool-block")?.getAttribute("aria-busy")).toBe("true");
     // 还在跑的这行同样折叠，也没有「失败」词。
@@ -298,23 +290,88 @@ describe("紧凑转录（实验开关）", () => {
     expect(document.querySelector(".tool-compact-status")).toBeNull();
 
     // 其余工具（Glob）同样：进行中靠那道扫光，行首仍是工具名。
-    const sweeps = [...document.querySelectorAll(".tool-compact-sweep")];
-    expect(sweeps).toHaveLength(3);
-    // 每一道光都只盖自己那行的参数摘要（Glob 是 fixture 给的那个摘要）。
-    expect(sweeps.map((node) => node.textContent)).toEqual([
+    const liveParams = [...document.querySelectorAll(".compact-params--live")];
+    expect(liveParams).toHaveLength(3);
+    // 每一道光都只压自己那行的参数摘要（Glob 是 fixture 给的那个摘要）。
+    expect(liveParams.map((node) => node.textContent)).toEqual([
       "npm install",
       "agent",
       "glob",
     ]);
+    // 行首那半截工具名不在扫光里。
     expect(
-      sweeps.every(
-        (node) =>
-          node.getAttribute("aria-hidden") === "true" &&
-          node.parentElement?.classList.contains("compact-params"),
-      ),
+      liveParams.every((node) => !node.textContent?.includes("Bash")),
     ).toBe(true);
     // 三条在跑的行都有状态，同一个档位里也没有第二种标记（转圈已经不要了）。
     expect(document.querySelectorAll("[aria-busy='true']")).toHaveLength(3);
+  });
+
+  it("扫光只属于 running：参数还在流、以及 start 都不扫", async () => {
+    const { container: root } = renderChatApp();
+    pinMessageListViewport(root);
+
+    const staged = (
+      compactParams: string,
+      stage: "streaming" | "start" | "running" | "end",
+      name: string = BASH_TOOL_NAME,
+      parameters: string = "{}",
+    ) => ({
+      type: "tool" as const,
+      id: `stage-${stage}`,
+      name,
+      parameters,
+      compactParams,
+      stage,
+      success: stage === "end" ? true : undefined,
+      result: stage === "end" ? "ok" : undefined,
+    });
+
+    act(() => {
+      sendCommand("updateMessages", {
+        messages: [
+          {
+            id: "msg_stage",
+            role: "assistant",
+            timestamp: "2024-01-01T00:00:00.000Z",
+            blocks: [
+              // 参数还在流：只有入参尾巴。
+              staged(
+                '{"command":"npm run bui',
+                "streaming",
+                BASH_TOOL_NAME,
+                '{"command":"npm run bui',
+              ),
+              // 调用已定、还没真正开跑：行首已是工具名，但不扫光。
+              staged("npm run start", "start"),
+              // 真正在跑：这一行才有那道高光。
+              staged("npm run build", "running"),
+              // 跑完：什么都不加。
+              staged("**/*.ts", "end", "Glob"),
+            ],
+          },
+        ] as unknown as Message[],
+      });
+    });
+    setCompactViaHost(true);
+
+    await waitFor(() => {
+      expect(rows()).toHaveLength(4);
+    });
+    const live = [...document.querySelectorAll(".compact-params--live")];
+    // 四行里只有 stage: "running" 那一行有光。
+    expect(live).toHaveLength(1);
+    expect(live[0]).toHaveTextContent("npm run build");
+    // 流式那行读不到工具名（只有尾巴），start 那行有工具名但同样没有光。
+    expect(rows()[0]).not.toHaveTextContent(BASH_TOOL_NAME);
+    expect(rows()[1]).toHaveTextContent("Bash npm run start");
+    expect(rows()[1].querySelector(".compact-params--live")).toBeNull();
+    // 「还在跑」对读屏仍在：streaming / start / running 三行都带 aria-busy。
+    expect(
+      rows().filter(
+        (row) =>
+          row.closest(".tool-block")?.getAttribute("aria-busy") === "true",
+      ),
+    ).toHaveLength(3);
   });
 
   it("带 description 的工具：行首是工具名 + 那句话", async () => {
@@ -418,10 +475,10 @@ describe("紧凑转录（实验开关）", () => {
     expect(document.querySelector(".tool-compact-status")).toHaveTextContent(
       "失败",
     );
-    const sweeps = [...document.querySelectorAll(".tool-compact-sweep")].map(
-      (node) => node.textContent,
-    );
-    expect(sweeps).toEqual(["等一会儿"]);
+    const liveParams = [
+      ...document.querySelectorAll(".compact-params--live"),
+    ].map((node) => node.textContent);
+    expect(liveParams).toEqual(["等一会儿"]);
     // 普通工具同一条规则：工具名 + 参数摘要。
     expect(rows()[4]).toHaveTextContent("Glob");
     expect(rows()[4]).toHaveTextContent("**/*.ts");
@@ -500,8 +557,11 @@ describe("紧凑转录（实验开关）", () => {
     expect(streamRows[2].querySelector(".compact-params")).toHaveTextContent(
       'mingTail","path":"packages/web',
     );
-    // 三条都在流：都只有那道扫光（不是另一种标记）。
-    expect(document.querySelectorAll(".tool-compact-sweep")).toHaveLength(3);
+    // 参数还在流的那几帧不上扫光（那截 JSON 自己在长就是进度；扫光只属于
+    // 「参数到齐、工具开始跑」之后的 start / running 两段），也不放别的标记。
+    expect(document.querySelectorAll(".compact-params--live")).toHaveLength(0);
+    expect(document.querySelectorAll(".live-sweep")).toHaveLength(0);
+    expect(document.querySelectorAll(".tool-compact-status")).toHaveLength(0);
     // 也没有折叠箭头：这会儿还没有可展开的详情，箭头摆在半截 JSON 后面只会让人
     // 以为点得开。
     expect(streamRows[0].querySelector(".tool-fold-toggle")).toBeNull();

@@ -1,8 +1,11 @@
 /* ---------- 进行态：一行文字上一道高光循环扫过 ----------
-   「这一行还活着」的唯一信号（紧凑档工具行与 Focus 视图的活动行都是这一句）。
-   两处共用一个类：`.live-sweep`（Focus 那边另带 `.focus-fold-sweep`，紧凑档那
-   边另带 `.tool-compact-sweep`）—— 谁用谁自己给文案宿主 `position: relative`
-   与字号，这里只管「怎么画」。
+   Focus 视图活动行「这一行还活着」的信号：卡头文案上盖一层 `.live-sweep`
+   （另带 `.focus-fold-sweep`），调用方自己给文案宿主 `position: relative` 与
+   字号，这里只管「怎么画」。
+   紧凑档工具行**不用**这份替身：它要扫的是行尾那半截参数摘要，替身的行框比那半
+   截文字的内容框多出半行 leading，光扫过时字会看着往下沉一像素 —— 那边改成把
+   亮带直接涂在字上（`background-clip: text`，见 styles/Message.css 的
+   `.compact-params--live`）。字体度量的差异只在「同一份文字」上才等于零。
 
    画法：底层是常态文字（不动 color，hover / 折叠态换色照旧），这一份复制同一段
    文案、涂成正文色，再用一条会移动的 mask 只露出其中一道斜光。mask 用
