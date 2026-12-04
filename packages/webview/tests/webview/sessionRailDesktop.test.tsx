@@ -653,7 +653,7 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
     expect(card()!.textContent).toContain("94K / 200K");
   });
 
-  it("rail 在屏时环只画环、百分比只写在卡头（同一个数不写两遍）", async () => {
+  it("桌面端环只画环、百分比只写在卡头（同一个数不写两遍）", async () => {
     await page.viewport(2100, 900);
     renderDesktopApp();
     bootDesktopInSession({});
@@ -682,6 +682,31 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
     expect(ring?.getAttribute("aria-label")).toBe(
       `上下文已使用 ${summary?.textContent?.replace(" 已用", "")}`,
     );
+  });
+
+  it("rail 让位之后环也不补回百分比（判据是宿主，不是 rail 在不在屏）", async () => {
+    // 行宽收到 560：列放不下、整列让位（场景 34–40）。环上的数字不随列回来 ——
+    // 判据是「宿主是桌面端」而不是「rail 在不在屏」：曾按后者实现过一版，rail 一
+    // 出现数字就消失、收起又回来，看着像读数丢了（spec ui/context-usage-indicator
+    // 场景 8，2026-12-12 现场反馈）。
+    await page.viewport(560, 900);
+    renderDesktopApp();
+    bootDesktopInSession({});
+    act(() =>
+      sendCommand("contextUsage", {
+        percent: 42,
+        tokens: 84_000,
+        window: 200_000,
+      }),
+    );
+    await twoFrames();
+
+    expect(document.querySelector(RAIL)).toBeNull();
+    const ring = document.querySelector(".compress-context-button");
+    expect(ring).not.toBeNull();
+    expect(document.querySelector(".compress-context-pct")).toBeNull();
+    // 数字仍读得到：无障碍名照旧带着它。
+    expect(ring?.getAttribute("aria-label")).toBe("上下文已使用 42%");
   });
 
   it("老宿主只发 percent：百分比照常，tokens 行不画", async () => {
