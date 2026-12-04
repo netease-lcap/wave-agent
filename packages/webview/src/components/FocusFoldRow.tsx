@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import type { FocusFoldItem } from "../utils/focusItems";
 import { QueueChevronIcon } from "./HeaderIcons";
 import "../styles/FocusFoldRow.css";
@@ -25,10 +25,34 @@ function foldLabel(item: FocusFoldItem): string {
 
 function foldMeta(item: FocusFoldItem): string | null {
   // 进行态不出任何计数：轮内每多一次调用、每多一个失败，数字就变一次，
-  // 文案跟着跳（spec 场景 3）。计数只在轮结束后的结算文案里出现。
+  // 文案跟着跳（spec 场景 3）。计数只在轮结束后的结算文案里出现；进行态行尾
+  // 那一段是运行时长（见 useLiveElapsedSeconds）。
   if (item.live) return null;
   if (item.errorCount > 0) return item.errorCount + " 个失败";
   return null;
+}
+
+/**
+ * 进行态卡头的运行时长（整秒）。起点是这一轮第一条助手消息的 `timestamp`
+ * （见 `FocusFoldItem.liveStartedAt`），所以切走再切回来那一轮还在跑时，秒数
+ * 接着累计、不归零（spec ui/focus-view.md 场景 3）。
+ *
+ * 只在进行态活着：结算后不调用它，卡头也就不带时长。没有起点（老转录缺
+ * `timestamp`）时返回 `undefined`，界面上什么都不显示，不写 0s。
+ */
+function useLiveElapsedSeconds(
+  startedAt: number | undefined,
+): number | undefined {
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (startedAt === undefined) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [startedAt]);
+
+  if (startedAt === undefined) return undefined;
+  return Math.max(0, Math.floor((now - startedAt) / 1000));
 }
 
 /**
@@ -44,7 +68,15 @@ export const FocusFoldRow: React.FC<FocusFoldRowProps> = ({
   expanded,
   onToggle,
 }) => {
-  const meta = foldMeta(item);
+  // 进行态：行尾显示这一轮已跑多久（spec ui/focus-view.md 场景 3）；结算态：
+  // 走计数文案（失败数）。两者不会同时出现。
+  const elapsedSeconds = useLiveElapsedSeconds(
+    item.live ? item.liveStartedAt : undefined,
+  );
+  const meta =
+    item.live && elapsedSeconds !== undefined
+      ? `${elapsedSeconds}s`
+      : foldMeta(item);
   const label = foldLabel(item);
   return (
     <div
@@ -75,7 +107,16 @@ export const FocusFoldRow: React.FC<FocusFoldRowProps> = ({
             </span>
           )}
         </span>
-        {meta && <span className="focus-fold-meta">{meta}</span>}
+        {/* 进行态那颗秒数是纯视觉计时（每秒跳），不进按钮的可访问名——
+            读屏只读一次摘要文案，不跟着秒数每秒念一遍。 */}
+        {meta && (
+          <span
+            className="focus-fold-meta"
+            aria-hidden={item.live ? "true" : undefined}
+          >
+            {meta}
+          </span>
+        )}
         {/* 与思考块 / 压缩块同一颗折叠图标（QueueChevronIcon，16px 盒）。
             排在文案之后，与 CC 桌面端一致：它的折叠箭头是内容之后的一个
             独立 shrink-0 小按钮（desktop 6.28899.6 ion-dist.asar
