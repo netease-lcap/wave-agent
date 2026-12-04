@@ -31,8 +31,8 @@ describe("isTimelineBlock", () => {
   });
 
   // 网关偶发只给一个 "\n" 作为 reasoning_content（模型报了 reasoning_tokens
-  // 却没给真实文本，见 docs/specs/core/stream-content-updates.md「思考块默认
-  // 展开、不计时」）。Message.renderBlock 不渲染这种块，它就不该占一个时间线圆点——
+  // 却没给真实文本，见 docs/specs/core/stream-content-updates.md「思考用时
+  // 展示」）。Message.renderBlock 不渲染这种块，它就不该占一个时间线圆点——
   // 判据与 text 分支同源，否则会出现「线画到了不存在的圆点上」。
   it("reasoning blocks only count when they have non-whitespace content", () => {
     expect(

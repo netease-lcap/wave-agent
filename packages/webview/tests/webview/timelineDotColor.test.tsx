@@ -107,8 +107,8 @@ describe("timeline dot color by stage", () => {
   });
 
   // 网关偶发只给一个 "\n" 作为 reasoning_content（模型报了 reasoning_tokens
-  // 却没给真实文本，见 docs/specs/core/stream-content-updates.md「思考块默认
-  // 展开、不计时」）。这种块不渲染、不占时间线圆点——与上一条用例对照：同样的 stage，
+  // 却没给真实文本，见 docs/specs/core/stream-content-updates.md「思考用时
+  // 展示」）。这种块不渲染、不占时间线圆点——与上一条用例对照：同样的 stage，
   // 唯一差别是 content trim 后是否为空。
   it("whitespace-only reasoning block renders no message element at all", () => {
     renderChatApp();
