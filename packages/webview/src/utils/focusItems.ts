@@ -55,16 +55,6 @@ export interface FocusFoldItem {
    */
   live: boolean;
   runningToolName?: string;
-  /**
-   * 这一轮开始的时刻（Unix ms）：进行态卡头行尾的秒数从它算起（spec
-   * ui/focus-view.md 场景 3）。
-   *
-   * 只有 `live` 的卡带它；结算卡不带（时长只属于进行态）。起点取这一轮第一条
-   * 助手消息的 `timestamp`（SDK 在流开始时写入）——工具块没有开始时间，一轮里
-   * 也不一定有思考，消息时间是每一轮都有的那个。切会话再切回来时消息由宿主原样
-   * 重推，这个值不变，所以秒数接着累计，不归零。
-   */
-  liveStartedAt?: number;
 }
 
 export interface FocusMessageItem {
@@ -346,21 +336,6 @@ function openToolName(message: Message): string | undefined {
     if (block.name) name = block.name;
   }
   return name;
-}
-
-/**
- * 这一轮开始的时刻（Unix ms）：这一轮第一条助手消息的 `timestamp`。
- *
- * 只给进行态卡头的秒数用（spec ui/focus-view.md 场景 3）。`timestamp` 由 SDK 在
- * 流开始、建这条消息时写入（ISO 8601），切会话重推快照时原样带回来 —— 所以切走
- * 再切回，秒数接着累计而不是从零重来。缺失或解析不出数字时返回 `undefined`
- * （界面上就不显示时长，不显示 0s）。
- */
-function turnStartedAt(run: Message[]): number | undefined {
-  const timestamp = run[0]?.timestamp;
-  if (typeof timestamp !== "string") return undefined;
-  const startedAt = Date.parse(timestamp);
-  return Number.isNaN(startedAt) ? undefined : startedAt;
 }
 
 function countToolBlocks(messages: Message[]): {
@@ -706,7 +681,6 @@ export function buildFocusItems(
           recordRow(messageIndex, items.length);
         }
       }
-      const live = isLastFold && liveTurn;
       items.push({
         kind: "fold",
         key: foldKey,
@@ -717,9 +691,8 @@ export function buildFocusItems(
         callCount: calls,
         errorCount: errors,
         hasReasoning: hasReasoningBlock(folded),
-        live,
+        live: isLastFold && liveTurn,
         runningToolName,
-        liveStartedAt: live ? turnStartedAt(run) : undefined,
       });
       if (expanded) {
         // 展开态：卡里的过程片段各自成行，顺序与卡外同序；卡外那半仍留在卡外。

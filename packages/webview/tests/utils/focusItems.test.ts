@@ -455,32 +455,6 @@ describe("buildFocusItems", () => {
     expect(fold.runningToolName).toBeUndefined();
   });
 
-  it("进行态卡带上这一轮开始的时刻，结算卡不带", () => {
-    const live = [
-      assistant("a1", [text("甲"), tool("t1", "end"), tool("t2", "running")]),
-    ];
-    expect(
-      foldsOf(buildFocusItems(live, true, true).items)[0].liveStartedAt,
-    ).toBe(Date.parse("2025-01-01T00:00:00.000Z"));
-
-    const ended = [assistant("a1", [text("甲"), tool("t1", "end")])];
-    expect(
-      foldsOf(buildFocusItems(ended, true, false).items)[0].liveStartedAt,
-    ).toBeUndefined();
-  });
-
-  it("轮首消息的 timestamp 解析不出来时不带开始时刻（界面就不显示秒数）", () => {
-    const messages = [
-      {
-        ...assistant("a1", [text("甲"), tool("t1", "running")]),
-        timestamp: "not-a-date",
-      },
-    ];
-    expect(
-      foldsOf(buildFocusItems(messages, true, true).items)[0].liveStartedAt,
-    ).toBeUndefined();
-  });
-
   it("中断的那一轮按已结束处理（运行时信号已停）", () => {
     const messages = [
       assistant("a1", [

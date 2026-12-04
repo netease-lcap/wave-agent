@@ -122,12 +122,12 @@ test.describe("Desktop 2.1 对话 screenshots", () => {
     ]);
     await injector.endStreaming();
 
-    // Reasoning opens by default (spec core/stream-content-updates.md「思考块
-    // 默认展开、不计时」) and the header carries no duration.
+    // Reasoning finished on load → collapsed by default; expand to show the
+    // full thinking trace with the 思考 (用时 Xs) header.
     const reasoningHeader = webviewPage.locator(".reasoning-header");
     await expect(reasoningHeader).toBeVisible();
-    await expect(reasoningHeader).toContainText("思考");
-    await expect(reasoningHeader).not.toContainText(/用时|\d+s/);
+    await expect(reasoningHeader).toContainText("思考 (用时 8s)");
+    await reasoningHeader.click();
     await expect(webviewPage.locator(".reasoning-content")).toBeVisible();
 
     await screenshotWebp(
