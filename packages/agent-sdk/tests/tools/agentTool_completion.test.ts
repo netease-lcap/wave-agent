@@ -70,6 +70,7 @@ describe("Agent Tool Completion shortResult", () => {
         description: "Test task",
         prompt: "Test prompt",
         subagent_type: "general-purpose",
+        run_in_background: false,
       },
       mockToolContext,
     );
@@ -99,6 +100,7 @@ describe("Agent Tool Completion shortResult", () => {
         description: "Test task",
         prompt: "Test prompt",
         subagent_type: "general-purpose",
+        run_in_background: false,
       },
       mockToolContext,
     );
@@ -127,6 +129,7 @@ describe("Agent Tool Completion shortResult", () => {
         description: "Test task",
         prompt: "Test prompt",
         subagent_type: "general-purpose",
+        run_in_background: false,
       },
       mockToolContext,
     );
