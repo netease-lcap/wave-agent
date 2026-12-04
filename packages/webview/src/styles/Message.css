@@ -57,6 +57,21 @@
   display: none;
 }
 
+/* ---------- 紧凑档（spec ui/compact-transcript.md，默认关闭）----------
+   容器上的 data-compact-transcript 由 MessageList 按宿主的实验开关打上（与
+   data-focus-view 同一条思路：不靠 :has() 去猜）。关着时下面每一条都不命中，
+   渲染与今天一致。 */
+
+/* 节点让出的那 12px 左内衬收掉：正文与工具行贴到同一条左边线。 */
+.messages-container[data-compact-transcript="true"] .timeline-row {
+  padding-left: 0;
+}
+
+/* 节点圆点（含进行中的呼吸脉冲）不要了；连接竖线的规则在 MessageList.css。 */
+.messages-container[data-compact-transcript="true"] .timeline-row::before {
+  display: none;
+}
+
 .message.user {
   color: var(--vscode-foreground);
   overflow-wrap: break-word; /* 长词自动换行 */
@@ -334,6 +349,105 @@
 
 .tool-status-dot {
   font-size: 10px;
+}
+
+/* 紧凑档的工具行（spec ui/compact-transcript.md 场景 3）：折叠箭头紧跟在参数
+   摘要之后，与文字同一行居中。工具行本身仍是单行 18px 高，箭头不撑高它。 */
+.tool-block--compact {
+  align-items: center;
+}
+
+/* 紧凑档的状态标记（spec ui/compact-transcript.md 场景 10）：进行中只在文字上
+   扫一道光（画法在 styles/liveSweep.css，与 Focus 视图那一行同一套 —— 这里不再
+   有转圈），失败是一个红色「失败」词。成功什么都不加 —— 颜色只出现在失败这一处。 */
+
+/* 光带宽度按行宽取值，所以这一行要自己收窄一遍：Focus 那一行是「正在执行 Bash…」
+   这样的短标签（一百来像素），40% 的光带正好是三四字宽的一道斜光；工具行是整句
+   话（一百到三百像素），同一比例就成了一整片亮块、看不出在走。这里收到 14% 的
+   mask 图宽（≈ 31% 行宽），任何长度的行上都还是一道能看出方向的斜光。 */
+.messages-container[data-compact-transcript="true"]
+  .tool-block--compact
+  .live-sweep {
+  -webkit-mask-image: linear-gradient(
+    100deg,
+    transparent 43%,
+    #000 50%,
+    transparent 57%
+  );
+  mask-image: linear-gradient(
+    100deg,
+    transparent 43%,
+    #000 50%,
+    transparent 57%
+  );
+}
+
+/* 紧凑档的一行读起来是**一句话**（「运行了命令 npm run build」），不是「标签 +
+   细节」两层：行首标识（动词短语，或没有动词表的工具名）与参数摘要同字号、同字重、
+   同色，只隔一个空格（spec ui/compact-transcript.md 场景 10）。颜色落在整行上，
+   只留失败那个词有颜色；关档时这几条都不生效，参数摘要仍是 11px 的次要刻度。 */
+.messages-container[data-compact-transcript="true"]
+  .tool-block--compact
+  .tool-block-text {
+  color: var(--vscode-descriptionForeground);
+  /* 常规字重，不跟着工具块自己那档 600 走：这一行读起来是一句正文
+     （「运行了命令 npm run build」），不是标题；加粗之后整屏只剩粗体，扫读时
+     分不出哪句是「过程」哪句是「答复」。关档时保持原来的 600，不跟着变。
+     扫光那份替身在里面，一起继承这档，替身与正文才逐字对齐。 */
+  font-weight: normal;
+  /* 扫光那份文案（.tool-compact-sweep）绝对定位在文字上方，宿主是这一格；
+     文字本身仍按 ellipsis 截断，超宽的光带跟着一起被裁掉。 */
+  position: relative;
+}
+
+.messages-container[data-compact-transcript="true"]
+  .tool-block--compact
+  .compact-params {
+  font-size: inherit;
+  font-weight: inherit;
+}
+
+.tool-compact-status {
+  flex: 0 0 auto;
+  margin-left: 6px;
+  font-weight: normal;
+  /* 与 .compact-params 同一档字号，但不降成次要色：这行字本身就是陈述。 */
+  font-size: 11px;
+  line-height: 18px;
+}
+
+.tool-fold-toggle {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  margin-left: 2px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--vscode-descriptionForeground);
+  cursor: pointer;
+}
+
+.tool-fold-toggle:hover {
+  color: var(--vscode-foreground);
+}
+
+.tool-fold-toggle:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: 1px;
+}
+
+/* 与思考块 / 压缩块 / Focus 折叠卡同一颗图标（QueueChevronIcon）：收起指右、
+   展开转 90° 指下。规则与 .reasoning-chevron / .focus-fold-chevron 同源。 */
+.tool-fold-chevron {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  transition: transform 0.15s ease;
+}
+
+.tool-fold-chevron.expanded {
+  transform: rotate(90deg);
 }
 
 /* 行尾那颗「查看实时输出」入口（spec multi-agent/task-background-execution.md

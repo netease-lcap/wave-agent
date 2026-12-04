@@ -34,6 +34,7 @@ import type {
   ToolPermissionContext,
 } from "wave-agent-sdk";
 import {
+  isCompactTranscriptEnabled,
   listSessions,
   readRecentWorkdirs,
   readUserPreferenceView,
@@ -219,6 +220,10 @@ export class RemoteControlCliHost implements RemoteControlHost {
         return readUserPreferenceView().values.viewMode === "focus"
           ? "focus"
           : "default";
+      // 紧凑转录档位（spec ui/compact-transcript.md）：同一条「本机的事实」判据
+      // —— 值在进程的 env 里，与会话和磁盘都无关，不必问会话。
+      case "getCompactTranscript":
+        return isCompactTranscriptEnabled();
       case "compact":
         await this.session.compact(
           typeof p.customInstructions === "string"

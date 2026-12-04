@@ -61,6 +61,11 @@ export type RequestMethod =
   // 窄方法而不是 `getUserSettings`，与白名单口径一致（spec remote/remote-web.md
   // 场景 25）。
   | "getViewMode"
+  // 紧凑转录档位（实验开关，spec ui/compact-transcript.md）：远控页的消息区
+  // 渲染档位。值由会话进程从 env（WAVE_EXPERIMENTAL_COMPACT_TRANSCRIPT）解析，
+  // 与 `getViewMode` 同一形态的窄方法——不为这一颗只读开关开放
+  // `getUserSettings` 那整面用户偏好。
+  | "getCompactTranscript"
   | "getPlanFile"
   // On-demand image fetch for the remote-control page: read one file **on this
   // machine**, prove it really is an image (by content, not by extension) and

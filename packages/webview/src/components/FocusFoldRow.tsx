@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import type { FocusFoldItem } from "../utils/focusItems";
 import { QueueChevronIcon } from "./HeaderIcons";
 import "../styles/FocusFoldRow.css";
+import "../styles/liveSweep.css";
 
 export interface FocusFoldRowProps {
   item: FocusFoldItem;
@@ -102,7 +103,7 @@ export const FocusFoldRow: React.FC<FocusFoldRowProps> = ({
         <span className="focus-fold-label">
           {label}
           {item.live && (
-            <span className="focus-fold-sweep" aria-hidden="true">
+            <span className="live-sweep focus-fold-sweep" aria-hidden="true">
               {label}
             </span>
           )}

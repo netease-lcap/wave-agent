@@ -152,6 +152,7 @@ export const MessageList = forwardRef<
     jumpToBottomHost,
     queuedMessages,
     focusView,
+    compactTranscript,
     expandedFolds,
     onToggleFold,
     onExpandFolds,
@@ -642,6 +643,7 @@ export const MessageList = forwardRef<
         onOpenFileExternal={onOpenFileExternal}
         onSendMessage={onSendMessage}
         modNotices={modNotices}
+        compactTranscript={compactTranscript}
       />
     ),
     [
@@ -656,6 +658,7 @@ export const MessageList = forwardRef<
       onOpenFileExternal,
       onSendMessage,
       modNotices,
+      compactTranscript,
     ],
   );
 
@@ -1582,6 +1585,10 @@ export const MessageList = forwardRef<
         // 活动）。把它做成容器上的一个状态位，而不是让 CSS 用 `:has(.focus-fold)`
         // 去猜 —— 插件端 JCEF 的 Chromium 版本不保证支持 `:has()`。
         data-focus-view={focusView ? "true" : undefined}
+        // 紧凑档（spec ui/compact-transcript.md）：不画时间线节点与连接线、
+        // 不再为节点留左内衬。做成容器状态位（与 data-focus-view 同一条思路）：
+        // 插件端 JCEF 的 Chromium 不保证支持 :has()，别让 CSS 去猜。
+        data-compact-transcript={compactTranscript ? "true" : undefined}
         // 程序性焦点目标（关闭查找条后把焦点还给正文）：-1 不进入 Tab 序列，
         // 只是让 `focus()` 有落点。
         tabIndex={-1}

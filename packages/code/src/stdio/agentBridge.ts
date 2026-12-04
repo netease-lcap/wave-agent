@@ -64,6 +64,7 @@ import {
   type TranscriptExportArchive,
   getUserConfigPaths,
   getProjectConfigPaths,
+  isCompactTranscriptEnabled,
   readUserPreferenceView,
   updateUserPreferenceSettings,
   type UserPreferenceSettings,
@@ -500,6 +501,11 @@ export class AgentBridge {
       // 而**写**这一端根本不提供——远控页换档只走 `/focus`（会话级、不落盘）。
       case "getViewMode":
         return this.getViewMode();
+      // 紧凑转录档位（spec ui/compact-transcript.md）：与 `getViewMode` 同一档
+      // 只读窄方法。值只从 env 解析（实验开关，没有设置页写入口），远控页首屏
+      // 就要知道那几类工具折不折叠。
+      case "getCompactTranscript":
+        return isCompactTranscriptEnabled();
 
       // ── Messages ──
       case "sendMessage":
@@ -2453,7 +2459,14 @@ export class AgentBridge {
    */
   private userSettingsView(): UserPreferenceSettingsView {
     const { values, sources } = readUserPreferenceView();
-    return { ...values, preferenceSources: sources };
+    return {
+      ...values,
+      preferenceSources: sources,
+      // 实验开关（只读）：消息流紧凑档。它不是偏好键 —— 不存在于 values /
+      // preferenceSources 里，设置页也没有写入口，值只从 env 解析
+      // （spec ui/compact-transcript.md）。
+      compactTranscript: isCompactTranscriptEnabled(),
+    };
   }
 
   /**
