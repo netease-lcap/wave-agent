@@ -1216,52 +1216,6 @@ function isCompactFoldTool(name: string | undefined): boolean {
   );
 }
 
-/**
- * 紧凑档里的行首标识改用**动词短语**（四类重工具 + 子代理），只有「在跑 / 跑完了」两种词形
- * （spec ui/compact-transcript.md 场景 10）。动词比工具名更贴近「它到底在干什么」，
- * 参数摘要照旧跟在后面。失败**不改词形** —— 它由行尾那个红色「失败」表达，与没有
- * 动词表的工具同一条规则。其余工具继续用工具名。
- */
-export function compactToolVerb(
-  name: string | undefined,
-  state: "running" | "done",
-): string | null {
-  const forms = !name
-    ? null
-    : isShellToolName(name)
-      ? { running: "正在运行命令", done: "运行了命令" }
-      : name === REPL_TOOL_NAME
-        ? { running: "正在执行脚本", done: "执行了脚本" }
-        : name === EDIT_TOOL_NAME
-          ? { running: "正在编辑文件", done: "编辑了文件" }
-          : name === WRITE_TOOL_NAME
-            ? { running: "正在写入文件", done: "写入了文件" }
-            : name === AGENT_TOOL_NAME
-              ? { running: "正在派生子代理", done: "派生了子代理" }
-              : null;
-  return forms ? forms[state] : null;
-}
-
-/**
- * 这次调用有没有模型写的 `description`。有的话它就是完整的一句话（「列出项目根目录的
- * 文件」），行首不再补动词短语、整行就显示这句摘要 —— 对齐 CC 桌面端：它的行标签在
- * `description` 存在时直接用那句话，动词与参数摘要都让位（spec ui/compact-transcript.md
- * 场景 10）。
- *
- * 摘要字符串本身看不出这件事，只能回读一次原始入参。流式期那边是半截 JSON，读不出来
- * 就当没有 —— 那时行首还是动词短语，参数到齐后换成那句话。
- */
-function toolCallHasDescription(parameters: string | undefined): boolean {
-  if (!parameters || !parameters.includes('"description"')) return false;
-  try {
-    const args: unknown = JSON.parse(parameters);
-    if (!args || typeof args !== "object") return false;
-    const value = (args as Record<string, unknown>).description;
-    return typeof value === "string" && value.trim() !== "";
-  } catch {
-    return false;
-  }
-}
 export const Message: React.FC<MessageProps> = React.memo(
   (props: MessageProps) => {
     const {
@@ -1893,43 +1847,39 @@ export const Message: React.FC<MessageProps> = React.memo(
       // 错误块与 Bash 输出、diff 一样属于「点开才看」的详情。
       const expanded = compactFolds[foldKey] ?? false;
       // 状态标记（场景 10）。进行中 = 参数在流 / 工具在执行，与圆点那套档位同源；
-      // 紧凑档里进行中只是一颗**不带颜色**的转圈、成功什么都不加，颜色只留给失败
-      // 那一个词（对齐 CC 桌面端：它也只有失败态上色，进行态靠 -ing 动词区分）。
+      // 紧凑档里进行中只有一道扫光、成功什么都不加，颜色只留给行尾那个失败词。
       const running =
         toolBlock.stage === "start" ||
         toolBlock.stage === "streaming" ||
         toolBlock.stage === "running";
       const failed = !running && (hasError || toolBlock.success === false);
-      // 四类重工具的行首标识是动词短语，只有「在跑 / 跑完了」两种词形（场景 10）。
-      const verbForm = compact
-        ? compactToolVerb(toolBlock.name, running ? "running" : "done")
-        : null;
-      // 例外：模型写了 description 时那句话已经是完整的句子，动词让位，行首就是摘要
-      // 那一句（场景 10）。只对动词表里的工具有效 —— 没有动词的工具，行首的工具名是
-      // 它唯一的身份，不能被摘要顶掉。
-      const descriptionLabel =
-        verbForm !== null && toolCallHasDescription(toolBlock.parameters);
-      const compactVerb = descriptionLabel ? null : verbForm;
-      // 扫光（见下）要照抄这一行读出来的那句话：下面几支 JSX 拼出来的可见文字等价于
-      // 这几个字符串，这里算一份同样的给替身用（替身只能是纯文本 —— 照抄一份带
-      // `.tool-compact-verb` 的节点会让按类名取元素的地方看到两个）。
-      const compactHead = compactVerb ?? (toolBlock.name || "Tool");
-      // 参数还在流（`stage: "streaming"`）时行首什么都不写 —— 那时工具**还没开始
-      // 跑**，写「正在运行命令」是在说它没做的事（用户 2026-12-04：「那个动词显示的
-      // 却是运行，感觉很奇怪」）；行尾那截入参自己在长，这本身就是进度。参数一个
-      // 字都还没到的极端帧才退回原样，不然这一行会是空的。
+      // 行首一律是工具名（场景 10）。动词短语那一版（「正在运行命令 / 运行了命令」）
+      // 实际体验下来不自然：工具名是这一行唯一不会说错的标识，状态交给扫光与行尾那
+      // 个红词表达。参数摘要照旧跟在后面；Bash 带 `description` 时摘要本身就是那句
+      // 话，所以「工具名 + 那句话」也读得成一句。
+      const compactHead = toolBlock.name || "Tool";
+      // 参数还在流（`stage: "streaming"`）时行首什么都不写 —— 那时工具**还没开始**
+      // 跑，行尾那截入参自己在长，这本身就是进度（用户 2026-12-04 定：流式期不
+      // 显示动词、也不显示工具名）。参数一个字都还没到的极端帧才退回原样，不然这
+      // 一行会是空的。
       const streamingStage = compact && toolBlock.stage === "streaming";
       const streamingRow = streamingStage && compactInfo !== "";
-      const compactLabel = streamingRow
-        ? compactInfo
-        : descriptionLabel
-          ? toolBlock.compactParams || compactInfo
-          : compactInfo
-            ? `${compactHead} ${compactInfo}`
-            : compactHead;
+
       // 折叠态把工具行以下的内容整体按住 —— 含错误块：收起就是收起。
       const foldDetails = (content: React.ReactNode) =>
         foldable && !expanded ? null : content;
+      // 进行中的唯一信号：一道光循环扫过**参数摘要**（与 Focus 视图那一行同一套
+      // 画法，见 styles/liveSweep.css）。工具名不上扫光 —— 它本来就在主色粗体那
+      // 一档，替身提亮到同一个颜色等于没扫；摘要为空的行（如 REPL 没写
+      // `description`）这一档也就没有这道光。这里**不放**转圈：参数还在流时行尾
+      // 那几个字自己在长，参数到齐、工具还在跑时这一道光就是全部信号。
+      // 替身是纯视觉的：aria-hidden，读屏只把上面那份正文读一遍。
+      const compactSweep =
+        compact && running && compactInfo !== "" ? (
+          <span className="live-sweep tool-compact-sweep" aria-hidden="true">
+            {compactInfo}
+          </span>
+        ) : null;
       const toolHeader = (
         <div
           key={index}
@@ -1938,8 +1888,8 @@ export const Message: React.FC<MessageProps> = React.memo(
           // 这一处状态；与 TranscriptOutline / ArtifactsPage 同一个用法。
           aria-busy={compact && running ? "true" : undefined}
         >
-          {/* 紧凑档里标识与参数摘要同色：状态不靠染色表达，颜色只留给失败那个词
-              （场景 10）。 */}
+          {/* 紧凑档里标识与参数摘要各用各的那档（工具名 13px/600/主色、摘要
+              11px/常规/次要色），状态不靠染色表达，颜色只留给失败那个词（场景 10）。 */}
           <span className="tool-block-text">
             {compact ? null : (
               <>
@@ -1952,40 +1902,27 @@ export const Message: React.FC<MessageProps> = React.memo(
               </>
             )}
             {streamingRow ? (
-              // 参数还在流：行首不写动词、也不写工具名，整行就是入参那截尾巴
-              // （工具这时还没开始跑，写「正在运行命令」是在说它没做的事）。
-              <span className="compact-params">{compactInfo}</span>
-            ) : descriptionLabel ? (
-              // 摘要本身就是那句话：不再补动词/工具名，也不必跟在别的东西后面。
-              // 取 `compactParams` 而不是 `compactInfo`：入参还在流的那一帧
-              // `compactInfo` 是半截 JSON（"…","description":"跑一次 lint"}），
-              // 拿它当整行就成了一行碎片；摘要从 start 阶段起就是 SDK 算好的。
-              <span className="tool-compact-verb">{compactLabel}</span>
+              // 参数还在流：行首什么都不写，整行就是入参那截尾巴 —— 工具这时还没
+              // 开始跑，那截 JSON 自己在长本身就是进度（用户 2026-12-04 定）。
+              <span className="compact-params">
+                {compactInfo}
+                {compactSweep}
+              </span>
             ) : (
               <>
-                {compactVerb ? (
-                  <span className="tool-compact-verb">{compactVerb}</span>
-                ) : (
-                  toolBlock.name || "Tool"
-                )}
+                {compactHead}
                 {compactInfo ? (
-                  <span className="compact-params"> {compactInfo}</span>
+                  <>
+                    {" "}
+                    <span className="compact-params">
+                      {compactInfo}
+                      {compactSweep}
+                    </span>
+                  </>
                 ) : (
                   ""
                 )}
               </>
-            )}
-            {compact && running && (
-              // 进行中：文字上扫一道光（与 Focus 视图那一行同一套画法，见
-              // styles/liveSweep.css）。这里**不放**转圈 —— 参数还在流时行尾那几
-              // 个字自己在长，参数到齐、工具还在跑时这一道光就是全部信号。
-              // 替身是纯视觉的：aria-hidden，读屏只把上面那份正文读一遍。
-              <span
-                className="live-sweep tool-compact-sweep"
-                aria-hidden="true"
-              >
-                {compactLabel}
-              </span>
             )}
           </span>
           {compact && failed && (
