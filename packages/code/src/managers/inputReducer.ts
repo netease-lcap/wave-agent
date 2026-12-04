@@ -137,6 +137,11 @@ export interface InputManagerCallbacks {
   onCompact?: (instructions?: string) => Promise<void>;
   onReloadPlugins?: () => Promise<void>;
   onRenameSession?: (args?: string) => Promise<void>;
+  /**
+   * `/branch`：把当前对话复制成一条新会话并切过去，原会话原封不动（spec
+   * `commands/branch-command.md`）。
+   */
+  onBranchSession?: (args?: string) => Promise<void>;
   onPlanCommand?: (args?: string) => Promise<void> | void;
   /**
    * `/focus [on|off]`：只切当前会话的聚焦视图覆盖，不写 settings.json

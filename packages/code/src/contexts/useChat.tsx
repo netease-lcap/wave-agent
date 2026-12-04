@@ -210,6 +210,12 @@ export interface ChatContextType {
    */
   renameSession: (args?: string) => Promise<void>;
   /**
+   * Copy this conversation into a new session and switch to it (`/branch`).
+   * The original is left untouched; an empty conversation is a no-op
+   * (spec: commands/branch-command.md).
+   */
+  branchSession: (args?: string) => Promise<void>;
+  /**
    * Switch to another conversation in-process (`/resume`). Pass `resumeWorkdir`
    * when the target session lives in a sibling worktree of the same repo — the
    * session then moves into that directory too.
@@ -1607,6 +1613,61 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({
     }
   }, []);
 
+  // /branch: copy this conversation into a new session and switch to it (spec
+  // commands/branch-command.md). The copy is an ordinary session file, so the
+  // switch below is the same one /resume does — only the notice differs.
+  const branchSession = useCallback(
+    async (args?: string) => {
+      const agent = agentRef.current;
+      if (!agent) return;
+
+      const showResult = (content: string) => {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`,
+            role: "assistant",
+            timestamp: new Date().toISOString(),
+            blocks: [{ type: "text", content, stage: "end" }],
+          },
+        ]);
+      };
+
+      // Ignored mid-turn, same as /clear and /rewind: it must not swap the
+      // session out from under a running reply.
+      if (agent.isLoading) {
+        return;
+      }
+
+      const originalSessionId = agent.sessionId;
+      try {
+        const branched = await agent.branchSession(args);
+        if (!branched) {
+          // Only the empty-conversation case reaches here (a running turn is
+          // filtered above), so this is the whole answer.
+          showResult("Nothing to branch yet.");
+          return;
+        }
+
+        setSessionId(agent.sessionId);
+        setWorkingDirectory(agent.currentWorkdir);
+        setIsLoading(agent.isLoading);
+        refreshMessages();
+        forceRemount();
+        showResult(
+          `Branched session "${branched.title}". You're now in the new one (${branched.sessionId}). Back to the original: /resume ${originalSessionId}`,
+        );
+      } catch (error) {
+        showResult(
+          `Failed to branch conversation: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
+    },
+    [forceRemount, refreshMessages],
+  );
+
   // /context: append a read-only report of what is occupying the context
   // window (spec: commands/context-command.md). It is a UI-only assistant text
   // message — same display path as /context's notice — so it never enters the
@@ -2156,6 +2217,7 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({
     compact,
     showContextBreakdown,
     renameSession,
+    branchSession,
     resumeSession,
     abortMessage,
     recallQueuedMessage,

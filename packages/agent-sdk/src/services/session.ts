@@ -30,6 +30,7 @@ import {
   createRewindCutAccumulator,
   forEachTranscriptEntry,
   isReservedEntry,
+  parseTranscriptLine,
   scanTranscriptMessages,
   type RewindCut,
 } from "../services/sessionEntries.js";
@@ -388,6 +389,122 @@ export async function setSessionCustomTitle(
 
   await jsonlHandler.appendCustomTitle(filePath, trimmed, sessionId);
   return trimmed;
+}
+
+/** `/branch` 给派生会话加的标题后缀：` (Branch)` 或 ` (Branch 2)`… */
+const BRANCH_TITLE_SUFFIX = / \(Branch(?: \d+)?\)$/;
+
+/**
+ * 派生会话的标题：`<原标题> (Branch)`，同名已存在时依次递增 `(Branch 2)`…
+ *
+ * 原标题自己就是派生出来的（已带 ` (Branch)` / ` (Branch N)`）时先剥掉旧后缀
+ * 再拼，否则第二次派生会叠成 `x (Branch) (Branch)`（spec
+ * `commands/branch-command.md`「给派生会话命名」）。
+ *
+ * @param baseTitle - 原标题（用户的 custom-title，没有时是首条消息摘要）
+ * @param takenTitles - 同一工作目录下已有的会话标题
+ */
+export function deriveBranchTitle(
+  baseTitle: string | null | undefined,
+  takenTitles: Iterable<string>,
+): string {
+  // 原标题可能是一整段首条消息：先剥后缀再截断（顺序反过来会让截断尾巴上的
+  // "..." 挡住后缀匹配），截法与会话列表里显示首条消息时一致。
+  const stripped = (baseTitle ?? "").replace(BRANCH_TITLE_SUFFIX, "").trim();
+  const stem = stripped ? truncateContent(stripped, 100) : "Untitled";
+  const taken = new Set(takenTitles);
+  let title = stem + " (Branch)";
+  for (let n = 2; taken.has(title); n++) {
+    title = stem + " (Branch " + n + ")";
+  }
+  return title;
+}
+
+/**
+ * 把一条会话的转录复制成另一条新会话（`/branch`，spec
+ * `commands/branch-command.md`）。
+ *
+ * 复制单位是转录里的**消息行原文**，不是内存里那份上下文：内存里只有最后一个
+ * 压缩边界之后的消息，而派生出来的会话要能 `/rewind` 回压缩之前。逐行照抄带来
+ * 的另外两件事同样必要——消息 id 与时间戳不变，`file_history` 块（里面是快照的
+ * 绝对路径）也跟着过来，于是回滚在新会话里照旧生效。
+ *
+ * 新文件是**新文件**，不是原文件的副本：metadata header 用派生时刻的现场值重写
+ * （createdAt / gitBranch / workdir），标题落一条 `custom-title`。原会话文件一个
+ * 字节都不动（判据就是「`/branch` 之后 `/resume` 回原会话，一切如旧」）。
+ *
+ * @param sourceSessionId - 被复制的会话
+ * @param newSessionId - 新会话的 id
+ * @param workdir - 新会话所属的工作目录（派生会话落在同一条会话的项目目录里）
+ * @param title - 新会话的标题
+ * @param sourceTranscriptPath - 原会话在盘上的真实路径（跨目录恢复时来自
+ *        `SessionData`）。给了就读它，不按 workdir 重算。
+ * @returns 复制过去的消息条数
+ */
+export async function branchSessionTranscript(
+  sourceSessionId: string,
+  newSessionId: string,
+  workdir: string,
+  title: string,
+  sourceTranscriptPath?: string,
+): Promise<number> {
+  let sourcePath =
+    sourceTranscriptPath ??
+    (await generateSessionFilePath(sourceSessionId, workdir, "main"));
+  try {
+    await fs.access(sourcePath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      throw error;
+    }
+    // 跨项目会话（从别的目录开、或那个 worktree 已经不在了）只在这里找得到。
+    const fallback = await findSessionFileAcrossProjects(
+      sourceSessionId,
+      "main",
+    );
+    if (!fallback) {
+      throw new Error(
+        "Session file not found: " +
+          sourceSessionId +
+          ". /branch needs a persisted conversation.",
+      );
+    }
+    sourcePath = fallback;
+  }
+
+  const raw = await fs.readFile(sourcePath, "utf8");
+  const carried: string[] = [];
+  for (const line of raw.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    try {
+      // 分类规则与所有整份读的读者共用（parseTranscriptLine）：保留条目
+      // （metadata 头、custom-title）不翻过来，消息行则**原件**照抄。
+      if (parseTranscriptLine(trimmed).kind === "message") {
+        carried.push(trimmed);
+      }
+    } catch {
+      // 文件尾部被中断的 append 残行：跳过它，别让一条坏行挡住派生。
+      logger.warn(
+        "Skipped an unparseable transcript line while branching " +
+          sourceSessionId,
+      );
+    }
+  }
+
+  await createSession(newSessionId, workdir, "main");
+  try {
+    const newPath = await getSessionFilePath(newSessionId, workdir, "main");
+    if (carried.length > 0) {
+      await fs.appendFile(newPath, carried.join("\n") + "\n", "utf8");
+    }
+    await setSessionCustomTitle(newSessionId, workdir, title);
+  } catch (error) {
+    // 半成品文件会在会话列表里多出一条空会话，删掉它再往上抛。
+    await deleteSession(newSessionId, workdir, "main").catch(() => {});
+    throw error;
+  }
+  return carried.length;
 }
 
 /**
