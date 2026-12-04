@@ -78,9 +78,9 @@ interface MessageInputPropsWithCompress extends MessageInputProps {
   /**
    * 环旁要不要写百分比（默认为写）。
    *
-   * 桌面端 rail 在屏时由调用方传 false：同一个百分比已经写在「上下文」卡头上了，
-   * 环再写一遍就是同一个数出现两次（CC 桌面端的环本来就不带数字）。插件端与远控页
-   * 没有 rail，环是那一屏上唯一的读数，照旧写。
+   * 桌面端由调用方**恒传 false**（对齐 CC 桌面端：它的环本来就不带数字；判据只看
+   * 宿主，不看 rail 在不在屏 —— 按后者判过一版，rail 出现/收起时数字会消失/回来）。
+   * 插件端与远控页没有 rail，环是那一屏上唯一的读数，照旧写。
    */
   showContextUsagePercent?: boolean;
   /** 点用量环 → 打开 `/context` 浮层（spec commands/context-command.md 场景 1）。 */
@@ -387,8 +387,8 @@ export const MessageInput = forwardRef<
   // percentage + tooltip wording come from `utils/contextUsage` — the same view
   // the rail's context card renders (one rounding rule for both; the ring used
   // to ceil while the card rounded, so 42.4% showed up as 43% and 42%).
-  // `showContextUsagePercent` only drops the trailing number (desktop, where the
-  // rail card carries it); the tooltip and aria-label keep naming it.
+  // `showContextUsagePercent` only drops the trailing number (desktop, always);
+  // the tooltip and aria-label keep naming it.
   // The gate below only looks at the shared percentage: 0 and "unknown" are the
   // same state (spec ui/context-usage-indicator 场景 4).
   const contextUsagePct = toContextPercent(contextUsage);

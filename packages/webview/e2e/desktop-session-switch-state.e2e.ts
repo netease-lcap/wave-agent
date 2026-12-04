@@ -105,8 +105,8 @@ async function switchPaneSession(
 }
 
 /**
- * 环的读数锚在**无障碍名**上，不锚环旁那串数字：桌面端 rail 在屏时环只画环、百分比
- * 写在上下文卡的卡头上（spec ui/context-usage-indicator.md 场景 8），而气泡与
+ * 环的读数锚在**无障碍名**上，不锚环旁那串数字：桌面端环只画环、百分比写在上下文卡
+ * 的卡头上（spec ui/context-usage-indicator.md 场景 8），而气泡与
  * `aria-label` 始终是「上下文已使用 N%」。这套回归关心的是「哪个数落在哪个 pane
  * 上」，与数字画在环旁还是卡头无关。
  */

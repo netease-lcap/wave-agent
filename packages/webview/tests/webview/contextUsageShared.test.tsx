@@ -18,8 +18,8 @@ import {
  * 1. 取数只有一处 —— 百分比取整、tokens 写法、75/90 分档全在 `utils/contextUsage`，
  *    环（`presentation="ring"`）、rail 卡（`presentation="inline"` 的壳）、
  *    `/context` 浮层三处说的是同一个数；
- * 2. 环上写不写数字只看 `showPercent`：桌面端 rail 在屏时不写（rail 卡头已经在写），
- *    插件端与远控页照旧写，气泡与无障碍名始终带着这个数。
+ * 2. 环上写不写数字只看 `showPercent`：桌面端恒不写（对齐 CC 桌面端，数字在气泡、
+ *    rail 卡头与 /context 浮层里），插件端与远控页照旧写，气泡与无障碍名始终带着这个数。
  */
 
 const WINDOW = 200_000;
@@ -169,7 +169,7 @@ describe("同一个百分比：环、rail 卡、浮层写法一致", () => {
   });
 });
 
-describe("环上写不写数字（桌面端 rail 在屏时不写）", () => {
+describe("环上写不写数字（桌面端恒不写，插件端 / 远控页写）", () => {
   it("showPercent=false：只有环，数字位不渲染，但气泡与无障碍名仍带着它", () => {
     render(
       <ContextUsage
@@ -190,7 +190,7 @@ describe("环上写不写数字（桌面端 rail 在屏时不写）", () => {
     expect(button?.getAttribute("aria-label")).toBe("上下文已使用 43%");
   });
 
-  it("默认（插件端 / 远控页 / rail 不在屏上）：环旁写百分比", () => {
+  it("默认（插件端 / 远控页）：环旁写百分比", () => {
     render(<ContextUsage presentation="ring" percent={43} onOpen={() => {}} />);
     expect(screen.getByTestId("context-usage-pct")).toHaveTextContent("43%");
   });

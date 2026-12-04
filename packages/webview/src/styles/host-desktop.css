@@ -442,9 +442,9 @@
   padding: 0 4px;
 }
 
-/* 桌面端 rail 在屏时环不写数字（spec desktop-session-rail.md 场景 99）：那时它是
-   一枚纯图标按钮，按底栏同排图标按钮的 32×32 定宽 —— 下面那条「59×32」的 Figma
-   尺寸算的是「环 + 百分比」两段的宽度，少了数字再沿用就只剩一条窄边。 */
+/* 桌面端环恒不写数字（spec ui/context-usage-indicator.md 场景 8）：它是一枚纯
+   图标按钮，按底栏同排图标按钮的 32×32 定宽 —— 下面那条「59×32」的 Figma 尺寸算的
+   是「环 + 百分比」两段的宽度，少了数字再沿用就只剩一条窄边。 */
 [data-host="desktop"] .compress-context-button.is-icon-only {
   width: 32px;
   justify-content: center;

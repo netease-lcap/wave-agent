@@ -1669,15 +1669,14 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     sessionRailDataEnabled,
     vscode,
   );
-  // 「这一列此刻在不在屏上」：判据与列自己的渲染闸同一条（不在这里算，下面的
-  // 输入框就取不到它 —— 环要不要写百分比看的就是「rail 在不在屏上」）。放在这里
-  // 是因为它依赖的两样都在上面：本机侧的内容（`sessionRailLocalContent`）与连接器
-  // RPC 的产物。
+  // 「这一列此刻在不在屏上」：判据与列自己的渲染闸同一条（列本身与取数闸都读它）。
+  // 放在这里是因为它依赖的两样都在上面：本机侧的内容（`sessionRailLocalContent`）
+  // 与连接器 RPC 的产物。
   const sessionRailHasContent =
     sessionRailLocalContent || sessionRailConnectors.length > 0;
   // 这一列只长在桌面端的布局里（插件端 / 远控页没有这条列），所以 `isDesktop` 是
   // 这条闸的一部分：几何判据在插件端的实例上也可能算出「放得下」，而那里根本没有
-  // 列 —— 少了这一段，输入框那颗环会以为「rail 在屏上」而把百分比藏掉。
+  // 列 —— 少了这一段，插件端实例会为一条根本不存在的列去取数。
   const showSessionRail =
     isDesktop &&
     !previewFullscreen &&
@@ -7618,11 +7617,12 @@ export const ChatApp: React.FC<ChatAppProps> = ({
                   paneId={paneId}
                   contextUsage={contextUsage?.percent}
                   showContextUsage={hasVisibleMessages}
-                  // 环上写不写百分比：桌面端的 rail 在屏时由上下文卡的卡头承担这个
-                  // 读数（同一个数写两遍，还会让人以为两处口径不同），环只画环 ——
-                  // 照 CC 桌面端的环本来就不带数字。插件端与远控页没有 rail，环是
-                  // 那一屏上唯一的读数，照旧写。
-                  showContextUsagePercent={!showSessionRail}
+                  // 环上写不写百分比：桌面端**恒定不写**，环只画环 —— CC 桌面端的环
+                  // 本来就不带数字（数字在气泡、rail 卡头与 /context 浮层里）。曾按
+                  // 「rail 在屏才不写」判过一版，结果 rail 一出现数字就消失、收起又
+                  // 回来，看着像读数丢了（2026-12-12 现场反馈）。插件端与远控页没有
+                  // rail，环是那一屏上唯一的读数，照旧写。
+                  showContextUsagePercent={!isDesktop}
                   onOpenContextPanel={toggleContextPanel}
                   contextPanelOpen={state.activeDialog === "context"}
                   contextRingRef={contextRingRef}
