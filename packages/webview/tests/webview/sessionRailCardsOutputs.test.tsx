@@ -67,7 +67,7 @@ describe("对话信息栏「产出」卡", () => {
     const name = rows[0].querySelector(".session-rail-output-name")!;
     expect(getComputedStyle(name).fontFamily).toContain("monospace");
 
-    // 行尾增删数：增绿删红（outputs.css 里与改动条同一组 gitDecoration token）。
+    // 行尾增删数：增绿删红（outputs.css 里与工具块同一组 gitDecoration token）。
     const add = rows[0].querySelector(".session-rail-output-add")!;
     const del = rows[0].querySelector(".session-rail-output-del")!;
     expect(add.textContent).toBe("+12");

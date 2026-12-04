@@ -168,7 +168,7 @@ function createMockAgent(overrides: Record<string, unknown> = {}) {
     compact: vi.fn().mockResolvedValue(undefined),
     getPermissionMode: vi.fn().mockReturnValue("default"),
     setPermissionMode: vi.fn(),
-    // 本会话的附加目录（改动条的根目录判据读它）：桥只负责把方法递出去 ——
+    // 本会话的附加目录（权限闸门的授权依据读它）：桥只负责把方法递出去 ——
     // 去重与「哪些目录算数」都在 SDK 里。
     getAdditionalDirectories: vi.fn().mockReturnValue([]),
     getMcpServers: vi.fn().mockReturnValue([]),

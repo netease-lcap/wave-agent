@@ -10,7 +10,6 @@ import type {
   AccountCredential,
   IdeContextProvider,
 } from "wave-webview-fixtures";
-import type { TurnChange } from "../utils/turnChanges";
 // Import message structures and session types from wave-agent-sdk
 import type {
   Message,
@@ -776,32 +775,6 @@ export interface MessageListProps {
    * (`local` / WSL): hand a delivered path to the OS default application. See
    * `MessageProps.onOpenFileExternal`. */
   onOpenFileExternal?: (path: string) => void;
-  /**
-   * 点对话流末尾那条改动条右侧的「撤销」：把这一轮改过的文件交回调用方，由它
-   * 发一条请模型回滚的消息（spec desktop/desktop-session-rail.md
-   * 「对话流本轮的改动条」）。缺席 = 不显示撤销入口。
-   */
-  onUndoTurnChanges?: (changes: TurnChange[]) => void;
-  /**
-   * 点对话流末尾那条改动条里的一行文件：打开右侧差异面板并聚焦这个文件
-   * （spec desktop/desktop-session-rail.md 场景 30）。只有桌面端有这条改动条
-   * （见 `showTurnChanges`），所以这也就是它唯一那条落点；缺席时退回
-   * `onOpenFile`。
-   */
-  onOpenTurnChangesFile?: (path: string) => void;
-  /**
-   * 改动条用来判「这个文件在不在会话的目录里」的根目录集合（工作目录 + 附加
-   * 目录，工作目录在第一个）。不在里面的行只作记录、不给点击入口：差异面板走
-   * git 树，工作区外的文件在那棵树里没有位置（spec
-   * desktop/desktop-session-rail.md 场景 36，口径同 CC 桌面端）。
-   * 缺席或空数组 = 不判，每一行都可点。
-   */
-  turnChangesRoots?: readonly string[];
-  /**
-   * 渲染「对话流本轮的改动条」：**只在桌面端为真**（spec desktop/desktop-session-rail.md
-   * 场景 23–32 的「仅桌面端」）——插件端 IDE 自带 diff 视图、远控页看不到 diff，
-   * 这两端整条不出现，也不占高度。缺席 = 不渲染。 */
-  showTurnChanges?: boolean;
   /** 这一页之前还有更早的消息：滚到顶时自动要下一页（spec ui/message-rendering-system.md
    *  「首屏一页，上翻按需取更早」）。缺席 = 不提供上翻。 */
   hasEarlier?: boolean;
@@ -1076,11 +1049,6 @@ export interface PanelTab {
    *  Consumed by the pane and cleared right after, so restoring the tab later
    *  (session switch) still lands on the list. */
   tasksFocus?: { taskId: string };
-  /** diff tab: a one-shot request to focus one file (a transcript turn-footer
-   *  row opened it — spec desktop/desktop-session-rail.md 故事「对话流本轮的
-   *  改动条」场景 30). Consumed by the pane and cleared right after, so a tab
-   *  restored later (session switch) still opens on its own default range. */
-  diffFocus?: { path: string };
 }
 
 /**

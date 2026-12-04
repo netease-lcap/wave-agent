@@ -1054,8 +1054,7 @@ export class StdioAgent {
    * Directories this session may read/write outside its workdir — the
    * `permissions.additionalDirectories` entries plus any granted for the
    * session only, deduplicated. Exactly what the system prompt lists and what
-   * the Safe Zone check uses; the desktop host pushes it to the rail so the
-   * turn-changes rows can tell an in-workspace file from an outside one.
+   * the Safe Zone check uses.
    */
   async getAdditionalDirectories(): Promise<string[]> {
     const result = (await this.client.request(

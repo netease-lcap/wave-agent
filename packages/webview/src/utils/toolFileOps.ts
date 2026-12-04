@@ -1,13 +1,13 @@
 /**
  * 一个工具块碰过的文件操作（数据面见 spec `core/repl-tool.md`「结果摘要列出实际的内层
- * 调用」里那条「脚本碰过的文件结构化保留」；消费口径见 `desktop/session-rail.md`
- * 「对话流本轮的改动条」与 `desktop/file-panel.md`「文件面板列出当前对话的文件」）。
+ * 调用」里那条「脚本碰过的文件结构化保留」；消费口径见 `desktop/file-panel.md`
+ * 「文件面板列出当前对话的文件」与 `desktop/session-rail.md` 的产出卡）。
  *
  * 为什么要有这一层：核心工具收进 REPL（`enableReplCoreTools`）之后，`Write` /
  * `Edit` 不再出现在消息流的顶层块里 —— 模型写的是 `await tools.Write(...)`，顶层
- * 只剩一个 `REPL` 块。原先四处各自按顶层块名/顶层 `data` 判「改了哪个文件」的读法
- * （本轮改动条、产出卡、本对话文件列表、文件面板自动刷新）于是全部读到空集，界面
- * 表现为「改了半天没有改动条、产出卡也不出现」。
+ * 只剩一个 `REPL` 块。原先三处各自按顶层块名/顶层 `data` 判「改了哪个文件」的读法
+ * （产出卡、本对话文件列表、文件面板自动刷新）于是全部读到空集，界面表现为
+ * 「改了半天，产出卡不出现」。
  *
  * 展开规则集中在这里，四处都吃它：
  * - `REPL` 块 → 它 `data.fileOps` 里记的每次嵌套调用（SDK 侧由运行时按结果形状
@@ -149,7 +149,7 @@ const opsOf = (block: ToolBlock): ToolFileOp[] => {
   const data = isRecord(block.data) ? block.data : undefined;
 
   // `REPL` 先判，且不看 `error`：脚本最后抛错（`data.error`）与它内部调用成功的
-  // 那几次写是两件事 —— 磁盘上已经落了前几次，改动条与产出卡要照实报。
+  // 那几次写是两件事 —— 磁盘上已经落了前几次，产出卡要照实报。
   if (name === REPL_TOOL_NAME) {
     const list = data?.fileOps;
     if (!Array.isArray(list)) return [];
@@ -212,6 +212,6 @@ export const collectFileOps = (messages: Message[]): BlockFileOps[] => {
   return out;
 };
 
-/** 所有块的文件操作，扁平成一条流（本轮改动条、产出卡、文件列表用）。 */
+/** 所有块的文件操作，扁平成一条流（产出卡与文件列表用）。 */
 export const collectFileOpList = (messages: Message[]): ToolFileOp[] =>
   collectFileOps(messages).flatMap((block) => block.ops);

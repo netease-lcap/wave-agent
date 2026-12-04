@@ -129,8 +129,11 @@ describe("buildFocusItems", () => {
       assistant("a1", [tool("t1", "end")]),
       assistant("a2", [text("答复")]),
     ];
-    const { items, rowIndexByMessageIndex, lastRowByMessageIndex } =
-      buildFocusItems(messages, false, false);
+    const { items, rowIndexByMessageIndex } = buildFocusItems(
+      messages,
+      false,
+      false,
+    );
 
     expect(items.map((item) => item.kind)).toEqual([
       "message",
@@ -138,7 +141,6 @@ describe("buildFocusItems", () => {
       "message",
     ]);
     expect(rowIndexByMessageIndex).toEqual([0, 1, 2]);
-    expect(lastRowByMessageIndex).toEqual([0, 1, 2]);
   });
 
   it("进行中按文本块切分：两段文本之间的工具收成一张卡，文本各自成行", () => {
@@ -152,8 +154,11 @@ describe("buildFocusItems", () => {
       ]),
       assistant("a2", [tool("t3", "end"), text("改好了")]),
     ];
-    const { items, rowIndexByMessageIndex, lastRowByMessageIndex } =
-      buildFocusItems(messages, true, true);
+    const { items, rowIndexByMessageIndex } = buildFocusItems(
+      messages,
+      true,
+      true,
+    );
 
     expect(rows(items)).toEqual(["u1", "a1:b0", "<focus-fold:a1:b1>", "a2:b1"]);
     const fold = foldsOf(items)[0];
@@ -166,7 +171,6 @@ describe("buildFocusItems", () => {
     // a1 的末段、a2 的首段都在卡里：两边各自的首/末坐标都指向卡头那一行
     // （a1 首段是卡外文本，所以它的首坐标仍是 1）。
     expect(rowIndexByMessageIndex).toEqual([0, 1, 2]);
-    expect(lastRowByMessageIndex).toEqual([0, 2, 3]);
   });
 
   it("结算后中间的叙述一起进整轮卡，只留最后一段文本", () => {
@@ -180,8 +184,11 @@ describe("buildFocusItems", () => {
       ]),
       assistant("a2", [tool("t3", "end"), text("改好了")]),
     ];
-    const { items, rowIndexByMessageIndex, lastRowByMessageIndex } =
-      buildFocusItems(messages, true, false);
+    const { items, rowIndexByMessageIndex } = buildFocusItems(
+      messages,
+      true,
+      false,
+    );
 
     expect(rows(items)).toEqual(["u1", "<focus-fold:a1:b1>", "a2:b1"]);
     const fold = foldsOf(items)[0];
@@ -195,7 +202,6 @@ describe("buildFocusItems", () => {
     expect(fold.coveredMessageIndexes).toEqual([1, 2]);
     // 整轮都在卡里，唯一卡外的行是末段文本。
     expect(rowIndexByMessageIndex).toEqual([0, 1, 1]);
-    expect(lastRowByMessageIndex).toEqual([0, 1, 2]);
   });
 
   it("进行中一轮有多段文本时，每两段之间各一张卡，原始顺序不变", () => {
@@ -653,8 +659,12 @@ describe("buildFocusItems", () => {
       assistant("a2", [tool("t3", "end"), text("改好了")]),
     ];
     const expanded = new Set(["focus-fold:a1:b1"]);
-    const { items, rowIndexByMessageIndex, lastRowByMessageIndex } =
-      buildFocusItems(messages, true, false, expanded);
+    const { items, rowIndexByMessageIndex } = buildFocusItems(
+      messages,
+      true,
+      false,
+      expanded,
+    );
 
     // 结算态：a1 的叙述「我先看一下」被折进卡，展开后按原始顺序成行。
     expect(rows(items)).toEqual([
@@ -675,7 +685,6 @@ describe("buildFocusItems", () => {
     expect(items[1].kind === "fold" && items[1].key).toBe("focus-fold:a1:b1");
     expect(rowIndexByMessageIndex).toEqual([0, 2, 4]);
     // a1 的最后一条可见片段是卡内那行（展开后才有自己的行）。
-    expect(lastRowByMessageIndex).toEqual([0, 3, 5]);
   });
 
   it("卡的 key 取自卡内首块：轮内追加消息不会把用户展开的卡收回去", () => {

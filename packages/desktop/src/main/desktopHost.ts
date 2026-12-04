@@ -300,10 +300,8 @@ const DEEP_LINK_DEDUPE_MS = 3_000;
  * How long a workspace-diff reply may be reused for the same
  * (host, workdir, commit, scope).
  *
- * The diff panel is the only asker — the turn-changes bar in the transcript
- * opens that same panel and points it at one file rather than asking for a diff
- * of its own — and switching back and forth asks again for a workspace that has
- * not changed. The answer costs one CLI RPC plus
+ * Switching back and forth asks again for a workspace that has not changed.
+ * The answer costs one CLI RPC plus
  * a dozen `git` processes wherever the session runs (1.3–1.4 s measured in this
  * repo, ~170 ms per git invocation), so the reply is memoised in the host and
  * dropped at turn boundaries, which is where the worktree actually goes dirty.
@@ -5060,10 +5058,6 @@ export class DesktopHost {
     if (agent) {
       void this.refreshWorkflowRuns(paneId);
     }
-    // 附加目录同样是「这条会话的事实」，与工作流运行一起在换会话时补一次（改动条
-    // 用它判「这一行点不点得开」）。它自带 sessionId 归属键，晚到的旧列表会被渲染端
-    // 丢掉，所以不必等它、也不占首屏那一次推送。
-    void this.refreshAdditionalDirectories(paneId);
     // 现取首屏那一页（spec ui/message-rendering-system.md「首屏一页，上翻按需
     // 取更早」）——回包直接进快照，宿主不留引用。更早的历史由用户上翻时按游标
     // 再来要（`loadEarlierMessages`）。
@@ -6406,41 +6400,6 @@ export class DesktopHost {
     if (this.agentForPane(paneId) !== agent) return;
     this.workflowRuns.set(paneId, runs);
     this.postMessage({ command: "updateWorkflowRuns", paneId, runs });
-  }
-
-  /**
-   * 回推一个分屏会话的附加目录（改动条的根目录判据用它）。
-   *
-   * 单独一条推送、不塞进 `setInitialState`：换会话时要当场刷新，为这个把整份会话
-   * 快照再发一遍才夸张。归属键带 `sessionId` —— 拉列表途中分屏可能换了会话，晚到的
-   * 旧列表按会话号在渲染期被丢掉，不会被画到新会话上（与 `desktopGitBranches` 按
-   * workdir 过滤同一条做法）。
-   *
-   * 失败就什么都不推：留着上一次的列表比推一份空列表诚实（空列表会被读成「这个
-   * 会话没有附加目录」）。
-   */
-  private async refreshAdditionalDirectories(paneId: string): Promise<void> {
-    const agent = this.agentForPane(paneId);
-    const sessionId = agent?.sessionId;
-    if (!agent || !sessionId) return;
-    let directories: string[];
-    try {
-      directories = await agent.getAdditionalDirectories();
-    } catch (error) {
-      // 与 `refreshWorkflowRuns` 同理：两个调用点都是不 await 地发出去的，
-      // 这里不吞掉就会变成未处理的 Promise 拒绝。
-      console.warn("[DesktopHost] 获取附加目录失败:", error);
-      return;
-    }
-    // 分屏可能在 RPC 途中换绑（切会话 / 恢复落地）：按会话号再核一次，
-    // 旧会话的列表不许落到新会话上。
-    if (this.agentForPane(paneId)?.sessionId !== sessionId) return;
-    this.postMessage({
-      command: "desktopAdditionalDirectories",
-      paneId,
-      sessionId,
-      directories,
-    });
   }
 
   // ------------------------------------------------------------------

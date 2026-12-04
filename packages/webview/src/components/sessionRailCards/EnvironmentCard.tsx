@@ -13,7 +13,7 @@ import "../../styles/sessionRailCards/environment.css";
  * `Worktree` 行另起一行给工作树（`workingDir`），主机是 `Host` 行、从不带目录名；
  * 一张行同时说两个事实，就会出现「地点行和目录行同名」这种重复。附加目录（配置里
  * `permissions.additionalDirectories` 那一份）**不在这张卡里**：既不成行、文件夹行尾
- * 也没有「+」（spec 场景 70–76），那份列表仍由宿主推给界面、只供改动条判根；
+ * 也没有「+」（spec 场景 70–76），界面上任何地方都不列它；
  * Remote Control 那行我方没有数据源，**留空**——不铺假数据也不放占位。
  *
  * 每一行也是照 CC 摆的：左端一枚弱化小字 label（主机 / 文件夹 / 工作树 / 分支），
