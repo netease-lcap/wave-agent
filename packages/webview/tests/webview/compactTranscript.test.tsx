@@ -67,6 +67,22 @@ function setCompactViaHost(on: boolean) {
 
 const container = () => document.querySelector(".messages-container");
 
+/** 紧凑档每一行的「行首 + 参数摘要」宿主（每个工具块一个）。 */
+const rows = () => [
+  ...document.querySelectorAll<HTMLElement>(
+    ".tool-block--compact .tool-block-text",
+  ),
+];
+
+/** 这一行读出来的文字；扫光替身是 aria-hidden 的纯视觉层，不算进来。 */
+const rowText = (node: HTMLElement) => {
+  const clone = node.cloneNode(true) as HTMLElement;
+  clone
+    .querySelectorAll(".tool-compact-sweep")
+    .forEach((sweep) => sweep.remove());
+  return clone.textContent ?? "";
+};
+
 describe("紧凑转录（实验开关）", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -116,20 +132,15 @@ describe("紧凑转录（实验开关）", () => {
       expect(container()?.getAttribute("data-compact-transcript")).toBe("true");
     });
 
-    // 场景 10：一条圆点都不剩，标识也不染色（状态只由词形表达）。
+    // 场景 10：一条圆点都不剩，行首也不染色（状态交给扫光与行尾那个红词）。
     expect(document.querySelectorAll(".tool-status-dot")).toHaveLength(0);
-    expect(
-      document.querySelector(".tool-compact-verb")?.getAttribute("style"),
-    ).toBeNull();
-    // 场景 10：四类重工具的行首是完成式的动词短语。
-    const verbs = [...document.querySelectorAll(".tool-compact-verb")].map(
-      (node) => node.textContent,
-    );
-    expect(verbs).toEqual([
-      "运行了命令",
-      "写入了文件",
-      "编辑了文件",
-      "执行了脚本",
+    // 场景 10：行首一律是工具名，后面跟一个空格和参数摘要。
+    expect(rows().map(rowText)).toEqual([
+      "Bash npm install",
+      "Write /repo/src/config.json",
+      "Edit /repo/src/app.ts",
+      "REPL repl",
+      "Glob glob",
     ]);
     // 这一轮全是成功的工具 —— 成功不加任何标记。
     expect(document.querySelector(".tool-compact-status")).toBeNull();
@@ -158,8 +169,8 @@ describe("紧凑转录（实验开关）", () => {
       expect(found).not.toBeNull();
       return found as HTMLButtonElement;
     });
-    // 第一条重工具就是 bash（DOM 顺序 = 消息顺序）：行首是完成式的动词短语。
-    expect(toggle.closest(".tool-block")).toHaveTextContent("运行了命令");
+    // 第一条重工具就是 bash（DOM 顺序 = 消息顺序）：行首是「工具名 + 参数摘要」。
+    expect(toggle.closest(".tool-block")).toHaveTextContent("Bash npm install");
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
 
     fireEvent.click(toggle);
@@ -202,10 +213,9 @@ describe("紧凑转录（实验开关）", () => {
     });
     setCompactViaHost(true);
 
-    // 场景 10：失败不改词形（仍是完成式）、也不上色 —— 它就是「跑完了，但失败了」。
-    const verb = document.querySelector(".tool-compact-verb");
-    expect(verb).toHaveTextContent("运行了命令");
-    expect(verb?.getAttribute("style")).toBeNull();
+    // 场景 10：失败不给行首加任何标记 —— 它就是「跑完了，但失败了」。
+    expect(rows()[0]).toHaveTextContent("Bash npm install");
+    expect(rows()[0].getAttribute("style")).toBeNull();
     // 场景 10：失败的唯一表现是参数摘要之后那个红词（色值沿用失败圆点那一档）。
     const status = await waitFor(() => {
       const found = document.querySelector(".tool-compact-status");
@@ -228,7 +238,7 @@ describe("紧凑转录（实验开关）", () => {
     expect(toggle?.getAttribute("aria-expanded")).toBe("true");
   });
 
-  it("进行中：词换成进行式，整行文字上一道扫光（没有转圈）", async () => {
+  it("进行中：行首不换词，整行文字上一道扫光（没有转圈）", async () => {
     const { container: root } = renderChatApp();
     pinMessageListViewport(root);
 
@@ -241,14 +251,12 @@ describe("紧凑转录（实验开关）", () => {
             BASH_TOOL_NAME,
             JSON.stringify({ command: "npm run build" }),
           ),
-          // 子代理也有动词表（带 description 的那条行首是那句话，见下面「description」
-          // 用例：这里只钉动词形，所以不写 description）。
           MockDataGenerator.createAssistantMessageWithTool(
             "派个子代理去查。",
             "Agent",
             JSON.stringify({ subagent_type: "Explore" }),
           ),
-          // 不在动词表里的工具：进行态交给那颗转圈。
+          // 普通工具：行首同样是工具名。
           MockDataGenerator.createAssistantMessageWithTool(
             "顺手找一下文件。",
             "Glob",
@@ -259,37 +267,28 @@ describe("紧凑转录（实验开关）", () => {
     });
     setCompactViaHost(true);
 
-    // 场景 10：有动词表的工具换词 —— 进行式，且不上色（没有内联色）。
-    const verb = await waitFor(() => {
-      const found = document.querySelector(".tool-compact-verb");
-      expect(found).toHaveTextContent("正在运行命令");
-      return found as HTMLElement;
+    // 场景 10：进行中也不换词 —— 行首仍是「工具名 + 参数摘要」，且不上色。
+    const row = await waitFor(() => {
+      const found = rows()[0];
+      expect(found).toHaveTextContent("Bash npm install");
+      return found;
     });
-    expect(verb.getAttribute("style")).toBeNull();
-    // 子代理也在动词表里。
-    expect(
-      [...document.querySelectorAll(".tool-compact-verb")].map(
-        (node) => node.textContent,
-      ),
-    ).toContain("正在派生子代理");
-    // 「还在跑」的信号是压在文字上的那道扫光（与 Focus 视图那一行同一套画法），
-    // 转圈已经不要了。
-    const sweep = verb
-      .closest(".tool-block")
-      ?.querySelector(".tool-compact-sweep") as HTMLElement | null;
+    expect(row.getAttribute("style")).toBeNull();
+    // 子代理同样：工具名 + 摘要，没有动词。
+    expect(rows().map(rowText)).toContain("Agent agent");
+    // 「还在跑」的信号是那道扫光（与 Focus 视图同一套画法），转圈已经不要了；
+    // 光带只压在**参数摘要**上，工具名那半不上扫光。
+    const sweep = row.querySelector(
+      ".tool-compact-sweep",
+    ) as HTMLElement | null;
     expect(sweep).not.toBeNull();
-    // 扫光只是视觉替身：文字与正文逐字一致（差一个字光带就跑到别的字上了），
+    // 扫光只是视觉替身：文字与摘要逐字一致（差一个字光带就跑到别的字上了），
     // 且对读屏隐身（否则同一句话读两遍）。
-    const host = sweep?.parentElement;
-    const visibleText = [...(host?.childNodes ?? [])]
-      .filter((node) => node !== sweep)
-      .map((node) => node.textContent ?? "")
-      .join("");
-    expect(sweep?.textContent).toBe(visibleText);
-    expect(sweep?.textContent).toMatch(/^正在运行命令 npm/);
+    expect(sweep?.textContent).toBe("npm install");
+    expect(sweep?.parentElement?.className).toContain("compact-params");
     expect(sweep?.getAttribute("aria-hidden")).toBe("true");
     // 进行中的状态对读屏只剩 aria-busy 这一处。
-    expect(verb.closest(".tool-block")?.getAttribute("aria-busy")).toBe("true");
+    expect(row.closest(".tool-block")?.getAttribute("aria-busy")).toBe("true");
     // 还在跑的这行同样折叠，也没有「失败」词。
     expect(
       document
@@ -298,20 +297,27 @@ describe("紧凑转录（实验开关）", () => {
     ).toBe("false");
     expect(document.querySelector(".tool-compact-status")).toBeNull();
 
-    // 其余工具（Glob）没有动词表：进行中同样靠那道扫光，整行读出来还是
-    // 「工具名 + 参数摘要」。
+    // 其余工具（Glob）同样：进行中靠那道扫光，行首仍是工具名。
     const sweeps = [...document.querySelectorAll(".tool-compact-sweep")];
     expect(sweeps).toHaveLength(3);
-    // 没有动词表的工具：扫光照抄「工具名 + 参数摘要」整句。
-    expect(sweeps[2].textContent).toMatch(/^Glob \S/);
+    // 每一道光都只盖自己那行的参数摘要（Glob 是 fixture 给的那个摘要）。
+    expect(sweeps.map((node) => node.textContent)).toEqual([
+      "npm install",
+      "agent",
+      "glob",
+    ]);
     expect(
-      sweeps.every((node) => node.getAttribute("aria-hidden") === "true"),
+      sweeps.every(
+        (node) =>
+          node.getAttribute("aria-hidden") === "true" &&
+          node.parentElement?.classList.contains("compact-params"),
+      ),
     ).toBe(true);
     // 三条在跑的行都有状态，同一个档位里也没有第二种标记（转圈已经不要了）。
     expect(document.querySelectorAll("[aria-busy='true']")).toHaveLength(3);
   });
 
-  it("带 description 的工具：行首就是那句话，不再补动词", async () => {
+  it("带 description 的工具：行首是工具名 + 那句话", async () => {
     const { container: root } = renderChatApp();
     pinMessageListViewport(root);
 
@@ -381,27 +387,29 @@ describe("紧凑转录（实验开关）", () => {
     });
     setCompactViaHost(true);
 
-    // 场景 10：description 本身是一句完整的话 ⇒ 行首只显示那句话，动词让位。
+    // 场景 10：行首是工具名，摘要照旧跟在后面 —— Bash / Agent 的摘要生成器在带
+    // description 时直接用那句话，所以读成「Bash 列出项目根目录的文件」。
     const heads = await waitFor(() => {
-      const found = [...document.querySelectorAll(".tool-compact-verb")].map(
-        (node) => node.textContent,
-      );
-      expect(found).toHaveLength(4);
+      const found = rows().map(rowText);
+      expect(found).toHaveLength(5);
       return found;
     });
     expect(heads).toEqual([
-      "列出项目根目录的文件",
-      "Explore: 定位圆点规则",
-      "读一个不存在的文件",
-      "等一会儿",
+      "Bash 列出项目根目录的文件",
+      "Agent Explore: 定位圆点规则",
+      "Bash 读一个不存在的文件",
+      "Bash 等一会儿",
+      "Glob **/*.ts",
     ]);
-    // 动词短语一个都不出现（这条规则盖过动词表）。
+    // 任何动词短语都不出现（动词表已经删了）。
     const text = container()?.textContent ?? "";
     for (const verb of [
       "运行了命令",
       "正在运行命令",
       "派生了子代理",
       "正在派生子代理",
+      "编辑了文件",
+      "写入了文件",
     ]) {
       expect(text).not.toContain(verb);
     }
@@ -414,11 +422,9 @@ describe("紧凑转录（实验开关）", () => {
       (node) => node.textContent,
     );
     expect(sweeps).toEqual(["等一会儿"]);
-    // 没有 description 的习惯不变：没有动词表的工具还是「工具名 + 参数摘要」。
-    const rows = [...document.querySelectorAll(".tool-block")];
-    const globRow = rows[rows.length - 1];
-    expect(globRow).toHaveTextContent("Glob");
-    expect(globRow).toHaveTextContent("**/*.ts");
+    // 普通工具同一条规则：工具名 + 参数摘要。
+    expect(rows()[4]).toHaveTextContent("Glob");
+    expect(rows()[4]).toHaveTextContent("**/*.ts");
   });
 
   it("参数还在流：行首不写动词也不写工具名，整行就是入参的最后 30 字", async () => {
@@ -471,38 +477,34 @@ describe("紧凑转录（实验开关）", () => {
     });
     setCompactViaHost(true);
 
-    const rows = await waitFor(() => {
+    const streamRows = await waitFor(() => {
       const found = [...document.querySelectorAll(".tool-block--compact")];
       expect(found).toHaveLength(3);
       return found;
     });
 
-    // 流式期：行首什么都不写 —— 工具还没开始跑，写「正在运行命令」是在说它没做的事；
-    // 整行就是入参的最后 30 字（与关档时同一个取法）。
-    expect(rows[0]).not.toHaveTextContent("正在运行命令");
-    expect(rows[0]).not.toHaveTextContent("Bash");
-    expect(rows[0].querySelector(".tool-compact-verb")).toBeNull();
-    expect(rows[0].querySelector(".compact-params")).toHaveTextContent(
+    // 流式期：行首什么都不写 —— 工具还没开始跑（用户 2026-12-04 定：流式期不显示
+    // 动词、也不显示工具名）；整行就是入参的最后 30 字（与关档时同一个取法）。
+    expect(streamRows[0]).not.toHaveTextContent("Bash");
+    expect(streamRows[0].querySelector(".compact-params")).toHaveTextContent(
       'run build","description":"跑一次生',
     );
     // 参数闭合、description 齐全也还是同一句规则：这一刻它仍然没开始跑，行首照旧
-    // 留空，不能翻回动词、也不能把 JSON 碎片当成「那句话」去顶标题。
-    expect(rows[1].querySelector(".tool-compact-verb")).toBeNull();
-    expect(rows[1]).not.toHaveTextContent("正在运行命令");
-    expect(rows[1]).not.toHaveTextContent("Bash");
-    expect(rows[1].querySelector(".compact-params")).toHaveTextContent(
+    // 留空，不能翻回工具名、也不能把 JSON 碎片当成「那句话」去顶标题。
+    expect(streamRows[1]).not.toHaveTextContent("Bash");
+    expect(streamRows[1].querySelector(".compact-params")).toHaveTextContent(
       'int","description":"跑一次 lint"}',
     );
-    // 没有动词表的工具也一样：工具名在流式期也一起让位。
-    expect(rows[2]).not.toHaveTextContent("Grep");
-    expect(rows[2].querySelector(".compact-params")).toHaveTextContent(
+    // 普通工具也一样：工具名在流式期也一起让位。
+    expect(streamRows[2]).not.toHaveTextContent("Grep");
+    expect(streamRows[2].querySelector(".compact-params")).toHaveTextContent(
       'mingTail","path":"packages/web',
     );
     // 三条都在流：都只有那道扫光（不是另一种标记）。
     expect(document.querySelectorAll(".tool-compact-sweep")).toHaveLength(3);
     // 也没有折叠箭头：这会儿还没有可展开的详情，箭头摆在半截 JSON 后面只会让人
     // 以为点得开。
-    expect(rows[0].querySelector(".tool-fold-toggle")).toBeNull();
+    expect(streamRows[0].querySelector(".tool-fold-toggle")).toBeNull();
     expect(document.querySelectorAll(".tool-fold-toggle")).toHaveLength(0);
   });
 
