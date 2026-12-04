@@ -33,6 +33,17 @@ describe("markdown sanitize whitelist", () => {
     expect(container.querySelector(".markdown-content hr")).not.toBeNull();
   });
 
+  it("keeps the start attribute of an ordered list", () => {
+    // 白名单漏掉 start 时 DOMPurify 静默剥掉它，接着 9 往下写的列表会退回
+    // 从 1 开始（10. 11. 显示成 1. 2.）。
+    const { container } = renderAssistantMessage(
+      "前面的段落\n\n10. 第十项\n11. 第十一项",
+    );
+    const ol = container.querySelector(".markdown-content ol");
+    expect(ol).not.toBeNull();
+    expect(ol?.getAttribute("start")).toBe("10");
+  });
+
   it("renders a remote image with src and alt preserved", () => {
     const { container } = renderAssistantMessage(
       "look ![架构图](https://example.com/arch.png) here",
@@ -78,6 +89,13 @@ describe("plan body sanitize whitelist", () => {
     expect(preview?.querySelector("script")).toBeNull();
     expect(preview?.querySelector("h2")?.textContent).toBe("方案");
     expect(preview?.querySelectorAll("li")).toHaveLength(2);
+  });
+
+  it("keeps the start attribute of an ordered list in the plan body", () => {
+    const { container } = renderPlanConfirmation("10. 第十步\n11. 第十一步");
+    const ol = container.querySelector(".plan-content-preview ol");
+    expect(ol).not.toBeNull();
+    expect(ol?.getAttribute("start")).toBe("10");
   });
 
   it("drops an event handler attribute", () => {
