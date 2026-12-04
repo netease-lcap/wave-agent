@@ -12,7 +12,7 @@ import {
 
 /**
  * 「上下文用量」共用组件的口径（spec ui/context-usage-indicator.md 场景 8、
- * desktop/desktop-session-rail.md 场景 89–91）。
+ * desktop/desktop-session-rail.md 场景 90–92）。
  *
  * 这一层钉两件事：
  * 1. 取数只有一处 —— 百分比取整、tokens 写法、75/90 分档全在 `utils/contextUsage`，
