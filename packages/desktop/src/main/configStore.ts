@@ -61,8 +61,8 @@ export interface DesktopConfigData {
   enableReplCoreTools?: boolean;
   /**
    * 用户偏好：默认视图档位（顶层 `viewMode`，缺省为 `default`；`focus` = 聚焦
-   * 视图，`verbose` 只为读 CC 的配置文件而接受）。设置页那颗「聚焦视图」开关
-   * 写的就是这一键（spec ui/focus-view.md 场景 1）。
+   * 视图）。设置页那颗「聚焦视图」开关写的就是这一键（spec ui/focus-view.md
+   * 场景 1）。
    */
   viewMode?: ViewMode;
   /**

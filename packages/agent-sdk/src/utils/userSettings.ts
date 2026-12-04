@@ -100,11 +100,13 @@ function nonEmptyString(raw: unknown): string | undefined {
   return typeof raw === "string" && raw.trim() !== "" ? raw : undefined;
 }
 
-/** 视图档位（`viewMode` 顶层键）：只认这三个值，其余当作「没设置」。 */
+/**
+ * 视图档位（`viewMode` 顶层键）：只认这两档，其余当作「没设置」。本产品没有
+ * 第三档，所以也不给别家工具的档位名（如 CC 的 `"verbose"`）留映射 —— 它们
+ * 与任何陌生值一样读作未设置，由消费方按 `=== "focus"` 判定。
+ */
 function asViewMode(raw: unknown): ViewMode | undefined {
-  return raw === "default" || raw === "verbose" || raw === "focus"
-    ? raw
-    : undefined;
+  return raw === "default" || raw === "focus" ? raw : undefined;
 }
 
 /** 按优先级取第一个提供了值的层。 */
@@ -195,9 +197,8 @@ function toSettings(data: Record<string, unknown>): UserPreferenceSettings {
   if (typeof data.enableReplCoreTools === "boolean") {
     settings.enableReplCoreTools = data.enableReplCoreTools;
   }
-  // 默认视图（顶层键，缺省 default；spec ui/focus-view.md 场景 1）。`verbose`
-  // 是 CC 那一档的兼容值，我们不做那档视图，读取时如实透出、由解析链判定
-  // （只有 focus 才算聚焦）。
+  // 默认视图（顶层键，缺省 default；spec ui/focus-view.md 场景 1）：只有 focus /
+  // default 两档，别的值当未设置（只有 focus 才算聚焦）。
   const viewMode = asViewMode(data.viewMode);
   if (viewMode !== undefined) settings.viewMode = viewMode;
   // 减少动效（顶层键，缺省为关；spec ui/focus-view.md 场景 11）：只有显式的

@@ -2141,8 +2141,8 @@
   /**
    * 这台机器的默认视图档位（settings.json 顶层 `viewMode`）。进程级读，与会话
    * 无关；只认 `focus` 这一档 —— 设置页那颗开关的判据就是 `=== "focus"`，页面
-   * 不该拿到一个它不认识的第三态（`verbose` 是读兼容档）。老机器没有这个方法
-   * （`-32601`）时回 `undefined`，页面按「没设过」处理，绝不让整份快照挂掉。
+   * 不该拿到一个它不认识的第三态。老机器没有这个方法（`-32601`）时回
+   * `undefined`，页面按「没设过」处理，绝不让整份快照挂掉。
    */
   function readViewMode() {
     return request("getViewMode", {}).then(

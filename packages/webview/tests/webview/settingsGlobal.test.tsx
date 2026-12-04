@@ -991,7 +991,7 @@ describe("SettingsPage「聚焦视图」行（落 settings.json 的 viewMode）"
     expect(focusSwitch().checked).toBe(false);
   });
 
-  it("viewMode 已是 focus 时回填为开（verbose 等其它值按非聚焦读）", () => {
+  it("viewMode 已是 focus 时回填为开（其它未知值按非聚焦读）", () => {
     renderGlobalView({ configurationData: { viewMode: "focus" } });
     expect(focusSwitch().checked).toBe(true);
   });

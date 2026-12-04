@@ -1502,8 +1502,7 @@ export interface ConfigurationData {
   /**
    * 默认视图档位（settings.json 顶层 `viewMode`，缺省 `"default"`）：`"focus"`
    * 即聚焦视图。这是**持久默认**——`/focus` 命令改的是当前会话的临时覆盖、
-   * 不落盘（spec ui/focus-view.md 场景 1 的两层模型）。`"verbose"` 只为兼容
-   * CC 写下的配置文件而接受，我们不提供那一档，按非 `focus` 处理。
+   * 不落盘（spec ui/focus-view.md 场景 1 的两层模型）。
    */
   viewMode?: ViewMode;
   /**

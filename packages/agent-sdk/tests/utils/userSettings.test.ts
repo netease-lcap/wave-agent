@@ -860,7 +860,7 @@ describe("userSettings", () => {
   });
 
   describe("聚焦视图（顶层 viewMode）", () => {
-    it("回读顶层键；只认三个档位，其余按未设置处理", () => {
+    it("回读顶层键；只认这两个档位，其余按未设置处理", () => {
       seedFile({ viewMode: "focus" });
       expect(readUserPreferenceSettings(FILE).viewMode).toBe("focus");
 
@@ -870,9 +870,9 @@ describe("userSettings", () => {
       }
     });
 
-    it("兼容 CC 的 verbose：如实透出，不在读层折成 default（判定在消费方）", () => {
+    it("CC 写下的 verbose 不再是一档：按未设置处理（兼容档已移除）", () => {
       seedFile({ viewMode: "verbose" });
-      expect(readUserPreferenceSettings(FILE).viewMode).toBe("verbose");
+      expect(readUserPreferenceSettings(FILE).viewMode).toBe(undefined);
     });
 
     it("归因：Remote 顶层键赢用户文件，用户文件提供时来源是 user", () => {
