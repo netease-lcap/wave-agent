@@ -18,13 +18,13 @@ import {
 /**
  * 权限模式选择器（下拉按钮 + listbox）。
  *
- * 两处共用同一份实现：输入框底栏那颗按钮，和对话信息栏「设置」卡里的那一行
- * （spec desktop-session-rail.md 场景 59：两处的清单、当前值高亮、选中行为完全一致）。
- * 复制一份的话，清单或命令迟早只改一处 —— 所以这里只做界面，选中之后发什么命令由
- * 调用方在 `onChange` 里决定（底栏与卡片发的都是 `setPermissionMode`）。
+ * 输入框底栏这一处是唯一入口（spec desktop-session-rail.md 场景 61：模型与权限模式
+ * 只在底栏改，列里不出现「设置」卡）。设置卡连同卡里那一行已经在 #3310 删掉，这里
+ * 只剩一个消费者 —— 选中之后发什么命令由调用方在 `onChange` 里决定（底栏发的是
+ * `setPermissionMode`）。
  *
  * 自绘下拉而不用原生 `<select>`：原生弹层默认向下展开，在 JCEF 的 webview 底边会被裁，
- * 而这里要用 CSS 决定往上还是往下展开（底栏向上、卡片里向下）。
+ * 而这里要用 CSS 让它在按钮上方展开（`.permission-mode-menu` 的 `bottom: 100%`）。
  */
 export const PERMISSION_MODES: { value: PermissionMode; label: string }[] = [
   { value: "default", label: "修改前询问" },
@@ -52,7 +52,7 @@ const permissionModeIcon = (m?: PermissionMode): React.ReactNode => {
 export interface PermissionModePickerProps {
   permissionMode?: PermissionMode;
   disabled?: boolean;
-  /** 选中某一档之后做什么（底栏与卡片都发 `setPermissionMode`）。 */
+  /** 选中某一档之后做什么（底栏发 `setPermissionMode`）。 */
   onChange: (mode: PermissionMode) => void;
   /**
    * 触发按钮收成图标时（底栏的图标档）按钮上只剩一个盾牌、含义不直观，调用方传一句

@@ -779,7 +779,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   // the fresh branch list is still in flight.
   // 按**查询目录**存：一个分屏可能要问两个目录 —— 新会话的选择器问用户选的那个
   // 目录，环境卡的「分支」行问会话此刻的工作根（工作树路径从不出现在 recentWorkdirs
-  // 里，选择器那条问不到它，spec desktop-session-rail.md 场景 40）。值 null =
+  // 里，选择器那条问不到它，spec desktop-session-rail.md 场景 42）。值 null =
   // 那个目录不是 git 仓库；缺键 = 还没回。
   const [paneGitBranches, setPaneGitBranches] = useState<
     Record<string, { branches: string[]; current: string } | null>
@@ -1163,7 +1163,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   // （起点不是它时才出现）。判据取本分屏此刻的根目录，而不是会话索引里的
   // `hasWorktree` —— 那是会话列表的字段，两者在 ExitWorktree 之后会不一致。
   // 起点首取宿主随 pane 下发的 `repoRoot`：勾 worktree 新建/恢复的会话，CLI 起手
-  // 就在工作树里（会话目录 == 工作根），主仓只有这一条能认出来（spec 场景 37）。
+  // 就在工作树里（会话目录 == 工作根），主仓只有这一条能认出来（spec 场景 39）。
   // 开发服务器挂在**会话工作根**上（spec 场景 13、28）：worktree 会话就是工作树目录，
   // 与文件面板/差异面板同一个根（`workspaceRootForPane`），不是会随 `cd` 漂的那个。
   // 插件端（含远端页）根本没有这张卡，这里给 undefined 让所有下游直接短路。
@@ -1204,7 +1204,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     isDesktop && pickerWorkdir !== undefined
       ? (paneGitBranches[pickerWorkdir] ?? null)
       : null;
-  // 环境卡「分支」行的数据目录 = 会话此刻的工作根（spec 场景 40）。工作树路径
+  // 环境卡「分支」行的数据目录 = 会话此刻的工作根（spec 场景 42）。工作树路径
   // 不在 recentWorkdirs 里，选择器那条（`pickerWorkdir`）问不到它；没有会话的
   // 分屏（新会话）本来也没有这一行要画。
   const sessionBranchWorkdir = paneForRoot ? workspaceRootForPane : undefined;
@@ -1639,7 +1639,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
    * —— 桌面端不画对话列的那个实例永远量不到，会一路放行。取数的闸门因此还要求
    * 这个实例真量到过行宽（见下）。
    */
-  // 这一列在「新对话页」上整块不出现（spec desktop-session-rail.md 场景 53）：
+  // 这一列在「新对话页」上整块不出现（spec desktop-session-rail.md 场景 55）：
   // 判据与欢迎页同一条 —— 还没有任何可见消息时不渲染、也不取数。界面上不渲染的
   // 隐藏 meta 用户消息（SessionStart hook 的 additionalContext，`isMeta: true`）
   // 不算消息。定义放在这里，是因为下面三处都要用它：取数闸门、列本身、顶栏 ⓘ。
@@ -1675,7 +1675,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   // —— 列收起 / 让位时不该有 git 读取或 RPC 往返；生成结束时再取一次，这一轮的改动
   // 是那时才定下来的。
   //
-  // 「真在屏上」= 会话已经开始（新对话页整列不出现，spec 场景 53）+ 偏好开着 +
+  // 「真在屏上」= 会话已经开始（新对话页整列不出现，spec 场景 55）+ 偏好开着 +
   // 行宽放得下 + **这个实例真的量到过行宽**。最后一条不能
   // 省：行宽是 `.chat-container` 的实测值，量不到就说明这个实例压根没挂对话列（桌面端
   // root 实例只画 DesktopShell、握手期只画占位），而几何判据把「还没量到」当成放得下
@@ -4190,7 +4190,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     };
   }, [pickerWorkdir, isDesktop, postToHost, paneId]);
 
-  // 环境卡「分支」行单独一问（spec desktop-session-rail.md 场景 40）：不与选择器
+  // 环境卡「分支」行单独一问（spec desktop-session-rail.md 场景 42）：不与选择器
   // 那条合并 —— 那条的占位、计时器、依赖全按 `pickerWorkdir` 定，多挂一个目录会
   // 把它反复触发。两个目录相同时上面那条已经问过了，这里不重复发；只在列真在屏上
   // 时问（列收起 / 让位时不该有 git 读取）。
@@ -5515,7 +5515,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   );
 
   // 对话信息栏「后台任务」卡行内那颗「停止」：与右侧面板同一个 hook —— 同一条命令、
-  // 同一套「停止中...」的置位与解除（spec 场景 55–58）。通道走 `postToHost`（带
+  // 同一套「停止中...」的置位与解除（spec 场景 57–60）。通道走 `postToHost`（带
   // `paneId`，多窗格时这条会话级别的命令要落到本窗格的那个 agent 上）。
   const { stoppingId: stoppingTaskId, handleStop: handleStopBackgroundTask } =
     useBackgroundTaskStop({ tasks: state.backgroundTasks, post: postToHost });
@@ -8374,7 +8374,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
         // 对话信息栏的开/关：紧跟面板那颗（右起第二颗），位置与屏幕上的顺序一致
         // （面板在列左边）。只在桌面端 —— 插件端与远控页没有这一列；新对话页
         // （还没有可见消息）这颗也不挂：列此刻不可能出现，留着就是一颗点下去没
-        // 任何变化的按钮（spec 场景 53）。
+        // 任何变化的按钮（spec 场景 55）。
         railToggle={
           isDesktop && !showWelcome
             ? {

@@ -28,7 +28,7 @@ export const SESSION_RAIL_WIDTH = 280;
 export const SESSION_RAIL_FULL_MIN_WIDTH = 900;
 
 /**
- * 面板关着时，这一列要的剩余行宽（spec desktop-session-rail.md 场景 47/49）。
+ * 面板关着时，这一列要的剩余行宽（spec desktop-session-rail.md 场景 49/51）。
  * 由 ChatApp 的布局常量推出，改 `CHAT_MAIN_MIN_WIDTH` 时要跟着改：
  *
  * `SESSION_RAIL_ALONE_MIN_WIDTH` = `CHAT_MAIN_MIN_WIDTH`(360) + 列宽 280。
@@ -60,7 +60,7 @@ function sessionRailRoom(options: {
 }
 
 /**
- * 这一列此刻该处于哪种形态（spec desktop-session-rail.md 场景 46–52）：
+ * 这一列此刻该处于哪种形态（spec desktop-session-rail.md 场景 48–54）：
  *
  * - `beside-panel`：面板开着，且面板旁还剩 ≥ 900（对话舒适宽 620 + 列 280）；
  * - `alone`：面板关着，行宽 ≥ 640（对话最小 360 + 列 280）；

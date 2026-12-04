@@ -304,7 +304,7 @@ export interface DesktopPaneInfo {
    * 会话起点本身是一个 linked git worktree 时它 fork 出来的主仓（勾 worktree
    * 新建 / 恢复的会话，会话目录就是那个工作树）；否则缺省。环境卡的「文件夹」
    * 行拿它当起点目录，否则会把工作树自己当成起点（spec
-   * `desktop/desktop-session-rail.md` 场景 37）。缺省 = 旧宿主，渲染端回落
+   * `desktop/desktop-session-rail.md` 场景 39）。缺省 = 旧宿主，渲染端回落
    * `sessionCwd`。
    */
   repoRoot?: string;

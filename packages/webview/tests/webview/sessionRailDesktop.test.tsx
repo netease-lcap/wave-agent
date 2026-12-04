@@ -85,7 +85,7 @@ describe("对话信息栏 · 桌面端落位", () => {
     await twoFrames();
 
     // 还没有可见消息＝新对话页：这一列此刻不可能出现，所以列本身、顶栏那颗开关、
-    // 以及它自己的取数三样都不该发生（spec desktop-session-rail.md 场景 53）。
+    // 以及它自己的取数三样都不该发生（spec desktop-session-rail.md 场景 55）。
     expect(document.querySelector(RAIL)).toBeNull();
     expect(screen.queryByTestId("rail-toggle-btn")).toBeNull();
     expect(
@@ -341,7 +341,7 @@ describe("对话信息栏 · 七张卡在真桌面布局里", () => {
     expect(drawn).toEqual(CARD_IDS);
   });
 
-  it("产出卡只列写出的文件，行尾是本会话写它的增删行数（场景 63–65）", async () => {
+  it("产出卡只列写出的文件，行尾是本会话写它的增删行数（场景 65–66）", async () => {
     renderDesktopApp();
     bootDesktopInSession({
       workdir: "/Users/dev/projects/wave-agent",
@@ -399,7 +399,7 @@ describe("对话信息栏 · 七张卡在真桌面布局里", () => {
     expect(within(card).getByText("1 个")).toBeTruthy();
   });
 
-  it("后台任务就地停：走的是与右侧面板同一条宿主命令（场景 53–56）", async () => {
+  it("后台任务就地停：走的是与右侧面板同一条宿主命令（场景 57–60）", async () => {
     const { vscode } = renderDesktopApp();
     bootDesktopInSession({ workdir: "/Users/dev/projects/wave-agent" });
     act(() =>
@@ -427,12 +427,12 @@ describe("对话信息栏 · 七张卡在真桌面布局里", () => {
       command: "stopBackgroundTask",
       taskId: "b1",
     });
-    // 命令已发出、回执未到：图标换转圈并禁用，同一时刻只有这一条（场景 54/56）。
+    // 命令已发出、回执未到：图标换转圈并禁用，同一时刻只有这一条（场景 58/60）。
     expect(stop.getAttribute("data-stopping")).toBe("true");
     expect(stop.getAttribute("aria-label")).toBe("正在停止任务");
     expect(stop.hasAttribute("disabled")).toBe(true);
 
-    // 宿主回执到了就恢复可点的「停止」—— 状态以宿主为准，不在本地自己猜（场景 55）。
+    // 宿主回执到了就恢复可点的「停止」—— 状态以宿主为准，不在本地自己猜（场景 59）。
     act(() => sendCommand("backgroundTaskStopped", { taskId: "b1" }));
     await twoFrames();
     const restored = within(tasksCard).getByTestId(
@@ -491,7 +491,7 @@ describe("对话信息栏 · 七张卡在真桌面布局里", () => {
 });
 
 /**
- * 环境卡在一个**起手就在工作树里**的会话上的三行（spec 场景 37/40）。
+ * 环境卡在一个**起手就在工作树里**的会话上的三行（spec 场景 39/42）。
  *
  * 桌面端勾 worktree 新建 / 恢复的会话，CLI 的会话目录本身就是那个工作树 ——
  * 「起点目录」只能靠宿主随 pane 下发的 `repoRoot` 认，否则文件夹行会写成工作树

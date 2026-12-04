@@ -407,7 +407,7 @@ export interface DesktopPane {
   /**
    * 会话起点本身是一个 linked git worktree 时（勾 worktree 新建 / 恢复的会话，
    * 会话目录就是那个工作树），这里是它 fork 出来的主仓；否则不下发。环境卡的
-   * 「文件夹」行拿它当起点目录（spec desktop/desktop-session-rail.md 场景 37）。
+   * 「文件夹」行拿它当起点目录（spec desktop/desktop-session-rail.md 场景 39）。
    * 缺省（老宿主不下发）= 起点退回 `sessionCwd`。
    */
   repoRoot?: string;
