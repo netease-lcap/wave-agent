@@ -9,7 +9,7 @@ import { collectFileOpList, collectFileOps } from "../../src/utils/toolFileOps";
  * 这一层是所有「这一个会话/这一轮动了哪些文件」的读法的唯一判据来源：顶层
  * `Read` / `Write` / `Edit` 一块一条，`REPL` 块按它 `data.fileOps` 里的嵌套调用
  * 展开。核心工具收进 REPL（`enableReplCoreTools`）之后写操作**只**出现在后者，
- * 所以这里的每条规则都会在真机上表现出来：漏一条，改动条与产出卡就少一行。
+ * 所以这里的每条规则都会在真机上表现出来：漏一条，产出卡里就少一行。
  */
 
 let seq = 0;

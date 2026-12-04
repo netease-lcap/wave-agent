@@ -53,7 +53,7 @@
   --cc-text-placeholder: #8b8f95; /* 占位 */
   --cc-text-disabled: #bec1c6; /* 禁用 */
   /* diff 计数文字色：skill tokens/tokens.css:189-192（浅）。此前仓库没有这两枚，
-     改动条的 +N/−N 只能借宿主的 gitDecoration（文件树装饰色）——两个不同语义。
+     产出卡的 +N/−N 只能借宿主的 gitDecoration（文件树装饰色）——两个不同语义。
      深色档见 dark 块（宿主的 gitDecoration 红在 #202020 上只有 3.55:1）。 */
   --cc-diff-added-text: #356b22;
   --cc-diff-removed-text: #a31f24;

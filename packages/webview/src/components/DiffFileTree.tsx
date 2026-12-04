@@ -65,9 +65,8 @@ export const DiffFileTree: React.FC<DiffFileTreeProps> = ({
   // Collapsed directories only, so a fresh range starts fully expanded and
   // directories that no longer exist cannot linger as stale collapse state.
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-  // 选中行要能滚进来：从对话流的改动条聚焦一个文件时，它可能落在几十上百个文件
-  // 之外，正文滚过去了、树还停在顶上就找不到自己在哪（spec
-  // desktop-session-rail.md 场景 30「文件树里选中它、滚到它」）。`block: "nearest"`
+  // 选中行要能滚进来：选中的文件可能落在几十上百个文件之外，正文滚过去了、树
+  // 还停在顶上就找不到自己在哪。`block: "nearest"`
   // 只在这个行不在视野里时才动：用户自己点树里的行（本来就在眼前）不会引起跳动。
   const rowRefs = useRef(new Map<string, HTMLButtonElement>());
   useEffect(() => {

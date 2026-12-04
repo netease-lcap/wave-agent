@@ -430,7 +430,7 @@ export function useVirtualRows(options: UseVirtualRowsOptions): VirtualRows {
     // 账本里没量过的行只有估算（estimateRowHeight 的常量粗估），估高了 spacer
     // 就比真实内容高：钉底滚到那个虚高的 max 上，内容整体上移一截，等
     // ResizeObserver 把实测写进账本、spacer 收回来，浏览器夹 scrollTop，内容
-    // 再落回原位 —— 一轮进行中每追加一条消息（每多一条「本轮改动条」）都这么
+    // 再落回原位 —— 一轮进行中每追加一条消息（估得比实测高）都这么
     // 抖一下，实测 34px，且中间那一帧会画出来（rAF 之后同一帧的微任务里复查过）。
     //
     // CC 的转录区是同一个口径（settleFromLayout 拿 rows 元素的 offsetTop +

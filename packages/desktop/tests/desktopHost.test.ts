@@ -621,8 +621,6 @@ vi.mock("wave-agent-sdk/host", async (importOriginal) => ({
     stopBackgroundTask = vi.fn(async () => true);
     getWorkflowRuns = vi.fn(async () => []);
     getMcpServers = vi.fn(async () => []);
-    // 会话的附加目录：改动条的根目录判据读它，资源由 SDK 定（配置 + 本会话授权）。
-    getAdditionalDirectories = vi.fn(async () => [] as string[]);
     connectMcpServer = vi.fn(async () => true);
     disconnectMcpServer = vi.fn(async () => true);
     // 弹窗那批命令由服务端组装：SDK 那一半 + 本入口（`surface: "desktop"`）的
@@ -1116,7 +1114,6 @@ type MockAgent = {
   stopBackgroundTask: ReturnType<typeof vi.fn>;
   getWorkflowRuns: ReturnType<typeof vi.fn>;
   getMcpServers: ReturnType<typeof vi.fn>;
-  getAdditionalDirectories: ReturnType<typeof vi.fn>;
   connectMcpServer: ReturnType<typeof vi.fn>;
   disconnectMcpServer: ReturnType<typeof vi.fn>;
   removeMcpServer: ReturnType<typeof vi.fn>;

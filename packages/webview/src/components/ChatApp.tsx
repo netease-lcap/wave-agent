@@ -162,7 +162,6 @@ import {
   writeSessionRailPreference,
   writeWorktreePreference,
 } from "../utils/displayPreferences";
-import { undoTurnChangesPrompt, type TurnChange } from "../utils/turnChanges";
 import {
   environmentCardPaths,
   sessionRailProgress,
@@ -804,14 +803,6 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     workdir: string;
     timer: ReturnType<typeof setTimeout>;
   } | null>(null);
-  // 本会话附加目录的宿主回推值（消息 `desktopAdditionalDirectories`）。按**会话**
-  // 归属：只认本分屏此刻绑定的那个会话推回来的那份，切走再切回来时别人的列表不会
-  // 画到这里。前端不攒自己的列表 —— 唯一凭据是宿主推回来的这份。唯一的消费方是
-  // 改动条的根目录判据（`turnChangesRoots`）。
-  const [paneAdditionalDirectories, setPaneAdditionalDirectories] = useState<{
-    sessionId: string;
-    directories: string[];
-  } | null>(null);
   // The pane's effective cwd: its own session workdir wins; a new-session pane
   // (state.workdir empty during spawn) falls back to the most recently selected
   // repo root from recents — never to the host-level workdir, which follows the
@@ -1235,24 +1226,6 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   const paneHasContent = paneId
     ? host?.panes?.find((p) => p.paneId === paneId)?.hasContent
     : undefined;
-  // 附加目录的数据：宿主推回来的那份列表，按会话归属。会话还没绑定（新对话）或
-  // 对不上时视作「没有」—— 不拿上一个会话的列表充数。
-  const additionalDirectories =
-    boundSessionId !== undefined &&
-    paneAdditionalDirectories?.sessionId === boundSessionId
-      ? paneAdditionalDirectories.directories
-      : undefined;
-  // 改动条判「这一行点不点得开」用的根目录集合：工作目录 + 附加目录，与文件面板、
-  // 差异面板同一个根。工作区外的文件在差异面板的 git 树里没有位置，那几行在改动
-  // 条里就只作记录（spec desktop/desktop-session-rail.md 场景 36，口径同 CC 桌面
-  // 端）。一个根都没有时给 undefined —— 改动条整条不判，宁可多给入口也不误封。
-  const turnChangesRoots = useMemo(() => {
-    const roots = [
-      workspaceRootForPane,
-      ...(additionalDirectories ?? []),
-    ].filter((root): root is string => typeof root === "string" && root !== "");
-    return roots.length > 0 ? roots : undefined;
-  }, [workspaceRootForPane, additionalDirectories]);
   const groupKey = paneId ? (boundSessionId ?? `new:${paneId}`) : undefined;
   const groupKeyRef = useRef(groupKey);
   const paneHasContentRef = useRef(paneHasContent);
@@ -2657,16 +2630,6 @@ export const ChatApp: React.FC<ChatAppProps> = ({
           clearTimeout(pendingQuery.timer);
           branchQueryTimerRef.current = null;
         }
-        break;
-      case "desktopAdditionalDirectories":
-        // 本会话的附加目录（配置里的 `permissions.additionalDirectories` 那一份）。
-        // 按 paneId 归本分屏、按 sessionId 归会话：晚到的回复落不到已经换掉的会话上
-        // （渲染期还会再校一次，见 `additionalDirectories`）。
-        if (!forThisPane(message)) break;
-        setPaneAdditionalDirectories({
-          sessionId: message.sessionId,
-          directories: message.directories,
-        });
         break;
       case "desktopWorktreeCreated":
         // Worktree creation finished (success or failure) — clear the
@@ -5039,21 +5002,6 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     ],
   );
 
-  /**
-   * 对话流末尾那条改动条的「撤销」（spec desktop/desktop-session-rail.md
-   * 「对话流本轮的改动条」）：发一条普通消息请模型把这一轮这些文件恢复原状。
-   *
-   * 不走宿主的 rewind：那是「回到某个 checkpoint」，会连这一轮里别的东西一起
-   * 冲掉；这里要撤销的只是「这几个文件、就这一轮」。也正因为它只是一条消息，
-   * 走的是已有的发送链路 —— 排队、权限、远控页全都不必重来一遍。
-   */
-  const handleUndoTurnChanges = useCallback(
-    (changes: TurnChange[]) => {
-      handleSendMessage(undoTurnChangesPrompt(changes));
-    },
-    [handleSendMessage],
-  );
-
   const handleAbortMessage = useCallback(() => {
     if (!state.isStreaming) return;
 
@@ -5857,16 +5805,6 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     );
   }, []);
 
-  // 差异面板的一次性定位请求同理（对话流改动条点了某一行）：夹在 tab 上，
-  // DiffPane 消费后立刻清掉 —— 否则切走会话再切回来会又跳一次那个文件。
-  const clearTabDiffFocus = useCallback((tabId: string) => {
-    setTabs((prev) =>
-      prev.map((t) =>
-        t.id === tabId && t.diffFocus ? { ...t, diffFocus: undefined } : t,
-      ),
-    );
-  }, []);
-
   // 后台任务面只有一个承载：桌面端是右侧面板的 tab，其余宿主是对话框
   // （插件端与远控页没有面板机制）。带 id 打开时直接进那个任务的详情——对话里
   // 已后台化的工具行、Workflow 工具行都从这里进来（spec
@@ -6429,37 +6367,6 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     ],
   );
 
-  // 对话流本轮的改动条里点一行（spec desktop/desktop-session-rail.md 场景 30）：
-  // 桌面端打开右侧**差异面板**并聚焦这个文件 —— 与在面板的文件树里点同一个文件
-  // 同一条落点（展开它、选中它、滚过去），不是打开文件全文。差异面板的路径是
-  // **相对仓库根**的 git 路径，改动条给的是工具报的路径（相对会话工作目录或
-  // 绝对），所以先补绝对、再相对化到工作根，两边的口径才对得上。
-  // 改动条只在桌面端渲染（spec 场景 23–32「仅桌面端」）：插件端 IDE 自带 diff、
-  // 远控页看不到 diff，那两端没有这个入口，所以这里也不留「打不开面板就退回打
-  // 开文件」的分支。
-  const handleOpenTurnChangesFile = useCallback(
-    (path: string) => {
-      const tabId = ensureUniqueTab("diff");
-      if (tabId === null) return;
-      const absolute = toAbsoluteFilePath(path, effectiveWorkdir) ?? path;
-      const root = workspaceRootForPane;
-      const stripped = root
-        ? [`${root}/`, `${root}\\`].find((prefix) =>
-            absolute.startsWith(prefix),
-          )
-        : undefined;
-      const relative = stripped ? absolute.slice(stripped.length) : absolute;
-      setTabs((prev) =>
-        prev.map((t) =>
-          t.id === tabId
-            ? { ...t, diffFocus: { path: relative.replace(/\\/g, "/") } }
-            : t,
-        ),
-      );
-    },
-    [ensureUniqueTab, effectiveWorkdir, workspaceRootForPane],
-  );
-
   // prefill 应用 effect（位于本 useCallback 定义之前）经 ref 调用最新
   // handleOpenFile —— 打开编辑请求附带的配置文件到右侧文件面板。
   useEffect(() => {
@@ -6996,12 +6903,6 @@ export const ChatApp: React.FC<ChatAppProps> = ({
           onTreeVisibleChange={setDiffTreeVisible}
           selection={diffSelection}
           onSelectionChange={setDiffSelection}
-          // 对话流的改动条点了一行：展开/选中/滚到那个文件（spec
-          // desktop-session-rail.md 场景 30）。消费后清掉，不留常驻定位。
-          focus={tab.diffFocus}
-          onFocusConsumed={
-            tab.diffFocus ? () => clearTabDiffFocus(tab.id) : undefined
-          }
           {...common}
         />
       );
@@ -7569,14 +7470,6 @@ export const ChatApp: React.FC<ChatAppProps> = ({
           onOpenFileExternal={
             canOpenWithSystemApp ? handleOpenFileExternal : undefined
           }
-          onUndoTurnChanges={handleUndoTurnChanges}
-          // 改动条点一行是**打开差异面板并聚焦**，不是打开文件全文
-          //（spec desktop/desktop-session-rail.md 场景 30）。
-          // 改动条只在桌面端渲染（spec「仅桌面端」）：插件端 IDE 自带 diff、远控页
-          // 看不到 diff，两端整条不出现。
-          showTurnChanges={isDesktop}
-          onOpenTurnChangesFile={handleOpenTurnChangesFile}
-          turnChangesRoots={turnChangesRoots}
           // 侧栏「内容命中」点进来：只有种子属于这个实例正在看的会话才交下去，
           // 否则会拿别人的关键词在本会话里搜一遍（宿主的种子是窗口级的）。
           initialFind={

@@ -17,8 +17,8 @@ export interface SessionKeyedSet {
 /**
  * 一份「只活在这一页里」的 key 集合，按会话分开记。
  *
- * 折叠卡与改动条的展开态都用它：切到别的对话再切回来，之前展开的仍是展开的
- * （spec ui/focus-view.md 场景 4）。它们不能留在列表组件的 state 里 —— 消息列表
+ * 折叠卡的展开态用它：切到别的对话再切回来，之前展开的仍是展开的
+ * （spec ui/focus-view.md 场景 4）。它不能留在列表组件的 state 里 —— 消息列表
  * 是按会话 id 重挂载的（ChatApp 里 key={currentSession.id}），放进去切一次就没了。
  * 刷新页面自然回到空：这份状态不落盘、不进设置，也不属于会话内容。
  *

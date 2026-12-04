@@ -5,7 +5,7 @@
  * `FileEditTool.ts:575-594` 的 `mapToolResultToToolResultBlockParam`。
  *
  * CC 的 outputSchema 还有四个大字段，我方落其中一个：`structuredPatch`（见
- * `patch.ts`）。宿主的三处 diff 视图（工具块、本轮改动条、右侧 diff 面板）都从它
+ * `patch.ts`）。宿主的两处 diff 视图（工具块、右侧 diff 面板）都从它
  * 渲染 —— 写完之后再读盘只能读到新内容，算不出这次改了什么，所以必须随结果带回来。
  * 另外三个不落盘：`oldString` / `newString`（模型自己传的参数，回传等于落盘翻倍）、
  * `originalFile`（全文，hunk 是它的最小可渲染子集）。

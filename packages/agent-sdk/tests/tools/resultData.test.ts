@@ -181,7 +181,7 @@ describe("data → 文本渲染器 golden", () => {
         linesAdded: 2,
         linesRemoved: 1,
       });
-      // 覆盖写带回一份真实差异（"old" 那一行被两行替换）：工具块、改动条与差异
+      // 覆盖写带回一份真实差异（"old" 那一行被两行替换）：工具块与差异
       // 面板都读它，不再把整份新内容当成「全新增」。
       const patch = (result.data as { structuredPatch?: FileHunk[] })
         .structuredPatch;

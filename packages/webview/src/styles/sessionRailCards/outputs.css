@@ -4,7 +4,7 @@
    以及行首文件类型图标的盒子（配色与图形在 FileTypeIcon.css / pierreFileIcons）。
    颜色只取 vscode 主题变量。 */
 
-/* 行尾的「+N −M」：与对话流改动条同一个来源、同一组增删色（gitDecoration 的
+/* 行尾的「+N −M」：与工具块 diff 同一个来源、同一组增删色（gitDecoration 的
    added / deleted，DiffPane / DiffViewer / TodoList 也是这两个 token）。列只有
    280 宽，两个数等宽占位，行与行之间不跳。 */
 .session-rail-output-counts {

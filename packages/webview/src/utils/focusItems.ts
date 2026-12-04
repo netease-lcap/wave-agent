@@ -4,7 +4,6 @@ import {
 } from "wave-agent-sdk/constants";
 import type { Message, MessageBlock } from "../types";
 import { readDeliveredFiles } from "./deliveredFiles";
-import type { TurnChange } from "./turnChanges";
 
 /**
  * Focus 视图的布局项。
@@ -131,35 +130,11 @@ export interface FocusCompactionItem {
   foldKey?: string;
 }
 
-/**
- * 本轮的改动条（spec desktop/desktop-session-rail.md「对话流本轮的改动条」）。
- *
- * 它不是这一轮正文的一部分，而是这一轮的**结果汇总**，因此固定排在列表最后一行
- * —— 「正在压缩对话」这类不属于该轮、却在轮后出现的进行态行都排在它之上。它要是
- * 并进轮尾正文那一行，卡片所在的那段高度就没有时间线竖线（卡片不在
- * `.timeline-row` 里），后面的行还会被它顶到下面。
- *
- * 历史轮次的条不走这里：那些条挂在自己那一轮的行内（见 MessageList 的
- * turnChangesByRow），跟着消息一起滚。
- */
-export interface FocusTurnChangesItem {
-  kind: "turn-changes";
-  /** 虚拟列表的行 key：全局只有一个这一行。 */
-  key: string;
-  /**
-   * 展开态的 key = 这一轮的标识（轮首用户消息 id）：它跟着**轮**走，而 `key`
-   * 跟着**行**走 —— 新一轮开始时这是同一行，但已经不是同一轮了。
-   */
-  expandKey: string;
-  changes: TurnChange[];
-}
-
 export type FocusItem =
   | FocusFoldItem
   | FocusMessageItem
   | FocusNoticeItem
-  | FocusCompactionItem
-  | FocusTurnChangesItem;
+  | FocusCompactionItem;
 
 export interface FocusItems {
   items: FocusItem[];
@@ -168,11 +143,6 @@ export interface FocusItems {
    * 在卡里，这里就是卡头行；展开态下是卡内第一段的行。没有可见片段时为 -1。
    */
   rowIndexByMessageIndex: number[];
-  /**
-   * 可见消息下标 → 这条消息**最后一条可见片段**所在的行。历史轮的改动条挂在
-   * 这一行（它是那一轮结果的收尾），所以不能按「消息」的粗粒度取首行。
-   */
-  lastRowByMessageIndex: number[];
 }
 
 /**
@@ -549,17 +519,15 @@ export function buildFocusItems(
 ): FocusItems {
   const items: FocusItem[] = [];
   const rowIndexByMessageIndex: number[] = new Array(messages.length).fill(-1);
-  const lastRowByMessageIndex: number[] = new Array(messages.length).fill(-1);
 
   if (notice)
     items.push({ kind: "notice", key: "transcript-notice", text: notice });
 
-  /** 记下「片段 → 行」：首行只认第一次，末行每段都覆盖。 */
+  /** 记下「片段 → 行」：首行只认第一次。 */
   const recordRow = (messageIndex: number, rowIndex: number) => {
     if (rowIndexByMessageIndex[messageIndex] < 0) {
       rowIndexByMessageIndex[messageIndex] = rowIndex;
     }
-    lastRowByMessageIndex[messageIndex] = rowIndex;
   };
 
   const pushMessage = (
@@ -613,7 +581,7 @@ export function buildFocusItems(
       pushMessage(message, index, index === messages.length - 1),
     );
     pushCompaction();
-    return { items, rowIndexByMessageIndex, lastRowByMessageIndex };
+    return { items, rowIndexByMessageIndex };
   }
 
   let index = 0;
@@ -773,5 +741,5 @@ export function buildFocusItems(
 
   pushCompaction();
 
-  return { items, rowIndexByMessageIndex, lastRowByMessageIndex };
+  return { items, rowIndexByMessageIndex };
 }

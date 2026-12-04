@@ -360,7 +360,7 @@ describe("REPL 的 data 组装", () => {
     expect(replResultDataOf(run)).not.toHaveProperty("ms");
   });
 
-  // 核心工具收进 REPL 之后，宿主侧的改动条 / 产出卡 / 文件列表 / 自动刷新只能从
+  // 核心工具收进 REPL 之后，宿主侧的产出卡 / 文件列表 / 自动刷新只能从
   // 这里拿到「脚本碰过哪些文件」。
   it("嵌套调用碰过的文件搬进 data.fileOps，不写进正文", () => {
     const fileOps = [
