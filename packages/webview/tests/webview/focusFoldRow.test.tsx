@@ -101,12 +101,12 @@ describe("FocusFoldRow", () => {
     // 后靠 `aria-hidden` 把它挡在可访问性树外，按钮名仍是那一份文案。
     renderRow(foldItem({ live: true, runningToolName: "Bash" }));
     const head = screen.getByTestId("focus-fold-head");
-    expect(screen.getByRole("button", { name: "正在执行 Bash…" })).toBe(head);
+    expect(screen.getByRole("button", { name: "正在执行 Bash" })).toBe(head);
 
     const sweep = head.querySelector(".focus-fold-sweep");
     expect(sweep).not.toBeNull();
     expect(sweep?.getAttribute("aria-hidden")).toBe("true");
-    expect(sweep?.textContent).toBe("正在执行 Bash…");
+    expect(sweep?.textContent).toBe("正在执行 Bash");
   });
 
   it("结算后不再有扫光节点（只挂进行态）", () => {
@@ -139,10 +139,10 @@ describe("FocusFoldRow", () => {
     expect(screen.getByTestId("focus-fold").textContent).toContain("2 个失败");
   });
 
-  it("运行中的一轮说「正在执行 X…」，行尾不出计数", () => {
+  it("运行中的一轮说「正在执行 X」，行尾不出计数", () => {
     renderRow(foldItem({ live: true, callCount: 2, runningToolName: "Bash" }));
     const text = screen.getByTestId("focus-fold").textContent ?? "";
-    expect(text).toContain("正在执行 Bash…");
+    expect(text).toContain("正在执行 Bash");
     expect(text).not.toContain("2 次");
   });
 
@@ -159,9 +159,9 @@ describe("FocusFoldRow", () => {
     expect(text).not.toContain("个失败");
   });
 
-  it("运行中但没有在跑的工具时退成「正在思考…」", () => {
+  it("运行中但没有在跑的工具时退成「正在思考」", () => {
     renderRow(foldItem({ live: true, callCount: 1, hasReasoning: true }));
-    expect(screen.getByTestId("focus-fold").textContent).toContain("正在思考…");
+    expect(screen.getByTestId("focus-fold").textContent).toContain("正在思考");
   });
 
   it("没有任何工具与思考的一轮退成「过程」", () => {
@@ -186,7 +186,7 @@ describe("FocusFoldRow", () => {
       );
 
       const text = () => screen.getByTestId("focus-fold").textContent ?? "";
-      expect(text()).toContain("正在执行 Bash…");
+      expect(text()).toContain("正在执行 Bash");
       expect(text()).toContain("6s");
 
       act(() => {
@@ -225,7 +225,7 @@ describe("FocusFoldRow", () => {
         }),
       );
 
-      expect(screen.getByRole("button", { name: "正在执行 Bash…" })).toBe(
+      expect(screen.getByRole("button", { name: "正在执行 Bash" })).toBe(
         screen.getByTestId("focus-fold-head"),
       );
     });

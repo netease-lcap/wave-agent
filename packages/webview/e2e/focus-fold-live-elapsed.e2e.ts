@@ -71,7 +71,7 @@ test.describe("focus fold card shows the live turn's elapsed time", () => {
     await initFocus(injector, true);
 
     const head = webviewPage.getByTestId("focus-fold-head").first();
-    await expect(head).toContainText("正在执行 Bash…");
+    await expect(head).toContainText("正在执行 Bash");
 
     const first = elapsedSeconds(await head.textContent());
     expect(first).not.toBeNull();

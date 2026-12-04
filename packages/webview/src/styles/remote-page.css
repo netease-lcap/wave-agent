@@ -71,7 +71,6 @@
       .message.user.queued .message-content.user-content,
       .write-tool-stats,
       .tool-result-block,
-      .focus-fold-meta,
       .result-answer,
       .result-raw,
       .tool-result-inline,
@@ -83,6 +82,10 @@
     ) {
     font-size: 13px;
   }
+
+  /* 聚焦视图折叠卡头行尾的秒数**不在**上面这组辅助档里：它是卡头那一行自己的
+     一段（与文案同一行、同一档字），压到 13 就比左边的文案小一号
+     （2026-12-04 用户点名）。它跟着卡头继承字号，本档 15。 */
 
   [data-remote-page] :is(.account-plan-conclusion, .compact-params, .task-dep) {
     font-size: 13px;
