@@ -18,7 +18,7 @@ import { useHostMessage } from "./useHostMessage";
  */
 
 /**
- * 环境卡的两个路径（spec desktop/desktop-session-rail.md 场景 35/36）：
+ * 环境卡的两个路径（spec desktop/desktop-session-rail.md 场景 37/38）：
  * `folder` = 会话的**起点目录**（CC 的 `Folder` 行同样是 `originCwd`），
  * `worktree` = 此刻的工作树（起点不是它时才给）。
  *

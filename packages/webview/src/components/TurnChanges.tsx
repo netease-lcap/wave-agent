@@ -81,7 +81,7 @@ export interface TurnChangesProps {
   /**
    * 会话的根目录集合（工作目录 + 附加目录，工作目录在第一个）。不在里面的行
    * 只作记录、不给点击入口 —— 差异面板走 git 树，工作区外的文件在那棵树里没
-   * 有位置（spec desktop/desktop-session-rail.md 场景 34）。缺席 = 每行都可点。
+   * 有位置（spec desktop/desktop-session-rail.md 场景 36）。缺席 = 每行都可点。
    */
   roots?: readonly string[];
 }

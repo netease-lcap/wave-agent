@@ -85,7 +85,7 @@ describe("对话信息栏 · 桌面端落位", () => {
     await twoFrames();
 
     // 还没有可见消息＝新对话页：这一列此刻不可能出现，所以列本身、顶栏那颗开关、
-    // 以及它自己的取数三样都不该发生（spec desktop-session-rail.md 场景 51）。
+    // 以及它自己的取数三样都不该发生（spec desktop-session-rail.md 场景 53）。
     expect(document.querySelector(RAIL)).toBeNull();
     expect(screen.queryByTestId("rail-toggle-btn")).toBeNull();
     expect(
@@ -95,7 +95,7 @@ describe("对话信息栏 · 桌面端落位", () => {
     ).toBe(false);
 
     // 发出第一条消息后，列按偏好（这个套件开着它）与行宽照常出现，不需要用户再点
-    // 一次开关（场景 52）。
+    // 一次开关（场景 54）。
     act(() =>
       sendCommand("updateMessages", { messages: [FIRST_USER_MESSAGE] }),
     );
@@ -341,7 +341,7 @@ describe("对话信息栏 · 七张卡在真桌面布局里", () => {
     expect(drawn).toEqual(CARD_IDS);
   });
 
-  it("产出卡只列写出的文件，行尾是本会话写它的增删行数（场景 61–63）", async () => {
+  it("产出卡只列写出的文件，行尾是本会话写它的增删行数（场景 63–65）", async () => {
     renderDesktopApp();
     bootDesktopInSession({
       workdir: "/Users/dev/projects/wave-agent",
@@ -491,7 +491,7 @@ describe("对话信息栏 · 七张卡在真桌面布局里", () => {
 });
 
 /**
- * 环境卡在一个**起手就在工作树里**的会话上的三行（spec 场景 35/38）。
+ * 环境卡在一个**起手就在工作树里**的会话上的三行（spec 场景 37/40）。
  *
  * 桌面端勾 worktree 新建 / 恢复的会话，CLI 的会话目录本身就是那个工作树 ——
  * 「起点目录」只能靠宿主随 pane 下发的 `repoRoot` 认，否则文件夹行会写成工作树
@@ -723,7 +723,7 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
     ).toBeNull();
   });
 
-  it("压缩收尾推来 0 时卡留在原处换一行灰字，新用量落地就换回来（场景 44/87）", async () => {
+  it("压缩收尾推来 0 时卡留在原处换一行灰字，新用量落地就换回来（场景 46/88）", async () => {
     await page.viewport(2100, 900);
     renderDesktopApp();
     bootDesktopInSession({});
@@ -767,7 +767,7 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
     expect(screen.queryByTestId("session-rail-context-hint")).toBeNull();
   });
 
-  it("卡头只留折叠箭头：收起只收正文，卡里没有第二个通往明细的入口（场景 83）", async () => {
+  it("卡头只留折叠箭头：收起只收正文，卡里没有第二个通往明细的入口（场景 84）", async () => {
     await page.viewport(2100, 900);
     renderDesktopApp();
     bootDesktopInSession({});
@@ -960,7 +960,7 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
       }),
     );
     // 切会话时宿主会清掉上一条的用量、再推这一条的：没有它上下文卡整卡不渲染
-    // （场景 44），也就无从断言报告画在哪儿。
+    // （场景 46），也就无从断言报告画在哪儿。
     act(() =>
       sendCommand("contextUsage", {
         percent: 14,
@@ -1044,7 +1044,7 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
     expect(screen.queryByTestId("session-rail-context-updated")).toBeNull();
   });
 
-  it("这一轮刷新失败时保留手上那份报告，卡里也不出现错误文案（场景 85）", async () => {
+  it("这一轮刷新失败时保留手上那份报告，卡里也不出现错误文案（场景 86）", async () => {
     await page.viewport(2100, 900);
     const { vscode } = renderDesktopApp();
     bootDesktopInSession({});
@@ -1065,7 +1065,7 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
     expect(card.querySelectorAll(".session-rail-context-segment")).toHaveLength(
       4,
     );
-    // 卡里没有「最后更新／本轮结束后自动刷新」这类新鲜度尾行（场景 86）：百分比实时推、
+    // 卡里没有「最后更新／本轮结束后自动刷新」这类新鲜度尾行（场景 87）：百分比实时推、
     // 构成报告按轮取，写在一行里读起来自相矛盾。
     expect(screen.queryByTestId("session-rail-context-updated")).toBeNull();
     expect(card.textContent).not.toContain("最后更新");
@@ -1739,7 +1739,7 @@ describe("对话流本轮的改动条 · 点一行打开差异面板", () => {
 });
 
 /**
- * 面板占宽之后列的去留（spec desktop-session-rail.md 场景 46/47）。
+ * 面板占宽之后列的去留（spec desktop-session-rail.md 场景 48/49）。
  *
  * 阈值本身由 sessionRail.test.tsx 的函数级用例穷举；这里在真布局里钉一件事：
  * 面板占宽使剩余行宽掉到 900 以下时**整列不渲染**（不是缩成一条窄栏），面板自己
@@ -1786,11 +1786,11 @@ describe("对话信息栏 · 面板占宽到剩余不足 900 时整列让位", (
 });
 
 /**
- * 环境卡不列附加目录的接线（spec desktop-session-rail.md 场景 68–74）。
+ * 环境卡不列附加目录的接线（spec desktop-session-rail.md 场景 70–76）。
  *
  * 卡里不再有附加目录段：宿主推来列表、会话绑在本地还是远端，卡上都只剩主机 /
  * 文件夹 / 工作树 / 分支，也没有那颗「+」—— 加目录只有配置里的
- * `permissions.additionalDirectories`；列表仍照旧推给界面（改动条判根要用，场景 34）。
+ * `permissions.additionalDirectories`；列表仍照旧推给界面（改动条判根要用，场景 36）。
  */
 describe("对话信息栏 · 附加目录的接线", () => {
   /** 把分屏绑到一条会话上（`boundSessionId` 是列表归属与卡上各行的唯一依据）。 */

@@ -179,7 +179,7 @@ const comparablePath = (value: string): string => {
 };
 
 /**
- * 这个路径在不在会话的目录里（spec desktop/desktop-session-rail.md 场景 34）。
+ * 这个路径在不在会话的目录里（spec desktop/desktop-session-rail.md 场景 36）。
  *
  * 判据用的根与文件面板、差异面板同一个（工作目录 + 附加目录）：根内的文件点开
  * 有落点，根外的没有 —— 差异面板走 git 树，工作区外的文件在那棵树里根本不存在。

@@ -95,7 +95,7 @@ const logLines = () =>
  *
  * 信息栏默认是收起的（spec desktop-session-rail.md 场景 18），这一列要不要画还
  * 取决于实测行宽 —— 所以 before 各用例先打开偏好，这里再等两帧把行宽量出来。
- * 会话本身得先「开始」：新对话页上整列不出现（场景 51），服务卡也就无从谈起，
+ * 会话本身得先「开始」：新对话页上整列不出现（场景 53），服务卡也就无从谈起，
  * 所以这里用带一条用户消息的 boots（`bootDesktopInSession`）。
  */
 async function bootDevServers() {

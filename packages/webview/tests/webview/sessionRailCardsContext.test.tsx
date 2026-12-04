@@ -5,7 +5,7 @@ import { ContextCard } from "../../src/components/sessionRailCards/ContextCard";
 
 /**
  * 对话信息栏「上下文」卡的展示口径（spec desktop-session-rail.md「列里的一张卡」
- * 与「上下文卡里直接看构成、就地压缩」场景 75–81）。
+ * 与「上下文卡里直接看构成、就地压缩」场景 77–82）。
  *
  * 这一层只钉「给了数之后用户看到的字」：卡头的百分比文字、tokens 的紧凑写法、
  * 分段条与图例的行数与折行、压缩按钮的回调、空数据整卡不出现。数据从哪
@@ -63,7 +63,7 @@ describe("上下文卡", () => {
     ).toBe("42%");
   });
 
-  it("tokens 行写紧凑写法而不是千分位（场景 81）", () => {
+  it("tokens 行写紧凑写法而不是千分位（场景 82）", () => {
     render(
       <ContextCard usedPercent={42} usedTokens={12345} windowTokens={200000} />,
     );
@@ -103,7 +103,7 @@ describe("上下文卡", () => {
     expect(screen.getByTestId("session-rail-context-hint")).toBeInTheDocument();
   });
 
-  it("那一轮还在跑时灰字说「下一次响应后显示新的用量。」（场景 44）", () => {
+  it("那一轮还在跑时灰字说「下一次响应后显示新的用量。」（场景 46）", () => {
     // 百分比是实时推的（每完成一次模型请求就一份），压缩收尾后缺的只是「下一次请求
     // 的用量」—— 所以这一档不说「等本轮结束」，那是构成报告那条的口径。
     render(<ContextCard usedPercent={0} turnRunning />);
@@ -135,7 +135,7 @@ describe("上下文卡", () => {
     ).toBe("100%");
   });
 
-  it("卡头只有折叠箭头，卡里没有第二个通往明细的入口（场景 83）", () => {
+  it("卡头只有折叠箭头，卡里没有第二个通往明细的入口（场景 84）", () => {
     // 上下文卡的明细不是一个右侧面板：卡头那颗箭头按下去开的是输入框上方的浮层，
     // 与折叠箭头同族并排、落点却不同 —— 照着折叠去点会被浮层挡住（2026-12-01 现场
     // 反馈）。卡里也不另放「完整明细」：CC 桌面端的 rail 卡底只有「压缩对话」（同日
@@ -168,7 +168,7 @@ describe("上下文卡", () => {
     expect(screen.queryByTestId("session-rail-context-tokens")).toBeNull();
   });
 
-  it("有构成报告时分段条按分类切段，图例每行给色块+名称+tokens+百分比（场景 75）", () => {
+  it("有构成报告时分段条按分类切段，图例每行给色块+名称+tokens+百分比（场景 77）", () => {
     const breakdown = breakdownWith([
       category("systemPrompt", "used", 6000),
       category("messages", "used", 20000),
@@ -215,7 +215,7 @@ describe("上下文卡", () => {
     ).toHaveTextContent("—");
   });
 
-  it("used 分类多于 6 项时折成前 5 项 + 「其他（N 项）」（场景 76）", () => {
+  it("used 分类多于 6 项时折成前 5 项 + 「其他（N 项）」（场景 77）", () => {
     const breakdown = breakdownWith([
       category("systemPrompt", "used", 1000),
       category("systemTools", "used", 1000),
@@ -281,7 +281,7 @@ describe("上下文卡", () => {
     ).not.toBeInTheDocument();
     unmount();
 
-    // 生成中照常可点：不自己发明禁用条件（场景 80）。
+    // 生成中照常可点：不自己发明禁用条件（场景 81）。
     render(<ContextCard usedPercent={42} onCompact={onCompact} />);
     const button = screen.getByRole("button", { name: "压缩对话" });
     expect(button).not.toBeDisabled();
