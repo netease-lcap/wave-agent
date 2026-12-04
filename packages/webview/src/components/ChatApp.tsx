@@ -4269,7 +4269,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
 
   // 卡上该画哪一份报告（场景 85）：当前会话刚取到的那份优先，其次这条会话在会话
   // 快照里存着的那份 —— 切回一条看过构成的会话，先把上次那份显示出来，同时照常再
-  // 取一次（拿到就替换，拿不到就留着那份，见场景 85）。
+  // 取一次（拿到就替换，拿不到就留着那份，见场景 86）。
   const railContextCardBreakdown = useMemo(() => {
     if (railContextBreakdown?.sessionId === railContextSessionId) {
       return railContextBreakdown;
@@ -8243,7 +8243,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
       usedPercent={contextUsage?.percent}
       usedTokens={contextUsage?.tokens}
       windowTokens={contextUsage?.window}
-      // 构成明细只认「这份报告是哪条会话的」（场景 84–85）：当前会话有刚取到的镜像
+      // 构成明细只认「这份报告是哪条会话的」（场景 85–86）：当前会话有刚取到的镜像
       // 就用它，否则读这条会话自己那一格（切回看过的会话先看上次那份）；两者都没有
       // 才退回单色条 —— 宁可少画，也不把上一场会话的构成贴到这一场。
       breakdown={railContextCardBreakdown?.breakdown}

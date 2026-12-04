@@ -30,7 +30,7 @@ export interface BackgroundTasksCardProps extends SessionRailCardSlots {
   onOpen?: () => void;
   /** 停一条任务。不给就不渲染「停止」按钮（纯摘要视图）。 */
   onStop?: (taskId: string) => void;
-  /** 正在停的那一条：按钮换文案并禁用。同一时刻只会有一条（spec 场景 56）。 */
+  /** 正在停的那一条：按钮换文案并禁用。同一时刻只会有一条（spec 场景 58）。 */
   stoppingId?: string | null;
   maxRows?: number;
 }

@@ -660,7 +660,7 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
     const card = () => document.querySelector(CARD) as HTMLElement | null;
     expect(card()).toBeTruthy();
     expect(card()!.textContent).toContain("42%");
-    // 卡里是紧凑写法（千分位留给 /context 浮层那份精确读数，场景 81）。
+    // 卡里是紧凑写法（千分位留给 /context 浮层那份精确读数，场景 83）。
     expect(card()!.textContent).toContain("84K / 200K");
 
     // 下一轮（流式途中也行）：宿主再推一份就够，两行一起前进。
@@ -830,7 +830,7 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
     errors: [],
   };
 
-  it("列在屏上时另取一份构成报告，回包后卡里出现分段条与图例（场景 75/78）", async () => {
+  it("列在屏上时另取一份构成报告，回包后卡里出现分段条与图例（场景 77/80）", async () => {
     await page.viewport(2100, 900);
     const { vscode } = renderDesktopApp();
     bootDesktopInSession({});
@@ -871,7 +871,7 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
     expect(screen.queryByRole("progressbar")).toBeNull();
   });
 
-  it("构成报告取不到时退回单色条，不报错也不整卡消失（场景 77）", async () => {
+  it("构成报告取不到时退回单色条，不报错也不整卡消失（场景 79）", async () => {
     await page.viewport(2100, 900);
     const { vscode } = renderDesktopApp();
     bootDesktopInSession({});
@@ -970,7 +970,7 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
     );
   }
 
-  it("切换会话不串台：上一条的构成不画到这一条上，切回来它自己那份还在（场景 84）", async () => {
+  it("切换会话不串台：上一条的构成不画到这一条上，切回来它自己那份还在（场景 85）", async () => {
     await page.viewport(2100, 900);
     const { vscode } = renderDesktopApp();
     bootDesktopInSession({});
@@ -1098,12 +1098,12 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
   });
 
   /**
-   * 场景 79：取数的理由是「这条会话进了屏」。真机上从侧栏切到一条正在跑的会话时，
+   * 场景 80：取数的理由是「这条会话进了屏」。真机上从侧栏切到一条正在跑的会话时，
    * 宿主一次 setInitialState 就带着 streaming 落地，中间没有任何空闲帧 —— 按「只在
    * 空闲取」判据，这张卡会整轮只剩单色条；而刚发起、恰好撞上「消息已到、流式未起」
    * 那一帧的会话又能立刻显示明细。同一个操作两种结果（2026-12-05 现场反馈）。
    */
-  it("跑动中切到一条正在跑的会话也取一次，明细不必等这一轮结束（场景 79）", async () => {
+  it("跑动中切到一条正在跑的会话也取一次，明细不必等这一轮结束（场景 80）", async () => {
     await page.viewport(2100, 900);
     const { vscode } = renderDesktopApp();
     bootDesktopInSession({});
@@ -1153,7 +1153,7 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
     );
   }
 
-  it("同一条会话生成中不重取，本轮结束回到空闲才刷新（场景 79）", async () => {
+  it("同一条会话生成中不重取，本轮结束回到空闲才刷新（场景 80）", async () => {
     await page.viewport(2100, 900);
     const { vscode } = renderDesktopApp();
     bootDesktopInSession({});
@@ -1176,7 +1176,7 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
     expect(breakdownCount(vscode)).toBe(before + 1);
   });
 
-  it("列收起再展开，这条会话重新进屏就再取一次（场景 79）", async () => {
+  it("列收起再展开，这条会话重新进屏就再取一次（场景 80）", async () => {
     await page.viewport(2100, 900);
     const { vscode } = renderDesktopApp();
     bootDesktopInSession({});
@@ -1202,7 +1202,7 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
     expect(breakdownCount(vscode)).toBe(before + 1);
   });
 
-  it("从正在跑的会话切走只取一次：宿主两拍推送不算两轮（场景 79）", async () => {
+  it("从正在跑的会话切走只取一次：宿主两拍推送不算两轮（场景 80）", async () => {
     await page.viewport(2100, 900);
     const { vscode } = renderDesktopApp();
     bootDesktopInSession({});
@@ -1821,7 +1821,7 @@ describe("对话信息栏 · 附加目录的接线", () => {
     act(() => sendCommand("contextUsage", { percent: 42 }));
     await twoFrames();
 
-    // 卡上没有任何加目录的入口（spec 场景 70）。
+    // 卡上没有任何加目录的入口（spec 场景 72）。
     expect(screen.queryByTestId("environment-add-directory")).toBeNull();
 
     act(() =>
@@ -1834,7 +1834,7 @@ describe("对话信息栏 · 附加目录的接线", () => {
     );
     await twoFrames();
 
-    // 列表推回来了也不画（spec 场景 68/69）：卡只回答主机 / 文件夹 / 工作树 / 分支。
+    // 列表推回来了也不画（spec 场景 70/71）：卡只回答主机 / 文件夹 / 工作树 / 分支。
     expect(screen.queryByTestId("environment-row-extra-folder-0")).toBeNull();
     expect(screen.queryByTestId("environment-row-extra-folder-1")).toBeNull();
     expect(screen.getByTestId("environment-row-directory")).toBeTruthy();
