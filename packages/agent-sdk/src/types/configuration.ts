@@ -90,10 +90,10 @@ export interface SandboxConfiguration {
 
 /**
  * 视图档位（settings.json 顶层 `viewMode`）：`focus` 是聚焦视图，`default` 是
- * 完整转录。`verbose` 只为兼容 CC 写的配置文件而接受，我们不做那一档，解析链
+ * 完整转录，只有这两档。读入时只认这两个值，其余一律当作「没设置」——解析链
  * 按 `focus` / 非 `focus` 二分（见 utils/userSettings.ts 的 `asViewMode`）。
  */
-export type ViewMode = "default" | "verbose" | "focus";
+export type ViewMode = "default" | "focus";
 
 /**
  * Root configuration structure for all Wave Agent settings including hooks and environment variables
@@ -200,9 +200,8 @@ export interface WaveConfiguration {
    * This is the **persistent default**; the `/focus` command writes a
    * session-scoped overlay that is not persisted (same two layers as Claude
    * Code, whose settings key reads "Default transcript view mode on
-   * startup"). `"verbose"` is accepted for compatibility with a settings file
-   * written by CC and reads as non-focus. Any other value reads as unset (see
-   * `asViewMode` in utils/userSettings.ts).
+   * startup"). Only `"focus"` / `"default"` are recognized; any other value
+   * reads as unset (see `asViewMode` in utils/userSettings.ts).
    */
   viewMode?: ViewMode;
   /**

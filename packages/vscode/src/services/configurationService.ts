@@ -141,7 +141,7 @@ function pickUserPreferences(
   if (configData.enableReplCoreTools !== undefined)
     patch.enableReplCoreTools = configData.enableReplCoreTools;
   // 视图档位（顶层 viewMode，spec ui/focus-view.md 场景 1）：设置页那颗开关写
-  // focus / default；`verbose` 只为我们读 CC 的配置文件而接受，本端不写它。
+  // focus / default，可写的只有这两档。
   if (configData.viewMode === "focus" || configData.viewMode === "default")
     patch.viewMode = configData.viewMode;
   return patch;

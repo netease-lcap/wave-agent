@@ -2457,11 +2457,8 @@ export class AgentBridge {
   }
 
   /**
-   * 远控页要的**持久默认**视图档位：只回 `focus` / `default` 两档。
-   *
-   * `verbose` 只为我们读得动 CC 写下的配置文件而存在，本产品没有那一档，所以
-   * 归并成 `default` —— 页面拿到一个自己不认识的值只能当第三态处理，不如在
-   * 这里就二分（与 setting 页那颗开关同一判据：`viewMode === "focus"` 才算开）。
+   * 远控页要的**持久默认**视图档位：回 `focus` / `default` 两档（与设置页那颗
+   * 开关同一判据：`viewMode === "focus"` 才算开）。
    */
   private getViewMode(): "focus" | "default" {
     return readUserPreferenceView().values.viewMode === "focus"
