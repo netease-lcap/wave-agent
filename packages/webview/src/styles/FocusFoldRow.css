@@ -56,8 +56,12 @@
 }
 
 /* 失败过的轮：卡头的状态色没有圆点可挂了，改落在行尾的失败计数上
-   （与时间线圆点同一档语义红）。 */
-.focus-fold.has-error .focus-fold-meta {
+   （与时间线圆点同一档语义红）。
+   `:not(.is-live)` 是必须的：进行态行尾那一段是**运行时长**而不是失败数
+   （见 foldMeta / useLiveElapsedSeconds），少了这个条件，「正在执行 REPL 130s」
+   里的秒数会被染成失败红（2026-12-12 用户报「本轮有失败工具的时候，折叠头的
+   秒数还是红色的」）。失败计数只在结算态出现，那档红也只给结算态。 */
+.focus-fold.has-error:not(.is-live) .focus-fold-meta {
   color: var(--cc-state-failed, #d92d20);
   opacity: 1;
 }
