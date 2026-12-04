@@ -1,6 +1,6 @@
 ---
 name: "紧凑消息流（实验）"
-description: "实验性的一行式消息流：关掉时间线的节点圆点与连接竖线、不再在工具行下方铺开结果正文，每个工具折叠成「工具名 + 参数摘要 + 展开箭头」；默认关闭，用环境变量 \`WAVE_EXPERIMENTAL_COMPACT_TRANSCRIPT\` 打开，四端（桌面端 / VS Code / JetBrains / 远控页）同一份行为"
+description: "实验性的一行式消息流：关掉时间线的节点圆点与连接竖线、不再在工具行下方铺开结果正文，每个工具折叠成「工具名 + 参数摘要 + 展开箭头」；默认关闭，用环境变量 `WAVE_EXPERIMENTAL_COMPACT_TRANSCRIPT` 打开，四端（桌面端 / VS Code / JetBrains / 远控页）同一份行为"
 order: 285
 ---
 
