@@ -189,7 +189,51 @@ export function assertNoUnexpectedRejections(): void {
   );
 }
 
+/**
+ * Fail fast when the CLI this suite drives cannot start at all.
+ *
+ * `bin/wave-code.js` is only a launcher — the app graph lives in the
+ * gitignored `dist/bundle/wave.mjs`, so a fresh worktree has the bin but no
+ * bundle. Without this check every test first burns its full 30s
+ * `waitFor("setInitialState")` timeout, and a missing build reads as
+ * "this suite is just slow" instead of "the CLI was never built" (2026-12-04).
+ */
+function assertCliStartable(): void {
+  // A wrapper (tests/integration/fixtures/stdioTee.cjs) keeps the real CLI in
+  // its own env; when it is in play that is the process that has to exist.
+  const cliPath = process.env.WAVE_STDIO_TEE_CLI ?? process.env.WAVE_CLI_PATH;
+  if (!cliPath) return;
+  // Only the workspace launcher (bin/wave-code.js) has a gitignored bundle
+  // behind it; other shapes (an installed CLI, a third-party wrapper) are not
+  // guessed at here — they fail through throwIfCliDied at runtime instead.
+  const pkgDir = path.resolve(path.dirname(cliPath), "..");
+  let name: string | undefined;
+  try {
+    name = (
+      JSON.parse(
+        fs.readFileSync(path.join(pkgDir, "package.json"), "utf-8"),
+      ) as {
+        name?: string;
+      }
+    ).name;
+  } catch {
+    name = undefined;
+  }
+  if (name !== "wave-code") return;
+  const bundle = path.join(pkgDir, "dist", "bundle", "wave.mjs");
+  if (fs.existsSync(bundle)) return;
+  throw new Error(
+    [
+      "realhost 起不了 wave CLI，这个套件没法跑：",
+      "  CLI = " + cliPath,
+      "  启动器要加载的 bundle = " + bundle + "（不存在）",
+      "在 worktree 里先跑 pnpm -F wave-code build —— 产物在 .gitignore 里，新 worktree 天生没有。",
+    ].join("\n"),
+  );
+}
+
 export function createRealHost(): RealHost {
+  assertCliStartable();
   const store = new ConfigStore(STORE_PATH);
   const host = new DesktopHost(store);
   const messages: HostMessage[] = [];
@@ -244,6 +288,26 @@ export function createRealHost(): RealHost {
   const of = <M extends HostMessage = HostMessage>(command: string) =>
     messages.filter((m) => m.command === command) as M[];
 
+  /**
+   * 子进程一退出就立刻失败：否则「根本起不来」（缺产物、CLI 崩）会被 30s
+   * 超时掩盖成「测试很慢」。宿主把 CLI 的 stderr 原样放进 error toast，
+   * 直接把它抛出来比等超时有用得多。
+   */
+  const throwIfCliDied = (): void => {
+    for (const m of messages) {
+      if (m.command !== "showToast") continue;
+      const toast = m.toast as { type?: string; message?: string } | undefined;
+      if (toast?.type !== "error") continue;
+      const text = toast.message ?? "";
+      if (
+        text.includes("初始化失败") ||
+        text.includes("--stdio process exited")
+      ) {
+        throw new Error("wave CLI 没能起来，realhost 无法继续：\n" + text);
+      }
+    }
+  };
+
   const waitUntil = async (
     label: string,
     predicate: () => boolean,
@@ -252,6 +316,7 @@ export function createRealHost(): RealHost {
     const deadline = Date.now() + (opts.timeout ?? 30_000);
     while (Date.now() < deadline) {
       if (predicate()) return;
+      throwIfCliDied();
       await new Promise((r) => setTimeout(r, 25));
     }
     throw new Error(
@@ -267,6 +332,7 @@ export function createRealHost(): RealHost {
     for (;;) {
       const found = of<M>(command).find((m) => opts.predicate?.(m) ?? true);
       if (found) return found;
+      throwIfCliDied();
       if (Date.now() > deadline) break;
       await new Promise((r) => setTimeout(r, 25));
     }
