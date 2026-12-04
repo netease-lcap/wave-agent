@@ -366,16 +366,6 @@ export type UserPreferenceSource = "remote" | "user" | "env" | "default";
 export interface UserPreferenceSettingsView extends UserPreferenceSettings {
   /** 每个键恒有来源（缺省即 `default`）。 */
   preferenceSources?: Partial<Record<UserPreferenceKey, UserPreferenceSource>>;
-  /**
-   * 实验开关（只读）：webview 的消息流是否走一行式紧凑档
-   * （`env.WAVE_EXPERIMENTAL_COMPACT_TRANSCRIPT`，spec ui/compact-transcript.md）。
-   *
-   * **不是偏好键** —— 不出现在 `UserPreferenceSettings` / `preferenceSources` 里，
-   * 设置页也没有写入口；值由会话进程从 env 解析（remote 下发 `env` > 用户级
-   * settings.json 的 `env` 块 > 进程环境变量），宿主原样转发给 webview。
-   * 缺失 = 旧版宿主 / 未打开。
-   */
-  compactTranscript?: boolean;
 }
 
 /**

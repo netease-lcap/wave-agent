@@ -27,12 +27,10 @@ vi.mock("../../src/utils/configPaths.js", () => ({
 import { existsSync, mkdirSync, readFileSync } from "fs";
 import { atomicWriteFile } from "../../src/utils/atomicWrite.js";
 import {
-  COMPACT_TRANSCRIPT_ENV_VAR,
   CONTEXT_WINDOW_ENV_KEY,
   contextLengthToContextWindow,
   contextWindowToContextLength,
   readUserPreferenceSettings,
-  isCompactTranscriptEnabled,
   readUserPreferenceView,
   updateUserPreferenceSettings,
   userSettingsFilePath,
@@ -924,76 +922,5 @@ describe("userSettings", () => {
 
       expect(mockWrite).not.toHaveBeenCalled();
     });
-  });
-});
-
-/**
- * 紧凑转录的实验开关（spec ui/compact-transcript.md）：默认关，只能由 env 打开。
- * 层级与其它 env 解析口径一致 —— Remote 下发的 `env` > 用户级 settings.json 的
- * `env` 块 > 进程环境变量；项目级 `.wave/settings.json` **不参与**（
- * `getUserSettings` 是无 workdir 的全局请求，见 spec 边界说明）。
- */
-describe("isCompactTranscriptEnabled", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    mockExists.mockReturnValue(false);
-  });
-
-  it("谁都没提供时默认关", () => {
-    expect(isCompactTranscriptEnabled(null, FILE, {})).toBe(false);
-  });
-
-  it("进程环境变量能打开（1/true/yes/on，大小写不敏感）", () => {
-    for (const raw of ["1", "true", "TRUE", "Yes", "on", " on "]) {
-      expect(
-        isCompactTranscriptEnabled(null, FILE, {
-          [COMPACT_TRANSCRIPT_ENV_VAR]: raw,
-        }),
-      ).toBe(true);
-    }
-  });
-
-  it("认不出的值一律当关（开关是显式的，不靠「非零即真」猜）", () => {
-    for (const raw of ["", "0", "false", "off", "no", "maybe"]) {
-      expect(
-        isCompactTranscriptEnabled(null, FILE, {
-          [COMPACT_TRANSCRIPT_ENV_VAR]: raw,
-        }),
-      ).toBe(false);
-    }
-  });
-
-  it("用户级 settings.json 的 env 块盖过进程环境变量", () => {
-    seedFile({ env: { [COMPACT_TRANSCRIPT_ENV_VAR]: "1" } });
-    // 进程里没设（宿主可能是另一台机器上的进程），文件里设了 → 开。
-    expect(isCompactTranscriptEnabled(null, FILE, {})).toBe(true);
-    // 反过来：文件里显式关，进程里是开的 → 文件的赢（同一套层级口径）。
-    seedFile({ env: { [COMPACT_TRANSCRIPT_ENV_VAR]: "0" } });
-    expect(
-      isCompactTranscriptEnabled(null, FILE, {
-        [COMPACT_TRANSCRIPT_ENV_VAR]: "1",
-      }),
-    ).toBe(false);
-  });
-
-  it("Remote 组织下发的 env 盖过用户文件", () => {
-    seedFile({ env: { [COMPACT_TRANSCRIPT_ENV_VAR]: "1" } });
-    expect(
-      isCompactTranscriptEnabled(
-        { env: { [COMPACT_TRANSCRIPT_ENV_VAR]: "0" } },
-        FILE,
-        { [COMPACT_TRANSCRIPT_ENV_VAR]: "1" },
-      ),
-    ).toBe(false);
-  });
-
-  it("文件缺失/损坏不影响判据（只当作这一层没提供）", () => {
-    mockExists.mockReturnValue(true);
-    mockRead.mockReturnValue("{ 坏掉的 json");
-    expect(
-      isCompactTranscriptEnabled(null, FILE, {
-        [COMPACT_TRANSCRIPT_ENV_VAR]: "1",
-      }),
-    ).toBe(true);
   });
 });

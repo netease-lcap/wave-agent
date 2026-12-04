@@ -541,10 +541,7 @@ describe("RemoteControlService", () => {
     // persistent focus-view default (`getViewMode`: one whitelisted settings
     // key, no settings page on the page — spec remote/remote-web.md 场景 25;
     // the page's *write* is `/focus`, a session overlay that never lands on
-    // disk, so there is no `setViewMode`), plus the experimental compact-transcript
-    // flag the page's message list needs for its rendering mode
-    // (`getCompactTranscript`: one read-only boolean from the session process's
-    // env — spec ui/compact-transcript.md) are the
+    // disk, so there is no `setViewMode`) are the
     // whole surface. Adding a method here is a deliberate
     // widening, so this list is pinned rather than derived.
     expect([...REMOTE_ALLOWED_METHODS].sort()).toEqual([
@@ -558,7 +555,6 @@ describe("RemoteControlService", () => {
       "deleteQueuedMessageById",
       "destroy",
       "getBackgroundTaskOutput",
-      "getCompactTranscript",
       "getConfiguredModels",
       "getContextBreakdown",
       "getImagePreview",

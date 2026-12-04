@@ -960,10 +960,8 @@ async function openPage(): Promise<Harness> {
   await flush();
   page.replyTo("listPendingPermissions", { requests: [] });
   await flush();
-  // 默认视图档位 / 紧凑转录档位是快照里第四、五个并行读（机器级事实，与看哪条
-  // 会话无关）。
+  // 默认视图档位是快照里第四个并行读（机器级偏好，与看哪条会话无关）。
   page.replyTo("getViewMode", "default");
-  page.replyTo("getCompactTranscript", false);
   await flush();
   return page;
 }
@@ -977,10 +975,8 @@ describe("remote page shim — talking to the host", () => {
       "getSessionInfo",
       "getMessages",
       "listPendingPermissions",
-      // 默认视图档位（settings.json 顶层 viewMode）与紧凑转录的实验开关跟着快照
-      // 一起读，几个读并行。
+      // 默认视图档位（settings.json 顶层 viewMode）跟着快照一起读，四个读并行。
       "getViewMode",
-      "getCompactTranscript",
       // 工作流运行是「读」出来的（没有变化推送源），排在快照之后发出。
       "getWorkflowRuns",
     ]);

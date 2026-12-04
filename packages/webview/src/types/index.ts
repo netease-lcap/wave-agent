@@ -732,9 +732,6 @@ export interface MessageListProps {
   /** 聚焦视图：把每一轮的工具活动收成一行摘要（spec ui/focus-view.md）。
    * 纯显示层开关，消息与分页都不受影响。 */
   focusView?: boolean;
-  /** 消息流紧凑档（spec ui/compact-transcript.md）：纯显示层实验开关，
-   * 与 `focusView` 彼此独立。缺席 = 现有渲染。 */
-  compactTranscript?: boolean;
   /**
    * 聚焦视图里展开着的折叠卡（key 见 utils/focusItems 的 foldKey）。
    * 状态存在页面层（ChatApp 的 useSessionKeyedSet）、按会话分桶：切走再回来仍然
@@ -868,12 +865,6 @@ export interface MessageProps {
   onOpenFileExternal?: (path: string) => void;
   /** 工具块下面那一行（`$.ui.notice`），按 tool_use id 索引。 */
   modNotices?: Record<string, string>;
-  /**
-   * 消息流紧凑档（spec ui/compact-transcript.md）：不画时间线节点与连接线、
-   * 工具结果不铺开在工具行下方，Bash / REPL / Edit / Write 默认折叠成一行
-   * （点参数摘要后的箭头展开现有渲染）。`false` / 缺席 = 现有渲染。
-   */
-  compactTranscript?: boolean;
 }
 
 // Image attachment types (uses base64 data directly)
@@ -1489,14 +1480,6 @@ export interface ConfigurationData {
    * `user` 仍可编辑；`default` = 谁都没提供（显示「未设置」态）。
    */
   preferenceSources?: Partial<Record<UserPreferenceKey, UserPreferenceSource>>;
-  /**
-   * 实验开关（只读，不可写）：消息流紧凑档（spec ui/compact-transcript.md）。
-   *
-   * 值由会话进程从 `env.WAVE_EXPERIMENTAL_COMPACT_TRANSCRIPT` 解析后随本载荷
-   * 下发，**不是**用户偏好键——设置页没有它的入口，webview 也不自己读 env。
-   * 缺失 = 旧版宿主或未打开，按关闭渲染。
-   */
-  compactTranscript?: boolean;
 }
 
 // Plugin related types

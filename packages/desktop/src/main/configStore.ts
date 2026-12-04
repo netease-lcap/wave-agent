@@ -66,13 +66,6 @@ export interface DesktopConfigData {
    */
   viewMode?: ViewMode;
   /**
-   * 紧凑转录的实验开关（spec ui/compact-transcript.md）：**只读**，值由会话所在
-   * 进程从 env（`WAVE_EXPERIMENTAL_COMPACT_TRANSCRIPT`）解析后随
-   * `getUserSettings` 回包下发。非用户偏好键、设置页无写入口，故
-   * `updateUserPreferences` 也不读它。
-   */
-  compactTranscript?: boolean;
-  /**
    * 用户偏好每个键的**来源层**（`remote` / `user` / `env` / `default`）：回包
    * 里带上它，设置页才能把被组织配置（Remote）覆盖的键显示为「生效值 + 置灰」
    * 而不是回退成用户文件里的值（spec core/agent-config.md 边界说明

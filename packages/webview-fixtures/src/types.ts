@@ -1252,12 +1252,6 @@ export interface SetInitialStateMessage extends HostToWebviewMessageBase {
    *  走 `configurationData.viewMode`，不携带这个字段。注意它**不属于** `session`：
    *  这是机器级偏好，换会话不该被当成「会话变了」。 */
   viewMode?: ViewMode;
-  /** 紧凑转录的实验开关（spec ui/compact-transcript.md；远控 Web 页专用，与
-   *  `viewMode` 同一形态）：那一页没有设置页、也没有 `configurationData`，值由
-   *  shim 的 `pullSnapshot` 单独向宿主要 `getCompactTranscript`。其余四端走
-   *  `configurationData.compactTranscript`，不携带这个字段。同样是**机器级**
-   *  事实，缺席 = 「这份快照没带上」而不是「关」，页面保留上一次读到的值。 */
-  compactTranscript?: boolean;
   isAuthenticated: boolean;
   /** 凭据形态（同 `authStatusResponse.credential`）；缺失 = 旧宿主，回落 isAuthenticated。 */
   credential?: AccountCredential;

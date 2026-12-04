@@ -76,11 +76,7 @@ import { WriteToolPreview } from "./WriteToolPreview";
 import { ArtifactCard } from "./ArtifactCard";
 import { FileToolHeader } from "./FileToolHeader";
 import { MessageActionButton } from "./MessageActionButton";
-import {
-  JumpToBackgroundIcon,
-  QueueChevronIcon,
-  RewindIcon,
-} from "./HeaderIcons";
+import { JumpToBackgroundIcon, RewindIcon } from "./HeaderIcons";
 import { getStageColor, getToolStatusColor } from "../utils/statusColors";
 import { timelineBlockBounds } from "../utils/timelineBlocks";
 import { FileTypeIcon } from "./FileTypeIcon";
@@ -91,7 +87,6 @@ import {
   type TextPreviewPayload,
 } from "../utils/textPreviewRequest";
 import "../styles/Message.css";
-import "../styles/liveSweep.css";
 // 语法高亮调色板与文件面板共用一份（见该文件的说明）。
 import "../styles/code-highlight.css";
 import "../styles/plugin-typography.css";
@@ -1207,20 +1202,6 @@ const parseAskUserResult = (result: unknown): AskUserResultItem[] | null => {
   }
 };
 
-/**
- * 紧凑档里默认折叠的四类工具（spec ui/compact-transcript.md 场景 4）：它们的
- * 详情都是一大块内容（命令与输出 / 脚本与日志 / diff / 写入预览）。
- */
-function isCompactFoldTool(name: string | undefined): boolean {
-  if (!name) return false;
-  return (
-    isShellToolName(name) ||
-    name === REPL_TOOL_NAME ||
-    name === EDIT_TOOL_NAME ||
-    name === WRITE_TOOL_NAME
-  );
-}
-
 export const Message: React.FC<MessageProps> = React.memo(
   (props: MessageProps) => {
     const {
@@ -1233,16 +1214,6 @@ export const Message: React.FC<MessageProps> = React.memo(
       isLastMessage = false,
       workdir,
     } = props;
-
-    // 紧凑档（spec ui/compact-transcript.md）：纯显示层的实验开关，值由宿主从
-    // env 解析后随 configurationData 下发。关着时下面每一处分支都退回现有渲染。
-    const compactTranscript = props.compactTranscript === true;
-    // 四类重工具的展开态按块记：key 优先取 tool_use id（虚拟列表把行卸载再挂回
-    // 时同一条消息的 id 不变；老转录没有 id 时退化为本轮 index）。没在这里点过
-    // 的块按默认值渲染（折叠；失败时默认展开，见下面的 hasError）。
-    const [compactFolds, setCompactFolds] = useState<Record<string, boolean>>(
-      {},
-    );
 
     // Desktop routes file opens to its file panel (the host resolves the path,
     // pushing content back); plugin hosts keep the plain openFile RPC. The message
@@ -1841,122 +1812,22 @@ export const Message: React.FC<MessageProps> = React.memo(
             ? backgroundTaskId
             : null
           : null;
-      // ── 紧凑档（spec ui/compact-transcript.md）──
-      // foldable：只有四类重工具折叠；其它工具只是不再把结果铺在工具行下方。
-      const compact = compactTranscript;
-      const foldKey = toolBlock.id ?? `index-${index}`;
-      const foldable = compact && isCompactFoldTool(toolBlock.name);
-      const hasError = !!(toolBlock as unknown as Record<string, unknown>)
-        .error;
-      // 默认折叠，失败也不例外（场景 7）：失败与否由工具行上的状态词表达，
-      // 错误块与 Bash 输出、diff 一样属于「点开才看」的详情。
-      const expanded = compactFolds[foldKey] ?? false;
-      // 状态标记（场景 10）。进行中 = 参数在流 / 工具在执行，与圆点那套档位同源；
-      // 紧凑档里进行中只有一道扫光、成功什么都不加，颜色只留给行尾那个失败词。
-      const running =
-        toolBlock.stage === "start" ||
-        toolBlock.stage === "streaming" ||
-        toolBlock.stage === "running";
-      const failed = !running && (hasError || toolBlock.success === false);
-      // 行首一律是工具名（场景 10）。动词短语那一版（「正在运行命令 / 运行了命令」）
-      // 实际体验下来不自然：工具名是这一行唯一不会说错的标识，状态交给扫光与行尾那
-      // 个红词表达。参数摘要照旧跟在后面；Bash 带 `description` 时摘要本身就是那句
-      // 话，所以「工具名 + 那句话」也读得成一句。
-      const compactHead = toolBlock.name || "Tool";
-      // 参数还在流（`stage: "streaming"`）时行首什么都不写 —— 那时工具**还没开始**
-      // 跑，行尾那截入参自己在长，这本身就是进度（用户 2026-12-04 定：流式期不
-      // 显示动词、也不显示工具名）。参数一个字都还没到的极端帧才退回原样，不然这
-      // 一行会是空的。
-      const streamingStage = compact && toolBlock.stage === "streaming";
-      const streamingRow = streamingStage && compactInfo !== "";
-
-      // 折叠态把工具行以下的内容整体按住 —— 含错误块：收起就是收起。
-      const foldDetails = (content: React.ReactNode) =>
-        foldable && !expanded ? null : content;
-      // 进行中的唯一信号：一道光循环扫过**参数摘要**本身（亮带直接涂在字上，见
-      // styles/Message.css）。工具名不上扫光 —— 它本来就在主色粗体那一档，提亮
-      // 到同一个颜色等于没扫；摘要为空的行（如 REPL 没写 `description`）这一档
-      // 也就没有这道光。这里**不放**转圈。
-      // 这道光**只属于真正在执行的 `running`**：参数还在流（`streaming`）时那一行
-      // 只有一个还在变长的 JSON 尾巴，它自己在长就是进度，再压一道光只是把「还没
-      // 开始跑」演成「正在跑」；`start`（调用已定、还没真正开跑）只存在一瞬，不值得
-      // 为它单独画一道光（用户 2026-12-12 定）。
-      const compactParamsClass =
-        compact && toolBlock.stage === "running" && compactInfo !== ""
-          ? "compact-params compact-params--live"
-          : "compact-params";
       const toolHeader = (
-        <div
-          key={index}
-          className={compact ? "tool-block tool-block--compact" : "tool-block"}
-          // 进行中的视觉信号只有那道扫光（纯装饰），对读屏就只剩这一处状态；
-          // 与 TranscriptOutline / ArtifactsPage 同一个用法。
-          aria-busy={compact && running ? "true" : undefined}
-        >
-          {/* 紧凑档里标识与参数摘要各用各的那档（工具名 13px/600/主色、摘要
-              11px/常规/次要色），状态不靠染色表达，颜色只留给失败那个词（场景 10）。 */}
+        <div key={index} className="tool-block">
           <span className="tool-block-text">
-            {compact ? null : (
-              <>
-                <span
-                  className="tool-status-dot"
-                  style={{ color: toolStatusColor }}
-                >
-                  ●
-                </span>{" "}
-              </>
-            )}
-            {streamingRow ? (
-              // 参数还在流：行首什么都不写，整行就是入参那截尾巴 —— 工具这时还没
-              // 开始跑，那截 JSON 自己在长本身就是进度（用户 2026-12-04 定）。
-              <span className={compactParamsClass}>{compactInfo}</span>
+            <span
+              className="tool-status-dot"
+              style={{ color: toolStatusColor }}
+            >
+              ●
+            </span>{" "}
+            {toolBlock.name || "Tool"}
+            {compactInfo ? (
+              <span className="compact-params"> {compactInfo}</span>
             ) : (
-              <>
-                {compactHead}
-                {compactInfo ? (
-                  <>
-                    {" "}
-                    <span className={compactParamsClass}>{compactInfo}</span>
-                  </>
-                ) : (
-                  ""
-                )}
-              </>
+              ""
             )}
           </span>
-          {compact && failed && (
-            // 失败：唯一带颜色的东西，压在折叠箭头左侧（所有工具同一条规则）。
-            <span
-              className="tool-compact-status"
-              style={{ color: toolStatusColor }}
-              data-testid={`tool-compact-failed-${foldKey}`}
-            >
-              失败
-            </span>
-          )}
-          {/* 折叠箭头紧跟参数摘要（spec 场景 3）：只在紧凑档、只给四类重工具。
-              与思考块 / 压缩块 / Focus 折叠卡同一颗图标（QueueChevronIcon）。 */}
-          {foldable && !streamingStage && (
-            // 参数还在流时这颗箭头没有可展开的东西（详情要等工具跑起来才有），
-            // 摆在一截 JSON 尾巴后面只会让人以为点得开。
-            <button
-              type="button"
-              className="tool-fold-toggle"
-              aria-expanded={expanded}
-              aria-label={expanded ? "收起工具详情" : "展开工具详情"}
-              data-testid={`tool-fold-toggle-${foldKey}`}
-              onClick={(event) => {
-                // 行本身不是可点区域，但这颗按钮在工具容器里：别让点击冒泡到
-                // 任何上层手势（复制、折叠）。
-                event.stopPropagation();
-                setCompactFolds((prev) => ({ ...prev, [foldKey]: !expanded }));
-              }}
-            >
-              <QueueChevronIcon
-                className={`tool-fold-chevron${expanded ? " expanded" : ""}`}
-              />
-            </button>
-          )}
           {backgroundTaskEntry && (
             // 行尾这颗入口照 CC 桌面端的样子做成一枚**文本链接**（它那边是
             // 「View live output」），而不是带边框的 chip：同一个位置上，标签感
@@ -1996,8 +1867,8 @@ export const Message: React.FC<MessageProps> = React.memo(
           return (
             <div key={index} className="tool-container">
               {toolHeader}
-              {foldDetails(shellContent)}
-              {foldDetails(errorContent)}
+              {shellContent}
+              {errorContent}
             </div>
           );
         }
@@ -2014,8 +1885,8 @@ export const Message: React.FC<MessageProps> = React.memo(
           return (
             <div key={index} className="tool-container">
               {toolHeader}
-              {foldDetails(replContent)}
-              {foldDetails(errorContent)}
+              {replContent}
+              {errorContent}
             </div>
           );
         }
@@ -2026,7 +1897,7 @@ export const Message: React.FC<MessageProps> = React.memo(
         return (
           <div key={index} className="tool-container">
             {toolHeader}
-            {!compact && !errorContent && (
+            {!errorContent && (
               <div className="lsp-output">
                 {(toolBlock.shortResult || toolBlock.result || "").trim()}
               </div>
@@ -2043,27 +1914,16 @@ export const Message: React.FC<MessageProps> = React.memo(
         if (toolBlock.stage === "streaming") {
           return toolHeader;
         }
-        const writePreview = !errorContent ? (
-          <WriteToolPreview
-            toolBlock={toolBlock}
-            vscode={props.vscode}
-            workdir={workdir}
-            onOpenFile={canOpenFile ? openFile : previewInsteadOfOpen}
-          />
-        ) : null;
-        if (compact) {
-          // 折叠态只有工具行；展开态显示现有的写入预览（spec 场景 5）。
-          return (
-            <div key={index} className="tool-container">
-              {toolHeader}
-              {expanded && writePreview}
-              {expanded && errorContent}
-            </div>
-          );
-        }
         return (
           <div key={index} className="tool-container">
-            {writePreview}
+            {!errorContent && (
+              <WriteToolPreview
+                toolBlock={toolBlock}
+                vscode={props.vscode}
+                workdir={workdir}
+                onOpenFile={canOpenFile ? openFile : previewInsteadOfOpen}
+              />
+            )}
             {errorContent && toolHeader}
             {errorContent}
           </div>
@@ -2086,8 +1946,8 @@ export const Message: React.FC<MessageProps> = React.memo(
             openFile(editFilePath);
           }
         };
-        const editDetails = (
-          <>
+        return (
+          <div key={index} className="tool-container">
             <FileToolHeader
               toolBlock={toolBlock}
               filePath={toRelativePath(editFilePath, workdir)}
@@ -2098,21 +1958,6 @@ export const Message: React.FC<MessageProps> = React.memo(
               }
             />
             {!errorContent && <DiffViewer toolBlock={toolBlock} />}
-          </>
-        );
-        if (compact) {
-          // 折叠态只有工具行；展开态显示现有的 diff（spec 场景 5）。
-          return (
-            <div key={index} className="tool-container">
-              {toolHeader}
-              {expanded && editDetails}
-              {expanded && errorContent}
-            </div>
-          );
-        }
-        return (
-          <div key={index} className="tool-container">
-            {editDetails}
             {errorContent}
           </div>
         );
@@ -2165,7 +2010,7 @@ export const Message: React.FC<MessageProps> = React.memo(
                   : () => previewInsteadOfOpen(filePath)
               }
             />
-            {!compact && !errorContent && toolBlock.shortResult && (
+            {!errorContent && toolBlock.shortResult && (
               <div className="write-tool-stats">{toolBlock.shortResult}</div>
             )}
             {errorContent}
@@ -2372,14 +2217,8 @@ export const Message: React.FC<MessageProps> = React.memo(
         );
       }
 
-      // For other tools, show result or shortResult if present.
-      // 紧凑档（spec ui/compact-transcript.md 场景 8）：结果正文不再铺开，
-      // 只留工具行 —— 工具名与参数摘要足够认出「它做了什么」。
-      if (
-        !compact &&
-        (toolBlock.result || toolBlock.shortResult) &&
-        !errorContent
-      ) {
+      // For other tools, show result or shortResult if present
+      if ((toolBlock.result || toolBlock.shortResult) && !errorContent) {
         const rawText = (
           toolBlock.shortResult ||
           toolBlock.result ||
@@ -2791,10 +2630,6 @@ export const Message: React.FC<MessageProps> = React.memo(
     // Custom comparison for React.memo
     return (
       prev.message === next.message &&
-      // 紧凑档（spec ui/compact-transcript.md）决定整条消息怎么渲染：宿主在挂载
-      // 之后才下发 configurationData / 快照时，漏比它这几行就停在旧档上不动
-      // （实测：开关打开后圆点与结果区照旧）。
-      prev.compactTranscript === next.compactTranscript &&
       prev.isQueued === next.isQueued &&
       prev.isLastMessage === next.isLastMessage &&
       prev.onRewindToMessage === next.onRewindToMessage &&

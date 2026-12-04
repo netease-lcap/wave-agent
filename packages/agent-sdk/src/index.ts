@@ -134,8 +134,6 @@ export {
 export {
   readUserPreferenceSettings,
   readUserPreferenceView,
-  isCompactTranscriptEnabled,
-  COMPACT_TRANSCRIPT_ENV_VAR,
   updateUserPreferenceSettings,
   userSettingsFilePath,
   contextLengthToContextWindow,
