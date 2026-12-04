@@ -182,6 +182,9 @@ const sanitizeFileMarkdown = (html: string): string => {
       "class",
       "src",
       "alt",
+      // start = 有序列表的起始编号（PlanPane 也走这里）：不放行时 DOMPurify
+      // 静默剥掉，接着 9 往下写的 10. 会显示成 1.。
+      "start",
     ],
     ALLOW_DATA_ATTR: false,
   });

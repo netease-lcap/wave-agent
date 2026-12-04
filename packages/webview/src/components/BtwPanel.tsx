@@ -76,7 +76,9 @@ const renderMarkdown = (content: string): string => {
       "td",
       "del",
     ],
-    ALLOWED_ATTR: ["href", "title", "align", "src", "alt"],
+    // start = 有序列表的起始编号；不放行时 DOMPurify 静默剥掉，接着 9 往下
+    // 写的 10. 会显示成 1.。
+    ALLOWED_ATTR: ["href", "title", "align", "src", "alt", "start"],
     ALLOW_DATA_ATTR: false,
   });
   return typeof sanitized === "string" ? decorateMarkdown(sanitized) : "";

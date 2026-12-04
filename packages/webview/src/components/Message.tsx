@@ -994,6 +994,11 @@ const parseMarkdownWithMermaid = (content: string): ParsedMarkdownContent => {
           "href",
           "title",
           "align",
+          // 有序列表的起始编号（marked 对 start !== 1 的列表输出
+          // <ol start="10">）：不在白名单时 DOMPurify 会静默剥掉，列表退回
+          // 从 1 开始 —— markdown 里接着 9 往下写的 10. 11. 会显示成 1. 2.。
+          // 属性本身无脚本语义，仍受默认 URL 校验约束。
+          "start",
           "type",
           "checked",
           "disabled",

@@ -479,7 +479,9 @@ const RELEASE_NOTE_ALLOWED_TAGS = [
   "hr",
   "del",
 ];
-const RELEASE_NOTE_ALLOWED_ATTR = ["title", "align"];
+// start = 有序列表的起始编号；不放行时 DOMPurify 静默剥掉，接着 9 往下写的
+// 10. 会显示成 1.。
+const RELEASE_NOTE_ALLOWED_ATTR = ["title", "align", "start"];
 
 function renderReleaseNoteHtml(note: string): string {
   return DOMPurify.sanitize(marked.parse(note) as string, {

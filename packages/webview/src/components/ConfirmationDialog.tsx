@@ -66,7 +66,9 @@ const PLAN_ALLOWED_TAGS = [
   "td",
   "del",
 ];
-const PLAN_ALLOWED_ATTR = ["href", "title", "align"];
+// start 是有序列表的起始编号（marked 对 start !== 1 的列表输出 <ol start="10">）：
+// 不放行时 DOMPurify 会静默剥掉，接着 9 往下写的 10. 显示成 1.。
+const PLAN_ALLOWED_ATTR = ["href", "title", "align", "start"];
 
 /**
  * Render model-authored markdown to sanitised HTML. Used for the plan body and
