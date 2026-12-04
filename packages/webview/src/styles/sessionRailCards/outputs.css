@@ -1,6 +1,7 @@
 /* 对话信息栏「产出」卡（spec desktop-session-rail.md 列里承载的卡片）。
    行本身复用 SessionRailCard.css 的 .session-rail-row 系列（主文案省略、次要信息
-   12px），这里只补两处：行尾的增删行数，以及文件名的等宽字体（路径要能对齐看）。
+   12px），这里只补三处：行尾的增删行数、文件名的等宽字体（路径要能对齐看），
+   以及行首文件类型图标的盒子（配色与图形在 FileTypeIcon.css / pierreFileIcons）。
    颜色只取 vscode 主题变量。 */
 
 /* 行尾的「+N −M」：与对话流改动条同一个来源、同一组增删色（gitDecoration 的
@@ -25,4 +26,15 @@
 
 .session-rail-output-name {
   font-family: var(--vscode-editor-font-family, monospace);
+}
+
+/* 行首的文件类型图标：盒 16 与文件树一行同档（`.file-type-icon` 只管配色，尺寸与
+   display 由这里给）。不参与收缩 —— 列只有 280 宽，长文件名该自己省略，别把图标
+   压成一条线；行本身是 flex（gap 6px），图标与文件名之间不另加间距。 */
+.session-rail-output-icon {
+  display: flex;
+  flex: none;
+  align-items: center;
+  width: 16px;
+  height: 16px;
 }
