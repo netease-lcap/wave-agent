@@ -130,11 +130,34 @@ export interface FocusCompactionItem {
   foldKey?: string;
 }
 
+/**
+ * 展开的卡末尾那一行「收起」。
+ *
+ * 它是一条独立的布局项，不是卡的一部分：展开态卡内片段各自成行、彼此独立测量，
+ * 收起行必须落在它们之后、成为列表里真实的一行 —— 这样它跟着内容一起被窗口化、
+ * 一起滚动，长卡滚到底部就能就地收起，不必再滚回头部。
+ *
+ * 参考实现 Claude Code VS Code 扩展 2.1.333 同款：focus-fold-end-row，文案
+ * Collapse，类名与卡头是同一个 focusFoldRow（hover 只降透明度、没有按钮底板）。
+ * 那边只在有卡内行时才渲染；这边的判据是「展开即有卡内行」—— 只有思考块的过程组
+ * 在这边也是一张卡（那边不折成卡），少这一行就是个漏口。
+ */
+export interface FocusFoldEndItem {
+  kind: "foldEnd";
+  /** 虚拟列表的行 key：focus-fold-end:<卡的 key>。 */
+  key: string;
+  /** 属于哪张卡：点它收起这张卡，焦点交回卡头。 */
+  foldKey: string;
+  /** 卡头文案（同 foldLabel）：只给 aria-label（「收起 …」）用。 */
+  label: string;
+}
+
 export type FocusItem =
   | FocusFoldItem
   | FocusMessageItem
   | FocusNoticeItem
-  | FocusCompactionItem;
+  | FocusCompactionItem
+  | FocusFoldEndItem;
 
 export interface FocusItems {
   items: FocusItem[];
@@ -473,6 +496,29 @@ function foldKeyOf(segments: Segment[]): string {
 }
 
 /**
+ * 卡头的活动量文案。
+ *
+ * 放在布局层而不是组件里：展开态末尾那行「收起」的 aria-label 也要用它
+ * （「收起 12 次工具调用」），同一条文案只能有一个来源。
+ *
+ * 进行态只有两种文案：在跑具体工具，或者「没有工具在跑」（模型推理、两次工具
+ * 之间）的兜底 —— 后者就是桌面端 focus 行的 Thinking… 口径。兜底只有一条，
+ * 避免再出一种「进行中…」让同一轮多跳一次文案。两种都不带省略号（2026-12-04
+ * 用户点名去掉）：这句是完整文案，不是被截断的一截 —— 省略号会让人以为后面
+ * 还有内容没露出来。文案真的被宽度截断时，省略号由 text-overflow 自己出。
+ */
+export function foldLabel(item: FocusFoldItem): string {
+  if (item.live) {
+    return item.runningToolName
+      ? "正在执行 " + item.runningToolName
+      : "正在思考";
+  }
+  if (item.callCount > 0) return item.callCount + " 次工具调用";
+  if (item.hasReasoning) return "思考过程";
+  return "过程";
+}
+
+/**
  * 把可见消息折叠成布局项。
  *
  * 一条助手消息先按「结果 / 过程」切成片段，轮内相邻的可折片段（过程块、以及
@@ -707,7 +753,7 @@ export function buildFocusItems(
         }
       }
       const live = isLastFold && liveTurn;
-      items.push({
+      const foldItem: FocusFoldItem = {
         kind: "fold",
         key: foldKey,
         messages: folded,
@@ -720,7 +766,8 @@ export function buildFocusItems(
         live,
         runningToolName,
         liveStartedAt: live ? turnStartedAt(run) : undefined,
-      });
+      };
+      items.push(foldItem);
       if (expanded) {
         // 展开态：卡里的过程片段各自成行，顺序与卡外同序；卡外那半仍留在卡外。
         for (const segment of entry.segments) {
@@ -735,6 +782,13 @@ export function buildFocusItems(
         if (compactionFoldKey === foldKey) {
           items.push({ kind: "compaction", key: "compaction-hint", foldKey });
         }
+        // 最后才是这一组在列表里的收尾行：卡内片段都排完了，滚到这里就能收起。
+        items.push({
+          kind: "foldEnd",
+          key: "focus-fold-end:" + foldKey,
+          foldKey,
+          label: foldLabel(foldItem),
+        });
       }
     }
   }

@@ -36,7 +36,7 @@ import {
   type FocusFoldItem,
   type FocusItem,
 } from "../utils/focusItems";
-import { FocusFoldRow } from "./FocusFoldRow";
+import { FocusFoldEndRow, FocusFoldRow } from "./FocusFoldRow";
 import { ScrollHoldProvider } from "./ScrollHoldContext";
 import { estimateRowHeight } from "../virtual/estimateRowHeight";
 import { useVirtualRows } from "../virtual/useVirtualRows";
@@ -475,6 +475,12 @@ export const MessageList = forwardRef<
         if (runStart === -1) runStart = i;
         return;
       }
+      if (item.kind === "foldEnd") {
+        // 收尾行是卡的一部分、不是一次活动：与卡头同一口径 —— 记 run 的起点，
+        // 不记圆点。否则卡外那条轮尾答复也会被顶成两颗点，single 判据跟着失准。
+        if (runStart === -1) runStart = i;
+        return;
+      }
       const message = item.message;
       if (message.role === "assistant") {
         if (runStart === -1) runStart = i;
@@ -559,6 +565,33 @@ export const MessageList = forwardRef<
       onToggleFold(key);
     },
     [unpin, onToggleFold],
+  );
+
+  /**
+   * 收起展开的卡，并把焦点交回卡头（spec ui/focus-view.md 场景 4）。
+   *
+   * 收起行随卡内内容一起消失：被点的那颗按钮下一帧就不在了，焦点会掉到 body，
+   * 键盘用户下一次 Tab 得从整页开头重新数。所以收起后按卡 key 找回同一张卡的
+   * 卡头（参考实现 Claude Code VS Code 扩展 2.1.333 同款）。
+   *
+   * 等两帧再找：收起会改变行数，虚拟列表下一帧才重排；卡头若已被滚出窗口、
+   * 不在 DOM 里就找不到 —— 那种情况下视口里本来也没有它可聚焦，跳过即可。
+   */
+  const collapseFold = useCallback(
+    (key: string) => {
+      toggleFold(key);
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          const head = Array.from(
+            document.querySelectorAll<HTMLElement>(
+              '[data-testid="focus-fold-head"]',
+            ),
+          ).find((el) => el.dataset.foldKey === key);
+          head?.focus();
+        });
+      });
+    },
+    [toggleFold],
   );
 
   /**
@@ -1731,6 +1764,11 @@ export const MessageList = forwardRef<
                         item={item}
                         expanded={expandedFolds.has(item.key)}
                         onToggle={() => toggleFold(item.key)}
+                      />
+                    ) : item?.kind === "foldEnd" ? (
+                      <FocusFoldEndRow
+                        item={item}
+                        onCollapse={() => collapseFold(item.foldKey)}
                       />
                     ) : item?.kind === "message" ? (
                       // 折叠把一条消息切成多段后，「转后台」这类消息级操作只挂在
