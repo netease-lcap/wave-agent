@@ -39,6 +39,7 @@ import {
   readUserPreferenceView,
   rememberRecentWorkdir,
 } from "wave-agent-sdk";
+import { isFocusViewMode } from "wave-agent-sdk/constants";
 import {
   hostSlashCommandsFor,
   toSlashCommandInfo,
@@ -214,11 +215,11 @@ export class RemoteControlCliHost implements RemoteControlHost {
       // 代为持盘），直接读用户级文件 —— 判据与 `getRecentWorkdirs` 同一档：
       // 「本机的事实」不必问会话。**只读**：远控页的写入口只有 `/focus`（会话级、
       // 不落盘），持久默认由桌面端/插件端设置页改，所以没有 `setViewMode`。
-      // 只有 `focus` / `default` 两档。
+      // 只有 `focus` / `verbose` 两档；没写这个键即缺省档 `focus`。
       case "getViewMode":
-        return readUserPreferenceView().values.viewMode === "focus"
+        return isFocusViewMode(readUserPreferenceView().values.viewMode)
           ? "focus"
-          : "default";
+          : "verbose";
       case "compact":
         await this.session.compact(
           typeof p.customInstructions === "string"

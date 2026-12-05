@@ -40,6 +40,7 @@ import {
   UpdateChannel,
   UserPreferenceKey,
 } from "../types";
+import { DEFAULT_VIEW_MODE, isFocusViewMode } from "wave-agent-sdk/constants";
 import SettingsSubagentsView from "./SettingsSubagentsView";
 import SettingsSkillsView from "./SettingsSkillsView";
 import SettingsHooksView from "./SettingsHooksView";
@@ -470,9 +471,9 @@ const SettingsPage: React.FC<SettingsPageProps> = ({
   const [enableReplCoreTools, setEnableReplCoreTools] = useState(false);
   // 聚焦视图（spec ui/focus-view.md 场景 1）：settings.json 顶层键 `viewMode`，
   // 值是档位字符串而这一行只是开关，所以草稿按布尔存（`"focus"` = 开），提交时
-  // 折回字符串。这里改的是**持久默认**；`/focus on|off` 是会话级覆盖、不落盘，
-  // 两边互不写。
-  const [focusViewEnabled, setFocusViewEnabled] = useState(false);
+  // 折回字符串（关掉写 `"verbose"`）。缺省档就是聚焦视图，所以初值是开。
+  // 这里改的是**持久默认**；`/focus on|off` 是会话级覆盖、不落盘，两边互不写。
+  const [focusViewEnabled, setFocusViewEnabled] = useState(true);
   // 补全两行只在**提供补全的宿主**渲染（VS Code / JetBrains）：桌面端与远端网页
   // 没有代码编辑器、补全从不触发，在那里摆一个开关等于承诺一个不会发生的功能
   // （spec ui/code-completion.md 边界情况「补全设置行的宿主范围」）。本组件为四端
@@ -669,7 +670,8 @@ const SettingsPage: React.FC<SettingsPageProps> = ({
       if (canWrite("enableReplCoreTools")) {
         setEnableReplCoreTools(data.enableReplCoreTools ?? false);
       }
-      if (canWrite("viewMode")) setFocusViewEnabled(data.viewMode === "focus");
+      if (canWrite("viewMode"))
+        setFocusViewEnabled(isFocusViewMode(data.viewMode));
     },
     [],
   );
@@ -1357,8 +1359,8 @@ const SettingsPage: React.FC<SettingsPageProps> = ({
                             setFocusViewEnabled(next);
                             commitSelect(
                               "viewMode",
-                              next ? "focus" : "default",
-                              configurationData?.viewMode ?? "default",
+                              next ? "focus" : "verbose",
+                              configurationData?.viewMode ?? DEFAULT_VIEW_MODE,
                             );
                           }}
                         />

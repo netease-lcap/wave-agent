@@ -117,7 +117,10 @@ import type {
   DevServerEntry,
   DevServerLogLine,
 } from "../types";
-import { EXIT_PLAN_MODE_TOOL_NAME } from "wave-agent-sdk/constants";
+import {
+  EXIT_PLAN_MODE_TOOL_NAME,
+  isFocusViewMode,
+} from "wave-agent-sdk/constants";
 import type {
   ModBandRenderResult,
   ModPanelTree,
@@ -898,7 +901,8 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   const persistentViewMode = isRemotePage
     ? remoteViewMode
     : state.configurationData?.viewMode;
-  const focusViewDefault = persistentViewMode === "focus";
+  // 缺省档是聚焦视图（`"verbose"` 才显式关），所以判据不看 `=== "focus"`。
+  const focusViewDefault = isFocusViewMode(persistentViewMode);
   const focusSessionId = state.currentSession?.id;
   // 新会话的 id 要到第一轮才铸出来：那一刻把覆盖认领到这条会话名下，别让
   // 「先敲 /focus、再发第一条」的覆盖在半路丢掉（写进 state 的那次渲染即收敛）。

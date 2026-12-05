@@ -56,6 +56,7 @@ import {
   ensureTxtExtension,
   TranscriptUnavailableError,
 } from "wave-agent-sdk";
+import { isFocusViewMode } from "wave-agent-sdk/constants";
 import { logger } from "../utils/logger.js";
 import { displayUsageSummary } from "../utils/usageSummary.js";
 import { formatContextBreakdown } from "../utils/formatContextBreakdown.js";
@@ -626,9 +627,9 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({
   //  - `/focus on|off` 只覆盖**这个进程里的当前会话**，不写盘 —— 对齐 CC（命令写
   //    会话级 flag，`viewMode` 只是「启动时的默认视图」）。所以敲完 /focus 之后
   //    设置页那一行不变，这是刻意的两层语义。
-  // 读不到配置（还没登录 / 文件坏）按完整转录处理：`undefined` 就是非 focus。
-  const [focusView, setFocusView] = useState(
-    () => readUserPreferenceView().values.viewMode === "focus",
+  // 读不到配置（还没登录 / 文件坏）按缺省档处理：`undefined` 就是聚焦视图。
+  const [focusView, setFocusView] = useState(() =>
+    isFocusViewMode(readUserPreferenceView().values.viewMode),
   );
   // 减少动效：只读一次（与上面的 `viewMode` 同一层），没有会话级覆盖。
   const [prefersReducedMotion] = useState(
@@ -1078,7 +1079,9 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({
           // 「恢复与跨端」）：会话身份一变就回到 `viewMode` 那一档。复位挂在这个
           // 唯一信号上——`/clear` 换新 id、`/resume` 载入另一条都经由此，
           // 不再依赖每个切会话的动作自己记得清。
-          setFocusView(readUserPreferenceView().values.viewMode === "focus");
+          setFocusView(
+            isFocusViewMode(readUserPreferenceView().values.viewMode),
+          );
         },
         onCompactionStateChange: (isCompactingState) => {
           setIsCompacting(isCompactingState);

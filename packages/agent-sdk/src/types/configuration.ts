@@ -89,11 +89,12 @@ export interface SandboxConfiguration {
 }
 
 /**
- * 视图档位（settings.json 顶层 `viewMode`）：`focus` 是聚焦视图，`default` 是
- * 完整转录，只有这两档。读入时只认这两个值，其余一律当作「没设置」——解析链
- * 按 `focus` / 非 `focus` 二分（见 utils/userSettings.ts 的 `asViewMode`）。
+ * 视图档位（settings.json 顶层 `viewMode`）：`focus` 是聚焦视图，`verbose` 是
+ * 完整转录，只有这两档。读入时只认这两个值，其余一律当作「没设置」，而**没设置
+ * 就是聚焦视图**（见 utils/userSettings.ts 的 `asViewMode` 与 constants/viewMode.ts
+ * 的 `isFocusViewMode`：判定按「是不是显式 `verbose`」，不是 `=== "focus"`）。
  */
-export type ViewMode = "default" | "focus";
+export type ViewMode = "focus" | "verbose";
 
 /**
  * Root configuration structure for all Wave Agent settings including hooks and environment variables
@@ -194,14 +195,15 @@ export interface WaveConfiguration {
   enableReplCoreTools?: boolean;
   /**
    * Default transcript view mode on startup — `"focus"` folds the process
-   * between assistant text blocks into one line each, unset (or
-   * `"default"`) shows the full transcript.
+   * between assistant text blocks into one line each, `"verbose"` shows the
+   * full transcript, and unset follows `"focus"` (the default).
    *
    * This is the **persistent default**; the `/focus` command writes a
    * session-scoped overlay that is not persisted (same two layers as Claude
    * Code, whose settings key reads "Default transcript view mode on
-   * startup"). Only `"focus"` / `"default"` are recognized; any other value
-   * reads as unset (see `asViewMode` in utils/userSettings.ts).
+   * startup"). Only `"focus"` / `"verbose"` are recognized; any other value
+   * reads as unset, i.e. `"focus"` (see `asViewMode` in utils/userSettings.ts
+   * and `isFocusViewMode` in constants/viewMode.ts).
    */
   viewMode?: ViewMode;
   /**
@@ -329,8 +331,8 @@ export interface UserPreferenceSettings {
    */
   enableReplCoreTools?: boolean;
   /**
-   * 默认视图（settings.json 顶层 `viewMode`，缺省 `"default"`）：`"focus"` 即
-   * 聚焦视图。这是**持久默认**——`/focus` 命令改的是会话级覆盖、不落盘（见
+   * 默认视图（settings.json 顶层 `viewMode`，缺省 `"focus"`）：`"verbose"` 才是
+   * 完整转录。这是**持久默认**——`/focus` 命令改的是会话级覆盖、不落盘（见
    * spec ui/focus-view.md 场景 1）。旧 `localStorage` 键 `wave.chat.focusView`
    * 不迁移，升级后静默回落本键（spec core/agent-config.md 边界说明
    * 「聚焦视图开关的落点」）。

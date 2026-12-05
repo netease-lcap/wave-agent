@@ -9749,9 +9749,10 @@ export class DesktopHost {
     if (configData.enableReplCoreTools !== undefined) {
       patch.enableReplCoreTools = configData.enableReplCoreTools;
     }
-    // 视图档位（顶层 `viewMode`，缺省 `default`，spec ui/focus-view.md 场景 1）：
-    // 设置页那颗「聚焦视图」开关写的就是这一键，可写的只有这两档。
-    if (configData.viewMode === "focus" || configData.viewMode === "default") {
+    // 视图档位（顶层 `viewMode`，缺省 `focus`，spec ui/focus-view.md 场景 1）：
+    // 设置页那颗「聚焦视图」开关写的就是这一键，可写的只有这两档（`default`
+    // 已退役，读到它按未设置处理，不往盘上写）。
+    if (configData.viewMode === "focus" || configData.viewMode === "verbose") {
       patch.viewMode = configData.viewMode;
     }
     const settings = (await this.utilityClientFor(host).request(

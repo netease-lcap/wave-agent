@@ -20,6 +20,7 @@ import {
   fireInput,
   setInputText,
   activePanel,
+  pinVerboseTranscript,
 } from "./test-utils";
 import { fixtures } from "wave-webview-fixtures";
 import type { DesktopPaneInfo } from "wave-webview-fixtures";
@@ -54,6 +55,7 @@ function renderDesktop(options?: { workdir?: string }) {
     }),
   );
   sendHostMessage(fixtures.authStatusResponse());
+  pinVerboseTranscript();
   return { vscode, unmount: view.unmount };
 }
 

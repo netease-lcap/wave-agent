@@ -985,19 +985,26 @@ describe("SettingsPage「聚焦视图」行（落 settings.json 的 viewMode）"
     return screen.getByLabelText("聚焦视图") as HTMLInputElement;
   }
 
-  it("缺省关：settings.json 没有 viewMode 时开关是关的", () => {
+  it("缺省开：settings.json 没有 viewMode 时开关是开的（缺省档即聚焦视图）", () => {
     renderGlobalView({ configurationData: {} });
 
-    expect(focusSwitch().checked).toBe(false);
-  });
-
-  it("viewMode 已是 focus 时回填为开（其它未知值按非聚焦读）", () => {
-    renderGlobalView({ configurationData: { viewMode: "focus" } });
     expect(focusSwitch().checked).toBe(true);
   });
 
-  it('拨到开 → 写 viewMode: "focus"', () => {
-    const { onSave } = renderGlobalView({ configurationData: {} });
+  it("viewMode 是 verbose 时回填为关", () => {
+    renderGlobalView({ configurationData: { viewMode: "verbose" } });
+    expect(focusSwitch().checked).toBe(false);
+  });
+
+  it("未知值（含退役的 default）按缺省档读成开", () => {
+    renderGlobalView({ configurationData: { viewMode: "default" as never } });
+    expect(focusSwitch().checked).toBe(true);
+  });
+
+  it('显式关着时拨到开 → 写 viewMode: "focus"', () => {
+    const { onSave } = renderGlobalView({
+      configurationData: { viewMode: "verbose" },
+    });
 
     fireEvent.click(focusSwitch());
 
@@ -1006,7 +1013,7 @@ describe("SettingsPage「聚焦视图」行（落 settings.json 的 viewMode）"
     );
   });
 
-  it("关掉 → 写回 default（不删键：CLI 侧按同一份值启动）", () => {
+  it("关掉 → 写回 verbose（不删键：CLI 侧按同一份值启动）", () => {
     const { onSave } = renderGlobalView({
       configurationData: { viewMode: "focus" },
     });
@@ -1014,7 +1021,7 @@ describe("SettingsPage「聚焦视图」行（落 settings.json 的 viewMode）"
     fireEvent.click(focusSwitch());
 
     expect(onSave).toHaveBeenCalledWith(
-      expect.objectContaining({ viewMode: "default" }),
+      expect.objectContaining({ viewMode: "verbose" }),
     );
   });
 });
