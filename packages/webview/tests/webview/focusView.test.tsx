@@ -226,6 +226,44 @@ describe("聚焦视图", () => {
     ).toBe("false");
   });
 
+  it("展开的卡末尾有一条「收起」行：点它就收起，焦点交回卡头", async () => {
+    enableFocusView();
+    await renderWith(conversation());
+    await waitFor(() =>
+      expect(screen.getAllByTestId("focus-fold")).toHaveLength(1),
+    );
+
+    // 只属于展开态：收起时列表里没有这一行。
+    expect(screen.queryByTestId("focus-fold-end")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("focus-fold-head"));
+    await waitFor(() =>
+      expect(document.querySelectorAll("[data-in-fold]")).toHaveLength(2),
+    );
+
+    const end = screen.getByTestId("focus-fold-end");
+    expect(end.textContent).toContain("收起");
+    // 与卡头同一条文案（focusItems 的 foldLabel），读屏听得出收的是哪一组。
+    expect(
+      screen.getByTestId("focus-fold-end-head").getAttribute("aria-label"),
+    ).toBe("收起 2 次工具调用");
+
+    // 收起自己那颗按钮下一帧就没了：焦点得落回同一张卡的卡头，不能掉到 body。
+    screen.getByTestId("focus-fold-end-head").focus();
+    fireEvent.click(screen.getByTestId("focus-fold-end-head"));
+    await waitFor(() =>
+      expect(document.querySelectorAll("[data-in-fold]")).toHaveLength(0),
+    );
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByTestId("focus-fold-head"),
+      ),
+    );
+    expect(
+      screen.getByTestId("focus-fold-head").getAttribute("aria-expanded"),
+    ).toBe("false");
+  });
+
   it("切到别的对话再切回来，手动展开的卡仍是展开的", async () => {
     // spec 场景 4：展开态活在这一页里、按会话分桶 —— 消息列表是按会话 id 重挂载
     // 的，所以这份状态不能在列表组件里（放进去切一次就全合上了）。参考实现

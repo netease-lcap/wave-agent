@@ -526,10 +526,40 @@ describe("buildFocusItems", () => {
       "<focus-fold:a1:b1>",
       "a1:b1",
       "compaction",
+      // 压缩临时块也是卡内的一行，收起行排在它之后（它就是这一组的收尾）。
+      "foldEnd",
     ]);
     expect(foldsOf(items)[0].live).toBe(true);
   });
 
+  it("展开态在卡末多一条收起行，收起态没有", () => {
+    const messages = [
+      user("u1"),
+      assistant("a1", [tool("t1", "end"), tool("t2", "end")]),
+    ];
+    const collapsed = buildFocusItems(messages, true, false);
+    expect(collapsed.items.some((item) => item.kind === "foldEnd")).toBe(false);
+
+    const expanded = new Set(["focus-fold:a1:b0"]);
+    const { items } = buildFocusItems(messages, true, false, expanded);
+    const end = items[items.length - 1];
+    // 卡头 → 卡内两条活动 → 收起行：它就是这张卡在列表里的最后一行。
+    expect(end.kind).toBe("foldEnd");
+    expect(end.kind === "foldEnd" && end.key).toBe(
+      "focus-fold-end:focus-fold:a1:b0",
+    );
+    expect(end.kind === "foldEnd" && end.foldKey).toBe("focus-fold:a1:b0");
+    // aria-label 要用卡头那条文案（两边同源，见 focusItems 的 foldLabel）。
+    expect(end.kind === "foldEnd" && end.label).toBe("2 次工具调用");
+  });
+
+  it("进行中展开的卡：收起行读的是进行态那条文案", () => {
+    const messages = [user("u1"), assistant("a1", [tool("t1", "running")])];
+    const expanded = new Set(["focus-fold:a1:b0"]);
+    const { items } = buildFocusItems(messages, true, true, expanded);
+    const end = items.find((item) => item.kind === "foldEnd");
+    expect(end?.kind === "foldEnd" && end.label).toBe("正在执行 Bash");
+  });
   it("空闲时手动压缩：没有卡就退回列表末尾一行", () => {
     const messages = [assistant("a1", [text("甲")])];
     const { items } = buildFocusItems(
@@ -673,6 +703,9 @@ describe("buildFocusItems", () => {
       "a1:b0",
       "a1:b1",
       "a2:b0",
+      // 收起行是这一组的最后一行；卡外那条轮尾答复排在它后面（a2 的工具段
+      // 与 a1 相邻、并进了同一张卡）。
+      "foldEnd",
       "a2:b1",
     ]);
     // 卡内的片段（叙述与过程）都带 foldKey（渲染层据此区分卡内行 / 卡外行）。
@@ -723,6 +756,7 @@ describe("buildFocusItems", () => {
       "a1:b0",
       "<focus-fold:a1:b1>",
       "a1:b1",
+      "foldEnd",
       "a1:b2",
     ]);
     // 结算后叙述甲并进同一张卡，身份没变 ⇒ 仍是展开态，甲按原文就地成行。
@@ -732,6 +766,7 @@ describe("buildFocusItems", () => {
       "<focus-fold:a1:b1>",
       "a1:b0",
       "a1:b1",
+      "foldEnd",
       "a1:b2",
     ]);
   });

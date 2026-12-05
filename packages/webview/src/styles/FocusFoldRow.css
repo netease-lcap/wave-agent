@@ -175,3 +175,9 @@
 .focus-fold-chevron.expanded {
   transform: rotate(90deg);
 }
+
+/* 展开态末尾的收起行：与卡头共用整套排版（高度、内衬、hover 都是同一套），
+   只把箭头翻成朝上 —— 收起是「往回折」，指针朝上才读得出来。 */
+.focus-fold-chevron--up {
+  transform: rotate(-90deg);
+}

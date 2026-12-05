@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen, fireEvent } from "@testing-library/react";
-import { FocusFoldRow } from "../../src/components/FocusFoldRow";
+import {
+  FocusFoldEndRow,
+  FocusFoldRow,
+} from "../../src/components/FocusFoldRow";
 import type { FocusFoldItem } from "../../src/utils/focusItems";
 import { MockDataGenerator } from "../fixtures/mockData";
 
@@ -290,5 +293,33 @@ describe("FocusFoldRow", () => {
         expect(label().style.textOverflow).toBe("");
       });
     });
+  });
+});
+
+describe("FocusFoldEndRow", () => {
+  const item = {
+    kind: "foldEnd" as const,
+    key: "focus-fold-end:focus-fold:a1:a2",
+    foldKey: "focus-fold:a1:a2",
+    label: "3 次工具调用",
+  };
+
+  it("整行是一个按钮，读作「收起 <卡头文案>」，箭头与卡头同一颗但朝上", () => {
+    const onCollapse = vi.fn();
+    render(<FocusFoldEndRow item={item} onCollapse={onCollapse} />);
+
+    const head = screen.getByTestId("focus-fold-end-head");
+    expect(head.tagName).toBe("BUTTON");
+    // 读屏读的是「收起 3 次工具调用」：同一个列表里可能并排几张卡，
+    // 只读「收起」分不出收的是哪一组。
+    expect(head.getAttribute("aria-label")).toBe("收起 3 次工具调用");
+    expect(head.textContent).toBe("收起");
+    // 皮肤与卡头共用（同一个 focus-fold-head），只有箭头翻成朝上。
+    expect(head.className).toContain("focus-fold-head");
+    const chevron = head.querySelector(".focus-fold-chevron");
+    expect(chevron?.classList.contains("focus-fold-chevron--up")).toBe(true);
+
+    fireEvent.click(head);
+    expect(onCollapse).toHaveBeenCalledTimes(1);
   });
 });

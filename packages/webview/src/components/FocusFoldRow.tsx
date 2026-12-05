@@ -1,5 +1,9 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { FocusFoldItem } from "../utils/focusItems";
+import {
+  foldLabel,
+  type FocusFoldEndItem,
+  type FocusFoldItem,
+} from "../utils/focusItems";
 import { QueueChevronIcon } from "./HeaderIcons";
 import "../styles/FocusFoldRow.css";
 
@@ -7,23 +11,6 @@ export interface FocusFoldRowProps {
   item: FocusFoldItem;
   expanded: boolean;
   onToggle: () => void;
-}
-
-function foldLabel(item: FocusFoldItem): string {
-  // 进行态只有两种文案：在跑具体工具，或者「没有工具在跑」（模型推理、两次
-  // 工具之间）的兜底 —— 后者就是桌面端 focus 行的 Thinking… 口径。兜底只有
-  // 一条，避免再出一种「进行中…」让同一轮多跳一次文案。
-  // 两种都不带省略号（2026-12-04 用户点名去掉）：这句是完整文案，不是被截断
-  // 的一截 —— 省略号会让人以为后面还有内容没露出来。文案真的被宽度截断时，
-  // 省略号由 `text-overflow` 自己出，不需要写进字符串里。
-  if (item.live) {
-    return item.runningToolName
-      ? "正在执行 " + item.runningToolName
-      : "正在思考";
-  }
-  if (item.callCount > 0) return item.callCount + " 次工具调用";
-  if (item.hasReasoning) return "思考过程";
-  return "过程";
 }
 
 function foldMeta(item: FocusFoldItem): string | null {
@@ -153,6 +140,7 @@ export const FocusFoldRow: React.FC<FocusFoldRowProps> = ({
         className="focus-fold-head"
         aria-expanded={expanded}
         data-testid="focus-fold-head"
+        data-fold-key={item.key}
         onClick={onToggle}
       >
         {/* 进行态的扫光要在按钮里再画一份同样的文案。那一份是纯视觉替身：
@@ -191,3 +179,44 @@ export const FocusFoldRow: React.FC<FocusFoldRowProps> = ({
     </div>
   );
 };
+
+export interface FocusFoldEndRowProps {
+  item: FocusFoldEndItem;
+  onCollapse: () => void;
+}
+
+/**
+ * 展开的卡末尾那一行「收起」。
+ *
+ * 长卡展开后卡内片段能铺好几屏，卡头早被滚出视口；没有这一行就只能滚回顶部
+ * 再点一次。参考实现 Claude Code VS Code 扩展 2.1.333 的 focus-fold-end-row
+ * 同款：与卡头是同一套皮肤与折叠图标（hover 只降透明度、没有按钮底板），只有
+ * 箭头朝上、文案换成「收起」，读屏读「收起 <卡头文案>」。
+ *
+ * 顺序与卡头一致：文案在前、箭头在后（参考实现那边同样如此），箭头与卡头
+ * 是同一颗折叠图标，只翻成朝上。
+ *
+ * 它不在卡内内容里 —— 它是列表里独立的一行，跟着内容一起滚动、一起被窗口化
+ * （见 focusItems 的 FocusFoldEndItem）。所以排版与卡头完全同一套，别另开样式。
+ */
+export const FocusFoldEndRow: React.FC<FocusFoldEndRowProps> = ({
+  item,
+  onCollapse,
+}) => (
+  <div
+    className="focus-fold focus-fold-end"
+    data-testid="focus-fold-end"
+    data-fold-key={item.foldKey}
+  >
+    <button
+      type="button"
+      className="focus-fold-head"
+      aria-label={"收起 " + item.label}
+      data-testid="focus-fold-end-head"
+      onClick={onCollapse}
+    >
+      <span className="focus-fold-label">收起</span>
+      <QueueChevronIcon className="focus-fold-chevron focus-fold-chevron--up" />
+    </button>
+  </div>
+);
