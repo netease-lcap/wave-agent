@@ -5,7 +5,7 @@ import type { Message } from "wave-agent-sdk";
 /**
  * 进行态折叠卡头带这一轮的运行时长（真 Chromium）。
  *
- * 规格：docs/specs/ui/focus-view.md 场景 3。时长从这一轮第一条助手消息的
+ * 规格：docs/specs/ui/focus-view.md 场景 3。时长从这张卡第一段活动所属消息的
  * `timestamp` 算起（这里让它在 35 秒前），每秒跳一次；结算后卡头换成工具
  * 调用计数，不再带时长。
  */

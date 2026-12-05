@@ -145,7 +145,7 @@ describe("聚焦视图", () => {
     expect(document.querySelectorAll("[data-in-fold]")).toHaveLength(0);
   });
 
-  it("这一轮结束时当场收成一张卡：中间那几段叙述一并收起，只留末段", async () => {
+  it("这一轮结束时行序列不变：不合并卡、叙述不收起来，只有最后那张卡切结算态", async () => {
     enableFocusView();
     // 同一轮里两段过渡语各带一次工具调用，末尾才是答复。
     const messages = [
@@ -170,25 +170,26 @@ describe("聚焦视图", () => {
       "streaming";
     await renderWith(messages, { streaming: true });
 
-    // 进行中按文本块切分：两段叙述都在卡外，各夹着``一张``卡。
+    // 进行中按文本块切分：两段叙述都在卡外，各夹着一张卡。
     await waitFor(() =>
       expect(screen.getAllByTestId("focus-fold")).toHaveLength(2),
     );
     expect(transcriptText()).toContain("我先看下文件");
     expect(transcriptText()).toContain("再看下日志");
 
-    // 宿主说这一轮结束了 ⇒ 当场塌缩成一张卡 + 末段答复（spec 场景 3）。
+    // 宿主说这一轮结束了 ⇒ 一行都不挪（对齐参考实现）：卡不合并、叙述也不
+    // 收起来，唯一的变化是最后那张卡从进行态切成结算文案（spec 场景 2/3）。
     act(() => {
       sendCommand("endStreaming");
     });
     await waitFor(() =>
-      expect(screen.getAllByTestId("focus-fold")).toHaveLength(1),
+      expect(
+        screen.getAllByTestId("focus-fold-head")[1]?.textContent,
+      ).toContain("1 次工具调用"),
     );
-    expect(screen.getByTestId("focus-fold-head").textContent).toContain(
-      "2 次工具调用",
-    );
-    expect(transcriptText()).not.toContain("我先看下文件");
-    expect(transcriptText()).not.toContain("再看下日志");
+    expect(screen.getAllByTestId("focus-fold")).toHaveLength(2);
+    expect(transcriptText()).toContain("我先看下文件");
+    expect(transcriptText()).toContain("再看下日志");
     expect(transcriptText()).toContain("第一轮的答复");
   });
 
@@ -569,9 +570,9 @@ describe("聚焦视图", () => {
       ),
       MockDataGenerator.createAssistantMessage("第一轮的答复", "a3"),
     ]);
-    // 这一轮已经结束：中间那段叙述「再看一步」与两次工具一起收进同一张卡。
+    // 叙述「再看一步」留在卡外，把两次工具切成各自的一张卡。
     await waitFor(() =>
-      expect(screen.getAllByTestId("focus-fold")).toHaveLength(1),
+      expect(screen.getAllByTestId("focus-fold")).toHaveLength(2),
     );
     expect(document.querySelectorAll("[data-in-fold]")).toHaveLength(0);
 
