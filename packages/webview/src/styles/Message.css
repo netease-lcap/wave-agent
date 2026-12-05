@@ -15,7 +15,10 @@
 
 .timeline-row {
   position: relative;
-  padding-left: 12px;
+  /* 左内衬 = 时间线节点占的宽度 + 与正文的间距。抽成变量是因为展开的折叠卡末尾
+     那条「收起」行也要用同一个数来对齐卡内正文（见 FocusFoldRow.css）；宿主档
+     不同（桌面端节点 12 + 间距 8，见 host-desktop.css）只改这一个变量。 */
+  padding-left: var(--timeline-row-inset, 12px);
   padding-top: 10px;
 }
 

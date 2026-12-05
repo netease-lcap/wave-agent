@@ -46,6 +46,15 @@
   transition: color 0.12s ease;
 }
 
+/* 展开的卡末尾那条「收起」排在卡内行之后，要跟卡内块对齐：卡内行是
+   `.timeline-row`（正文右移到时间线节点之后），而这一行本身不是时间线行、没有
+   节点 —— 不跟着右移就比上面每一行都更靠左（2026-12-12 用户报「收起需要一点
+   缩进，跟其他块对齐」）。内衬取与 `.timeline-row` 同一个变量，宿主档差异
+   （插件端 12 / 桌面端 20）自动跟着走，不另写数字。 */
+.focus-fold-end .focus-fold-head {
+  padding-left: var(--timeline-row-inset, 12px);
+}
+
 .focus-fold-head:hover {
   color: var(--vscode-foreground);
 }

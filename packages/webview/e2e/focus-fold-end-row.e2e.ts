@@ -99,6 +99,32 @@ test.describe("折叠卡末尾的收起行", () => {
       webviewPage.locator('[data-testid="focus-fold-end-head"]'),
     ).toHaveAttribute("aria-label", /^收起 .+/);
 
+    // 缩进：这一行排在卡内行之后，文案左缘要跟卡内块的正文对齐 —— 卡内行是
+    // 时间线行（正文右移到节点之后），「收起」本身没有节点，不跟着右移就会比
+    // 上面每一行都更靠左。内衬两边取同一个变量，这里量的是实际渲染结果。
+    const align = await webviewPage.evaluate(() => {
+      const inner = document.querySelector("[data-in-fold]");
+      const row = (
+        inner?.classList.contains("timeline-row")
+          ? inner
+          : inner?.querySelector(".timeline-row")
+      ) as HTMLElement | null;
+      const label = document.querySelector(
+        '[data-testid="focus-fold-end-head"] .focus-fold-label',
+      ) as HTMLElement | null;
+      if (!row || !label) return null;
+      const rect = row.getBoundingClientRect();
+      return {
+        innerTextLeft:
+          rect.left + parseFloat(getComputedStyle(row).paddingLeft),
+        labelLeft: label.getBoundingClientRect().left,
+      };
+    });
+    expect(align).not.toBeNull();
+    expect(
+      Math.abs(align!.labelLeft - align!.innerTextLeft),
+    ).toBeLessThanOrEqual(1);
+
     // 位置：这一组在列表里的最后一行 —— 卡内每一行都在它前面。
     const order = await webviewPage.evaluate(() => {
       const indexOf = (el: Element | null) =>
