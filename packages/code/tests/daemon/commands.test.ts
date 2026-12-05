@@ -650,6 +650,57 @@ test("list: auto-starts a daemon on demand and retries when the socket is missin
   expect(exitSpy).toHaveBeenCalledWith(0);
 });
 
+test("auto-start: re-supplies ELECTRON_RUN_AS_NODE for the daemon it re-execs", async () => {
+  // The CLI deletes the flag at startup (utils/argvCompat.ts) so that tools can
+  // launch Electron programs. This child is the same bundle re-executed through
+  // the Electron runtime, so the flag must come back or the daemon starts as a
+  // GUI app instead of a headless server.
+  const missing = daemonTestSocketPath("autostart-electron");
+  autoStartSocket = missing;
+  const electronDescriptor = Object.getOwnPropertyDescriptor(
+    process.versions,
+    "electron",
+  );
+  const savedFlag = process.env.ELECTRON_RUN_AS_NODE;
+  Object.defineProperty(process.versions, "electron", {
+    value: "37.0.0",
+    configurable: true,
+    writable: true,
+  });
+  delete process.env.ELECTRON_RUN_AS_NODE;
+  try {
+    await expect(daemonListCommand(missing)).rejects.toThrow("exit(0)");
+    expect(spawn).toHaveBeenCalledWith(
+      process.execPath,
+      [process.argv[1], "--daemon", missing],
+      expect.objectContaining({
+        env: expect.objectContaining({ ELECTRON_RUN_AS_NODE: "1" }),
+      }),
+    );
+  } finally {
+    if (electronDescriptor) {
+      Object.defineProperty(process.versions, "electron", electronDescriptor);
+    } else {
+      delete (process.versions as { electron?: string }).electron;
+    }
+    if (savedFlag === undefined) {
+      delete process.env.ELECTRON_RUN_AS_NODE;
+    } else {
+      process.env.ELECTRON_RUN_AS_NODE = savedFlag;
+    }
+  }
+});
+
+test("auto-start: a plain node CLI hands the daemon its own env object", async () => {
+  const missing = daemonTestSocketPath("autostart-plain-env");
+  autoStartSocket = missing;
+  await expect(daemonListCommand(missing)).rejects.toThrow("exit(0)");
+  const last = vi.mocked(spawn).mock.lastCall as unknown as
+    | [string, string[], { env?: Record<string, string | undefined> }]
+    | undefined;
+  expect(last?.[2].env).toBe(process.env);
+});
+
 test("list: daemon that never comes up after auto-start exits 1 with the spec'd hint", async () => {
   const missing = daemonTestSocketPath("missing");
   daemonStartTimeout.ms = 200;
