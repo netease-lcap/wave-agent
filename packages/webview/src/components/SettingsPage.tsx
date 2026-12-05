@@ -39,6 +39,7 @@ import {
   ThemeSource,
   UpdateChannel,
   UserPreferenceKey,
+  ViewMode,
 } from "../types";
 import { DEFAULT_VIEW_MODE, isFocusViewMode } from "wave-agent-sdk/constants";
 import SettingsSubagentsView from "./SettingsSubagentsView";
@@ -276,6 +277,13 @@ const THEME_OPTIONS = [
   { value: "light", label: "浅色" },
   { value: "dark", label: "深色" },
 ];
+/** 视图档位下拉的选项（spec ui/focus-view.md 场景 1）：值与 settings.json 的
+ *  `viewMode` 同串，缺省 `"focus"`（不写这个键就是聚焦视图）。控件用下拉而不是
+ *  开关，是为将来加档位（2026-12-10 拍板）。 */
+const VIEW_MODE_OPTIONS: { value: ViewMode; label: string }[] = [
+  { value: "focus", label: "聚焦视图" },
+  { value: "verbose", label: "完整转录" },
+];
 /** 系统通知等级下拉的选项（值与 host 侧 configStore 的 NotificationLevel 同串，
  *  spec desktop-notifications.md 故事 3 场景 1）。「仅标记」只写「不弹窗」——
  *  角标 / 闪烁由 host 侧 `notificationService.ts` 的注意力信号层实现（spec 故事 4），
@@ -469,11 +477,12 @@ const SettingsPage: React.FC<SettingsPageProps> = ({
   // `enableRepl` 不进设置页，因此这一行不因它为 false 置灰（spec
   // core/repl-tool.md 边界说明「设置页只露二级开关」）。
   const [enableReplCoreTools, setEnableReplCoreTools] = useState(false);
-  // 聚焦视图（spec ui/focus-view.md 场景 1）：settings.json 顶层键 `viewMode`，
-  // 值是档位字符串而这一行只是开关，所以草稿按布尔存（`"focus"` = 开），提交时
-  // 折回字符串（关掉写 `"verbose"`）。缺省档就是聚焦视图，所以初值是开。
+  // 视图档位（spec ui/focus-view.md 场景 1）：settings.json 顶层键 `viewMode`，
+  // 草稿直接存档位字符串（`"focus"` 收起过程块 / `"verbose"` 完整转录），初值取
+  // 缺省档——这就是「没写这个键」时生效的那一档。控件是下拉而非开关：将来加档位
+  // 只需要往 VIEW_MODE_OPTIONS 里加一项。
   // 这里改的是**持久默认**；`/focus on|off` 是会话级覆盖、不落盘，两边互不写。
-  const [focusViewEnabled, setFocusViewEnabled] = useState(true);
+  const [viewMode, setViewMode] = useState<ViewMode>(DEFAULT_VIEW_MODE);
   // 补全两行只在**提供补全的宿主**渲染（VS Code / JetBrains）：桌面端与远端网页
   // 没有代码编辑器、补全从不触发，在那里摆一个开关等于承诺一个不会发生的功能
   // （spec ui/code-completion.md 边界情况「补全设置行的宿主范围」）。本组件为四端
@@ -670,8 +679,9 @@ const SettingsPage: React.FC<SettingsPageProps> = ({
       if (canWrite("enableReplCoreTools")) {
         setEnableReplCoreTools(data.enableReplCoreTools ?? false);
       }
-      if (canWrite("viewMode"))
-        setFocusViewEnabled(isFocusViewMode(data.viewMode));
+      if (canWrite("viewMode")) {
+        setViewMode(isFocusViewMode(data.viewMode) ? "focus" : "verbose");
+      }
     },
     [],
   );
@@ -1339,33 +1349,30 @@ const SettingsPage: React.FC<SettingsPageProps> = ({
                 <div className="settings-card">
                   <div className="settings-row">
                     <div className="settings-row-copy">
-                      <h3>聚焦视图</h3>
-                      <p>把夹在回答之间的工具调用收成卡片，点开卡头看细节</p>
+                      <h3>视图档位</h3>
+                      <p>收起过程块，或看完整转录</p>
                       {orgManaged("viewMode") && (
                         <p className="settings-row-hint">由组织配置管理</p>
                       )}
                     </div>
                     <div className="settings-control">
-                      <label className="settings-switch">
-                        <input
-                          type="checkbox"
-                          aria-label="聚焦视图"
-                          checked={focusViewEnabled}
-                          disabled={
-                            !configurationData || orgManaged("viewMode")
-                          }
-                          onChange={(e) => {
-                            const next = e.target.checked;
-                            setFocusViewEnabled(next);
-                            commitSelect(
-                              "viewMode",
-                              next ? "focus" : "verbose",
-                              configurationData?.viewMode ?? DEFAULT_VIEW_MODE,
-                            );
-                          }}
-                        />
-                        <span className="settings-switch-slider" />
-                      </label>
+                      <SettingsSelect
+                        testId="settings-select-view-mode"
+                        label="视图档位"
+                        value={viewMode}
+                        disabled={!configurationData || orgManaged("viewMode")}
+                        options={VIEW_MODE_OPTIONS}
+                        onChange={(next) => {
+                          const mode: ViewMode =
+                            next === "verbose" ? "verbose" : "focus";
+                          setViewMode(mode);
+                          commitSelect(
+                            "viewMode",
+                            mode,
+                            configurationData?.viewMode ?? DEFAULT_VIEW_MODE,
+                          );
+                        }}
+                      />
                     </div>
                   </div>
                 </div>

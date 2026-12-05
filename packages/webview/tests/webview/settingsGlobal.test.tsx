@@ -968,11 +968,12 @@ describe("SettingsPage「核心工具收进 REPL（Code Mode）」行（顶层 e
 });
 
 /**
- * 聚焦视图（spec ui/focus-view.md 场景 1）：开关只在这一处 —— 聊天界面上没有按钮。
+ * 视图档位（spec ui/focus-view.md 场景 1）：只在这一处 —— 聊天界面上没有按钮。
  * 它 2026-12-01 升格成 settings.json 的顶层键 `viewMode`（「默认视图」），四端读
- * 同一份配置；`/focus` 只是本会话的临时覆盖，不落盘。
+ * 同一份配置；`/focus` 只是本会话的临时覆盖，不落盘。控件 2026-12-10 由开关换成
+ * 下拉（将来可能不止两档），缺省档是「聚焦视图」——没写这个键就是它。
  */
-describe("SettingsPage「聚焦视图」行（落 settings.json 的 viewMode）", () => {
+describe("SettingsPage「视图档位」行（落 settings.json 的 viewMode，下拉）", () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
@@ -981,47 +982,53 @@ describe("SettingsPage「聚焦视图」行（落 settings.json 的 viewMode）"
     delete window.waveHostType;
   });
 
-  function focusSwitch(): HTMLInputElement {
-    return screen.getByLabelText("聚焦视图") as HTMLInputElement;
+  function viewModeSelect(): HTMLSelectElement {
+    return screen.getByLabelText("视图档位") as HTMLSelectElement;
   }
 
-  it("缺省开：settings.json 没有 viewMode 时开关是开的（缺省档即聚焦视图）", () => {
+  it("缺省聚焦视图：settings.json 没有 viewMode 时选中「聚焦视图」", () => {
     renderGlobalView({ configurationData: {} });
 
-    expect(focusSwitch().checked).toBe(true);
+    const select = viewModeSelect();
+    expect(select.value).toBe("focus");
+    expect(select.selectedOptions[0].textContent).toBe("聚焦视图");
   });
 
-  it("viewMode 是 verbose 时回填为关", () => {
+  it("viewMode 是 verbose 时选中「完整转录」", () => {
     renderGlobalView({ configurationData: { viewMode: "verbose" } });
-    expect(focusSwitch().checked).toBe(false);
+    expect(viewModeSelect().value).toBe("verbose");
   });
 
-  it("未知值（含退役的 default）按缺省档读成开", () => {
+  it("未知值（含退役的 default）按缺省档读成「聚焦视图」", () => {
     renderGlobalView({ configurationData: { viewMode: "default" as never } });
-    expect(focusSwitch().checked).toBe(true);
+    expect(viewModeSelect().value).toBe("focus");
   });
 
-  it('显式关着时拨到开 → 写 viewMode: "focus"', () => {
+  it('从「完整转录」换成「聚焦视图」→ 写 viewMode: "focus"', () => {
     const { onSave } = renderGlobalView({
       configurationData: { viewMode: "verbose" },
     });
 
-    fireEvent.click(focusSwitch());
+    fireEvent.change(viewModeSelect(), { target: { value: "focus" } });
 
-    expect(onSave).toHaveBeenCalledWith(
-      expect.objectContaining({ viewMode: "focus" }),
-    );
+    expect(onSave).toHaveBeenCalledWith({ viewMode: "focus" });
   });
 
-  it("关掉 → 写回 verbose（不删键：CLI 侧按同一份值启动）", () => {
+  it("换成「完整转录」→ 写回 verbose（不删键：CLI 侧按同一份值启动）", () => {
     const { onSave } = renderGlobalView({
       configurationData: { viewMode: "focus" },
     });
 
-    fireEvent.click(focusSwitch());
+    fireEvent.change(viewModeSelect(), { target: { value: "verbose" } });
 
-    expect(onSave).toHaveBeenCalledWith(
-      expect.objectContaining({ viewMode: "verbose" }),
-    );
+    expect(onSave).toHaveBeenCalledWith({ viewMode: "verbose" });
+  });
+
+  it("未设置时选「聚焦视图」不写盘（未设置本来就 ≡ 聚焦视图，不必钉键）", () => {
+    const { onSave } = renderGlobalView({ configurationData: {} });
+
+    fireEvent.change(viewModeSelect(), { target: { value: "focus" } });
+
+    expect(onSave).not.toHaveBeenCalled();
   });
 });
