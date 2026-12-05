@@ -58,6 +58,7 @@ async function initWithMessages(injector: MessageInjector) {
     isStreaming: false,
     sessions: [],
     permissionMode: "default",
+    configurationData: { viewMode: "verbose" },
   });
   await injector.updateMessages(buildMessages());
   await injector.endStreaming();
