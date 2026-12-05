@@ -40,6 +40,10 @@ describe("ensurePlainNodeArgv", () => {
     expect(
       (process as NodeJS.Process & { defaultApp?: boolean }).defaultApp,
     ).toBe(true);
+    // Also dropped: every tool child inherits process.env, and an Electron
+    // program among them would read the flag as "be a node script" and refuse to
+    // open a window.
+    expect(process.env.ELECTRON_RUN_AS_NODE).toBeUndefined();
   });
 
   it("leaves a plain Node process alone", () => {
