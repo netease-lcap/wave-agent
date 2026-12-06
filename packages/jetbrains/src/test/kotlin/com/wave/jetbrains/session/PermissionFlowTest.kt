@@ -32,6 +32,7 @@ class PermissionFlowTest {
             hidePersistentOption = false,
             permissionMode = null,
             outsideSafeZoneDirectory = null,
+            oldContent = null,
         )
         assertNull(payload["planContent"], "ExitPlanMode must not send planContent to the webview")
         assertEquals("ExitPlanMode", payload["toolName"]?.jsonPrimitive?.content)
@@ -49,6 +50,7 @@ class PermissionFlowTest {
             hidePersistentOption = false,
             permissionMode = null,
             outsideSafeZoneDirectory = null,
+            oldContent = null,
         )
         assertEquals(
             "保留在对话框内的计划",
@@ -69,6 +71,7 @@ class PermissionFlowTest {
             hidePersistentOption = true,
             permissionMode = "plan",
             outsideSafeZoneDirectory = "/tmp/other",
+            oldContent = null,
         )
         assertEquals("c3", payload["confirmationId"]?.jsonPrimitive?.content)
         assertEquals("计划待确认", payload["confirmationType"]?.jsonPrimitive?.content)
