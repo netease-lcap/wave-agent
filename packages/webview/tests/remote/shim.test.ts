@@ -961,7 +961,7 @@ async function openPage(): Promise<Harness> {
   page.replyTo("listPendingPermissions", { requests: [] });
   await flush();
   // 默认视图档位是快照里第四个并行读（机器级偏好，与看哪条会话无关）。
-  page.replyTo("getViewMode", "default");
+  page.replyTo("getViewMode", "verbose");
   await flush();
   return page;
 }

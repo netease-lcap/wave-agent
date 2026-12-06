@@ -6,12 +6,14 @@ import SettingsPage, {
   COMPLETION_MODEL_UNSET_LABEL,
   ENV_SOURCE_HINT,
   UNSET_OPTION_LABEL,
+  VIEW_MODE_UNSET_LABEL,
 } from "../../src/components/SettingsPage";
 import type { ConfigurationData } from "../../src/types";
 import {
   DEFAULT_LANGUAGE,
   DEFAULT_WAVE_CONTEXT_WINDOW,
 } from "wave-agent-sdk/dist/utils/constants.js";
+import { DEFAULT_VIEW_MODE } from "wave-agent-sdk/constants";
 
 /**
  * 引 SDK 的默认值做「显示 ≡ 生效」守卫（spec agent-config 边界说明「语言默认
@@ -968,11 +970,13 @@ describe("SettingsPage「核心工具收进 REPL（Code Mode）」行（顶层 e
 });
 
 /**
- * 聚焦视图（spec ui/focus-view.md 场景 1）：开关只在这一处 —— 聊天界面上没有按钮。
+ * 视图档位（spec ui/focus-view.md 场景 1）：只在这一处 —— 聊天界面上没有按钮。
  * 它 2026-12-01 升格成 settings.json 的顶层键 `viewMode`（「默认视图」），四端读
- * 同一份配置；`/focus` 只是本会话的临时覆盖，不落盘。
+ * 同一份配置；`/focus` 只是本会话的临时覆盖，不落盘。控件 2026-12-10 由开关换成
+ * 下拉（将来可能不止两档），未设置态与「AI 回复语言」同一口径：未写这个键时下拉
+ * 显示「未设置（默认：聚焦视图）」，选中它保持未设置、不写盘。
  */
-describe("SettingsPage「聚焦视图」行（落 settings.json 的 viewMode）", () => {
+describe("SettingsPage「视图档位」行（落 settings.json 的 viewMode，下拉）", () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
@@ -981,40 +985,70 @@ describe("SettingsPage「聚焦视图」行（落 settings.json 的 viewMode）"
     delete window.waveHostType;
   });
 
-  function focusSwitch(): HTMLInputElement {
-    return screen.getByLabelText("聚焦视图") as HTMLInputElement;
+  function viewModeSelect(): HTMLSelectElement {
+    return screen.getByLabelText("视图档位") as HTMLSelectElement;
   }
 
-  it("缺省关：settings.json 没有 viewMode 时开关是关的", () => {
+  it("未设置时显示「未设置（默认：聚焦视图）」，其默认值与 SDK 缺省档同档", () => {
     renderGlobalView({ configurationData: {} });
 
-    expect(focusSwitch().checked).toBe(false);
+    const select = viewModeSelect();
+    // 未设置 = 文件里没有该键：必须显式表达「未设置」（下拉没有 placeholder 语义），
+    // 而不是假装选中一个真实值（与「AI 回复语言」同一口径）。
+    expect(select.value).toBe("");
+    expect(select.selectedOptions[0].textContent).toBe(VIEW_MODE_UNSET_LABEL);
+    // 「显示 ≡ 生效」：未设置态声明的默认档必须就是缺省档（focus = 「聚焦视图」项），
+    // 否则用户会看到「设置里写着聚焦视图、聊天却是完整转录」。
+    expect(DEFAULT_VIEW_MODE).toBe("focus");
+    const focus = [...select.options].find((o) => o.value === "focus");
+    expect(focus?.textContent).toBe("聚焦视图");
+    expect(VIEW_MODE_UNSET_LABEL).toContain("聚焦视图");
   });
 
-  it("viewMode 已是 focus 时回填为开（其它未知值按非聚焦读）", () => {
+  it("viewMode 是 verbose 时选中「完整转录」，且不再提供「未设置」项", () => {
+    renderGlobalView({ configurationData: { viewMode: "verbose" } });
+
+    const select = viewModeSelect();
+    expect(select.value).toBe("verbose");
+    expect(select.selectedOptions[0].textContent).toBe("完整转录");
+    expect(
+      [...select.options].some((o) => o.textContent === VIEW_MODE_UNSET_LABEL),
+    ).toBe(false);
+  });
+
+  it("viewMode 是 focus 时选中「聚焦视图」", () => {
     renderGlobalView({ configurationData: { viewMode: "focus" } });
-    expect(focusSwitch().checked).toBe(true);
+    expect(viewModeSelect().value).toBe("focus");
   });
 
-  it('拨到开 → 写 viewMode: "focus"', () => {
+  it("未知值（含退役的 default）按未设置处理", () => {
+    renderGlobalView({ configurationData: { viewMode: "default" as never } });
+    expect(viewModeSelect().value).toBe("");
+  });
+
+  it('未设置时选「完整转录」→ 写 viewMode: "verbose"', () => {
     const { onSave } = renderGlobalView({ configurationData: {} });
 
-    fireEvent.click(focusSwitch());
+    fireEvent.change(viewModeSelect(), { target: { value: "verbose" } });
 
-    expect(onSave).toHaveBeenCalledWith(
-      expect.objectContaining({ viewMode: "focus" }),
-    );
+    expect(onSave).toHaveBeenCalledWith({ viewMode: "verbose" });
   });
 
-  it("关掉 → 写回 default（不删键：CLI 侧按同一份值启动）", () => {
+  it('从「完整转录」换回「聚焦视图」→ 写 viewMode: "focus"', () => {
     const { onSave } = renderGlobalView({
-      configurationData: { viewMode: "focus" },
+      configurationData: { viewMode: "verbose" },
     });
 
-    fireEvent.click(focusSwitch());
+    fireEvent.change(viewModeSelect(), { target: { value: "focus" } });
 
-    expect(onSave).toHaveBeenCalledWith(
-      expect.objectContaining({ viewMode: "default" }),
-    );
+    expect(onSave).toHaveBeenCalledWith({ viewMode: "focus" });
+  });
+
+  it("选中「未设置」不写盘（省略键 = 不改该键）", () => {
+    const { onSave } = renderGlobalView({ configurationData: {} });
+
+    fireEvent.change(viewModeSelect(), { target: { value: "" } });
+
+    expect(onSave).not.toHaveBeenCalled();
   });
 });

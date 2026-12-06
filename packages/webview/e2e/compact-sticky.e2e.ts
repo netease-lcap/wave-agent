@@ -68,6 +68,7 @@ async function initWithCompactedMessages(
     isStreaming: false,
     sessions: [],
     permissionMode: "default",
+    configurationData: { viewMode: "verbose" },
   });
   await injector.updateMessages(messages);
   await injector.endStreaming();

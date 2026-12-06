@@ -26,17 +26,21 @@ describe("聚焦视图", () => {
   /**
    * 持久默认值是 settings.json 的 `viewMode`（2026-12-01 从 localStorage
    * 升格），由宿主随 `configurationResponse` 下发 —— 而消息监听是 ChatApp
-   * 挂载时装上的，发早了会扔。所以用例先记一个「要开着进页面」，由
-   * `renderWith` 在挂载后补发。
+   * 挂载时装上的，发早了会扔。所以用例先记一个「要写哪一档进页面」，由
+   * `renderWith` 在挂载后补发（`undefined` = 不写这个键，缺省档即聚焦视图）。
    */
-  let focusModeFromSettings = false;
+  let viewModeFromSettings: "focus" | "verbose" | undefined;
   const enableFocusView = () => {
-    focusModeFromSettings = true;
+    viewModeFromSettings = "focus";
+  };
+  /** 显式关掉：设置页那颗开关关闭后写的值（缺省档是 `focus`）。 */
+  const disableFocusView = () => {
+    viewModeFromSettings = "verbose";
   };
 
   beforeEach(() => {
     vi.clearAllMocks();
-    focusModeFromSettings = false;
+    viewModeFromSettings = undefined;
     window.localStorage.clear();
   });
   afterEach(() => {
@@ -97,13 +101,15 @@ describe("聚焦视图", () => {
     options: { streaming?: boolean } = {},
   ) {
     const result = renderChatApp();
-    if (focusModeFromSettings) {
-      act(() => {
-        sendCommand("configurationResponse", {
-          configurationData: { viewMode: "focus" },
-        });
+    // 空快照也照发：`renderChatApp` 默认把档位钉成 `"verbose"`
+    // （`pinVerboseTranscript`），而这里 `undefined` 要表达的是「settings.json
+    // 里没有这个键」，那就得把那份默认冲掉。
+    const viewMode = viewModeFromSettings;
+    act(() => {
+      sendCommand("configurationResponse", {
+        configurationData: viewMode ? { viewMode } : {},
       });
-    }
+    });
     // 进行态由宿主的 startStreaming 说了算（真信号）。必须挂在 mount 之后：
     // 消息监听是 ChatApp 挂载时装上的，先发就扔了。
     if (options.streaming) {
@@ -121,7 +127,16 @@ describe("聚焦视图", () => {
     return result;
   }
 
-  it("默认关闭：每条消息各占一行，没有任何折叠卡", async () => {
+  it("缺省档就是聚焦视图：不写 viewMode 也按折叠渲染", async () => {
+    await renderWith(conversation());
+
+    await waitFor(() =>
+      expect(screen.getAllByTestId("focus-fold")).toHaveLength(1),
+    );
+  });
+
+  it("显式 verbose（设置页关掉）：每条消息各占一行，没有任何折叠卡", async () => {
+    disableFocusView();
     await renderWith(conversation());
 
     await waitFor(() => expect(transcriptText()).toContain("第一轮的答复"));
@@ -735,6 +750,7 @@ describe("聚焦视图", () => {
   });
 
   it("设置页改完开关，已挂载的聊天视图立刻跟着折叠（不用刷新）", async () => {
+    disableFocusView();
     await renderWith(conversation());
     // 聊天界面上没有入口：顶栏与输入框工具行都不该出现这个开关（2026-11-27
     // 拍板把入口收进设置页）。设置页那一行本身由 settingsGlobal.test.tsx 钉住。
@@ -743,7 +759,7 @@ describe("聚焦视图", () => {
 
     // 设置页写的就是 settings.json 的 `viewMode`：宿主回来一份新的
     // `configurationResponse`，已挂载的聊天视图跟着折/展开。
-    const setViewMode = (viewMode: "focus" | "default") => {
+    const setViewMode = (viewMode: "focus" | "verbose") => {
       act(() => {
         sendCommand("configurationResponse", {
           configurationData: { viewMode },
@@ -756,7 +772,7 @@ describe("聚焦视图", () => {
       expect(screen.getAllByTestId("focus-fold")).toHaveLength(1),
     );
 
-    setViewMode("default");
+    setViewMode("verbose");
     await waitFor(() =>
       expect(screen.queryAllByTestId("focus-fold")).toHaveLength(0),
     );
@@ -855,7 +871,8 @@ describe("聚焦视图", () => {
       });
     }
 
-    it("默认关时 `/focus on` 当场折叠，命令不进对话、也不写配置", async () => {
+    it("显式 verbose 时 `/focus on` 当场折叠，命令不进对话、也不写配置", async () => {
+      disableFocusView();
       const { vscode } = await renderWith(conversation());
       await waitFor(() => expect(transcriptText()).toContain("第一轮的答复"));
       expect(screen.queryAllByTestId("focus-fold")).toHaveLength(0);
@@ -907,6 +924,7 @@ describe("聚焦视图", () => {
           );
         });
 
+      disableFocusView();
       await renderWith(messages);
       // 先落在一条会话上：覆盖记在它名下，才算得上「换会话即失效」。
       boot("session-a");

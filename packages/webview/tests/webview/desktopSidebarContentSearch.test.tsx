@@ -44,6 +44,9 @@ const initialState = {
   sessions: [],
   isAuthenticated: true,
   permissionMode: "default",
+  // 这套用例要量的是完整转录里的命中位置（产品缺省已切到聚焦视图，见
+  // `pinVerboseTranscript`），档位显式钉成 `"verbose"`。
+  configurationData: { viewMode: "verbose" },
 };
 
 type Sidebar = ReturnType<typeof renderDesktopApp>;

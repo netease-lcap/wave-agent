@@ -3,7 +3,11 @@ import { render, screen, act } from "@testing-library/react";
 import React from "react";
 import { DesktopApp } from "../../src/components/DesktopApp";
 import { Message } from "../../src/components/Message";
-import { createMockVscode, sendHostMessage } from "./test-utils";
+import {
+  createMockVscode,
+  pinVerboseTranscript,
+  sendHostMessage,
+} from "./test-utils";
 import { MockDataGenerator } from "../fixtures/mockData";
 import { sessionUi } from "../../src/utils/sessionUiStore";
 import { fixtures } from "wave-webview-fixtures";
@@ -24,6 +28,7 @@ function renderDesktop() {
   const view = render(<DesktopApp vscode={vscode} />);
   sendHostMessage(fixtures.desktopWorkdirState({ workdir: "/work/a" }));
   sendHostMessage(fixtures.authStatusResponse());
+  pinVerboseTranscript();
   return { vscode, unmount: view.unmount };
 }
 

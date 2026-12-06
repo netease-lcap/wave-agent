@@ -12,6 +12,7 @@ import {
   sendCommand,
   sendHostMessage,
   activePanel,
+  pinVerboseTranscript,
 } from "./test-utils";
 import { fixtures } from "wave-webview-fixtures";
 import type { FileViewState } from "../../src/types";
@@ -186,6 +187,7 @@ function renderDesktop() {
     }),
   );
   sendHostMessage(fixtures.authStatusResponse());
+  pinVerboseTranscript();
   return { vscode, unmount: view.unmount };
 }
 

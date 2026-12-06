@@ -102,6 +102,7 @@ import {
   type ModSurfaceMetrics,
   execFileAsyncHidden,
 } from "wave-agent-sdk";
+import { isFocusViewMode } from "wave-agent-sdk/constants";
 import {
   type ClientNotificationMethod,
   type JsonRpcError,
@@ -2457,13 +2458,14 @@ export class AgentBridge {
   }
 
   /**
-   * 远控页要的**持久默认**视图档位：回 `focus` / `default` 两档（与设置页那颗
-   * 开关同一判据：`viewMode === "focus"` 才算开）。
+   * 远控页要的**持久默认**视图档位：回 `focus` / `verbose` 两档，且回的永远是
+   * **生效值**——没写这个键即缺省档 `focus`（与设置页那颗开关同一判据：
+   * `isFocusViewMode`，只有显式 `verbose` 才是普通视图）。
    */
-  private getViewMode(): "focus" | "default" {
-    return readUserPreferenceView().values.viewMode === "focus"
+  private getViewMode(): "focus" | "verbose" {
+    return isFocusViewMode(readUserPreferenceView().values.viewMode)
       ? "focus"
-      : "default";
+      : "verbose";
   }
 
   // ── Messages ──────────────────────────────────────────────────

@@ -860,9 +860,11 @@ describe("userSettings", () => {
   });
 
   describe("聚焦视图（顶层 viewMode）", () => {
-    it("回读顶层键；只认这两个档位，其余按未设置处理", () => {
+    it("回读顶层键；只认 verbose / focus 两档，其余按未设置处理", () => {
       seedFile({ viewMode: "focus" });
       expect(readUserPreferenceSettings(FILE).viewMode).toBe("focus");
+      seedFile({ viewMode: "verbose" });
+      expect(readUserPreferenceSettings(FILE).viewMode).toBe("verbose");
 
       for (const raw of ["brief", "FOCUS", true, 1, null]) {
         seedFile({ viewMode: raw });
@@ -870,13 +872,13 @@ describe("userSettings", () => {
       }
     });
 
-    it("CC 写下的 verbose 不再是一档：按未设置处理（兼容档已移除）", () => {
-      seedFile({ viewMode: "verbose" });
+    it("旧写法 default 已退役：按未设置处理（不留兼容别名）", () => {
+      seedFile({ viewMode: "default" });
       expect(readUserPreferenceSettings(FILE).viewMode).toBe(undefined);
     });
 
     it("归因：Remote 顶层键赢用户文件，用户文件提供时来源是 user", () => {
-      seedFile({ viewMode: "default" });
+      seedFile({ viewMode: "verbose" });
       const remoteView = readUserPreferenceView(
         { viewMode: "focus" },
         FILE,
@@ -907,18 +909,20 @@ describe("userSettings", () => {
       expect(result.viewMode).toBe("focus");
     });
 
-    it("写回 default 是显式值（不删键：载荷没有删键语义）", async () => {
+    it("写回 verbose 是显式值（不删键：载荷没有删键语义）", async () => {
       seedFile({ viewMode: "focus" });
 
-      await updateUserPreferenceSettings({ viewMode: "default" }, FILE);
+      await updateUserPreferenceSettings({ viewMode: "verbose" }, FILE);
 
-      expect(writtenJson()).toEqual({ viewMode: "default" });
+      expect(writtenJson()).toEqual({ viewMode: "verbose" });
     });
 
     it("非法档位算空载荷：不写盘，也不把文件改坏", async () => {
       seedFile({ viewMode: "focus" });
 
-      await updateUserPreferenceSettings({ viewMode: "brief" as never }, FILE);
+      for (const raw of ["brief", "default"]) {
+        await updateUserPreferenceSettings({ viewMode: raw as never }, FILE);
+      }
 
       expect(mockWrite).not.toHaveBeenCalled();
     });

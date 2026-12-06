@@ -266,6 +266,13 @@ export const UNSET_OPTION_LABEL = "未设置（默认：中文）";
  * 场景 1），保证「未设置时显示 ≡ 生效」。
  */
 export const COMPLETION_MODEL_UNSET_LABEL = "未设置（跟随快速模型）";
+/**
+ * 视图档位下拉的未设置态（settings.json 顶层没有 `viewMode`）：与「AI 回复语言」
+ * 同一口径 —— 下拉没有 placeholder 语义，未设置就用显式项表达，文案点明缺省档
+ * （`DEFAULT_VIEW_MODE` = 聚焦视图），保证「未设置时显示 ≡ 生效」。一旦文件里写过
+ * 该键就不再显示此项。
+ */
+export const VIEW_MODE_UNSET_LABEL = "未设置（默认：聚焦视图）";
 /** 补全模型当前值不在已配置模型列表里时的行内提示（spec 故事 4 场景 4）。 */
 export const COMPLETION_MODEL_STALE_HINT =
   "当前值不在已配置的模型列表中，补全会按该模型名请求并可能静默失败";
@@ -274,6 +281,13 @@ const THEME_OPTIONS = [
   { value: "system", label: "跟随系统" },
   { value: "light", label: "浅色" },
   { value: "dark", label: "深色" },
+];
+/** 视图档位下拉的选项（spec ui/focus-view.md 场景 1）：值与 settings.json 的
+ *  `viewMode` 同串，缺省 `"focus"`（不写这个键就是聚焦视图）。控件用下拉而不是
+ *  开关，是为将来加档位（2026-12-10 拍板）。 */
+const VIEW_MODE_OPTIONS = [
+  { value: "focus", label: "聚焦视图" },
+  { value: "verbose", label: "完整转录" },
 ];
 /** 系统通知等级下拉的选项（值与 host 侧 configStore 的 NotificationLevel 同串，
  *  spec desktop-notifications.md 故事 3 场景 1）。「仅标记」只写「不弹窗」——
@@ -468,11 +482,12 @@ const SettingsPage: React.FC<SettingsPageProps> = ({
   // `enableRepl` 不进设置页，因此这一行不因它为 false 置灰（spec
   // core/repl-tool.md 边界说明「设置页只露二级开关」）。
   const [enableReplCoreTools, setEnableReplCoreTools] = useState(false);
-  // 聚焦视图（spec ui/focus-view.md 场景 1）：settings.json 顶层键 `viewMode`，
-  // 值是档位字符串而这一行只是开关，所以草稿按布尔存（`"focus"` = 开），提交时
-  // 折回字符串。这里改的是**持久默认**；`/focus on|off` 是会话级覆盖、不落盘，
-  // 两边互不写。
-  const [focusViewEnabled, setFocusViewEnabled] = useState(false);
+  // 视图档位（spec ui/focus-view.md 场景 1）：settings.json 顶层键 `viewMode`，
+  // 草稿直接存档位字符串（`"focus"` 收起过程块 / `"verbose"` 完整转录），`""` 表示
+  // 文件里没有这个键（未设置态，生效值即缺省档聚焦视图）。控件是下拉而非开关：
+  // 将来加档位只需要往 VIEW_MODE_OPTIONS 里加一项。
+  // 这里改的是**持久默认**；`/focus on|off` 是会话级覆盖、不落盘，两边互不写。
+  const [viewMode, setViewMode] = useState<string>("");
   // 补全两行只在**提供补全的宿主**渲染（VS Code / JetBrains）：桌面端与远端网页
   // 没有代码编辑器、补全从不触发，在那里摆一个开关等于承诺一个不会发生的功能
   // （spec ui/code-completion.md 边界情况「补全设置行的宿主范围」）。本组件为四端
@@ -669,7 +684,11 @@ const SettingsPage: React.FC<SettingsPageProps> = ({
       if (canWrite("enableReplCoreTools")) {
         setEnableReplCoreTools(data.enableReplCoreTools ?? false);
       }
-      if (canWrite("viewMode")) setFocusViewEnabled(data.viewMode === "focus");
+      if (canWrite("viewMode")) {
+        // 只认这两个档位；别的写法（含退役的 `"default"`）按未设置处理。
+        const mode = data.viewMode;
+        setViewMode(mode === "focus" || mode === "verbose" ? mode : "");
+      }
     },
     [],
   );
@@ -1337,33 +1356,36 @@ const SettingsPage: React.FC<SettingsPageProps> = ({
                 <div className="settings-card">
                   <div className="settings-row">
                     <div className="settings-row-copy">
-                      <h3>聚焦视图</h3>
-                      <p>把夹在回答之间的工具调用收成卡片，点开卡头看细节</p>
+                      <h3>视图档位</h3>
+                      <p>收起过程块，或看完整转录</p>
                       {orgManaged("viewMode") && (
                         <p className="settings-row-hint">由组织配置管理</p>
                       )}
                     </div>
                     <div className="settings-control">
-                      <label className="settings-switch">
-                        <input
-                          type="checkbox"
-                          aria-label="聚焦视图"
-                          checked={focusViewEnabled}
-                          disabled={
-                            !configurationData || orgManaged("viewMode")
-                          }
-                          onChange={(e) => {
-                            const next = e.target.checked;
-                            setFocusViewEnabled(next);
-                            commitSelect(
-                              "viewMode",
-                              next ? "focus" : "default",
-                              configurationData?.viewMode ?? "default",
-                            );
-                          }}
-                        />
-                        <span className="settings-switch-slider" />
-                      </label>
+                      {/* 未设置态与「AI 回复语言」同一口径：文件里没有 viewMode 时
+                          用显式项表达，选中它 = 保持未设置、不写该键；一旦写过该键就
+                          不再显示此项。 */}
+                      <SettingsSelect
+                        testId="settings-select-view-mode"
+                        label="视图档位"
+                        value={viewMode}
+                        disabled={!configurationData || orgManaged("viewMode")}
+                        options={[
+                          ...(viewMode === ""
+                            ? [{ value: "", label: VIEW_MODE_UNSET_LABEL }]
+                            : []),
+                          ...VIEW_MODE_OPTIONS,
+                        ]}
+                        onChange={(next) => {
+                          setViewMode(next);
+                          commitSelect(
+                            "viewMode",
+                            next,
+                            configurationData?.viewMode ?? "",
+                          );
+                        }}
+                      />
                     </div>
                   </div>
                 </div>

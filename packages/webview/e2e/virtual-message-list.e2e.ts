@@ -90,6 +90,7 @@ async function initWithMessages(
     isStreaming: false,
     sessions: [],
     permissionMode: "default",
+    configurationData: { viewMode: "verbose" },
   });
   await injector.updateMessages(messages);
   await injector.endStreaming();
@@ -426,6 +427,7 @@ test.describe("Virtualized message list demo", () => {
         isStreaming: false,
         sessions: [],
         permissionMode: "default",
+        configurationData: { viewMode: "verbose" },
       });
       // 已加载的这一页用 `n` 前缀，它的第一行 `nu0` 就是「用户正在读的那一行」。
       await injector.simulateExtensionMessage("updateMessages", {
