@@ -102,7 +102,10 @@ const serveWebviewAsset = async (route: Route, request: Request) => {
 };
 
 /** 宿主看到的那份 HTML（mock 桥 + 打包产物）；换 `baseHref` 即可换 origin。 */
-const buildWebviewHtml = (baseHref: string): string => `
+const buildWebviewHtml = (
+  baseHref: string,
+  defaultViewMode: string | null = null,
+): string => `
 <!DOCTYPE html>
 <html lang="zh-CN" data-theme="dark">
 <head>
@@ -135,7 +138,7 @@ const buildWebviewHtml = (baseHref: string): string => `
 <body>
     <div id="root"></div>
     <script>
-        ${mockDesktopApiJs}
+        ${mockDesktopApiJs(defaultViewMode)}
     </script>
     <script src="${baseHref}chat.js"></script>
 </body>
@@ -157,11 +160,16 @@ const waitForMounted = (page: Page) =>
   });
 
 export const test = base.extend<DesktopTestContext>({
-  webviewPage: async ({ page }, use) => {
+  webviewPage: async ({ page }, use, testInfo) => {
+    // demo 项目截的是「完整转录」（推理块、工具容器、写文件预览…只有 verbose 档
+    // 才渲染，产品缺省是聚焦视图，见 spec ui/focus-view.md 场景 1）。口径与
+    // webviewTestHarness 里那段一样：只在快照没带档位时补，显式写了就照旧；
+    // e2e 项目仍是产品缺省。
+    const defaultViewMode = testInfo.project.name === "demo" ? "verbose" : null;
     watchPageErrors(page);
     await page.route("vscode-webview://**", serveWebviewAsset);
     await page.setContent(
-      buildWebviewHtml("vscode-webview://mock-extension-id/"),
+      buildWebviewHtml("vscode-webview://mock-extension-id/", defaultViewMode),
     );
     await waitForMounted(page);
 
@@ -195,7 +203,7 @@ export async function openWebviewOnHttpOrigin(page: Page): Promise<void> {
   await waitForMounted(page);
 }
 
-const mockDesktopApiJs = `
+const mockDesktopApiJs = (defaultViewMode: string | null) => `
     window.process = {
         env: {
             NODE_ENV: 'production'
@@ -230,7 +238,20 @@ const mockDesktopApiJs = `
         'desktopNotificationSettings'
     ];
 
+    // demo 项目：这一份快照没带视图档位时补一个 verbose（口径见 fixture 里的
+    // 注释）。只在 setInitialState 上补，且已经写过 viewMode 的一律不覆盖。
+    const DEFAULT_VIEW_MODE = ${JSON.stringify(defaultViewMode)};
+    const withDefaultViewMode = (message) => {
+        if (!DEFAULT_VIEW_MODE || !message || message.command !== 'setInitialState') return message;
+        const configured = message.configurationData || {};
+        if (configured.viewMode !== undefined || message.viewMode !== undefined) return message;
+        return Object.assign({}, message, {
+            configurationData: Object.assign({}, configured, { viewMode: DEFAULT_VIEW_MODE })
+        });
+    };
+
     const deliver = (message) => {
+        message = withDefaultViewMode(message);
         if (message.command === 'desktopPanes') {
             const panes = message.panes || [];
             panesActive = panes.length > 0;
