@@ -512,7 +512,7 @@ describe("buildFocusItems", () => {
     expect(fold.liveTokens).toBeUndefined();
   });
 
-  it("一轮被中间叙述切成两张卡时，后面那张从它自己开始计时", () => {
+  it("一轮被中间叙述切成两张卡时，进行态那张仍按这一轮的起点计时", () => {
     const messages = [
       {
         ...assistant("a1", [tool("t1", "end"), text("甲")]),
@@ -526,8 +526,10 @@ describe("buildFocusItems", () => {
     const folds = foldsOf(buildFocusItems(messages, true, true).items);
 
     // 叙述甲把这一轮切成两张卡：前一张已经结算（不带秒数），进行态是后面那张。
+    // 秒数仍按**这一轮**的起点算（取本轮第一条助手消息，不是这张卡的第一段）：
+    // 它回答「这一轮跑了多久」，与卡头那枚 tokens 同一个口径。
     expect(folds.map((fold) => fold.live)).toEqual([false, true]);
-    expect(folds[1].liveStartedAt).toBe(Date.parse("2025-01-01T00:00:30.000Z"));
+    expect(folds[1].liveStartedAt).toBe(Date.parse("2025-01-01T00:00:00.000Z"));
   });
 
   it("轮首消息的 timestamp 解析不出来时不带开始时刻（界面就不显示秒数）", () => {

@@ -61,13 +61,13 @@ export interface FocusFoldItem {
   compacting?: boolean;
   runningToolName?: string;
   /**
-   * 这张卡开始的时刻（Unix ms）：进行态卡头行尾的秒数从它算起（spec
+   * 这一轮开始的时刻（Unix ms）：进行态卡头行尾的秒数从它算起（spec
    * ui/focus-view.md 场景 3）。
    *
-   * 只有 `live` 的卡带它；结算卡不带（时长只属于进行态）。起点取**这张卡自己
-   * 第一段活动**所属消息的 `timestamp`（SDK 在建这条消息时写入）—— 一轮被中间
-   * 叙述切成两张卡之后，后面那张从它自己开始计时，不接着整轮的总计时算。切会话
-   * 再切回来时消息由宿主原样重推，这个值不变，所以秒数接着累计，不归零。
+   * 只有 `live` 的卡带它；结算卡不带（时长只属于进行态）。起点取**这一轮第一条
+   * 助手消息**的 `timestamp`（SDK 在建这条消息时写入）—— 一轮被中间叙述切成几张
+   * 卡之后，每张卡读到的都是同一个整轮起点，秒数回答「这一轮跑了多久」。切会话再
+   * 切回来时消息由宿主原样重推，这个值不变，所以秒数接着累计，不归零。
    */
   liveStartedAt?: number;
   /**
@@ -75,9 +75,9 @@ export interface FocusFoldItem {
    * 行尾与时长并排显示，如 `12s · 1.2K tokens`。
    *
    * 只有 `live` 的卡带它，而且是**本轮累计**、不是这张卡自己的量 —— 与
-   * `liveStartedAt`（这张卡自己的起点）刻意不同源：时长回答「这张卡跑了多久」，
-   * 这枚数字回答「这一轮已经流出多少」。纯本地估算（`estimateTokens`），不拿
-   * usage 订正，结算后不显示。
+   * `liveStartedAt` 同一个口径：那枚秒数回答「这一轮跑了多久」，这枚数字回答
+   * 「这一轮已经流出多少」。纯本地估算（`estimateTokens`），不拿 usage 订正，
+   * 结算后不显示。
    */
   liveTokens?: number;
 }
@@ -384,17 +384,18 @@ function openToolName(message: Message): string | undefined {
 }
 
 /**
- * 这张卡开始的时刻（Unix ms）：卡内第一段片段所属消息的 `timestamp`。
+ * 这一轮开始的时刻（Unix ms）：本轮第一条助手消息的 `timestamp`。
  *
- * 只给进行态卡头的秒数用（spec ui/focus-view.md 场景 3）。取**卡**的第一段而不是
- * **这一轮**的第一条：一轮被中间叙述切成几张卡之后，后面那张从它自己开始计
- * （2026-12 用户报「新折叠卡的计时用的还是这一轮的总计时」）。`timestamp` 由 SDK
- * 建这条消息时写入（ISO 8601），切会话重推快照时原样带回来 —— 所以切走再切回，
- * 秒数接着累计而不是从零重来。缺失或解析不出数字时返回 `undefined`（界面上就
- * 不显示时长，不显示 0s）。
+ * 只给进行态卡头的秒数用（spec ui/focus-view.md 场景 3）。取**这一轮**的第一条而
+ * 不是**这张卡**的第一段：一轮被中间叙述切成几张卡时，每张卡读到的都是同一个整轮
+ * 起点，那枚秒数回答的是「这一轮跑了多久」（口径对齐 Claude 桌面端
+ * 18.35363.2.0 的 `clockFrom = turnStartedAt ?? 本组最早 step`）。`timestamp`
+ * 由 SDK 建这条消息时写入（ISO 8601），切会话重推快照时原样带回来 —— 所以切走再
+ * 切回，秒数接着累计而不是从零重来。缺失或解析不出数字时返回 `undefined`（界面
+ * 上就不显示时长，不显示 0s）。
  */
-function foldStartedAt(segments: Segment[]): number | undefined {
-  const timestamp = segments[0]?.message.timestamp;
+function turnStartedAt(run: Message[]): number | undefined {
+  const timestamp = run[0]?.timestamp;
   if (typeof timestamp !== "string") return undefined;
   const startedAt = Date.parse(timestamp);
   return Number.isNaN(startedAt) ? undefined : startedAt;
@@ -761,7 +762,7 @@ export function buildFocusItems(
         live,
         compacting: compactionFoldKey === foldKey,
         runningToolName,
-        liveStartedAt: live ? foldStartedAt(entry.segments) : undefined,
+        liveStartedAt: live ? turnStartedAt(run) : undefined,
         liveTokens: live ? liveTokens : undefined,
       };
       items.push(foldItem);
