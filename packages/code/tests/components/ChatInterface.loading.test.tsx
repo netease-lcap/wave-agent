@@ -81,7 +81,7 @@ describe("ChatInterface Loading State", () => {
     vi.mocked(useChat).mockReturnValue({
       ...mockChatContext,
       isLoading: true,
-      // 行尾那枚 tokens 数的是「本次响应已经流出多少」（spec ui/focus-view.md
+      // 行尾那枚 tokens 数的是「这一轮已经流出多少」（spec ui/focus-view.md
       // 场景 3），从消息里派生，不再读 latestTotalTokens。
       messages: [
         {
@@ -104,6 +104,66 @@ describe("ChatInterface Loading State", () => {
 
     expect(output).toMatch(
       new RegExp(`${MARK} Working \\| 2 tokens \\| Esc to abort`),
+    );
+  });
+
+  it("keeps counting across the requests of one turn", () => {
+    // 一轮里模型会被请求多次：调完工具是一次新请求、新开一条 assistant 消息，
+    // 中途还会插进 isMeta 的注入行。这枚数字是**本轮**累计 —— 第二次响应接着
+    // 涨，不归零（2026-12-07 用户报「改成实时增长之后总是过一会儿就清零」）。
+    vi.mocked(useChat).mockReturnValue({
+      ...mockChatContext,
+      isLoading: true,
+      messages: [
+        {
+          id: "u1",
+          role: "user",
+          blocks: [{ type: "text", content: "跑一下测试" }],
+          timestamp: "2026-01-01T00:00:00.000Z",
+        },
+        {
+          id: "a1",
+          role: "assistant",
+          blocks: [
+            { type: "text", content: "先跑一遍", stage: "end" },
+            {
+              type: "tool",
+              name: "Bash",
+              compactParams: "Bash pnpm test",
+              stage: "end",
+              result: "all green",
+            },
+          ],
+          timestamp: "2026-01-01T00:00:01.000Z",
+        },
+        {
+          id: "m1",
+          role: "user",
+          isMeta: true,
+          blocks: [{ type: "text", content: "记忆注入" }],
+          timestamp: "2026-01-01T00:00:02.000Z",
+        },
+        {
+          id: "a2",
+          role: "assistant",
+          blocks: [{ type: "text", content: "然后再看", stage: "streaming" }],
+          timestamp: "2026-01-01T00:00:03.000Z",
+        },
+      ],
+    } as unknown as ChatContextType);
+    vi.mocked(useInputManager).mockReturnValue(
+      mockInputManager as unknown as ReturnType<typeof useInputManager>,
+    );
+    vi.mocked(useTasks).mockReturnValue(
+      [] as unknown as ReturnType<typeof useTasks>,
+    );
+
+    const { lastFrame } = render(<ChatInterface />);
+    const output = lastFrame();
+
+    // 4（第一次响应）+ 4（工具跑完后的第二次响应）；工具结果与注入行不算。
+    expect(output).toMatch(
+      new RegExp(`${MARK} Working \\| 8 tokens \\| Esc to abort`),
     );
   });
 
