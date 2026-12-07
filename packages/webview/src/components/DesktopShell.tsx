@@ -25,6 +25,10 @@ import {
   type DesktopAction,
 } from "../utils/desktopActions";
 import { resolveCredentialKind } from "../utils/credential";
+import {
+  focusPaneComposer,
+  focusSidebarSessionRow,
+} from "../utils/desktopFocusTargets";
 import "../styles/DesktopApp.css";
 
 const MIN_PANE_WIDTH = 360;
@@ -780,6 +784,18 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
       case "artifacts":
         // 只有开关没有「打开」版本，已经打开时不再翻转，否则选「创作集」会把它关掉。
         if (!artifactsOpen) onToggleArtifacts?.();
+        return;
+      case "focusSidebar":
+        // 搬焦点必须晚一帧：面板卸载时会把焦点还给「唤出面板前」的元素（spec
+        // 故事 3 场景 2），同一批 setState 里先 focus 目标会被它当场覆盖掉。
+        requestAnimationFrame(() => focusSidebarSessionRow());
+        return;
+      case "focusComposer":
+        // 整页视图（插件市场 / 创作集）正盖着对话区时先退出去，否则输入框不在
+        // DOM 里、这条操作等于点了个没有反应的东西（spec 故事 4 场景 5）。
+        closeWholePagesThen(() => {
+          requestAnimationFrame(() => focusPaneComposer(focusedPaneId));
+        });
         return;
       case "settings":
         onOpenSettings(target.nav);

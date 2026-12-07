@@ -157,3 +157,51 @@ test("搜目录名命中对话，回车 → desktopSelectSession 带该对话的
     sessionId: SESSION_B,
   });
 });
+
+// ── 焦点跳转（spec 故事 4）────────────────────────────────────────────────────
+// 这两条钉的是「面板关掉之后焦点到底在哪」：面板卸载时会把焦点还给唤出前的
+// 元素，所以搬焦点的执行顺序错了这里会当场红（单测只验落点函数本身）。
+
+test("搜「左栏」回车 → 焦点落到左栏当前对话那一行", async ({ webviewPage }) => {
+  await setup(webviewPage);
+  await webviewPage.keyboard.press("Control+k");
+  await paletteInput(webviewPage).fill("左栏");
+
+  const jumpRow = row(webviewPage, "data-action-key", "focusSidebar");
+  await expect(jumpRow).toBeVisible();
+  await webviewPage.keyboard.press("Enter");
+  await expect(palette(webviewPage)).toHaveCount(0);
+
+  await expect(
+    webviewPage.getByTestId(`desktop-session-main-${SESSION_A}`),
+  ).toBeFocused();
+});
+
+test("跳到左栏之后 ↑/↓ 接着在对话行之间移动", async ({ webviewPage }) => {
+  await setup(webviewPage);
+  await webviewPage.keyboard.press("Control+k");
+  await paletteInput(webviewPage).fill("sidebar");
+  await webviewPage.keyboard.press("Enter");
+  await expect(
+    webviewPage.getByTestId(`desktop-session-main-${SESSION_A}`),
+  ).toBeFocused();
+
+  // 用户的原话是「把焦点放到左栏，才能继续用上下键删某个对话」：跳完必须能接着走。
+  await webviewPage.keyboard.press("ArrowDown");
+  await expect(
+    webviewPage.getByTestId(`desktop-session-main-${SESSION_B}`),
+  ).toBeFocused();
+});
+
+test("搜「输入框」回车 → 焦点落到当前对话的输入框", async ({ webviewPage }) => {
+  await setup(webviewPage);
+  await webviewPage.keyboard.press("Control+k");
+  await paletteInput(webviewPage).fill("输入框");
+
+  const jumpRow = row(webviewPage, "data-action-key", "focusComposer");
+  await expect(jumpRow).toBeVisible();
+  await webviewPage.keyboard.press("Enter");
+  await expect(palette(webviewPage)).toHaveCount(0);
+
+  await expect(webviewPage.getByTestId("message-input")).toBeFocused();
+});
