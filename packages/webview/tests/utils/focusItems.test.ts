@@ -471,6 +471,43 @@ describe("buildFocusItems", () => {
     ).toBeUndefined();
   });
 
+  it("进行态卡带上这一轮的 token 估算：正文 + 思考 + 工具入参", () => {
+    const messages = [
+      assistant("a1", [
+        text("甲乙丙丁"), // 4 个 CJK = 4
+        tool("t1", "end", {
+          parameters: '{"a":1}', // 7 个非 CJK 字符，按 JSON 比例（2 字符/token）= 4
+          result: "工具输出不算".repeat(50), // 工具结果不是这一轮的生成量
+        }),
+        reasoning("思考"), // 2
+        notice("info", "通知行不算"),
+        text("戊", "streaming"), // 1
+      ]),
+    ];
+    const fold = foldsOf(buildFocusItems(messages, true, true).items)[0];
+
+    expect(fold.liveTokens).toBe(11);
+  });
+
+  it("tokens 是整轮累计，不只这张卡里的过程", () => {
+    const messages = [
+      assistant("a1", [text("甲乙丙丁"), tool("t1", "running")]),
+    ];
+    const fold = foldsOf(buildFocusItems(messages, true, true).items)[0];
+
+    // 卡里只有一次工具调用（入参还没写），卡头那枚数字仍要算上卡外已流出的正文：
+    // 它回答的是「这一轮已经流出多少」，不是「这张卡里有多少」。
+    expect(fold.liveTokens).toBe(4);
+  });
+
+  it("结算卡不带 token 估算（纯估算只属于进行态，不做订正）", () => {
+    const messages = [assistant("a1", [text("甲乙"), tool("t1", "end")])];
+    const fold = foldsOf(buildFocusItems(messages, true, false).items)[0];
+
+    expect(fold.live).toBe(false);
+    expect(fold.liveTokens).toBeUndefined();
+  });
+
   it("一轮被中间叙述切成两张卡时，后面那张从它自己开始计时", () => {
     const messages = [
       {

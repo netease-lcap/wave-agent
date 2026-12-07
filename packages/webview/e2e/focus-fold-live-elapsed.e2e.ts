@@ -20,7 +20,10 @@ function timestampAgo(ms: number): string {
   return new Date(Date.now() - ms).toISOString();
 }
 
-function buildLiveTurn(toolStage: "running" | "end"): Message[] {
+function buildLiveTurn(
+  toolStage: "running" | "end",
+  leadIn = "先看看",
+): Message[] {
   return [
     {
       id: "u0",
@@ -33,7 +36,7 @@ function buildLiveTurn(toolStage: "running" | "end"): Message[] {
       role: "assistant",
       timestamp: timestampAgo(TURN_STARTED_AGO_MS),
       blocks: [
-        { type: "text", content: "先看看" },
+        { type: "text", content: leadIn },
         {
           type: "tool",
           stage: toolStage,
@@ -86,6 +89,22 @@ test.describe("focus fold card shows the live turn's elapsed time", () => {
       })
       .toBeGreaterThan(first!);
 
+    // 行尾还有这一轮已流出的 token 估算（spec 场景 3）：正文「先看看」3 个
+    // CJK = 3，工具入参 `{"command":"sleep 100"}` 23 个字符按 2 字符/token
+    // 估 12，合计 15。
+    await expect(head).toContainText("15 tokens");
+
+    // 实时增长：它随这一轮流出的内容往上走，不是一次算死的快照。
+    const tokens = (text: string | null) =>
+      Number(/(\d[\d.,]*[KM]?) tokens/.exec(text ?? "")?.[1] ?? "0");
+    const before = tokens(await head.textContent());
+    await injector.updateMessages(
+      buildLiveTurn("running", "先看看这个文件里都写了什么，再决定要不要改"),
+    );
+    await expect
+      .poll(async () => tokens(await head.textContent()), { timeout: 4000 })
+      .toBeGreaterThan(before);
+
     // 秒数之外仍然不带进行态计数。
     await expect(head).not.toContainText("次工具调用");
   });
@@ -104,6 +123,8 @@ test.describe("focus fold card shows the live turn's elapsed time", () => {
     const head = webviewPage.getByTestId("focus-fold-head").first();
     await expect(head).toContainText("1 次工具调用");
     await expect(head).not.toContainText(/\d+s/);
+    // 纯估算只属于进行态：结算后不显示、也不订正成真实用量。
+    await expect(head).not.toContainText("tokens");
     await expect(head).not.toContainText("正在执行");
   });
 });

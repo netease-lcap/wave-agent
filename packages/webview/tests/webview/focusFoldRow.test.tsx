@@ -238,6 +238,30 @@ describe("FocusFoldRow", () => {
       expect(screen.getByTestId("focus-fold").textContent).not.toMatch(/\d+s/);
     });
 
+    it("进行态行尾同时显示这一轮已流出的 tokens（按量级压缩）", () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(10_000);
+      renderRow(
+        foldItem({ live: true, liveStartedAt: 4_000, liveTokens: 1234 }),
+      );
+
+      const meta = screen
+        .getByTestId("focus-fold")
+        .querySelector(".focus-fold-meta");
+      expect(meta?.textContent).toBe("6s · 1.2K tokens");
+    });
+
+    it("估算还是 0 时只显示时长，不写 0 tokens", () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(10_000);
+      renderRow(foldItem({ live: true, liveStartedAt: 4_000, liveTokens: 0 }));
+
+      const meta = screen
+        .getByTestId("focus-fold")
+        .querySelector(".focus-fold-meta");
+      expect(meta?.textContent).toBe("6s");
+    });
+
     it("结算态不带运行时长（时长只属于进行态）", () => {
       renderRow(foldItem({ live: false, callCount: 3, liveStartedAt: 4_000 }));
       const text = screen.getByTestId("focus-fold").textContent ?? "";

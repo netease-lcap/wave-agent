@@ -4,6 +4,7 @@ import {
 } from "wave-agent-sdk/constants";
 import type { Message, MessageBlock } from "../types";
 import { readDeliveredFiles } from "./deliveredFiles";
+import { estimateTokens } from "./tokenEstimate";
 
 /**
  * Focus 视图的布局项。
@@ -63,6 +64,16 @@ export interface FocusFoldItem {
    * 再切回来时消息由宿主原样重推，这个值不变，所以秒数接着累计，不归零。
    */
   liveStartedAt?: number;
+  /**
+   * 这一轮到现在已流出的 token 估算（spec ui/focus-view.md 场景 3）：进行态卡头
+   * 行尾与时长并排显示，如 `12s · 1.2K tokens`。
+   *
+   * 只有 `live` 的卡带它，而且是**本轮累计**、不是这张卡自己的量 —— 与
+   * `liveStartedAt`（这张卡自己的起点）刻意不同源：时长回答「这张卡跑了多久」，
+   * 这枚数字回答「这一轮已经流出多少」。纯本地估算（`estimateTokens`），不拿
+   * usage 订正，结算后不显示。
+   */
+  liveTokens?: number;
 }
 
 export interface FocusMessageItem {
@@ -383,6 +394,32 @@ function foldStartedAt(segments: Segment[]): number | undefined {
   return Number.isNaN(startedAt) ? undefined : startedAt;
 }
 
+/**
+ * 这一轮到现在「流出了多少 tokens」—— 字符口径的本地估算（`estimateTokens`），
+ * 不读 usage、不做订正（spec ui/focus-view.md 场景 3）。
+ *
+ * 只累计**模型写出来的东西**：正文、思考、工具调用入参（含还在流式写的那半截）。
+ * 工具结果与通知行不算 —— 那是工具的输出，不是这一轮的生成量；压缩块也不算，
+ * 它是两次请求之间插进来的一次摘要生成，算进来会让卡头数字凭空跳一大段。
+ *
+ * 口径对齐参考实现 Claude 桌面端：它的 token 计数 store 就三个累加口 —— 正文
+ * `delta.text`、工具入参 `delta.partial_json`、思考文本。工具入参按 JSON 比例估
+ * （那本来就是半截 JSON）。
+ */
+function estimateTurnTokens(run: Message[]): number {
+  let tokens = 0;
+  for (const message of run) {
+    for (const block of message.blocks ?? []) {
+      if (block.type === "text") tokens += estimateTokens(block.content);
+      else if (block.type === "reasoning")
+        tokens += estimateTokens(block.content);
+      else if (block.type === "tool" && block.parameters)
+        tokens += estimateTokens(block.parameters, "json");
+    }
+  }
+  return tokens;
+}
+
 function countToolBlocks(messages: Message[]): {
   calls: number;
   errors: number;
@@ -614,6 +651,9 @@ export function buildFocusItems(
     const ended = endsWithErrorNotice(lastMessage);
     const isTailRun = runEnd >= messages.length;
     const liveTurn = isTailRun && !ended && isStreaming;
+    // 进行态卡头那枚 tokens 是**本轮**累计（不是这张卡）：它要说的是「这一轮到
+    // 现在流出了多少」。结算态不显示它，所以只在真还在跑时算。
+    const liveTokens = liveTurn ? estimateTurnTokens(run) : undefined;
 
     // 压缩块算不算过程按这一轮的形状算，不看 `liveTurn`（见 `foldableCompactions`）。
     const foldCompactions = foldableCompactions(run);
@@ -712,6 +752,7 @@ export function buildFocusItems(
         live,
         runningToolName,
         liveStartedAt: live ? foldStartedAt(entry.segments) : undefined,
+        liveTokens: live ? liveTokens : undefined,
       };
       items.push(foldItem);
       if (expanded) {
