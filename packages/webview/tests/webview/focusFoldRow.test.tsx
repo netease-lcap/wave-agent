@@ -214,7 +214,8 @@ describe("FocusFoldRow", () => {
       // 视口离开这一页过了一分钟：同一轮、同一条起点消息，重新挂载后继续累计。
       vi.setSystemTime(64_000);
       renderRow(foldItem({ live: true, liveStartedAt: startedAt }));
-      expect(screen.getByTestId("focus-fold").textContent).toContain("60s");
+      // 满 60 秒按量级换成分钟：写 `1m 0s`，不是 `60s`。
+      expect(screen.getByTestId("focus-fold").textContent).toContain("1m 0s");
     });
 
     it("秒数不进按钮的可访问名（读屏只读一遍摘要）", () => {
@@ -260,6 +261,26 @@ describe("FocusFoldRow", () => {
         .getByTestId("focus-fold")
         .querySelector(".focus-fold-meta");
       expect(meta?.textContent).toBe("6s");
+    });
+
+    it("几千秒按量级换成分钟 / 小时，不写四位数秒", () => {
+      // 整轮计时含后台子代理的等待空档，几十分钟起步是常态（见 liveStartedAt）。
+      vi.useFakeTimers();
+      const startedAt = 1_000_000;
+      const meta = () =>
+        screen.getByTestId("focus-fold").querySelector(".focus-fold-meta")
+          ?.textContent;
+
+      vi.setSystemTime(startedAt + 242_000);
+      const minutes = renderRow(
+        foldItem({ live: true, liveStartedAt: startedAt }),
+      );
+      expect(meta()).toBe("4m 2s");
+      minutes.unmount();
+
+      vi.setSystemTime(startedAt + 3_842_000);
+      renderRow(foldItem({ live: true, liveStartedAt: startedAt }));
+      expect(meta()).toBe("1h 4m 2s");
     });
 
     it("结算态不带运行时长（时长只属于进行态）", () => {

@@ -15,6 +15,30 @@ export interface FocusFoldRowProps {
 }
 
 /**
+ * 运行时长按量级换单位：`42s` / `3m 42s` / `1h 3m 42s`。
+ *
+ * 与 CC 桌面端同一条格式化（claude.ai 前端 `c579ebf88-DxrivcwK.js` 里那个
+ * `function w(e)`、对外导出名 `n`；`Lb` 只是调用方 chunk 的本地别名，压缩后的
+ * 短名跨 chunk 会撞名，别拿它当锚点）：`${h}h ${m}m ${s}s` / `${m}m ${s}s` /
+ * `${s}s`。这一轮的起点是挂钟上的整轮时间，隔了后台子代理等待也照实累计，
+ * 所以秒数能上万 —— 直接写 `${n}s` 会变成 `3820s` 这种四位数、位数还随轮次
+ * 时长一直长（2026-12-07 用户问「折叠卡里有时能看到几千秒，CC 桌面端也会这样
+ * 吗」）。秒位始终保留，整分钟是 `1m 0s` 而不是 `1m`。
+ *
+ * 换来的是可读性、不是宽度：`3820s` → `1h 3m 40s` 反而更宽。卡头宽度由
+ * `.focus-fold-head` 的 `width: 100%` 定死，多出来的宽度只从
+ * `.focus-fold-label`（`flex: 0 1 auto` + 省略号）里扣，卡头不会被撑宽。
+ */
+function formatElapsedSeconds(seconds: number): string {
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const rest = seconds % 60;
+  if (hours > 0) return `${hours}h ${minutes}m ${rest}s`;
+  if (minutes > 0) return `${minutes}m ${rest}s`;
+  return `${rest}s`;
+}
+
+/**
  * 进行态卡头行尾那一段：`12s · 1.2K tokens`（spec ui/focus-view.md 场景 3）。
  *
  * 两半各自可能缺：老转录没有 `timestamp` 时就没有时长、估算还是 0 时不写
@@ -26,7 +50,8 @@ function liveMeta(
   tokens: number | undefined,
 ): string | null {
   const parts: string[] = [];
-  if (elapsedSeconds !== undefined) parts.push(`${elapsedSeconds}s`);
+  if (elapsedSeconds !== undefined)
+    parts.push(formatElapsedSeconds(elapsedSeconds));
   if (tokens !== undefined && tokens > 0)
     parts.push(`${formatCompactTokens(tokens)} tokens`);
   return parts.length > 0 ? parts.join(" · ") : null;
