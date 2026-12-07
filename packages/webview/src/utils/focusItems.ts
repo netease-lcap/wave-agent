@@ -53,6 +53,12 @@ export interface FocusFoldItem {
    * 永远是结算态。
    */
   live: boolean;
+  /**
+   * 上下文压缩正落在这张卡上：卡头文案这时换成「正在压缩」（spec ui/focus-view.md
+   * 场景 3）—— 模型这段时间在给历史写摘要，既不在推理这次答复、也不在执行工具。
+   * 只可能落在进行态的最后一张卡上：压缩临时块的落点就是它（见 `compactionFoldKey`）。
+   */
+  compacting?: boolean;
   runningToolName?: string;
   /**
    * 这张卡开始的时刻（Unix ms）：进行态卡头行尾的秒数从它算起（spec
@@ -501,6 +507,9 @@ function foldKeyOf(segments: Segment[]): string {
  * 还有内容没露出来。文案真的被宽度截断时，省略号由 text-overflow 自己出。
  */
 export function foldLabel(item: FocusFoldItem): string {
+  // 压缩占着这一轮时，卡头要说的不是「模型在想什么」而是「它此刻在干什么」：
+  // 继续写「正在思考」会让人以为它还在原来那条路上跑（spec 场景 3）。
+  if (item.compacting) return "正在压缩";
   if (item.live) {
     return item.runningToolName
       ? "正在执行 " + item.runningToolName
@@ -750,6 +759,7 @@ export function buildFocusItems(
         errorCount: errors,
         hasReasoning: hasReasoningBlock(folded),
         live,
+        compacting: compactionFoldKey === foldKey,
         runningToolName,
         liveStartedAt: live ? foldStartedAt(entry.segments) : undefined,
         liveTokens: live ? liveTokens : undefined,

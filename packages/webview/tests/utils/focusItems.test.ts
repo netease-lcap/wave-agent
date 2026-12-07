@@ -6,7 +6,11 @@ import {
   SEND_USER_FILE_TOOL_NAME,
 } from "wave-agent-sdk/constants";
 import type { Message, MessageBlock } from "wave-agent-sdk/types";
-import { buildFocusItems, sourceMessageId } from "../../src/utils/focusItems";
+import {
+  buildFocusItems,
+  foldLabel,
+  sourceMessageId,
+} from "../../src/utils/focusItems";
 
 const user = (id: string): Message => ({
   id,
@@ -587,6 +591,32 @@ describe("buildFocusItems", () => {
       "foldEnd",
     ]);
     expect(foldsOf(items)[0].live).toBe(true);
+  });
+
+  it("压缩进行中：卡头文案换成「正在压缩」，压缩结束换回", () => {
+    const messages = [user("u1"), assistant("a1", [tool("t1", "running")])];
+
+    // spec ui/focus-view.md 场景 3：压缩是两次请求之间插进来的中间请求，这
+    // 时候写「正在思考」会让人以为它还在原来那条路上跑。
+    const compacting = buildFocusItems(
+      messages,
+      true,
+      true,
+      undefined,
+      undefined,
+      true,
+    );
+    expect(foldLabel(foldsOf(compacting.items)[0])).toBe("正在压缩");
+
+    const done = buildFocusItems(
+      messages,
+      true,
+      true,
+      undefined,
+      undefined,
+      false,
+    );
+    expect(foldLabel(foldsOf(done.items)[0])).toBe("正在执行 Bash");
   });
 
   it("展开态在卡末多一条收起行，收起态没有", () => {
