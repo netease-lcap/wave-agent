@@ -420,6 +420,37 @@ describe("McpManager", () => {
       expect(output).toContain("KEY2=VAL2");
     });
 
+    it("should show the declared config, not the resolved one, when both are present", async () => {
+      const pluginServer: McpServerStatus = {
+        name: "plugin-server",
+        config: {
+          command: "/plugins/wave-pm/bin/server",
+          args: ["--token", "resolved-secret"],
+        },
+        rawConfig: {
+          command: "${WAVE_PLUGIN_ROOT}/bin/server",
+          args: ["--token", "${WAVE_PM_TOKEN}"],
+        },
+        status: "connected",
+      };
+
+      const { lastFrame, stdin } = render(
+        <McpManager {...defaultProps} servers={[pluginServer]} />,
+      );
+
+      stdin.write("\r");
+      await vi.waitFor(() =>
+        expect(lastFrame()).toContain("MCP Server Details: plugin-server"),
+      );
+      const output = lastFrame();
+
+      // The declaration is what belongs on screen: it is the user's config and it
+      // never holds a resolved secret or depends on when the snapshot was read.
+      expect(output).toContain("Command: ${WAVE_PLUGIN_ROOT}/bin/server");
+      expect(output).toContain("Args: --token ${WAVE_PM_TOKEN}");
+      expect(output).not.toContain("resolved-secret");
+    });
+
     it("should display transport type in detail view", async () => {
       const httpServer: McpServerStatus = {
         name: "http-server",

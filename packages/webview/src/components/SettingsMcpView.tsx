@@ -147,7 +147,8 @@ const SettingsMcpView: React.FC<SettingsMcpViewProps> = ({
   };
 
   const configLabel = (server: McpServerStatus): string => {
-    const cfg = server.config ?? ({} as Record<string, unknown>);
+    const cfg =
+      server.rawConfig ?? server.config ?? ({} as Record<string, unknown>);
     if (cfg.url) return cfg.url;
     if (cfg.command) {
       return [cfg.command, ...(cfg.args ?? [])].join(" ");

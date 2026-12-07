@@ -216,6 +216,13 @@ const WAVE_TEMPLATE_VARS = ["WAVE_PLUGIN_ROOT", "CLAUDE_PLUGIN_ROOT"];
  * @param env - Merged env to resolve against (session snapshot over OS env).
  *              Defaults to `process.env` for backward compatibility with tests
  *              and standalone callers.
+ * @param missing - Optional collector for `VAR` names that are neither set nor
+ *              defaulted. A missing variable keeps its `${VAR}` placeholder
+ *              instead of expanding to an empty string: substituting "" turns
+ *              `Authorization: Bearer ${TOKEN}` into `Bearer ` — a header the
+ *              server rejects (401) with nothing in the config explaining why,
+ *              and no way to tell the value was never read. The kept
+ *              placeholder also stays visible in logs and panels.
  */
 export function expandEnvVars(
   value: string,
@@ -223,6 +230,7 @@ export function expandEnvVars(
     string,
     string | undefined
   >,
+  missing?: Set<string>,
 ): string {
   return value.replace(/\$\{([^}]+)\}/g, (_match, expr: string) => {
     const [varName, ...rest] = expr.split(":-");
@@ -231,8 +239,66 @@ export function expandEnvVars(
     if (WAVE_TEMPLATE_VARS.includes(varName)) {
       return _match; // return original ${...} string untouched
     }
-    return env[varName] ?? process.env[varName] ?? defaultValue;
+    const resolved = env[varName] ?? process.env[varName];
+    if (resolved !== undefined) {
+      return resolved;
+    }
+    if (rest.length > 0) {
+      return defaultValue;
+    }
+    missing?.add(varName);
+    return _match;
   });
+}
+
+/**
+ * Resolve the `${VAR}` placeholders of one server config (url / headers /
+ * command / args / env). Single-server form of {@link resolveMcpConfig}.
+ *
+ * Called twice on purpose: once at registration (so the panel gets a concrete
+ * config when the value is already readable) and again right before the dial,
+ * against the env snapshot as it stands then — a plugin is loaded while that
+ * snapshot is still empty (see `McpManager.resolveServerEnvAtDial`).
+ */
+export function resolveMcpServerConfig(
+  config: McpServerConfig,
+  env: Record<string, string | undefined> = process.env as Record<
+    string,
+    string | undefined
+  >,
+  missing?: Set<string>,
+): McpServerConfig {
+  const resolved: McpServerConfig = { ...config };
+
+  if (resolved.command) {
+    resolved.command = expandEnvVars(resolved.command, env, missing);
+  }
+
+  if (resolved.args) {
+    resolved.args = resolved.args.map((a) => expandEnvVars(a, env, missing));
+  }
+
+  if (resolved.env) {
+    const resolvedEnv: Record<string, string> = {};
+    for (const [key, val] of Object.entries(resolved.env)) {
+      resolvedEnv[key] = expandEnvVars(val, env, missing);
+    }
+    resolved.env = resolvedEnv;
+  }
+
+  if (resolved.url) {
+    resolved.url = expandEnvVars(resolved.url, env, missing);
+  }
+
+  if (resolved.headers) {
+    const resolvedHeaders: Record<string, string> = {};
+    for (const [key, val] of Object.entries(resolved.headers)) {
+      resolvedHeaders[key] = expandEnvVars(val, env, missing);
+    }
+    resolved.headers = resolvedHeaders;
+  }
+
+  return resolved;
 }
 
 /**
@@ -250,39 +316,7 @@ export function resolveMcpConfig(
   const resolved: McpConfig = { mcpServers: {} };
 
   for (const [name, serverConfig] of Object.entries(config.mcpServers)) {
-    const resolvedServer: McpServerConfig = { ...serverConfig };
-
-    if (resolvedServer.command) {
-      resolvedServer.command = expandEnvVars(resolvedServer.command, env);
-    }
-
-    if (resolvedServer.args) {
-      resolvedServer.args = resolvedServer.args.map((a) =>
-        expandEnvVars(a, env),
-      );
-    }
-
-    if (resolvedServer.env) {
-      const resolvedEnv: Record<string, string> = {};
-      for (const [key, val] of Object.entries(resolvedServer.env)) {
-        resolvedEnv[key] = expandEnvVars(val, env);
-      }
-      resolvedServer.env = resolvedEnv;
-    }
-
-    if (resolvedServer.url) {
-      resolvedServer.url = expandEnvVars(resolvedServer.url, env);
-    }
-
-    if (resolvedServer.headers) {
-      const resolvedHeaders: Record<string, string> = {};
-      for (const [key, val] of Object.entries(resolvedServer.headers)) {
-        resolvedHeaders[key] = expandEnvVars(val, env);
-      }
-      resolvedServer.headers = resolvedHeaders;
-    }
-
-    resolved.mcpServers[name] = resolvedServer;
+    resolved.mcpServers[name] = resolveMcpServerConfig(serverConfig, env);
   }
 
   return resolved;
@@ -769,6 +803,22 @@ export class McpManager {
         ? resolveMcpConfig(projectConfig, this.envSnapshot)
         : null;
 
+      // Template configs (`${VAR}` intact), in the same merge order as below,
+      // so the dial resolves them again: `.mcp.json` is read before
+      // settings.json `env` reaches the snapshot, exactly like plugins.
+      const rawServers: Record<string, McpServerConfig> = {};
+      for (const [name, server] of this.servers) {
+        if (server.rawConfig) {
+          rawServers[name] = server.rawConfig;
+        }
+      }
+      Object.assign(
+        rawServers,
+        userConfig?.mcpServers,
+        projectConfig?.mcpServers,
+        this.mcpServers,
+      );
+
       // Extract original (pre-resolution) URLs for safe display
       const originalUrls: Record<string, string | undefined> = {};
       for (const [name, serverConfig] of Object.entries({
@@ -817,6 +867,7 @@ export class McpManager {
             this.servers.set(name, {
               ...existingServer,
               config, // Update config in case it changed
+              rawConfig: rawServers[name] ?? config,
               originalUrl: originalUrls[name] ?? existingServer.originalUrl,
               scope,
             });
@@ -825,6 +876,7 @@ export class McpManager {
             this.servers.set(name, {
               name,
               config,
+              rawConfig: rawServers[name] ?? config,
               originalUrl: originalUrls[name],
               scope,
               status: "disconnected",
@@ -1048,42 +1100,23 @@ export class McpManager {
       return false;
     }
 
-    // Capture original URL before any resolution for safe display
-    const originalUrl = config.url;
+    // Keep the declaration verbatim. Plugin servers are registered before
+    // `ConfigurationService.loadMergedConfiguration` fills the session env
+    // snapshot (initializationService loads plugins, then MCP, then the
+    // configuration), so a value resolved here would be frozen against a
+    // snapshot that does not have settings.json `env` yet — that is exactly
+    // how `Bearer ${TOKEN}` used to become `Bearer ` and a 401.
+    const rawConfig: McpServerConfig = { ...config };
 
-    // Expand env vars against the session snapshot (over OS env, e.g. ${TAVILY_API_KEY})
-    const env = this.envSnapshot;
-    const resolvedConfig: McpServerConfig = { ...config };
-    if (resolvedConfig.command) {
-      resolvedConfig.command = expandEnvVars(resolvedConfig.command, env);
-    }
-    if (resolvedConfig.args) {
-      resolvedConfig.args = resolvedConfig.args.map((a) =>
-        expandEnvVars(a, env),
-      );
-    }
-    if (resolvedConfig.env) {
-      const resolvedEnv: Record<string, string> = {};
-      for (const [key, val] of Object.entries(resolvedConfig.env)) {
-        resolvedEnv[key] = expandEnvVars(val, env);
-      }
-      resolvedConfig.env = resolvedEnv;
-    }
-    if (resolvedConfig.url) {
-      resolvedConfig.url = expandEnvVars(resolvedConfig.url, env);
-    }
-    if (resolvedConfig.headers) {
-      const resolvedHeaders: Record<string, string> = {};
-      for (const [key, val] of Object.entries(resolvedConfig.headers)) {
-        resolvedHeaders[key] = expandEnvVars(val, env);
-      }
-      resolvedConfig.headers = resolvedHeaders;
-    }
+    // Still resolve now: the panel and the settings page read this copy, and a
+    // value that is already readable this early should be shown resolved.
+    const resolvedConfig = resolveMcpServerConfig(rawConfig, this.envSnapshot);
 
     const newServer: McpServerStatus = {
       name,
       config: resolvedConfig,
-      originalUrl,
+      rawConfig,
+      originalUrl: rawConfig.url,
       scope: resolvedConfig.pluginRoot ? "plugin" : undefined,
       status: "disconnected",
     };
@@ -1100,6 +1133,40 @@ export class McpManager {
     }
 
     return true;
+  }
+
+  /**
+   * Resolve `${VAR}` in one server config against the env snapshot as it
+   * stands right now, and warn about variables that are still missing.
+   *
+   * Runs on every dial rather than once at registration: plugin servers and
+   * `.mcp.json` are read before `ConfigurationService.loadMergedConfiguration`
+   * loads settings.json `env`, so a value resolved back then never sees it.
+   * `server.config` is the resolved copy the transports read; `rawConfig`
+   * keeps the declaration.
+   */
+  private resolveServerEnvAtDial(server: McpServerStatus): void {
+    if (!server.rawConfig) {
+      return;
+    }
+    const missing = new Set<string>();
+    server.config = resolveMcpServerConfig(
+      server.rawConfig,
+      this.envSnapshot,
+      missing,
+    );
+    if (this.config) {
+      this.config.mcpServers[server.name] = server.config;
+    }
+    if (missing.size > 0) {
+      logger?.warn(
+        `MCP server ${server.name} is missing environment variable(s): ${[
+          ...missing,
+        ].join(
+          ", ",
+        )} — placeholders left unresolved; set them in settings.json env or the OS environment`,
+      );
+    }
   }
 
   removeServer(name: string): boolean {
@@ -1236,6 +1303,12 @@ export class McpManager {
       return { ok: false, kind: "skipped", skip: "user_disconnected" };
     }
 
+    // Re-resolve `${VAR}` first: this is the earliest moment settings.json
+    // `env` is guaranteed to be in the snapshot for a server registered at
+    // plugin-load time (see `addServer`). A missing variable keeps its
+    // placeholder and is reported instead of expanding to "".
+    this.resolveServerEnvAtDial(server);
+
     this.updateServerStatus(name, { status: "connecting" });
 
     // Declared outside `try` so a failure *after* the process was spawned (a
@@ -1276,7 +1349,7 @@ export class McpManager {
         const url = new URL(server.config.url);
         const headers = server.config.headers;
         logger?.debug(
-          `Connecting to MCP server ${name} using Streamable HTTP at ${url.href}`,
+          `Connecting to MCP server ${name} using Streamable HTTP at ${server.rawConfig?.url ?? url.href}`,
         );
         transport = new StreamableHTTPClientTransport(url, {
           requestInit: { headers },
@@ -1304,7 +1377,7 @@ export class McpManager {
         const url = new URL(server.config.url);
         const headers = server.config.headers;
         logger?.debug(
-          `Connecting to MCP server ${name} using SSE at ${url.href}`,
+          `Connecting to MCP server ${name} using SSE at ${server.rawConfig?.url ?? url.href}`,
         );
         transport = new SSEClientTransport(url, {
           requestInit: { headers },

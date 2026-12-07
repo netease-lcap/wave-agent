@@ -86,6 +86,15 @@ export interface McpToolCallResult {
 
 export interface McpServerStatus {
   name: string;
+  /**
+   * The config exactly as declared, `${VAR}` placeholders intact. `config` is
+   * the same config resolved against the session env snapshot, twice — at
+   * registration and again at dial time (a plugin is loaded before
+   * settings.json `env` reaches the snapshot). Show this one in panels and
+   * logs: it never holds a resolved secret and never depends on when it was
+   * read.
+   */
+  rawConfig?: McpServerConfig;
   config: McpServerConfig;
   /** Pre-resolution URL with template variables preserved for safe display */
   originalUrl?: string;

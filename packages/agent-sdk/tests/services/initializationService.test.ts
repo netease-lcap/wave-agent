@@ -150,6 +150,45 @@ describe("InitializationService", () => {
     ).not.toHaveBeenCalled();
   });
 
+  it("should start the first MCP dial only after settings env is merged", async () => {
+    const order: string[] = [];
+    mockConfigurationService.loadMergedConfiguration.mockImplementation(
+      async () => {
+        order.push("settings");
+        return { configuration: {} };
+      },
+    );
+    vi.mocked(context.mcpManager.initialize).mockImplementation(async () => {
+      order.push("mcp-dial");
+    });
+
+    await InitializationService.initialize(context);
+
+    // A plugin server's ${VAR} is resolved when a connection is established:
+    // dialing before settings.json `env` is in the snapshot sends the
+    // placeholder instead of the token and the server answers 401.
+    expect(order).toEqual(["settings", "mcp-dial"]);
+    expect(vi.mocked(context.mcpManager.initialize)).toHaveBeenCalledWith(
+      "/test/workdir",
+      true,
+    );
+  });
+
+  it("should still initialize MCP when settings loading fails", async () => {
+    mockConfigurationService.loadMergedConfiguration.mockRejectedValue(
+      new Error("broken settings.json"),
+    );
+
+    await InitializationService.initialize(context);
+
+    // A broken settings.json must not cost the user the servers they configured
+    // by hand: MCP init lives in its own try block.
+    expect(vi.mocked(context.mcpManager.initialize)).toHaveBeenCalledWith(
+      "/test/workdir",
+      true,
+    );
+  });
+
   describe("SessionStart hooks", () => {
     it("should inject additionalContext as a meta user message", async () => {
       vi.mocked(context.hookManager.executeSessionStartHooks).mockResolvedValue(
