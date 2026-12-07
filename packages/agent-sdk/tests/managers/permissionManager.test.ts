@@ -1380,10 +1380,10 @@ describe("PermissionManager", () => {
 
     describe("instance allowed rules (addInstanceAllowedRule)", () => {
       it("should add the rule to instanceAllowedRules", () => {
-        permissionManager.addInstanceAllowedRule("Bash(node *spec-count.js*)");
+        permissionManager.addInstanceAllowedRule("Bash(node *spec-count.mjs*)");
 
         expect(permissionManager.getInstanceAllowedRules()).toContain(
-          "Bash(node *spec-count.js*)",
+          "Bash(node *spec-count.mjs*)",
         );
       });
 
@@ -1405,14 +1405,14 @@ describe("PermissionManager", () => {
       });
 
       it("should allow the spec-count script with a quoted absolute path", async () => {
-        permissionManager.addInstanceAllowedRule("Bash(node *spec-count.js*)");
+        permissionManager.addInstanceAllowedRule("Bash(node *spec-count.mjs*)");
 
         const context: ToolPermissionContext = {
           toolName: "Bash",
           permissionMode: "default",
           toolInput: {
             command:
-              'node "/usr/lib/node_modules/wave-agent-sdk/builtin/plugins/sdd/scripts/spec-count.js"',
+              'node "/usr/lib/node_modules/wave-agent-sdk/builtin/plugins/sdd/scripts/spec-count.mjs"',
           },
         };
 
@@ -1422,14 +1422,14 @@ describe("PermissionManager", () => {
       });
 
       it("should allow the spec-count script with an unquoted absolute path", async () => {
-        permissionManager.addInstanceAllowedRule("Bash(node *spec-count.js*)");
+        permissionManager.addInstanceAllowedRule("Bash(node *spec-count.mjs*)");
 
         const context: ToolPermissionContext = {
           toolName: "Bash",
           permissionMode: "default",
           toolInput: {
             command:
-              "node /usr/lib/node_modules/wave-agent-sdk/builtin/plugins/sdd/scripts/spec-count.js",
+              "node /usr/lib/node_modules/wave-agent-sdk/builtin/plugins/sdd/scripts/spec-count.mjs",
           },
         };
 
@@ -1439,7 +1439,7 @@ describe("PermissionManager", () => {
       });
 
       it("should not allow other node scripts", async () => {
-        permissionManager.addInstanceAllowedRule("Bash(node *spec-count.js*)");
+        permissionManager.addInstanceAllowedRule("Bash(node *spec-count.mjs*)");
 
         const context: ToolPermissionContext = {
           toolName: "Bash",
@@ -1457,22 +1457,22 @@ describe("PermissionManager", () => {
 
       // 插件变更的就地重载：内置插件被卸载时，它带来的授权不得留下。
       it("should drop the rule and stop allowing it after removeInstanceAllowedRule", async () => {
-        permissionManager.addInstanceAllowedRule("Bash(node *spec-count.js*)");
+        permissionManager.addInstanceAllowedRule("Bash(node *spec-count.mjs*)");
 
         const removed = permissionManager.removeInstanceAllowedRule(
-          "Bash(node *spec-count.js*)",
+          "Bash(node *spec-count.mjs*)",
         );
 
         expect(removed).toBe(true);
         expect(permissionManager.getInstanceAllowedRules()).not.toContain(
-          "Bash(node *spec-count.js*)",
+          "Bash(node *spec-count.mjs*)",
         );
         const context: ToolPermissionContext = {
           toolName: "Bash",
           permissionMode: "default",
           toolInput: {
             command:
-              "node /usr/lib/node_modules/wave-agent-sdk/builtin/plugins/sdd/scripts/spec-count.js",
+              "node /usr/lib/node_modules/wave-agent-sdk/builtin/plugins/sdd/scripts/spec-count.mjs",
           },
         };
         expect(
