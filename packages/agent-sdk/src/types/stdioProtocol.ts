@@ -40,8 +40,10 @@ export type RequestMethod =
   | "abortMessage"
   | "clearMessages"
   | "rewindToMessage"
-  // 「从这条消息 Fork」：复制到该消息所在那一轮结束为止、切到新会话（spec
-  // ui/message-actions.md）。不给 `upToMessageId` 就是从末尾派生（CLI 的
+  // 「从这条消息 Fork」：复制到该消息所在那一轮结束为止（spec
+  // ui/message-actions.md）。`mode` 定「停不停原对话」：`detach` 只复制、不动原
+  // 会话（多槽位宿主自己另开一路把它接住）、`interrupt` 先中断再切（单槽位宿主）、
+  // 缺省 `switch` 在跑一轮时直接不给。不给 `upToMessageId` 就是从末尾派生（CLI 的
   // `/branch`）——同一个操作，切点不同。
   | "branchSession"
   | "listRewindCheckpoints"

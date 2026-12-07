@@ -100,8 +100,8 @@ export interface UseRemoteControlOptions {
   compact: (customInstructions?: string) => void | Promise<void>;
   /**
    * 从这条消息 Fork 一条新会话（spec `ui/message-actions.md` 故事 3）：复制转录
-   * 与切换会话都在 SDK 里，这里只把结果交回去；null = 引擎不给（正在回复 /
-   * 空对话），页面说「暂时不能 Fork」。
+   * 与切换会话都在 SDK 里，这里只把结果交回去；前台 CLI 只有一条会话槽位，正在
+   * 跑一轮时先中断再切。null = 空对话，页面说「暂时不能 Fork」。
    */
   branchSession: (
     upToMessageId?: string,

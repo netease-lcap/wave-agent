@@ -841,10 +841,13 @@ export class ChatSession {
       throw new Error("智能体未初始化");
     }
 
-    const created = await this.agent.branchSession(upToMessageId);
+    // 插件端只有一条会话槽位：换会话就是同一个 agent 换绑 sessionId，所以正在
+    // 跑一轮时只能先把它中断（spec ui/message-actions.md 故事 3 场景 8）。
+    const created = await this.agent.branchSession(upToMessageId, "interrupt");
     if (!created) {
-      // SDK 侧只有两种「不换会话」：正在回复、或者根本没有消息。
-      throw new Error("当前会话暂时不能 Fork");
+      // `"interrupt"` 档下「正在回复」不再是失败（spec ui/message-actions.md
+      // 故事 3 场景 8）：剩下这一种是空对话。
+      throw new Error("这条会话还没有可复制的消息");
     }
     this.inputContent = "";
     await this.clearQueue();

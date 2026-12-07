@@ -9562,10 +9562,12 @@ export class DesktopHost {
    * 里的 `/branch`——从末尾整段复制（spec commands/branch-command.md「在界面里也
    * 能整段另开一条」），两条入口在宿主这一侧是同一次调用。
    *
-   * 与回滚同一条收尾路线：列表由 `pushPaneSessionState` 现取首屏那一页 —— 此刻
-   * 这个 pane 的当前会话已经是新建的那一个。这里额外补一件事：`onSessionIdChange`
-   * 登记索引时不带标题，不补的话侧边栏会多出一条空标题的对话；标题由 SDK 从源
-   * 会话的标题派生，直接用它。
+   * **生成期间照常可 Fork**：桌面端能同时持有两条会话，所以 SDK 那边走 `"detach"`
+   * 档——只落一份新转录，原会话那一轮照旧跑完。这边再 `spawnAgent` 把新会话绑到
+   * 这个 pane 上（bridge 已按 id 把它注册成 live entry，这一步只是多拉一个 client，
+   * 不会重复创建）。列表由 `pushPaneSessionState` 现取首屏那一页 —— 此刻这个 pane
+   * 的当前会话已经是新建的那一个。`onSessionIdChange` 登记索引时不带标题，不补的话
+   * 侧边栏会多出一条空标题的对话；标题由 SDK 从源会话的标题派生，直接用它。
    *
    * 草稿不用清：草稿按 sessionId 取键，换了会话就是另一格，本来就是空的。
    */
@@ -9592,10 +9594,22 @@ export class DesktopHost {
     try {
       const created = await agent.branchSession(messageId);
       if (!created) {
-        throw new Error("当前对话正在生成回复，暂时不能 Fork");
+        // `detach` 档下「正在生成」不再是失败（spec ui/message-actions.md 故事 3
+        // 场景 8），剩下的这一种是空对话。
+        throw new Error("当前对话还没有可复制的消息");
       }
-      this.registerSessionInIndex(agent, created.sessionId, created.title);
+      // 派生会话另开一路承载：`detach` 档里原 agent 一个字段都没动，它继续跑正在
+      // 跑的那一轮（与 `handleNewSession` 的「后台会话照旧生成」同一套）；新会话按
+      // 「重挂一条已有会话」绑到这个 pane 上——bridge 那边已经把它注册成 live
+      // entry，这里只是再拉一个 client 指向它，不会重复创建。
+      const fresh = await this.spawnAgent({
+        host: this.hostForAgent(agent),
+        workdir: agent.sessionCwd,
+        sessionId: created.sessionId,
+      });
+      this.registerSessionInIndex(fresh, created.sessionId, created.title);
       this.refreshSessionTree();
+      await this.activateAgentInPane(pid, fresh);
       if (requestId) {
         this.postMessage({
           command: "forkResult",

@@ -4025,6 +4025,103 @@ test("initialize with an unknown restoreSessionId creates a new agent", async ()
   });
 });
 
+// ── branchSession: 按 mode 分两档 ────────────────────────────────
+
+test("branchSession without a mode detaches: the new conversation goes live and the original keeps running", async () => {
+  const { bridge } = createBridge();
+  const original = createMockAgent({
+    branchSession: vi.fn(async () => ({
+      sessionId: "forked-1",
+      title: "Forked",
+    })),
+  });
+  const forked = createMockAgent({ sessionId: "forked-1" });
+  vi.mocked(Agent.create).mockImplementation(async (options) =>
+    options?.restoreSessionId === "forked-1" ? forked : original,
+  );
+
+  const init = (await bridge.handleRequest("initialize", {
+    workdir: "/test/workdir",
+  })) as { sessionId: string };
+
+  const created = await bridge.handleRequest(
+    "branchSession",
+    { upToMessageId: "a2" },
+    init.sessionId,
+  );
+
+  expect(created).toEqual({ sessionId: "forked-1", title: "Forked" });
+  // 桌面端 / daemon 是多槽位宿主：默认 detach，把「停不停」交回 SDK 的
+  // 「复制但不切换」那一档（spec ui/message-actions.md 故事 3 场景 8）。
+  expect(vi.mocked(original.branchSession)).toHaveBeenCalledWith(undefined, {
+    upToMessageId: "a2",
+    mode: "detach",
+  });
+  // 原 entry 一字不动：还在途的那一轮照旧跑完。
+  expect(original.abortMessage).not.toHaveBeenCalled();
+  expect(original.destroy).not.toHaveBeenCalled();
+
+  // 派生会话被挂成注册表里的一等公民（按 id 重挂一条已有会话），桌面端
+  // 随后带同一个 id 进来会命中它，不会重复创建。
+  expect(vi.mocked(Agent.create)).toHaveBeenCalledTimes(2);
+  expect(vi.mocked(Agent.create).mock.calls[1][0].restoreSessionId).toBe(
+    "forked-1",
+  );
+  await bridge.handleRequest("abortMessage", {}, "forked-1");
+  expect(forked.abortMessage).toHaveBeenCalled();
+  expect(original.abortMessage).not.toHaveBeenCalled();
+});
+
+test("branchSession with mode interrupt leaves the switch to the SDK (single-slot hosts)", async () => {
+  const { bridge } = createBridge();
+  const original = createMockAgent({
+    branchSession: vi.fn(async () => ({
+      sessionId: "forked-2",
+      title: "Forked",
+    })),
+  });
+  vi.mocked(Agent.create).mockResolvedValue(original);
+
+  const init = (await bridge.handleRequest("initialize", {
+    workdir: "/test/workdir",
+  })) as { sessionId: string };
+
+  const created = await bridge.handleRequest(
+    "branchSession",
+    { upToMessageId: "a2", mode: "interrupt" },
+    init.sessionId,
+  );
+
+  expect(created).toEqual({ sessionId: "forked-2", title: "Forked" });
+  expect(vi.mocked(original.branchSession)).toHaveBeenCalledWith(undefined, {
+    upToMessageId: "a2",
+    mode: "interrupt",
+  });
+  // 单槽位宿主由 SDK 自己「先中断再切」：桥不再为它另开一个 agent。
+  expect(vi.mocked(Agent.create)).toHaveBeenCalledTimes(1);
+});
+
+test("branchSession passes the SDK's null straight through (empty conversation)", async () => {
+  const { bridge } = createBridge();
+  const original = createMockAgent({
+    branchSession: vi.fn(async () => null),
+  });
+  vi.mocked(Agent.create).mockResolvedValue(original);
+
+  const init = (await bridge.handleRequest("initialize", {
+    workdir: "/test/workdir",
+  })) as { sessionId: string };
+
+  const created = await bridge.handleRequest(
+    "branchSession",
+    { upToMessageId: "a2" },
+    init.sessionId,
+  );
+
+  expect(created).toBeNull();
+  expect(vi.mocked(Agent.create)).toHaveBeenCalledTimes(1);
+});
+
 test("initialize from-disk re-attach recovers the creation workdir from the transcript header", async () => {
   // Daemon idle-exited and restarted; the client re-hosts the session by
   // calling initialize with restoreSessionId and its OWN cwd (/repo/main).

@@ -311,11 +311,12 @@ describe("reply action bar", () => {
     await screen.findByLabelText("已复制");
   });
 
-  // 生成回复期间不能 Fork：切走会把正在跑的这一轮留在原会话里（页面这边只在
-  // 历史轮上出操作条，历史轮在流式期间照样看得见），所以那颗按钮置灰而不是
-  // 点了没反应。
-  it("生成回复期间历史轮上的 Fork 置灰", () => {
-    renderChatApp();
+  // 生成回复期间历史轮上的 Fork 照常可点（spec ui/message-actions.md 故事 3
+  // 场景 8）：派生之后原对话那一轮停不停由宿主按自己的会话承载能力决定——桌面端
+  // 与 daemon 型远控页让原对话继续跑完，单槽位的三家先中断那一轮。页面这边只在
+  // 历史轮上出操作条，历史轮在流式期间照样看得见，所以这一帧就是入口。
+  it("生成回复期间历史轮上的 Fork 照常可点，点下去就发 forkSession", () => {
+    const { vscode } = renderChatApp();
     sendCommand("startStreaming");
     sendCommand("updateMessages", {
       messages: [
@@ -326,9 +327,16 @@ describe("reply action bar", () => {
       ],
     });
 
-    // 上一轮的 a1 仍有操作条（它会随流式一直挂着），但 Fork 此刻不可点。
+    // 上一轮的 a1 仍有操作条（它会随流式一直挂着），Fork 在此刻照样可点、照样
+    // 发得出去。
     const fork = screen.getByTestId("fork-from-message") as HTMLButtonElement;
-    expect(fork.disabled).toBe(true);
+    expect(fork.disabled).toBe(false);
+    fireEvent.click(fork);
+    const forkCalls = vscode.postMessage.mock.calls
+      .map((call) => call[0] as Record<string, unknown>)
+      .filter((payload) => payload.command === "forkSession");
+    expect(forkCalls).toHaveLength(1);
+    expect(forkCalls[0]).toMatchObject({ messageId: "a1" });
   });
 
   it("点 Fork 发出 forkSession、回执前锁住按钮，成功后不弹提示", async () => {

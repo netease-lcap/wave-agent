@@ -538,6 +538,7 @@ export class AgentBridge {
         return this.branchSession(
           p.upToMessageId as string | undefined,
           sessionId,
+          p.mode as "switch" | "interrupt" | "detach" | undefined,
         );
       case "rewindToMessage":
         return this.rewindToMessage(p.messageId as string, sessionId);
@@ -2625,22 +2626,39 @@ export class AgentBridge {
   }
 
   /**
-   * 「从这条消息 Fork」（spec ui/message-actions.md）：复制转录到该消息所在那一轮
-   * 结束为止，切到新会话；原会话一字不动。
+   * 「从这条消息 Fork」（spec ui/message-actions.md 故事 3）：复制转录到该消息所在
+   * 那一轮结束为止；原会话一字不动。
    *
-   * 切过去这一步在 SDK 里就走 `restoreSession`，所以 `onSessionIdChange` 照常
-   * 触发：本桥会把 `this.sessions` 的键搬到新 id 并推 `sessionIdChange`，宿主侧
-   * 那套「会话换了」的处理（重绑 agent、更新会话索引、刷侧边栏）原地复用，不需要
-   * 在这里再补一遍。
-   *
-   * 不给切点就是从末尾派生，与 CLI 的 `/branch` 同一个操作。
+   * 本桥是多**会话**宿主（一个进程持有整张注册表），所以默认 `"detach"`：派生会话
+   * 由这里另开一路注册进来，原 entry 继续跑它的——桌面端随后按「重挂一条已有会话」
+   * 把新会话绑到 pane 上（`initialize({restoreSessionId})` 命中这里的 live entry，
+   * 不会重复创建），远控页则直接切过去。只有一条会话槽位的宿主（JetBrains 那类靠
+   * `restoreSession` 换会话的）显式传 `"interrupt"`，走 SDK 那条「先中断再切」的
+   * 路，`onSessionIdChange` 照旧把本表的键搬到新 id。
    */
   private async branchSession(
     upToMessageId: string | undefined,
     sessionId?: string,
+    mode?: "switch" | "interrupt" | "detach",
   ): Promise<{ sessionId: string; title: string } | null> {
     const entry = this.requireSession(sessionId);
-    return entry.agent.branchSession(undefined, { upToMessageId });
+    const effective = mode ?? "detach";
+    const created = await entry.agent.branchSession(undefined, {
+      upToMessageId,
+      mode: effective,
+    });
+    if (!created || effective !== "detach") {
+      return created;
+    }
+    // `detach` 只写了磁盘上的新转录，还没有人承载它。用「按 id 重挂一条已有会话」
+    // 同一条路把它建成注册表里的一等公民：SessionStart（resume）照常触发，之后的
+    // 读写都能按新 id 找到它；原 entry 一个字段都不动。
+    await this.initialize({
+      ...entry.storedConfig,
+      workdir: entry.createdWorkdir,
+      restoreSessionId: created.sessionId,
+    });
+    return created;
   }
 
   private async rewindToMessage(

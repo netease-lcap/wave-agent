@@ -5552,13 +5552,12 @@ export const ChatApp: React.FC<ChatAppProps> = ({
    */
   const handleForkFromMessage = useCallback(
     (messageId: string) => {
-      // 生成回复期间那颗按钮已经置灰（见 `forkDisabled`），这里仍守着：置灰与
-      // hover 之间总有一帧能被点到，而此刻切走会把正在跑的这一轮丢下。
-      if (state.isStreaming) return;
+      // 生成回复期间照常可点（spec ui/message-actions.md 故事 3 场景 8）：派生之后
+      // 原对话那一轮停不停由宿主按自己的会话承载能力决定，页面不在这里挡。
       // 聚焦视图里渲染的是片段（`a2:b0`），切点得按转录里的原消息 id 找。
       requestFork(sourceMessageId(messageId));
     },
-    [state.isStreaming, requestFork],
+    [requestFork],
   );
 
   // 「把本轮转到后台」：与输入框里的 Ctrl/Cmd+B 是同一条命令、同一段宿主逻辑
@@ -7606,9 +7605,8 @@ export const ChatApp: React.FC<ChatAppProps> = ({
           onRewindToMessage={handleRewindToMessage}
           onForkFromMessage={handleForkFromMessage}
           forkDisabled={
-            state.isStreaming ||
-            (forkPending !== null &&
-              forkPending.sessionId === state.currentSession?.id)
+            forkPending !== null &&
+            forkPending.sessionId === state.currentSession?.id
           }
           onBackgroundCurrentTask={handleBackgroundCurrentTask}
           onOpenBackgroundTask={handleOpenBackgroundTask}

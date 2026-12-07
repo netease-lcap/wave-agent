@@ -123,7 +123,8 @@ export interface RemoteControlCliSession {
   /**
    * 从这条消息派生一条新会话（spec `ui/message-actions.md` 故事 3）：复制转录、
    * 切过去都由 SDK 的 `branchSession` 做，这里只负责把会话状态换到新的那条。
-   * 引擎不给（正在回复 / 空对话）时返回 null，页面据此说「暂时不能 Fork」。
+   * 这条宿主只有**一条会话槽位**（服务终端里那一条），正在跑一轮时走
+   * `"interrupt"` 档：先中断再切；空对话返回 null，页面说「暂时不能 Fork」。
    */
   branchSession(
     upToMessageId?: string,

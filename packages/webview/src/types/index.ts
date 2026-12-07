@@ -742,8 +742,10 @@ export interface MessageListProps {
    */
   onForkFromMessage?: (messageId: string) => void;
   /**
-   * Fork 此刻不可点：请求在飞（连点会生出两条会话），或本会话正在生成回复
-   * （这时切走会把正在跑的那一轮丢下）。置灰，而不是点了没反应。
+   * Fork 此刻不可点：一条 Fork 请求还在飞（连点会生出两条会话）。置灰，而不是
+   * 点了没反应。本会话正在生成回复**不再**是置灰的理由（spec
+   * ui/message-actions.md 故事 3 场景 8）：派生之后原对话那一轮停不停由宿主按
+   * 自己的会话承载能力决定。
    */
   forkDisabled?: boolean;
   /** 把这一轮正在前台跑的工具转到后台（CLI 的 Ctrl-B 在界面上的入口）。 */
@@ -823,8 +825,10 @@ export interface MessageProps {
   /** 从这条消息 Fork 出一条新会话（spec `ui/message-actions.md` 故事 3）。 */
   onForkFromMessage?: (messageId: string) => void;
   /**
-   * Fork 此刻不可点：请求在飞（连点会生出两条会话），或本会话正在生成回复
-   * （这时切走会把正在跑的那一轮丢下）。置灰，而不是点了没反应。
+   * Fork 此刻不可点：一条 Fork 请求还在飞（连点会生出两条会话）。置灰，而不是
+   * 点了没反应。本会话正在生成回复**不再**是置灰的理由（spec
+   * ui/message-actions.md 故事 3 场景 8）：派生之后原对话那一轮停不停由宿主按
+   * 自己的会话承载能力决定。
    */
   forkDisabled?: boolean;
   /**

@@ -436,6 +436,11 @@ export interface FakeModelServer {
    * `default` 先弹确认卡。
    */
   toolCall(name: string, input: Record<string, unknown>): void;
+  /**
+   * 让**下一次**请求的回复挂住，直到 `release()` —— 用来造一个确定的「正在生成」
+   * 窗口，测试不必靠 sleep 抢时序。
+   */
+  hold(): { release: () => void };
   /** Requests received so far that carried this substring in the payload. */
   sawRequest(match: string): boolean;
   close(): Promise<void>;
@@ -444,18 +449,24 @@ export interface FakeModelServer {
 export async function startFakeModelServer(): Promise<FakeModelServer> {
   const requests: Array<Record<string, unknown>> = [];
   let replies: string[] = ["OK"];
+  /** hold() 挂住的那一次回复：请求已记下，写出要等测试放行。 */
+  let held: Promise<void> | undefined;
+  let releaseHeld: (() => void) | undefined;
   /** 只对紧接着的那一次请求生效：工具结果回来后要落回文本回复，否则一轮跑不完。 */
   let nextTool: { name: string; input: Record<string, unknown> } | undefined;
 
   const server = http.createServer((req, res) => {
     let body = "";
     req.on("data", (c) => (body += c));
-    req.on("end", () => {
+    req.on("end", async () => {
       try {
         requests.push(JSON.parse(body) as Record<string, unknown>);
       } catch {
         requests.push({ raw: body });
       }
+      const gate = held;
+      held = undefined;
+      if (gate) await gate;
       const text =
         replies.length > 1 ? (replies.shift() as string) : replies[0];
       res.writeHead(200, {
@@ -530,9 +541,25 @@ export async function startFakeModelServer(): Promise<FakeModelServer> {
     toolCall: (name: string, input: Record<string, unknown>) => {
       nextTool = { name, input };
     },
+    hold: () => {
+      held = new Promise<void>((resolve) => {
+        releaseHeld = resolve;
+      });
+      return {
+        release: () => {
+          releaseHeld?.();
+          releaseHeld = undefined;
+        },
+      };
+    },
     sawRequest: (match: string) =>
       requests.some((r) => JSON.stringify(r).includes(match)),
-    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+    close: () => {
+      // 用例失败时闸门可能还挂着：先放行，否则 server.close 会等那条连接。
+      releaseHeld?.();
+      releaseHeld = undefined;
+      return new Promise<void>((resolve) => server.close(() => resolve()));
+    },
   };
 }
 
