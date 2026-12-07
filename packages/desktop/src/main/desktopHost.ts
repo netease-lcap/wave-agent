@@ -6668,7 +6668,9 @@ export class DesktopHost {
 
       case "forkSession":
         await this.handleForkSession(
-          msg.messageId as string,
+          // 不带切点 = 输入框里的 `/branch`（整段复制）；带了就是消息上那颗
+          // Fork（复制到该条所在轮的末尾）。
+          msg.messageId as string | undefined,
           msg.requestId as string | undefined,
           pid,
         );
@@ -9624,8 +9626,10 @@ export class DesktopHost {
   }
 
   /**
-   * 从这条消息 Fork 新会话（spec ui/message-actions.md 故事 3）：切点由界面给，
-   * SDK 会把它挪到那一轮的末尾再复制，宿主不校验锚点、也不截断什么。
+   * Fork 新会话：切点由界面给（spec ui/message-actions.md 故事 3），SDK 会把它
+   * 挪到那一轮的末尾再复制，宿主不校验锚点、也不截断什么。**不给切点**就是输入框
+   * 里的 `/branch`——从末尾整段复制（spec commands/branch-command.md「在界面里也
+   * 能整段另开一条」），两条入口在宿主这一侧是同一次调用。
    *
    * 与回滚同一条收尾路线：列表由 `pushPaneSessionState` 现取首屏那一页 —— 此刻
    * 这个 pane 的当前会话已经是新建的那一个。这里额外补一件事：`onSessionIdChange`
@@ -9635,7 +9639,7 @@ export class DesktopHost {
    * 草稿不用清：草稿按 sessionId 取键，换了会话就是另一格，本来就是空的。
    */
   private async handleForkSession(
-    messageId: string,
+    messageId: string | undefined,
     requestId?: string,
     paneId?: string,
   ): Promise<void> {
@@ -9647,7 +9651,7 @@ export class DesktopHost {
           command: "forkResult",
           paneId: pid,
           requestId,
-          messageId,
+          ...(messageId !== undefined ? { messageId } : {}),
           ok: false,
           error: "当前没有可用的会话",
         });
@@ -9666,8 +9670,10 @@ export class DesktopHost {
           command: "forkResult",
           paneId: pid,
           requestId,
-          messageId,
+          ...(messageId !== undefined ? { messageId } : {}),
           ok: true,
+          // 页面用它在提示里点名「已复制为「X」」。
+          title: created.title,
         });
       }
       // 走到这里 Fork 已经**成功**：会话换了、索引登记了。下面的收尾（推首屏、
@@ -9687,7 +9693,7 @@ export class DesktopHost {
           command: "forkResult",
           paneId: pid,
           requestId,
-          messageId,
+          ...(messageId !== undefined ? { messageId } : {}),
           ok: false,
           error: error instanceof Error ? error.message : String(error),
         });

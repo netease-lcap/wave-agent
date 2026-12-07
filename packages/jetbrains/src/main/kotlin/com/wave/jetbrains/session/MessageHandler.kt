@@ -355,7 +355,9 @@ class MessageHandler(
             // ── Fork ───────────────────────────────────────────────────
             // 与 rewind 同一条收尾路线：切会话 → 首屏重拉 → focusInput + scrollToBottom。
             "forkSession" -> {
-                val messageId = msg["messageId"]?.jsonPrimitive?.content ?: return
+                // 没有切点是合法输入：输入框里的 `/branch` 从末尾整段复制
+                // （spec commands/branch-command.md「在界面里也能整段另开一条」）。
+                val messageId = msg["messageId"]?.jsonPrimitive?.contentOrNull
                 val requestId = msg["requestId"]?.jsonPrimitive?.contentOrNull
                 handleForkSession(messageId, requestId)
             }
@@ -1473,13 +1475,16 @@ class MessageHandler(
         }
     }
 
-    // ── Fork: 从这条消息派生一段新对话 ──────────────────────────────────
+    // ── Fork: 派生一段新对话 ───────────────────────────────────────────
     //
     // 切点由界面给（用户点的那条消息），引擎负责把它挪到那一轮末尾再复制转录，
-    // 所以宿主不定位锚点、也不截断（spec ui/message-actions.md 故事 3）。
+    // 所以宿主不定位锚点、也不截断（spec ui/message-actions.md 故事 3）。没有切点
+    // 就是输入框里的 `/branch`：从末尾整段复制（spec
+    // commands/branch-command.md「在界面里也能整段另开一条」）。
     // 换会话后与 rewind 一样由 handleWebviewReady 现取首屏那一页；草稿清空是
-    // `session.inputContent = ""` —— 界面首屏拿到的就是这个字段。
-    private suspend fun handleForkSession(messageId: String, requestId: String?) {
+    // `session.inputContent = ""` —— 界面首屏拿到的就是这个字段。插件端不开第二个
+    // 面板：这个工具窗口原地换绑到新会话（拍板口径，见同一故事场景 5）。
+    private suspend fun handleForkSession(messageId: String?, requestId: String?) {
         var failure: String? = null
         val created = try {
             session.agent?.branchSession(messageId)
@@ -1494,7 +1499,7 @@ class MessageHandler(
             if (requestId != null) {
                 postMessage("forkResult", buildJsonObject {
                     put("requestId", requestId)
-                    put("messageId", messageId)
+                    if (messageId != null) put("messageId", messageId)
                     put("ok", false)
                     put("error", reason)
                 })
@@ -1506,8 +1511,11 @@ class MessageHandler(
         if (requestId != null) {
             postMessage("forkResult", buildJsonObject {
                 put("requestId", requestId)
-                put("messageId", messageId)
+                if (messageId != null) put("messageId", messageId)
                 put("ok", true)
+                // 界面用它在提示里点名「已复制为「X」」；`branchSession` 回的
+                // 第二项就是新会话的派生标题。
+                put("title", created.second)
             })
         }
         // 新会话的首屏由它自己现取（此刻 sessionId 已经被 sessionIdChange 换掉）。

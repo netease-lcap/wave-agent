@@ -170,6 +170,16 @@ export const HOST_SLASH_COMMANDS: readonly HostSlashCommandSpec[] = [
     runOnSelect: true,
     surfaces: ALL,
   },
+  {
+    // 与操作条上的「Fork」同一个机制，只是不带切点：整段复制到末尾
+    // （spec commands/branch-command.md「在界面里也能整段另开一条」）。
+    // 不带参数——标题按「<原标题> (Branch)」自动取，改名走 /rename；所以也没有
+    // argumentHint（那是「等用户补参数」的插入型才有的东西）。
+    id: "branch",
+    description: "复制整段对话到一条新会话并切过去",
+    runOnSelect: true,
+    surfaces: ALL,
+  },
   // `/model` 不在这里：模型入口自 2026-10-21 起是输入卡片底栏的选择器（见 spec
   // ui/model-selection.md），桌面 / IDE / 远控页都不再有这条命令；CLI 的 TUI 没有
   // 底栏，因此 `/model` 只留在它自己的命令表里（packages/code 的 AVAILABLE_COMMANDS）。

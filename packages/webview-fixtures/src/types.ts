@@ -1031,17 +1031,22 @@ export interface RewindResultMessage extends HostToWebviewMessageBase {
 }
 
 /**
- * 从这条消息 Fork 的回执（spec `ui/message-actions.md` 故事 3）。
+ * Fork 的回执（spec `ui/message-actions.md` 故事 3）。两个入口共用这一条：
+ * 操作条上的 Fork 带切点，输入框里的 `/branch` 不带（spec
+ * commands/branch-command.md「在界面里也能整段另开一条」）。
  *
  * 只回答「这次 Fork 成没成」：新会话的首屏、会话 id、草稿都走既有的「换了一条
  * 会话」那套消息（`updateCurrentSession` / `setInitialState`），这里不重复
- * 携带，免得两处快照互相打架。`messageId` 原样带回，方便失败时定位到哪一条。
+ * 携带，免得两处快照互相打架。`messageId` 原样带回，方便失败时定位到哪一条
+ * （`/branch` 没有切点，这个键就缺席）。`title` 只在成功时带：它是页面上那句「已
+ * 复制为「X」」里唯一的变量，页面自己拿不到新会话的标题。
  */
 export interface ForkResultMessage extends HostToWebviewMessageBase {
   command: "forkResult";
   requestId: string;
-  messageId: string;
+  messageId?: string;
   ok: boolean;
+  title?: string;
   error?: string;
 }
 

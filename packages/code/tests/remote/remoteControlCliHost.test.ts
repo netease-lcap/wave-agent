@@ -454,6 +454,10 @@ test("getSlashCommands narrows the SDK command to what the page renders", async 
     "tasks",
     "workflows",
     "rewind",
+    // `/branch` 整段复制：前台 CLI 这条只占一个会话槽位，但派生换的是「这条的
+    // 下一条」，不是把用户正看着的那条替换成磁盘上另一条（spec
+    // commands/branch-command.md 场景 9），所以它不跟着 `/resume` 一起被收窄。
+    "branch",
     "btw",
     // 聚焦视图是纯渲染层的折叠（spec ui/focus-view.md 场景 1），远控页也有这条
     // 入口 —— 它改的是当前会话的覆盖，不落盘，所以不占远端写白名单里的新方法

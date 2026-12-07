@@ -2027,6 +2027,34 @@ describe("remote page shim — the second batch", () => {
     });
     expect(page.banner()).toContain("Fork 失败：当前对话正在生成回复");
   });
+  it("branch: 没有切点时请求里不带 upToMessageId，成功后状态条点名新标题", async () => {
+    const page = await openPage();
+
+    // 输入框里的 `/branch`：整段复制，页面不知道切点（spec
+    // commands/branch-command.md「在界面里也能整段另开一条」场景 1）。
+    page.post({ command: "forkSession", requestId: "b1" });
+    await flush();
+    expect(lastRequest(page)).toMatchObject({
+      method: "branchSession",
+      params: {},
+    });
+    // 键干脆不出现：宿主按「有没有这个字段」分辨「从末尾」与「从某条消息」。
+    expect(lastRequest(page).params).not.toHaveProperty("upToMessageId");
+
+    page.reply({ sessionId: "new-session", title: "原标题 (Branch)" });
+    await flush();
+    // 回执里的 messageId 也缺席（页面不按它定位），title 才有。
+    expect(lastPost(page, "forkResult")).toMatchObject({
+      requestId: "b1",
+      ok: true,
+      title: "原标题 (Branch)",
+    });
+    expect(lastPost(page, "forkResult")).not.toHaveProperty("messageId");
+    // 这一端的承载物是状态条：换成哪一条 + 源对话还在 + 回哪儿找（场景 5 / 7）。
+    expect(page.banner()).toContain("已复制为「原标题 (Branch)」");
+    expect(page.banner()).toContain("源对话还在");
+    expect(page.banner()).toContain("/resume");
+  });
 
   it("/clear is clearMessages, and a host that cannot says so", async () => {
     const page = await openPage();

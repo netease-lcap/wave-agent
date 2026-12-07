@@ -25,15 +25,15 @@ function idsForAllSurfaces(): string[] {
   return HOST_SLASH_COMMANDS.map((command) => command.id);
 }
 
-test("每个入口拿到的正是它那份表：桌面 20 / VS Code 19 / JB 18 / 远控页 10", () => {
+test("每个入口拿到的正是它那份表：桌面 21 / VS Code 20 / JB 19 / 远控页 11", () => {
   // 数字是**能力盘点**，不是排版偏好：改动这张表就要连带确认对应入口真的能执行
   // 新加的那条（见下面的对齐用例），否则就是把一条点了没反应的行塞给用户。
-  expect(idsFor("desktop")).toHaveLength(20);
-  expect(idsFor("vscode")).toHaveLength(19);
-  expect(idsFor("jetbrains")).toHaveLength(18);
+  expect(idsFor("desktop")).toHaveLength(21);
+  expect(idsFor("vscode")).toHaveLength(20);
+  expect(idsFor("jetbrains")).toHaveLength(19);
   // 10 条，但**前台 CLI 承接时会少一条**（`/resume`，宿主在回包前自己删）：
   // 表的 `surfaces` 是入口的上限，宿主再收窄（commands/slash-commands.md 场景 4）。
-  expect(idsFor("remote-page")).toHaveLength(10);
+  expect(idsFor("remote-page")).toHaveLength(11);
 });
 
 test("各 GUI 入口的差异只有拍板的这五条", () => {
@@ -73,7 +73,7 @@ test("各 GUI 入口的差异只有拍板的这五条", () => {
   expect(jetbrains).toEqual(vscode.filter((id) => id !== "config"));
 });
 
-test("远控页只拿页面上真能执行的那 10 条，界面类的一条都不给", () => {
+test("远控页只拿页面上真能执行的那 11 条，界面类的一条都不给", () => {
   expect(idsFor("remote-page")).toEqual([
     "status",
     "context",
@@ -82,6 +82,9 @@ test("远控页只拿页面上真能执行的那 10 条，界面类的一条都�
     "tasks",
     "workflows",
     "rewind",
+    // `/branch` 与操作条上的 Fork 是同一条宿主通道，只是不带切点；页面这一侧
+    // 只发一条命令，切会话/重拉全在 shim 与机器侧（2026-12-07 拍板）。
+    "branch",
     "resume",
     "btw",
     // `/focus` 2026-12-01 加入：折叠是 webview 自己的渲染，不问宿主能力
@@ -107,7 +110,7 @@ test("远控页只拿页面上真能执行的那 10 条，界面类的一条都�
   }
 });
 
-test("远控页那 10 条对应的远端方法都在白名单里", () => {
+test("远控页那 11 条对应的远端方法都在白名单里", () => {
   // 「弹窗里有 ⇒ 点了真的有效」。页面上的命令最终都落成远端 RPC，白名单是那道
   // 唯一的门；把两者钉在一起，才不会出现「点了回 -32601，提示去升级机器版本」。
   const remoteMethods: Record<string, string[]> = {
@@ -119,6 +122,8 @@ test("远控页那 10 条对应的远端方法都在白名单里", () => {
     compact: ["compact"],
     workflows: ["getWorkflowRuns"],
     rewind: ["listRewindCheckpoints", "rewindToMessage"],
+    // 整段复制 = 同一条 `branchSession`，只是不带 `upToMessageId`。
+    branch: ["branchSession"],
     btw: ["askBtw"],
     clear: ["clearMessages"],
     // 读列表 + 打开一条：打开走的是 `initialize` 的 `restoreSessionId`
