@@ -384,6 +384,38 @@ function openToolName(message: Message): string | undefined {
 }
 
 /**
+ * 把这一轮的助手消息裁到「进行态这一段」（spec ui/focus-view.md 场景 3）。
+ *
+ * `segmentStartedAt` 是这一段的起点（毫秒时间戳）：被后台任务 / 子代理完成的通知
+ * 唤醒起来的是新的一段，唤醒前那一段连同等待的空档都不该算进卡头的时长与
+ * tokens。没有分段信息（`undefined`）就是整轮口径。
+ *
+ * 基准是时间戳而不是下标或消息 id：段起点由 SDK 打在被唤醒的那条注入行上
+ * （`Message.startsTurn`），而那条行是 `isMeta`、不在可见流里；时间戳两边都带，
+ * 压缩后同 id 重复也不会指错位置。
+ */
+function segmentOfRun(
+  run: Message[],
+  segmentStartedAt: number | undefined,
+): Message[] {
+  if (segmentStartedAt === undefined) return run;
+  // `>=`：边界那一刻写下消息也算进新的一段。
+  const from = run.findIndex(
+    (message) => timestampMs(message) >= segmentStartedAt,
+  );
+  // 这一段还没有助手消息（刚被唤醒、模型还没开口）：空，不是整轮 —— 卡头这时
+  // 该什么都不显示，而不是把上一段的数字搬过来。
+  if (from < 0) return [];
+  return run.slice(from);
+}
+
+/** 消息的毫秒时间戳；老转录 / 坏值当作 0（= 早于任何段起点）。 */
+function timestampMs(message: Message): number {
+  const parsed = Date.parse(message.timestamp);
+  return Number.isNaN(parsed) ? 0 : parsed;
+}
+
+/**
  * 这一轮开始的时刻（Unix ms）：本轮第一条助手消息的 `timestamp`。
  *
  * 只给进行态卡头的秒数用（spec ui/focus-view.md 场景 3）。取**这一轮**的第一条而
@@ -562,6 +594,20 @@ export function buildFocusItems(
    * 时退回列表末尾一行。
    */
   isCompacting?: boolean,
+  /**
+   * 进行态这一段的起点（毫秒时间戳），缺省 = 整轮口径。
+   *
+   * 有值说明这一轮**是被唤醒起来的新一段**：SDK 在开启新一段的那条注入行上
+   * 打了 `startsTurn`（轮末 drain 的后台任务通知、Stop 钩子续跑、空闲唤醒），
+   * 界面取它的 `timestamp` 当基准，卡头的时长与 tokens 都从这个时间点之后的第一条
+   * 助手消息重新起算（spec ui/focus-view.md 场景 3）。轮中注入的通知不打这个标，
+   * 这里就是 `undefined`，数字接着累加。
+   *
+   * 用时间戳而不是消息 id / 可见下标：段起点是运行时给的事实，随消息流一起保存，
+   * 所以压缩后同 id 重复、刷新重挂载都不会让它错位。它只改这两枚读数的基准，
+   * 不改卡的分组与身份（场景 2 的「轮结束不重排」）。
+   */
+  liveSegmentStartedAt?: number,
 ): FocusItems {
   const items: FocusItem[] = [];
   const rowIndexByMessageIndex: number[] = new Array(messages.length).fill(-1);
@@ -663,7 +709,9 @@ export function buildFocusItems(
     const liveTurn = isTailRun && !ended && isStreaming;
     // 进行态卡头那枚 tokens 是**本轮**累计（不是这张卡）：它要说的是「这一轮到
     // 现在流出了多少」。结算态不显示它，所以只在真还在跑时算。
-    const liveTokens = liveTurn ? estimateTurnTokens(run) : undefined;
+    // 这一段：唤醒过就只算唤醒之后（唤醒前那段与等待的空档都不算）。
+    const liveRun = liveTurn ? segmentOfRun(run, liveSegmentStartedAt) : run;
+    const liveTokens = liveTurn ? estimateTurnTokens(liveRun) : undefined;
 
     // 压缩块算不算过程按这一轮的形状算，不看 `liveTurn`（见 `foldableCompactions`）。
     const foldCompactions = foldableCompactions(run);
@@ -762,7 +810,7 @@ export function buildFocusItems(
         live,
         compacting: compactionFoldKey === foldKey,
         runningToolName,
-        liveStartedAt: live ? turnStartedAt(run) : undefined,
+        liveStartedAt: live ? turnStartedAt(liveRun) : undefined,
         liveTokens: live ? liveTokens : undefined,
       };
       items.push(foldItem);

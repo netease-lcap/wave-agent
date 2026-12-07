@@ -1583,7 +1583,8 @@ export class Agent {
         next.content,
         ...this.messageQueue.drainNotifications(),
       ];
-      await this.aiManager.injectTaskNotifications(allNotifications);
+      // 空闲期被唤醒：这一批通知开启的是新的一段（见 `Message.startsTurn`）。
+      await this.aiManager.injectTaskNotifications(allNotifications, true);
       await this.aiManager.sendAIMessage({ recursionDepth: 0 });
     } else {
       await this.sendMessage(next.content, next.images);

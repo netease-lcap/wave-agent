@@ -532,6 +532,68 @@ describe("buildFocusItems", () => {
     expect(folds[1].liveStartedAt).toBe(Date.parse("2025-01-01T00:00:00.000Z"));
   });
 
+  it("被后台通知唤醒的一段重新起算：时长与 tokens 都只算唤醒之后", () => {
+    const messages = [
+      {
+        ...assistant("a1", [tool("t1", "end"), text("甲乙丙丁")]),
+        timestamp: "2025-01-01T00:00:00.000Z",
+      },
+      {
+        ...assistant("a2", [text("戊己"), tool("t2", "running")]),
+        timestamp: "2025-01-01T00:10:00.000Z",
+      },
+    ];
+
+    // 没有分段信息：整轮口径 —— 唤醒前那一段与等待的十分钟空档都算进来
+    // （2026-03 之前的行为）。
+    const wholeFolds = foldsOf(buildFocusItems(messages, true, true).items);
+    const whole = wholeFolds[wholeFolds.length - 1];
+    expect(whole.live).toBe(true);
+    expect(whole.liveStartedAt).toBe(Date.parse("2025-01-01T00:00:00.000Z"));
+    expect(whole.liveTokens).toBe(6);
+
+    // 段起点落在第二条消息上（唤醒行带 `startsTurn`，它的 timestamp 就是段起点 ——
+    // 由 MessageList 从消息流里读出来传进来）：卡还是同一张 —— 通知不切断这一轮
+    // 的分组 —— 但两枚读数都从唤醒后的第一条助手消息重新起算。
+    const segmentFolds = foldsOf(
+      buildFocusItems(
+        messages,
+        true,
+        true,
+        undefined,
+        undefined,
+        undefined,
+        Date.parse("2025-01-01T00:10:00.000Z"),
+      ).items,
+    );
+    const segment = segmentFolds[segmentFolds.length - 1];
+    expect(segment.key).toBe(whole.key);
+    expect(segment.liveStartedAt).toBe(Date.parse("2025-01-01T00:10:00.000Z"));
+    expect(segment.liveTokens).toBe(2);
+  });
+
+  it("段起点之后还没有助手消息时两枚读数都不显示", () => {
+    const messages = [
+      assistant("a1", [text("甲乙丙丁"), tool("t1", "running")]),
+    ];
+    // 刚被唤醒、模型还没开口：段起点落在唯一那条助手消息之后，段内为空。
+    const fold = foldsOf(
+      buildFocusItems(
+        messages,
+        true,
+        true,
+        undefined,
+        undefined,
+        undefined,
+        Date.parse("2025-01-01T00:00:30.000Z"),
+      ).items,
+    )[0];
+
+    expect(fold.live).toBe(true);
+    expect(fold.liveStartedAt).toBeUndefined();
+    expect(fold.liveTokens).toBe(0);
+  });
+
   it("轮首消息的 timestamp 解析不出来时不带开始时刻（界面就不显示秒数）", () => {
     const messages = [
       {

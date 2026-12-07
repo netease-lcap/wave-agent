@@ -167,6 +167,72 @@ describe("ChatInterface Loading State", () => {
     );
   });
 
+  it("restarts the count after a background notification woke a new turn", () => {
+    // 主 agent 收尾时子代理完成的通知把它唤醒：这是**新的一轮**（spec
+    // core/background-task-notification.md 场景 9），数字从 0 重新涨。通知行
+    // 本身也是 isMeta，与轮中注入的记忆 / 技能列表同形 —— 唯一的区别是 SDK 给
+    // 它打了 `startsTurn`（轮末 drain 会在同一次循环里再跑一轮，isLoading 全程
+    // 都是 true，没有边沿可看）。所以整段 loading 一直为 true，切段只认这个标。
+    const beforeWake = [
+      {
+        id: "u1",
+        role: "user",
+        blocks: [{ type: "text", content: "跑一下测试" }],
+        timestamp: "2026-01-01T00:00:00.000Z",
+      },
+      {
+        id: "a1",
+        role: "assistant",
+        blocks: [{ type: "text", content: "先跑一遍", stage: "end" }],
+        timestamp: "2026-01-01T00:00:01.000Z",
+      },
+    ];
+    vi.mocked(useInputManager).mockReturnValue(
+      mockInputManager as unknown as ReturnType<typeof useInputManager>,
+    );
+    vi.mocked(useTasks).mockReturnValue(
+      [] as unknown as ReturnType<typeof useTasks>,
+    );
+
+    vi.mocked(useChat).mockReturnValue({
+      ...mockChatContext,
+      isLoading: true,
+      messages: beforeWake,
+    } as unknown as ChatContextType);
+    const view = render(<ChatInterface />);
+    expect(view.lastFrame()).toMatch(
+      new RegExp(`${MARK} Working \\| 4 tokens \\| Esc to abort`),
+    );
+
+    // 被通知唤醒：通知行（startsTurn）+ 唤醒后新的响应。数字只算唤醒之后的 2。
+    // 注意 loading 一直是 true —— 场景 9 就是这条路径，没有下降沿。
+    vi.mocked(useChat).mockReturnValue({
+      ...mockChatContext,
+      isLoading: true,
+      messages: [
+        ...beforeWake,
+        {
+          id: "n1",
+          role: "user",
+          isMeta: true,
+          startsTurn: true,
+          blocks: [],
+          timestamp: "2026-01-01T00:00:20.000Z",
+        },
+        {
+          id: "a2",
+          role: "assistant",
+          blocks: [{ type: "text", content: "醒了", stage: "streaming" }],
+          timestamp: "2026-01-01T00:10:00.000Z",
+        },
+      ],
+    } as unknown as ChatContextType);
+    view.rerender(<ChatInterface />);
+    expect(view.lastFrame()).toMatch(
+      new RegExp(`${MARK} Working \\| 2 tokens \\| Esc to abort`),
+    );
+  });
+
   it("should not show loading indicator when isLoading is false", () => {
     vi.mocked(useChat).mockReturnValue({
       ...mockChatContext,

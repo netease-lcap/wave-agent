@@ -3799,7 +3799,12 @@ ${question}`;
           messageQueue.hasNotifications() &&
           !isCurrentlyAborted
         ) {
-          await this.injectTaskNotifications(messageQueue.drainNotifications());
+          // 这一批通知开启的是**新的一段**：界面据此把进行态的秒数与 tokens 从
+          // 它之后重新起算（spec ui/focus-view.md 场景 3）。轮中那次 drain 不标。
+          await this.injectTaskNotifications(
+            messageQueue.drainNotifications(),
+            true,
+          );
           // Re-assert loading state before restarting: if this turn was
           // aborted, abortAIMessage already reset loading to false, and the
           // restart below continues the conversation — the UI must show
@@ -4070,6 +4075,11 @@ ${question}`;
    */
   public async injectTaskNotifications(
     xmls: readonly string[],
+    /**
+     * 这批通知开启新的一段（轮末 drain / 空闲唤醒）。轮中 drain 不传：那一轮
+     * 从头到尾是一段，见 `Message.startsTurn`。
+     */
+    startsTurn = false,
   ): Promise<number> {
     let injected = 0;
     for (const xml of xmls) {
@@ -4085,6 +4095,7 @@ ${question}`;
         outputFile: block.outputFile,
         result: block.result,
         usage: block.usage,
+        ...(startsTurn && { startsTurn }),
       });
       injected++;
     }
@@ -4104,7 +4115,12 @@ ${question}`;
       "插件在这一轮收尾时提醒（不是用户说的话，也不是错误）：",
       ...contexts.map((text) => `- ${text}`),
     ].join("\n");
-    this.messageManager.addUserMessage({ content, isMeta: true });
+    // 这条注入同样开启新的一段：界面把它之后的内容当成新的计时/计量单位。
+    this.messageManager.addUserMessage({
+      content,
+      isMeta: true,
+      startsTurn: true,
+    });
   }
 
   /**

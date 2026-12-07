@@ -109,6 +109,55 @@ test.describe("focus fold card shows the live turn's elapsed time", () => {
     await expect(head).not.toContainText("次工具调用");
   });
 
+  test("woken by a background notification: the two readouts restart", async ({
+    webviewPage,
+  }) => {
+    const injector = new MessageInjector(webviewPage);
+    await initFocus(injector, true);
+
+    // 主 agent 收尾时后台任务完成的通知把它唤醒。宿主 `isStreaming` 全程是 true
+    // （轮末注入重启发生在同一次循环里），界面没有边沿可看 —— 段起点是 SDK 打在
+    // 通知行上的 `startsTurn`，随消息流一起下来，所以这里只推消息、不动流式信号。
+    await injector.updateMessages([
+      ...buildLiveTurn("running", "先看看这个文件里都写了什么，再决定要不要改"),
+      // 后台任务 / 子代理完成的通知：role=user + isMeta，列表把它整个滤掉。
+      {
+        id: "n1",
+        role: "user",
+        isMeta: true,
+        startsTurn: true,
+        timestamp: timestampAgo(0),
+        blocks: [],
+      },
+      {
+        id: "a1",
+        role: "assistant",
+        timestamp: timestampAgo(0),
+        // 唤醒后的第一条助手消息：只有一次还在跑的工具调用，不打断这张卡的分组。
+        blocks: [
+          {
+            type: "tool",
+            stage: "running",
+            name: "Bash",
+            parameters: JSON.stringify({ command: "sleep 100" }),
+          },
+        ],
+      },
+    ] as unknown as Message[]);
+
+    const head = webviewPage.getByTestId("focus-fold-head").first();
+    await expect(head).toContainText("正在执行 Bash");
+
+    // 秒数从唤醒那一刻重新起算（不是 35 秒，也不是等待的那段空档）。
+    const restarted = elapsedSeconds(await head.textContent());
+    expect(restarted).not.toBeNull();
+    expect(restarted!).toBeLessThanOrEqual(4);
+
+    // tokens 只算唤醒之后那一段：工具入参 23 字符按 2 字符/token 估 12。唤醒前的
+    // 正文（20 个 CJK）不再算进来 —— 整轮口径会是 32。
+    await expect(head).toContainText("12 tokens");
+  });
+
   test("finished turn: head falls back to the settled counts, no duration", async ({
     webviewPage,
   }) => {
