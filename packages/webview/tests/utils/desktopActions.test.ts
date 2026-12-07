@@ -20,19 +20,21 @@ const isSettings = (
 const labels = (actions: DesktopAction[]) => actions.map((a) => a.label);
 
 describe("buildDesktopActions", () => {
-  it("未登录时不含创作集（10 条），可见时 11 条且排在导航组末尾", () => {
+  it("未登录时不含创作集（12 条），可见时 13 条，两条焦点跳转恒定在导航组末尾", () => {
     const withoutArtifacts = buildDesktopActions({ artifactsVisible: false });
-    expect(withoutArtifacts).toHaveLength(10);
+    expect(withoutArtifacts).toHaveLength(12);
     expect(withoutArtifacts.map((a) => a.key)).not.toContain("artifacts");
 
     const withArtifacts = buildDesktopActions({ artifactsVisible: true });
-    expect(withArtifacts).toHaveLength(11);
+    expect(withArtifacts).toHaveLength(13);
     const navigation = withArtifacts.filter((a) => a.group === "navigation");
-    expect(navigation[navigation.length - 1].key).toBe("artifacts");
+    // 焦点跳转与账号无关（左栏与输入框任何账号都有），所以排在创作集之后恒存在。
     expect(navigation.map((a) => a.key)).toEqual([
       "newSession",
       "pluginMarket",
       "artifacts",
+      "focusSidebar",
+      "focusComposer",
     ]);
   });
 
@@ -43,7 +45,29 @@ describe("buildDesktopActions", () => {
       .map((a) => a.group)
       .lastIndexOf("navigation");
     expect(firstSettings).toBeGreaterThan(lastNavigation);
-    expect(lastNavigation).toBe(2);
+    expect(lastNavigation).toBe(4);
+  });
+
+  it("焦点跳转类附带落点 kind，别名覆盖 jump / 跳转 / 侧栏 / 输入框", () => {
+    const all = buildDesktopActions({ artifactsVisible: true });
+    const byKey = (key: string) => all.find((a) => a.key === key);
+
+    expect(byKey("focusSidebar")?.target).toEqual({ kind: "focusSidebar" });
+    expect(byKey("focusComposer")?.target).toEqual({ kind: "focusComposer" });
+
+    // 「jump」与「跳转」是界面文案里不出现的说法（spec 故事 4 场景 1/4）。
+    expect(labels(matchDesktopActions(all, "jump"))).toEqual([
+      "跳到左栏",
+      "跳到输入框",
+    ]);
+    expect(labels(matchDesktopActions(all, "跳转"))).toEqual([
+      "跳到左栏",
+      "跳到输入框",
+    ]);
+    expect(labels(matchDesktopActions(all, "侧栏"))).toEqual(["跳到左栏"]);
+    expect(labels(matchDesktopActions(all, "composer"))).toEqual([
+      "跳到输入框",
+    ]);
   });
 
   it("设置项顺序与 NAV_GROUPS 一致，且分组副标题正确", () => {

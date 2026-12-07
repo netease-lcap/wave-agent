@@ -1,10 +1,14 @@
 import { NAV_GROUPS, type NavKey } from "../components/SettingsPage";
 
-/** 一条操作的落点：新建、整页视图、或设置页的某个导航分组。 */
+/** 一条操作的落点：新建、整页视图、焦点落点、或设置页的某个导航分组。 */
 export type DesktopActionTarget =
   | { kind: "newSession" }
   | { kind: "pluginMarket" }
   | { kind: "artifacts" }
+  /** 焦点跳转：把焦点搬到左栏的对话行（不换对话、不换页） */
+  | { kind: "focusSidebar" }
+  /** 焦点跳转：把焦点搬到当前对话的输入框 */
+  | { kind: "focusComposer" }
   | { kind: "settings"; nav: NavKey };
 
 export interface DesktopAction {
@@ -46,6 +50,44 @@ const navigationActions: DesktopAction[] = [
     groupLabel: "",
     hints: ["创作集", "artifacts", "作品", "画廊"],
     target: { kind: "artifacts" },
+  },
+  // 两条焦点跳转（spec desktop-search-palette.md 故事 4）。它们不改当前对话、
+  // 不换页，只把焦点搬到页面上的某一块 —— 用户最常见的用法是「跳到左栏，接着
+  // 用 ↑/↓ 选会话删掉」与「跳回输入框接着打字」。别名里必须有 jump / 跳转 /
+  // 侧栏这类界面文案里不出现的说法，否则中文界面里按英文词搜不到。
+  {
+    key: "focusSidebar",
+    label: "跳到左栏",
+    group: "navigation",
+    groupLabel: "",
+    hints: [
+      "跳转",
+      "左栏",
+      "侧栏",
+      "侧边栏",
+      "导航",
+      "jump",
+      "sidebar",
+      "focus",
+    ],
+    target: { kind: "focusSidebar" },
+  },
+  {
+    key: "focusComposer",
+    label: "跳到输入框",
+    group: "navigation",
+    groupLabel: "",
+    hints: [
+      "跳转",
+      "输入框",
+      "输入区",
+      "打字",
+      "jump",
+      "input",
+      "composer",
+      "focus",
+    ],
+    target: { kind: "focusComposer" },
   },
 ];
 

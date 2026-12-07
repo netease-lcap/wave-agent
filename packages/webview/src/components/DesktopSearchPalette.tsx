@@ -11,6 +11,8 @@ import {
   NewSessionIcon,
   SearchIcon,
   SettingsGlobalIcon,
+  SidebarExpandIcon,
+  SlashBoxIcon,
   SettingsHooksIcon,
   SettingsMcpIcon,
   SettingsPersonalizationIcon,
@@ -50,6 +52,10 @@ const iconForAction = (action: DesktopAction): PaletteIcon => {
       return SettingsPluginsIcon;
     case "artifacts":
       return ArtifactsIcon;
+    case "focusSidebar":
+      return SidebarExpandIcon;
+    case "focusComposer":
+      return SlashBoxIcon;
     case "settings":
       switch (target.nav) {
         case "global":

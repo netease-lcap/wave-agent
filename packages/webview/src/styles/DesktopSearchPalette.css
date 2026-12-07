@@ -117,6 +117,10 @@ html[data-theme="dark"] .desktop-search-palette-row.is-selected {
 
 .desktop-search-palette-icon {
   flex: none;
+  /* 行首图标一律 16px：设置类与导航类的矢量都是 16 画板，只有输入框那颗
+     （`SlashBoxIcon`）自带 20 —— 在这里统一量尺，不另开特例。 */
+  width: 16px;
+  height: 16px;
   color: var(--cc-text-secondary, #6c7076);
 }
 
