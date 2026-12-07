@@ -29,6 +29,10 @@ export const formatDuration = (ms: number): string => {
   if (ms < 60000) return `${Math.round(ms / 1000)}s`;
   const minutes = Math.floor(ms / 60000);
   const seconds = Math.round((ms % 60000) / 1000);
+  // 满 1 小时换成小时档，与折叠卡头的 formatElapsedSeconds 同一口径 —— 否则
+  // 同一段耗时在后台任务面板写 `130m 0s`、在卡头写 `2h 10m 0s`。
+  if (minutes >= 60)
+    return `${Math.floor(minutes / 60)}h ${minutes % 60}m ${seconds}s`;
   return `${minutes}m ${seconds}s`;
 };
 
