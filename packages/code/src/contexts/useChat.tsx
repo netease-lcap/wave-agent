@@ -1681,7 +1681,12 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({
     ): Promise<{ sessionId: string; title: string } | null> => {
       const agent = agentRef.current;
       if (!agent) return null;
-      const branched = await agent.branchSession(undefined, { upToMessageId });
+      // 前台 CLI 的远控页只有一条会话槽位（页面看的就是终端里这一条），所以正在
+      // 跑一轮时先中断再切（spec ui/message-actions.md 故事 3 场景 8）。
+      const branched = await agent.branchSession(undefined, {
+        upToMessageId,
+        mode: "interrupt",
+      });
       if (!branched) return null;
       setSessionId(agent.sessionId);
       setWorkingDirectory(agent.currentWorkdir);

@@ -191,6 +191,71 @@ describe("real host · session lifecycle", () => {
     );
   });
 
+  it("forks while a turn is still generating: the original turn still finishes", async () => {
+    await openProject(dirA);
+    const sourceId = ctx.paneSessionId() as string;
+    model.reply("原对话的回复。");
+    // 把这一次回复挂住，造一个**确定**的「正在生成」窗口 —— 不靠 sleep 抢时序。
+    const held = model.hold();
+    // 不 await：这一轮的回复被闸门挂着，sendMessage 要等整轮结束才回。
+    const sendPromise = ctx.host.handleWebviewMessage({
+      command: "sendMessage",
+      text: "你好",
+    });
+    const userPush = await ctx.waitFor("appendMessage", {
+      predicate: (m) => {
+        const message = m.message as { role?: string; isMeta?: boolean };
+        return message.role === "user" && !message.isMeta;
+      },
+    });
+    const messageId = (userPush.message as { id: string }).id;
+
+    // 生成期间那颗 Fork 照常可点（spec ui/message-actions.md 故事 3 场景 8）。
+    await ctx.host.handleWebviewMessage({
+      command: "forkSession",
+      messageId,
+      requestId: "fork-streaming",
+    });
+    const result = await ctx.waitFor("forkResult", {
+      predicate: (m) => m.requestId === "fork-streaming",
+    });
+    expect(result.ok).toBe(true);
+
+    // 桌面端能同时持有两条会话：新会话被绑到这个 pane 上，原会话留在原处继续跑。
+    await ctx.waitFor("setInitialState", {
+      predicate: (m) => {
+        const id = (m.session as { id?: string } | undefined)?.id;
+        return id !== undefined && id !== sourceId;
+      },
+    });
+    expect(ctx.paneSessionId()).not.toBe(sourceId);
+
+    // 放行模型：原对话那一轮没有被中断，回复照常落进**它自己**的转录。
+    held.release();
+    await sendPromise;
+    const deadline = Date.now() + 15_000;
+    const readAll = () =>
+      transcriptFiles(dirA).map((f) => readFileSync(f, "utf-8"));
+    while (
+      Date.now() < deadline &&
+      !readAll().some((b) => b.includes("原对话的回复。"))
+    ) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+
+    const bodies = readAll();
+    expect(bodies).toHaveLength(2);
+    // 只有原会话收到那句回复 —— 它跑完了，且没有被截断。
+    const withReply = bodies.filter((b) => b.includes("原对话的回复。"));
+    expect(withReply).toHaveLength(1);
+    expect(withReply[0]).toContain("你好");
+    // 派生会话拿到的是复制到切点为止的那一段：有用户消息，没有之后才生成的回复。
+    const forkedBody = bodies.find(
+      (b) => !b.includes("原对话的回复。"),
+    ) as string;
+    expect(forkedBody).toContain("你好");
+  });
+
   it("restores a historical session's context from its transcript", async () => {
     await openProject(dirA);
     await ctx.turn("第一条");

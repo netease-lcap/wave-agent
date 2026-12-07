@@ -1960,18 +1960,38 @@ export class Agent {
    * @param options.upToMessageId - 「从这条消息 Fork」的切点（spec
    *        `ui/message-actions.md`）：只复制到这条消息**所在那一轮结束**为止。
    *        不给就从末尾派生，即 CLI 的 `/branch`。
-   * @returns 新会话的 id 与标题；空对话或正在跑一轮时返回 null（什么都不做）。
+   * @param options.mode - 派生之后当前这条会话怎么办（spec `ui/message-actions.md`
+   *        故事 3 场景 8）。`"switch"`（默认）：复制完切过去，本会话正在跑一轮时
+   *        放弃并返回 null（`/clear`、`/rewind` 同一口径，也是 `/branch` 的既有
+   *        行为）。`"interrupt"`：同样是切过去，但正在跑一轮时先把这一轮中断——
+   *        只有一条会话槽位的宿主（VS Code、JetBrains、前台 CLI 的远控页）只能
+   *        这么办。`"detach"`：只复制转录、把新 id 交回去，当前会话一个字都不动
+   *        （桌面端、daemon 这类能同时持有两条会话的宿主自己另开一路承载，原对话
+   *        那一轮照常跑完）。
+   * @returns 新会话的 id 与标题；空对话、或 `"switch"` 档正在跑一轮时返回 null。
    */
   public async branchSession(
     name?: string,
-    options?: { upToMessageId?: string },
+    options?: {
+      upToMessageId?: string;
+      mode?: "switch" | "interrupt" | "detach";
+    },
   ): Promise<{ sessionId: string; title: string } | null> {
-    // 与 `/clear`、`/rewind` 同一口径：不在回复中途把会话换走，直接忽略。
-    if (this.aiManager.isLoading) {
-      return null;
-    }
+    const mode = options?.mode ?? "switch";
     if (this.messageManager.getMessages().length === 0) {
       return null;
+    }
+    if (mode !== "detach" && this.aiManager.isLoading) {
+      // `"switch"`：与 `/clear`、`/rewind` 同一口径，不在回复中途把会话换走。
+      if (mode === "switch") {
+        return null;
+      }
+      // `"interrupt"`：宿主只有一条会话槽位，Fork 只能先把这一轮收掉。待发队列
+      // 一并清掉、不续跑——那些消息属于原对话，不该被带进派生会话。
+      this.abortMessage({ clearQueue: true, resumeQueue: false });
+      // 让中断信号先走完它的收尾（流式块 finalize、会话保存）再复制、再换会话，
+      // 否则那些收尾会落到刚恢复出来的新会话上。与回合内让路同一个写法。
+      await new Promise((resolve) => setImmediate(resolve));
     }
 
     // 复制之前，到目前为止产生的一切都得在盘上。
@@ -2003,6 +2023,12 @@ export class Agent {
       this.messageManager.getTranscriptPath(),
       options?.upToMessageId,
     );
+
+    // `"detach"`：只交出新 id，当前 agent 不换绑——承载新会话是宿主的事（桌面端
+    // 再 spawn 一个、daemon 在注册表里另开一条），原对话照旧跑它的那一轮。
+    if (mode === "detach") {
+      return { sessionId: newSessionId, title };
+    }
 
     // 走 restore 才让新会话是一等公民：SessionStart（source: resume）照常触发，
     // 各个 manager 也从这里起跟着新 id 走。

@@ -3533,7 +3533,7 @@
         )
           .then(function (created) {
             if (!created || typeof created.sessionId !== "string")
-              throw new Error("当前对话正在生成回复，暂时不能 Fork");
+              throw new Error("这条对话还没有可复制的消息");
             sessionId = created.sessionId;
             post({
               command: "forkResult",

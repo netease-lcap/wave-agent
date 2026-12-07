@@ -552,17 +552,21 @@ export class StdioAgent {
 
   /**
    * 「从这条消息 Fork」（spec ui/message-actions.md）：复制转录到该消息**所在
-   * 那一轮结束**为止，切到新会话；原会话一字不动。不给切点就是从末尾派生，与
-   * CLI 的 `/branch` 同一个操作。
+   * 那一轮结束**为止；不给切点就是从末尾派生，与 CLI 的 `/branch` 同一个操作。
    *
-   * 返回新会话的 id 与标题；空对话或正在跑一轮时是 null（什么都没发生）。
+   * `mode` 决定派生之后当前这条会话怎么办（见 `Agent.branchSession`）：桌面端与
+   * 远控页不传，由宿主按自己的会话承载能力决定；只有一条会话槽位的宿主显式传
+   * `"interrupt"`。
+   *
+   * 返回新会话的 id 与标题；空对话、或 `"switch"` 档正在跑一轮时是 null。
    */
   async branchSession(
     upToMessageId?: string,
+    mode?: "switch" | "interrupt" | "detach",
   ): Promise<{ sessionId: string; title: string } | null> {
     return (await this.client.request(
       "branchSession",
-      { upToMessageId },
+      { upToMessageId, mode },
       this.sessionId,
     )) as { sessionId: string; title: string } | null;
   }

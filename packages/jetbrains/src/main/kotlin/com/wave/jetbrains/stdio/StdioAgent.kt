@@ -451,7 +451,13 @@ class StdioAgent(
         // 先按类型收窄：JsonNull 与缺失走同一条「这次没有」的路。
         val result = client.request(
             "branchSession",
-            buildJsonObject { if (upToMessageId != null) put("upToMessageId", upToMessageId) },
+            buildJsonObject {
+                if (upToMessageId != null) put("upToMessageId", upToMessageId)
+                // 这个插件端只有一条会话槽位：换会话就是同一个 agent 换绑
+                // sessionId，所以正在跑一轮时只能先把它中断（spec
+                // ui/message-actions.md 故事 3 场景 8）。
+                put("mode", "interrupt")
+            },
             sessionId,
         ) as? JsonObject ?: return null
         val newSessionId = result["sessionId"]?.jsonPrimitive?.contentOrNull ?: return null

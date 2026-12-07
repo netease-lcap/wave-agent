@@ -2017,7 +2017,9 @@ describe("remote page shim — the second batch", () => {
 
     page.post({ command: "forkSession", messageId: "a1", requestId: "f2" });
     await flush();
-    // 引擎不受理（正在回复 / 会话里没有消息）时回包是空。
+    // 引擎不受理（会话里没有消息）时回包是空——「正在回复」不再是拒绝的理由，
+    // 宿主按自己的会话承载能力决定要不要先中断那一轮（spec ui/message-actions.md
+    // 故事 3 场景 8）。
     page.reply(null);
     await flush();
 
@@ -2025,7 +2027,7 @@ describe("remote page shim — the second batch", () => {
       requestId: "f2",
       ok: false,
     });
-    expect(page.banner()).toContain("Fork 失败：当前对话正在生成回复");
+    expect(page.banner()).toContain("Fork 失败：这条对话还没有可复制的消息");
   });
   it("branch: 没有切点时请求里不带 upToMessageId，成功后状态条点名新标题", async () => {
     const page = await openPage();

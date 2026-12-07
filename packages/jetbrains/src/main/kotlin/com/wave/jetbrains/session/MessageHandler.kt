@@ -1494,8 +1494,10 @@ class MessageHandler(
             null
         }
         if (created == null) {
-            // null 有两种来路：引擎不受理（正在回复 / 没有消息），或上面那次异常。
-            val reason = failure ?: "当前对话正在生成回复，暂时不能 Fork"
+            // null 有两种来路：引擎不受理（没有消息），或上面那次异常。「正在
+            // 回复」不再是一种：`branchSession` 带的是 `interrupt` 档，那一轮会先
+            // 被中断（spec ui/message-actions.md 故事 3 场景 8）。
+            val reason = failure ?: "当前对话还没有可复制的消息"
             if (requestId != null) {
                 postMessage("forkResult", buildJsonObject {
                     put("requestId", requestId)
