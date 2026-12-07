@@ -386,6 +386,14 @@ describe("聚焦视图", () => {
       sendCommand("compactionStateChange", { isCompacting: true });
     });
 
+    // 卡头文案跟着换成「正在压缩」（spec ui/focus-view.md 场景 3）：这段时间
+    // 模型在给历史写摘要，既不在推理这次答复、也不在执行工具。
+    await waitFor(() =>
+      expect(screen.getByTestId("focus-fold-head")).toHaveTextContent(
+        "正在压缩",
+      ),
+    );
+
     // 收起态：卡内内容不渲染，「正在压缩对话」不再单独占卡外一行。
     expect(screen.queryByTestId("compaction-hint")).not.toBeInTheDocument();
 
