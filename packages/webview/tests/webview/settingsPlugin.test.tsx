@@ -1677,7 +1677,8 @@ describe("SettingsPage 插件市场视图", () => {
 
 /**
  * 设计师 2026-11-16 两条评论：点 `input.settings-text-input.settings-plugin-search`
- * 「优化搜索框样式和」，再点 `div.desktop-sidebar-search-field`「这里保持一致」——
+ * 「优化搜索框样式和」，再点 `div.desktop-sidebar-search-field`「这里保持一致」（该 class
+ * 已随侧栏搜索框删除）——
  * 桌面端搜索框改成与侧栏「搜索会话」字段同一形制（外层字段盒 + 放大镜 + 有内容时的
  * 清空键），插件端维持原来的单颗 input。这里钉住结构与清空行为。
  */

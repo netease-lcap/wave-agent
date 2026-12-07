@@ -1,10 +1,9 @@
-import React, { useState, useRef, useEffect, useMemo, RefObject } from "react";
+import React, { useState, useRef, useEffect, RefObject } from "react";
 import { Tooltip } from "./Tooltip";
 import { ChevronIcon } from "./ChevronIcon";
 import { FolderIcon } from "./FolderIcon";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { SessionRenameDialog } from "./SessionRenameDialog";
-import { SidebarSessionSearch } from "./SidebarSessionSearch";
 import { AccountCard, type AccountCardAccount } from "./AccountCard";
 import { CodewaveLogo } from "./CodewaveLogo";
 import {
@@ -19,24 +18,18 @@ import {
   SettingsPluginsIcon,
   ArtifactsIcon,
   StatusDotIcon,
+  SearchIcon,
 } from "./HeaderIcons";
 import { useRovingMenu } from "../utils/useRovingMenu";
 import { useClickOutside } from "../utils/useClickOutside";
 import { useAnchoredMenuStyle } from "../utils/anchoredMenu";
 import { resolveCredentialKind } from "../utils/credential";
 import { useHostMessage } from "../utils/useHostMessage";
-import type { SessionContentMatch } from "wave-webview-fixtures";
 import {
   worktreeDeleteWarning,
   WORKTREE_DELETE_CHECKING,
 } from "../utils/worktreeDeleteWarning";
 import { isMacHiddenTitlebar } from "../utils/platform";
-import {
-  EMPTY_SESSION_FILTER,
-  filterSessionTree,
-  isSessionFilterActive,
-  type SessionFilterState,
-} from "../utils/sessionFilter";
 import { useDesktopChrome } from "./DesktopChromeContext";
 import type {
   DesktopSessionGroup,
@@ -59,55 +52,6 @@ export const SESSION_DRAG_MIME = "application/x-wave-session";
  * wedged host in bounded time.
  */
 export const WORKTREE_CHANGES_TIMEOUT_MS = 8000;
-
-/**
- * 正文搜索的关键词下限与防抖（spec desktop-sessions.md「侧栏会话内容搜索」场景
- * 1）。单字符几乎命中每一条会话，扫一遍全部转录只为给出一屏无用的结果；300ms
- * 让「边打字边扫盘」变成「停下才扫」。
- */
-export const CONTENT_SEARCH_MIN_CHARS = 2;
-export const CONTENT_SEARCH_DEBOUNCE_MS = 300;
-
-/** 「内容命中」区要渲染的东西（spec 场景 5/6/8），渲染期由回包派生，不单独存。 */
-interface ContentSearchState {
-  matches: SessionContentMatch[];
-  searching: boolean;
-  /** 搜索失败（宿主从没回包 / 读了盘但整次失败）——显示「重试」，不显示「无结果」。 */
-  failed: boolean;
-  /** 触顶（会话数或片段数上限）时提示「结果过多」。 */
-  truncated: boolean;
-}
-
-/**
- * 宿主回过的那一份结果，连同它属于「哪个关键词 + 哪一组会话」。
- *
- * 这份身份就是「搜索中」的判据：这个词在这组会话上还没有回包 ⇒ 正在搜索。用
- * 身份而不是一个布尔标志，effect 里就不必再同步 setState 去「先切到搜索中」。
- */
-interface ContentSearchResult extends Omit<ContentSearchState, "searching"> {
-  query: string;
-  sessionKey: string;
-}
-
-/**
- * 由「最后一次回包」派生这一帧显示的东西。关键词变了或会话集合变了，那份回包即
- * 过期：命中数据只当底片留着（改词时界面本来就是「正在搜索」，看不见它），状态
- * 一律回到 searching，失败态也不带过来。
- */
-function deriveContentSearch(
-  result: ContentSearchResult | null,
-  query: string,
-  sessionKey: string,
-): ContentSearchState {
-  const sameQuery = result !== null && result.query === query;
-  const settled = sameQuery && result.sessionKey === sessionKey;
-  return {
-    matches: sameQuery ? result.matches : [],
-    truncated: sameQuery ? result.truncated : false,
-    searching: !settled,
-    failed: settled ? result.failed : false,
-  };
-}
 
 /** 侧栏会话行状态图标（Figma 13561:39969 icon 集 + 13656:5470 会话行规格）。
  *  状态从标题左侧移到行右端 24 槽：运行中=转圈 loading 环、已完成未读=绿点、
@@ -211,6 +155,9 @@ export interface DesktopSidebarProps {
   onNewSession: () => void;
   /** Cmd/Ctrl+Click on the 新对话 button: start the new session in an additional pane. */
   onNewSessionInPane: () => void;
+  /** 打开搜索面板（spec desktop/desktop-search-palette.md 故事 3 场景 9）：
+      「新对话」下方那颗入口和 ⌘K / Ctrl+K 打的是同一个面板。 */
+  onOpenSearch: () => void;
   isStreaming: boolean;
   /** Desktop host: the more menu (settings/enterprise console/login) lives here. */
   onOpenSettings: () => void;
@@ -260,17 +207,6 @@ export interface DesktopSidebarProps {
    * unconfirmable until it arrives.
    */
   onRequestWorktreeChanges: (sessionId: string, requestId: string) => void;
-  /**
-   * 会话**正文**搜索（spec desktop-sessions.md「侧栏会话内容搜索」场景 1）。
-   * 只传当前树上仍在的本机会话 id：远端转录在远端 daemon 上（场景 10），被
-   * 筛/搜掉的会话也不该出现在结果里（场景 7）。回包走 `useHostMessage` 的
-   * `desktopSessionContentMatches`，按 requestId 认领。
-   */
-  onSearchSessionContents: (
-    query: string,
-    requestId: string,
-    sessionIds: string[],
-  ) => void;
   /** 插件市场整页（spec ecosystem/plugin.md「插件市场」场景 1/2）：「新对话」下方
    *  的入口，开关语义同创作集入口——未打开则打开，已打开则关闭。 */
   pluginMarketActive?: boolean;
@@ -280,25 +216,6 @@ export interface DesktopSidebarProps {
   artifactsActive?: boolean;
   onToggleArtifacts?: () => void;
 }
-
-/**
- * 命中片段的高亮：`offset`/`length` 是关键词在**片段文本里**的位置（宿主折叠空白
- * 之后重新定位过，见 `sessionContentSearch.ts`）。`length` 为 0 表示关键词跨了换行
- * 折不出来——这时只丢高亮，不丢这一条命中。
- */
-const highlightSnippet = (snippet: SessionContentMatch["snippets"][number]) => {
-  const { text, offset, length } = snippet;
-  if (length <= 0 || offset < 0 || offset + length > text.length) return text;
-  return (
-    <>
-      {text.slice(0, offset)}
-      <mark className="desktop-content-hit-mark">
-        {text.slice(offset, offset + length)}
-      </mark>
-      {text.slice(offset + length)}
-    </>
-  );
-};
 
 /** 分组标题只显示目录名（不是完整路径）。两种分隔符都要认：本机直接打开的
  *  目录是系统原生拼写（Windows 反斜杠），而 worktree 会话的 workdir 是
@@ -327,6 +244,7 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
   onNewSession,
   onNewSessionInPane,
   onNewSessionInWorkdir,
+  onOpenSearch,
   isStreaming,
   onOpenSettings,
   onOpenEnterpriseConsole,
@@ -345,7 +263,6 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
   onDeleteSession,
   onRenameSession,
   onRequestWorktreeChanges,
-  onSearchSessionContents,
   pluginMarketActive = false,
   onTogglePluginMarket,
   artifactsActive = false,
@@ -371,7 +288,6 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
     fullScreen,
     sidebarGroupCollapsed,
     setSidebarGroupCollapsed,
-    openSessionFindHit,
   } = useDesktopChrome();
   // Session awaiting delete confirmation; non-null shows the ConfirmDialog.
   // `checking` = worktree session whose loss summary the host is still counting:
@@ -419,122 +335,6 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
     sessionId: string;
     title: string;
   } | null>(null);
-
-  // 侧栏会话搜索与筛选（spec desktop-sessions.md「侧栏会话搜索与筛选」）：
-  // 关键词即时过滤，筛选条件点「确定」后落到 filter 上；两者取交集。
-  const [searchQuery, setSearchQuery] = useState("");
-  const [sessionFilter, setSessionFilter] =
-    useState<SessionFilterState>(EMPTY_SESSION_FILTER);
-  const visibleSessionTree = useMemo(
-    () => filterSessionTree(sessionTree, searchQuery, sessionFilter),
-    [sessionTree, searchQuery, sessionFilter],
-  );
-  // 只在「搜/筛过」时才提示无命中：不做任何过滤时树里本来就没有会话，那不是
-  // 「没找到匹配」。
-  const sessionListFiltered =
-    searchQuery.trim() !== "" || isSessionFilterActive(sessionFilter);
-
-  // ---- 会话正文搜索（spec desktop-sessions.md「侧栏会话内容搜索」）----------
-  // 标题过滤是即时的、本地算；正文搜索要读磁盘上的转录，必须防抖 + 走宿主。
-  const contentQuery = searchQuery.trim();
-  const contentSearchEnabled = contentQuery.length >= CONTENT_SEARCH_MIN_CHARS;
-  // 参与正文搜索的会话：标题/筛选取交集之后仍在树上的本机会话。远端会话的转录
-  // 在远端 daemon 上，宿主读不到，因此不参与也不报错（场景 7/10）。
-  const contentSessionIds = useMemo(() => {
-    const ids: string[] = [];
-    for (const group of visibleSessionTree) {
-      if (group.host !== "local") continue;
-      for (const session of group.sessions) ids.push(session.sessionId);
-    }
-    return ids;
-  }, [visibleSessionTree]);
-  // 目录/会话集合变了要重搜，但用 join 出来的字符串当依赖，避免每渲染都换数组
-  // 引用导致 effect 空转；请求本身从 ref 取当前值（effect 闭包不重建）。
-  const contentSessionKey = contentSessionIds.join("\u0000");
-  const contentSessionIdsRef = useRef<string[]>(contentSessionIds);
-  contentSessionIdsRef.current = contentSessionIds;
-
-  // **只存回包**：宿主的应答（连同它属于哪个词、哪一组会话）。「正在搜索」不是
-  // 一个布尔标志，而是「这个词在这组会话上还没有回包」——渲染期直接派生。于是
-  // 关键词一变、防抖那 300ms 里界面就已经是「正在搜索」，不会把上一次关键词的
-  // 结果挂在屏幕上（场景 5），也不必在 effect 里 setState。
-  const [contentSearchResult, setContentSearchResult] =
-    useState<ContentSearchResult | null>(null);
-  // 词不够长（或已清空）时结果区整体消失（场景 8）：只是不显示，不必清成 null。
-  const contentSearch = contentSearchEnabled
-    ? deriveContentSearch(contentSearchResult, contentQuery, contentSessionKey)
-    : null;
-  // 在途请求的 requestId。清空关键词 / 改词都让旧的作废：迟到的回包不得回填
-  // （场景 8）。序号自己发、自己比，不复用别的请求命名空间。
-  const contentRequestSeqRef = useRef(0);
-  const contentRequestIdRef = useRef<string | null>(null);
-  // 这一笔请求是在哪一组会话上发的：回包只有 requestId/query，没有会话集合，
-  // 认领时补上，渲染期才能判断结果有没有因为会话增减而过期。
-  const contentRequestSessionKeyRef = useRef("");
-
-  // 关键词清到不足下限时，把上一份回包也丢掉：之后再输入同一个词是一次**新的**
-  // 搜索，界面照旧从「正在搜索」开始（与改动前一致 —— 那时每进一次搜索都会把
-  // 状态改成 searching）。这是用户按键那一刻，写在事件处理器里，不需要也不许在
-  // effect 里 setState。
-  const handleSearchQueryChange = (value: string) => {
-    setSearchQuery(value);
-    if (value.trim().length < CONTENT_SEARCH_MIN_CHARS) {
-      setContentSearchResult(null);
-    }
-  };
-
-  useEffect(() => {
-    // 词不够长或已清空：在途请求一并作废（结果区本身由上面的派生值收掉，场景 8）。
-    if (!contentSearchEnabled) {
-      contentRequestIdRef.current = null;
-      return;
-    }
-    const requestId = String(++contentRequestSeqRef.current);
-    contentRequestIdRef.current = requestId;
-    contentRequestSessionKeyRef.current = contentSessionKey;
-    const timer = setTimeout(() => {
-      onSearchSessionContents(
-        contentQuery,
-        requestId,
-        contentSessionIdsRef.current,
-      );
-    }, CONTENT_SEARCH_DEBOUNCE_MS);
-    return () => clearTimeout(timer);
-  }, [
-    contentSearchEnabled,
-    contentQuery,
-    contentSessionKey,
-    onSearchSessionContents,
-  ]);
-
-  // 回包按 requestId 认领：被作废的请求（改词/清空后迟到的那一次）必须丢掉。
-  useHostMessage((message) => {
-    if (message.command !== "desktopSessionContentMatches") return;
-    if (String(message.requestId) !== contentRequestIdRef.current) return;
-    setContentSearchResult({
-      query: message.query,
-      sessionKey: contentRequestSessionKeyRef.current,
-      matches: message.matches ?? [],
-      truncated: message.truncated === true,
-      // 宿主整次失败时给的是「暂不可用 + 重试」，不能显示成「无内容命中」。
-      failed: message.failed === true,
-    });
-  });
-
-  const retryContentSearch = () => {
-    if (!contentSearchEnabled) return;
-    const requestId = String(++contentRequestSeqRef.current);
-    contentRequestIdRef.current = requestId;
-    contentRequestSessionKeyRef.current = contentSessionKey;
-    // 丢掉上一份回包，结果区立刻回到「正在搜索」（点击是事件处理器，不受那条
-    // 规则约束）；新回包到了再由它决定显示什么。
-    setContentSearchResult(null);
-    onSearchSessionContents(
-      contentQuery,
-      requestId,
-      contentSessionIdsRef.current,
-    );
-  };
 
   const beginRename = (sessionId: string) => {
     const session = sessionTree
@@ -620,6 +420,7 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
     return anchor;
   };
   const newChatAnchorRef = useRef<HTMLButtonElement | null>(null);
+  const searchAnchorRef = useRef<HTMLButtonElement | null>(null);
   // Per-row 更多 trigger refs (same lazy-map pattern as the tooltip anchors).
   const moreBtnAnchorsRef = useRef(
     new Map<string, RefObject<HTMLButtonElement>>(),
@@ -717,23 +518,6 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
       next.scrollIntoView({ block: "nearest" });
     }
   };
-
-  // 「内容命中」行需要会话标题与所属目录，而回包只带 sessionId：从**完整**树上
-  // 取，不能用 `visibleSessionTree`——正文命中的会话往往标题不含关键词，按标题
-  // 过滤后它本来就不在过滤结果里，拿过滤结果查不到自己就没法渲染这一行。
-  // 取不到的（会话刚被删）就不渲染行：点进去也没有会话可进。
-  const contentSessionMeta = useMemo(() => {
-    const map = new Map<string, { title: string; workdir: string }>();
-    for (const group of sessionTree) {
-      for (const session of group.sessions) {
-        map.set(session.sessionId, {
-          title: session.title || "新对话",
-          workdir: group.workdir,
-        });
-      }
-    }
-    return map;
-  }, [sessionTree]);
 
   const renderSession = (
     group: DesktopSessionGroup,
@@ -1035,68 +819,86 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
           {!renderWindowRow && collapseButton}
         </div>
       </div>
-      <SidebarSessionSearch
-        query={searchQuery}
-        onQueryChange={handleSearchQueryChange}
-        filter={sessionFilter}
-        onApplyFilter={setSessionFilter}
-      />
-      <Tooltip
-        text={
-          isMacPlatform()
-            ? "新对话（Cmd+Click 并排打开）"
-            : "新对话（Ctrl+Click 并排打开）"
-        }
-        position="right"
-        className="desktop-sidebar-new-chat-tooltip"
-        anchorRef={newChatAnchorRef}
-      >
-        <button
-          ref={newChatAnchorRef}
-          className="desktop-sidebar-new-chat"
-          onClick={(e) => {
-            // Cmd on macOS / Ctrl elsewhere opens the new session side-by-side
-            // in a fresh pane; a plain click keeps the replace-focused-pane
-            // behavior (same branching as session items above).
-            if (isMacPlatform() ? e.metaKey : e.ctrlKey) {
-              onNewSessionInPane();
-            } else {
-              onNewSession();
-            }
-          }}
-          // 新对话在会话运行（streaming）期间也可用 — 多会话并行，旧会话在后台继续生成（FR-031）。
-          // 初始态（尚无已激活 workdir/会话）同样可用：目录由宿主按「最近打开」或空白态自行决定（spec 场景 20）。
-          data-testid="desktop-new-session"
+      {/* 导航入口组：这四颗（新对话 / 搜索 / 插件市场 / 创作集）是同一组行，
+          行距由容器的 gap 一处定义（见 host-desktop.css 的 .desktop-sidebar-nav），
+          每颗自己不带纵向 margin —— 不再靠「谁紧挨着谁」的相邻选择器拼间距。 */}
+      <div className="desktop-sidebar-nav">
+        <Tooltip
+          text={
+            isMacPlatform()
+              ? "新对话（Cmd+Click 并排打开）"
+              : "新对话（Ctrl+Click 并排打开）"
+          }
+          position="right"
+          className="desktop-sidebar-new-chat-tooltip"
+          anchorRef={newChatAnchorRef}
         >
-          <NewSessionIcon className="" />
-          <span>新对话</span>
-        </button>
-      </Tooltip>
-      {onTogglePluginMarket && (
-        // 不套 Tooltip：入口自带可见文字「插件市场」，悬浮气泡只是重复同一句话。
-        <button
-          className={`desktop-sidebar-new-chat${pluginMarketActive ? " is-active" : ""}`}
-          onClick={onTogglePluginMarket}
-          data-testid="desktop-plugin-market"
-          aria-label="插件市场"
-          aria-pressed={pluginMarketActive}
+          <button
+            ref={newChatAnchorRef}
+            className="desktop-sidebar-new-chat"
+            onClick={(e) => {
+              // Cmd on macOS / Ctrl elsewhere opens the new session side-by-side
+              // in a fresh pane; a plain click keeps the replace-focused-pane
+              // behavior (same branching as session items above).
+              if (isMacPlatform() ? e.metaKey : e.ctrlKey) {
+                onNewSessionInPane();
+              } else {
+                onNewSession();
+              }
+            }}
+            // 新对话在会话运行（streaming）期间也可用 — 多会话并行，旧会话在后台继续生成（FR-031）。
+            // 初始态（尚无已激活 workdir/会话）同样可用：目录由宿主按「最近打开」或空白态自行决定（spec 场景 20）。
+            data-testid="desktop-new-session"
+          >
+            <NewSessionIcon className="" />
+            <span>新对话</span>
+          </button>
+        </Tooltip>
+        {/* 搜索入口（spec desktop/desktop-search-palette.md 故事 3 场景 9）。
+          快捷键走悬停提示、不写在行尾 —— 与本仓「新对话」同一套规范。锚点 span
+          沿用同一 class，宽度与左右内衬才和新对话对齐。 */}
+        <Tooltip
+          text={isMacPlatform() ? "搜索（Cmd+K）" : "搜索（Ctrl+K）"}
+          position="right"
+          className="desktop-sidebar-new-chat-tooltip"
+          anchorRef={searchAnchorRef}
         >
-          <SettingsPluginsIcon className="" />
-          <span>插件市场</span>
-        </button>
-      )}
-      {onToggleArtifacts && artifactsEntryVisible && (
-        <button
-          className={`desktop-sidebar-new-chat${artifactsActive ? " is-active" : ""}`}
-          onClick={onToggleArtifacts}
-          data-testid="desktop-artifacts"
-          aria-label="创作集"
-          aria-pressed={artifactsActive}
-        >
-          <ArtifactsIcon className="" />
-          <span>创作集</span>
-        </button>
-      )}
+          <button
+            ref={searchAnchorRef}
+            className="desktop-sidebar-new-chat"
+            onClick={onOpenSearch}
+            data-testid="desktop-sidebar-search"
+          >
+            <SearchIcon className="" />
+            <span>搜索</span>
+          </button>
+        </Tooltip>
+        {onTogglePluginMarket && (
+          // 不套 Tooltip：入口自带可见文字「插件市场」，悬浮气泡只是重复同一句话。
+          <button
+            className={`desktop-sidebar-new-chat${pluginMarketActive ? " is-active" : ""}`}
+            onClick={onTogglePluginMarket}
+            data-testid="desktop-plugin-market"
+            aria-label="插件市场"
+            aria-pressed={pluginMarketActive}
+          >
+            <SettingsPluginsIcon className="" />
+            <span>插件市场</span>
+          </button>
+        )}
+        {onToggleArtifacts && artifactsEntryVisible && (
+          <button
+            className={`desktop-sidebar-new-chat${artifactsActive ? " is-active" : ""}`}
+            onClick={onToggleArtifacts}
+            data-testid="desktop-artifacts"
+            aria-label="创作集"
+            aria-pressed={artifactsActive}
+          >
+            <ArtifactsIcon className="" />
+            <span>创作集</span>
+          </button>
+        )}
+      </div>
       {/* 1111 评论：会话列表真能滚时，在模块顶边画一条通栏分割线（判据见上面
           sessionListScrollable 的注释）。线放在滚动容器之外，滚动内容被容器裁在
           它下方，所以线不会被滚动的行盖住；通栏靠 margin 抵消侧栏的左右内衬。 */}
@@ -1109,20 +911,7 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
         className={`desktop-session-tree${sessionListScrollable ? " is-scrollable" : ""}`}
         data-testid="desktop-session-tree"
       >
-        {/* 标题段为空且正文也确认没有命中时才说「未找到」：正文命中的会话不在
-            树里（它们是平铺在下方「内容命中」区），此时给这句就是自相矛盾
-            （spec desktop-sessions.md「侧栏会话内容搜索」场景 3）。 */}
-        {visibleSessionTree.length === 0 &&
-          sessionListFiltered &&
-          (contentSearch?.matches.length ?? 0) === 0 && (
-            <div
-              className="desktop-session-no-match"
-              data-testid="desktop-session-no-match"
-            >
-              未找到匹配的对话
-            </div>
-          )}
-        {visibleSessionTree.map((group) => {
+        {sessionTree.map((group) => {
           const expanded = isExpanded(group);
           // 分组目录已被宿主判定「目录缺失」⇒ 行尾那颗新建按钮点下去只会失败
           // （spec 场景 5）。取宿主下发的组级字段：它按 group.workdir 判，且不受
@@ -1218,99 +1007,6 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
             </div>
           );
         })}
-        {contentSearch && (
-          <div
-            className="desktop-content-hits"
-            data-testid="desktop-content-hits"
-          >
-            <div className="desktop-content-hits-title">内容命中</div>
-            {contentSearch.searching ? (
-              <div
-                className="desktop-content-hits-status"
-                data-testid="desktop-content-hits-searching"
-              >
-                正在搜索会话内容…
-              </div>
-            ) : contentSearch.failed ? (
-              <div
-                className="desktop-content-hits-status"
-                data-testid="desktop-content-hits-error"
-              >
-                <span>内容搜索暂不可用</span>
-                <button
-                  type="button"
-                  className="desktop-content-hits-retry"
-                  data-testid="desktop-content-hits-retry"
-                  onClick={retryContentSearch}
-                >
-                  重试
-                </button>
-              </div>
-            ) : contentSearch.matches.length === 0 ? (
-              <div
-                className="desktop-content-hits-status"
-                data-testid="desktop-content-hits-empty"
-              >
-                无内容命中
-              </div>
-            ) : (
-              <>
-                <ul className="desktop-content-hits-list">
-                  {contentSearch.matches.map((match) => {
-                    const meta = contentSessionMeta.get(match.sessionId);
-                    if (!meta) return null;
-                    return (
-                      <li
-                        key={match.sessionId}
-                        className="desktop-content-hit"
-                        data-testid={`desktop-content-hit-${match.sessionId}`}
-                      >
-                        <div className="desktop-content-hit-head">
-                          <span className="desktop-content-hit-name">
-                            {meta.title}
-                          </span>
-                          <span className="desktop-content-hit-dir">
-                            {dirName(meta.workdir)}
-                          </span>
-                        </div>
-                        <ul className="desktop-content-hit-snippets">
-                          {match.snippets.map((snippet) => (
-                            <li key={snippet.hitIndex}>
-                              <button
-                                type="button"
-                                className="desktop-content-hit-snippet"
-                                data-testid={`desktop-content-hit-${match.sessionId}-${snippet.hitIndex}`}
-                                title="跳到这条消息"
-                                onClick={() =>
-                                  openSessionFindHit(
-                                    meta.workdir,
-                                    match.sessionId,
-                                    contentQuery,
-                                    snippet.hitIndex,
-                                  )
-                                }
-                              >
-                                {highlightSnippet(snippet)}
-                              </button>
-                            </li>
-                          ))}
-                        </ul>
-                      </li>
-                    );
-                  })}
-                </ul>
-                {contentSearch.truncated && (
-                  <div
-                    className="desktop-content-hits-status"
-                    data-testid="desktop-content-hits-truncated"
-                  >
-                    结果过多，仅显示前 {contentSearch.matches.length} 条会话
-                  </div>
-                )}
-              </>
-            )}
-          </div>
-        )}
       </div>
       {account !== undefined && account !== null && (
         <AccountCard

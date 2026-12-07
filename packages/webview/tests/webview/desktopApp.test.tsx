@@ -4521,23 +4521,6 @@ describe("DesktopApp", () => {
       ).toBeInTheDocument();
     });
 
-    it("does not auto-expand a collapsed group whose session matches the search (scenario 6)", () => {
-      renderReady();
-      sendCommand("desktopSessionTree", tree(TWO_GROUPS));
-      fireEvent.click(screen.getByRole("button", { name: "收起分组 a" }));
-
-      fireEvent.change(screen.getByTestId("desktop-session-search"), {
-        target: { value: "chat a" },
-      });
-
-      // 分组标题因命中保留，但折叠状态不变、命中会话仍不渲染。
-      expect(
-        screen.getByRole("button", { name: "展开分组 a" }),
-      ).toBeInTheDocument();
-      expect(screen.queryByText("chat a")).not.toBeInTheDocument();
-      expect(storedGroups()).toEqual({ "local:/work/a": true });
-    });
-
     it("falls back to fully expanded when the stored value is unusable", () => {
       localStorage.setItem(GROUP_KEY, "{not json");
       const view = renderDesktopApp();

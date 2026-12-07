@@ -181,7 +181,6 @@ export const MessageList = forwardRef<
     onJumpToMessage,
     hasLater,
     onReturnToLatest,
-    initialFind,
     modNotices,
   },
   ref,
@@ -987,22 +986,6 @@ export const MessageList = forwardRef<
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
-
-  // 侧栏「内容命中」跳进来（spec desktop/desktop-sessions.md 场景 6）：把种子变成
-  // 一次真正的查找。`nonce` 让连点同一处也能重新落位。消息还没到时 `findHits` 为空、
-  // 落位那一步会因为找不到行直接返回且不记 key，等数据到齐后会自己补上。
-  const initialFindNonceRef = useRef<number | null>(null);
-  useEffect(() => {
-    if (!initialFind) return;
-    if (initialFindNonceRef.current === initialFind.nonce) return;
-    initialFindNonceRef.current = initialFind.nonce;
-    setFind((prev) => ({
-      ...prev,
-      open: true,
-      query: initialFind.query,
-      current: initialFind.hitIndex + 1,
-    }));
-  }, [initialFind]);
 
   // 上翻的开关与回调也走 ref：滚动 handler 挂在 effect 里、依赖里没有它们，
   // 直接闭包会读到挂载那一刻的值（hasEarlier 要到首屏回包之后才翻真）。

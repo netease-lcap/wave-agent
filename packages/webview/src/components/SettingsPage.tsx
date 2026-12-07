@@ -340,13 +340,13 @@ function changedNumber(current: string, initial?: number): number | undefined {
   return value === initial ? undefined : value;
 }
 
-interface NavItem {
+export interface NavItem {
   key: NavKey;
   label: string;
   icon: React.ComponentType<{ className?: string }>;
 }
 
-interface NavGroup {
+export interface NavGroup {
   label: string;
   items: NavItem[];
 }
@@ -354,7 +354,7 @@ interface NavGroup {
 /** 导航：8 项分 3 组（对齐原型 settings-navigation.ts；直连设置随私有化部署移除
     2026-09；插件市场 2026-09 由「新对话」下方入口迁入设置页）。
     图标 = Figma 导出 SVG（codechat-ui settings-*.svg 同源），非 codicon 字体。 */
-const NAV_GROUPS: NavGroup[] = [
+export const NAV_GROUPS: NavGroup[] = [
   {
     label: "通用",
     items: [

@@ -185,10 +185,6 @@ import { normalizeReleaseNotes, type ReleaseNoteEntry } from "./releaseNotes";
 import { usageFromQuotaHeaders } from "./accountUsage";
 import { parseVersion, compareVersions } from "./version";
 import { HOST_CHANNEL } from "./channels";
-import {
-  searchSessionContents,
-  selectLocalSessionIds,
-} from "./sessionContentSearch";
 import type { PanelKind } from "./menu";
 
 /**
@@ -668,11 +664,6 @@ export class DesktopHost {
       folderMissing?: boolean;
     }>;
   }> = [];
-  /**
-   * 最近一次内容搜索的 requestId。用户接着打字会连发多笔查询（防抖后仍然可能重叠），
-   * 扫描过程中一旦发现自己的 id 已不是最新的就直接放弃，别再读完整库。
-   */
-  private latestContentSearchId = "";
   /** 正在导出的会话 id（`/export`）：同一会话再点一次直接拒，避免两个 `tar` 并发写同一个路径。 */
   private exportingSessionIds = new Set<string>();
   private pendingConfirmations = new Map<string, PendingConfirmation>();
@@ -6177,60 +6168,6 @@ export class DesktopHost {
   }
 
   /**
-   * 侧栏会话内容搜索（spec desktop-sessions.md「侧栏会话内容搜索」）。
-   *
-   * 范围就是侧栏里能点开的那些**本地**会话：会话树的 id 集合是唯一入口，因为
-   * 结果点进去要落到一个真实存在的会话上。远端主机的 transcript 在远端 daemon 的
-   * 盘上，宿主机读不到，混进来只会得到「搜不到」的错觉（场景 9）。
-   *
-   * 不做索引：每次查询现读 transcript（与 Claude 桌面端同一取舍）。`requestId`
-   * 既是回复的归属键，也是扫描中途放弃的判据——用户接着打字时旧查询要尽快退出。
-   */
-  private async handleSearchSessionContents(
-    query: string,
-    requestId: string,
-    requestedIds?: string[],
-  ): Promise<void> {
-    if (typeof requestId !== "string" || !requestId) return;
-    this.latestContentSearchId = requestId;
-    // 只搜本机会话（远端转录在远端 daemon 的盘上）；`requestedIds` 是侧栏当前
-    // 树上剩下的会话（标题搜索 + 筛选取交集），给了就只认它——被筛掉的会话不该
-    // 出现在内容命中里（spec desktop-sessions.md「侧栏会话内容搜索」场景 7/10）。
-    const sessionIds = selectLocalSessionIds(
-      this.sessionTree,
-      requestedIds,
-      LOCAL_HOST,
-    );
-    try {
-      const result = await searchSessionContents(query, {
-        sessionIds,
-        isCancelled: () => this.latestContentSearchId !== requestId,
-      });
-      if (this.latestContentSearchId !== requestId) return;
-      this.postMessage({
-        command: "desktopSessionContentMatches",
-        requestId,
-        query,
-        matches: result.matches,
-        truncated: result.truncated,
-      });
-    } catch (error) {
-      console.error("[DesktopHost] 会话内容搜索失败:", error);
-      // 失败也要回包：不回的话界面的「搜索中」会一直转下去。`failed` 让界面
-      // 说「暂不可用 + 重试」而不是误导成「没有命中」。
-      if (this.latestContentSearchId !== requestId) return;
-      this.postMessage({
-        command: "desktopSessionContentMatches",
-        requestId,
-        query,
-        matches: [],
-        truncated: false,
-        failed: true,
-      });
-    }
-  }
-
-  /**
    * `/export` 的桌面端实现（spec commands/export-command.md「桌面端」）。
    *
    * 五步：取会话 → 原生保存对话框 → 让拥有转录的子进程读并渲染 → 主进程暂存打包
@@ -6837,18 +6774,6 @@ export class DesktopHost {
         await this.handleGetWorktreeChanges(
           msg.sessionId as string,
           msg.requestId as string,
-        );
-        break;
-
-      // 侧栏内容搜索（spec desktop-sessions.md「侧栏会话内容搜索」）：搜的是
-      // transcript 文件本身，与会话标题筛选是两条互不相干的通道。
-      case "desktopSearchSessionContents":
-        await this.handleSearchSessionContents(
-          msg.query as string,
-          msg.requestId as string,
-          Array.isArray(msg.sessionIds)
-            ? (msg.sessionIds as string[])
-            : undefined,
         );
         break;
 
