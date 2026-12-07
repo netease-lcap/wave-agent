@@ -1,0 +1,162 @@
+/* 桌面端 ⌘K / Ctrl+K 搜索面板（spec desktop/desktop-search-palette.md）。
+   结构：整窗遮罩（.desktop-search-palette-layer，点它关闭）→ 居中的面板
+   （.desktop-search-palette）→ 字段行 + 结果滚动区。
+   只引用 host-desktop.css 里真实定义过的 --cc-* 主题 token；圆角在本仓没有对应的
+   --cc-radius-* 定义（现有文件都只以 fallback 形式出现），这里直接写字面量。 */
+
+.desktop-search-palette-layer {
+  position: fixed;
+  inset: 0;
+  /* 2000 = 模态遮罩的层级（ConfirmDialog / ConfigurationDialog / 设置页弹窗同层）；
+     2100 留给应用级提示栈 —— host-desktop.css 明文要求提示要高过模态遮罩，
+     面板占了这个值就会把面板开着时到达的 toast 压暗、按钮点不到。 */
+  z-index: 2000;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 12vh;
+  background: rgba(0, 0, 0, 0.4);
+}
+
+html[data-theme="dark"] .desktop-search-palette-layer {
+  background: rgba(0, 0, 0, 0.56);
+}
+
+.desktop-search-palette {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: min(640px, calc(100vw - 32px));
+  max-height: 72vh;
+  border: 1px solid var(--cc-border-lighter, #ebeef5);
+  border-radius: 12px;
+  background: var(--cc-bg-overlay, #ffffff);
+  box-shadow: var(--cc-shadow-overlay, 0 12px 36px rgb(31 35 41 / 16%));
+  overflow: hidden;
+}
+
+/* 字段行：与侧栏搜索框同一族（--cc-field-*），只是不画自己的描边 —— 外面那圈
+   已经是面板的边。 */
+.desktop-search-palette-field {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  height: 44px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--cc-border-lighter, #ebeef5);
+}
+
+.desktop-search-palette-field-icon {
+  flex: none;
+  color: var(--cc-text-secondary, #6c7076);
+}
+
+.desktop-search-palette-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--cc-field-text, #1f2329);
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.desktop-search-palette-input::placeholder {
+  color: var(--cc-field-placeholder, #979ca2);
+  opacity: 1;
+}
+
+/* 结果区：面板里唯一的滚动区（spec「结果区 max-height」）。 */
+.desktop-search-palette-results {
+  flex: 1;
+  min-height: 0;
+  box-sizing: border-box;
+  max-height: 52vh;
+  padding: 6px;
+  overflow-y: auto;
+}
+
+.desktop-search-palette-group {
+  padding: 6px 8px 4px;
+  font-size: 12px;
+  line-height: 20px;
+  color: var(--cc-text-secondary, #6c7076);
+}
+
+/* 行：高 32 / 0 8 内衬 / 字级与左栏会话行同档（14-22）。键盘选中与鼠标 hover 是
+   同一套视觉 —— 鼠标移入时组件把选中项同步过去，所以两者不必分两套颜色。 */
+.desktop-search-palette-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 6px;
+  color: var(--cc-text-primary, #1f2329);
+  font-size: 14px;
+  line-height: 22px;
+  cursor: pointer;
+}
+
+.desktop-search-palette-row:hover,
+.desktop-search-palette-row.is-selected {
+  background: var(--cc-fill-hover, #eef0f3);
+}
+
+html[data-theme="dark"] .desktop-search-palette-row:hover,
+html[data-theme="dark"] .desktop-search-palette-row.is-selected {
+  background: var(--cc-fill-hover, #303436);
+}
+
+.desktop-search-palette-icon {
+  flex: none;
+  color: var(--cc-text-secondary, #6c7076);
+}
+
+.desktop-search-palette-label {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* 副标题：设置类写「设置 → AI 与扩展」，对话写所在目录名。右对齐，长标题先截断。 */
+.desktop-search-palette-subtitle {
+  flex: 0 1 auto;
+  max-width: 45%;
+  margin-left: auto;
+  padding-left: 12px;
+  box-sizing: border-box;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--cc-text-secondary, #6c7076);
+  font-size: 12px;
+}
+
+/* 命中片段：沿用本仓既有的 find-match 口径（文件建议下拉等都用这一组 token）。 */
+.desktop-search-palette-mark {
+  background: var(--vscode-editor-findMatchHighlightBackground, #f8d486);
+  color: inherit;
+  border-radius: 2px;
+}
+
+html[data-theme="dark"] .desktop-search-palette-mark {
+  background: rgba(248, 212, 134, 0.3);
+  color: inherit;
+}
+
+.desktop-search-palette-empty {
+  padding: 20px 8px;
+  color: var(--cc-text-secondary, #6c7076);
+  font-size: 13px;
+  text-align: center;
+}

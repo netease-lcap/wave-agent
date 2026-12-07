@@ -1337,7 +1337,7 @@
 /* ── 桌面端：插件市场搜索框按侧栏「搜索会话」字段的形制重做 ────────────────────
    设计师 2026-11-16 两条评论：先点 `input.settings-text-input.settings-plugin-search`
    「优化搜索框样式和」，再点 `div.desktop-sidebar-search-field`「这里保持一致」。
-   参照物（侧栏字段，见 SidebarSessionSearch.css）实测：191×30 / r8 / 描边
+   参照物是那个侧栏字段（它已随侧栏搜索框删除，SidebarSessionSearch.css 一并删掉）实测：191×30 / r8 / 描边
    --cc-field-border / 底 --cc-field-bg / 0 8 内衬 / gap 6 / 放大镜 16×16 取
    --cc-text-secondary / 14·400 / 占位 --cc-field-placeholder / hover 只换描边
    --cc-field-border-hover / 聚焦 --cc-field-border-focus（1px，无外扩环）。
@@ -1402,7 +1402,7 @@
   opacity: 1;
 }
 
-/* 清空键改用自绘那颗（形态同 `.desktop-sidebar-search-clear` / 创作集 SearchField：
+/* 清空键改用自绘那颗（形态同已删掉的侧栏清空键 / 创作集 SearchField：
    16×16 命中盒 / 12×12 墨水 / 1.5 描边 / r4），并把浏览器原生 search 的 ✕ 与装饰关掉，
    免得两颗 ✕ 并排。 */
 [data-host="desktop"] .settings-plugin-search::-webkit-search-cancel-button,

@@ -745,8 +745,9 @@ const SettingsPluginView: React.FC<SettingsPluginViewProps> = ({ vscode }) => {
             {/* 搜索框贴该行最右端（margin-left: auto 吃掉剩余空间）。
                 桌面端（设计师 2026-11-16 两条评论：先点
                 `input.settings-text-input.settings-plugin-search`「优化搜索框样式和」，
-                再点 `div.desktop-sidebar-search-field`「这里保持一致」）按侧栏「搜索会话」
-                字段的形制包一层：左侧放大镜（同一颗 `SearchIcon`）+ 有内容时的清空键，
+                再点 `div.desktop-sidebar-search-field`「这里保持一致」；该 class 已随
+                侧栏搜索框删除，形制以本类为准）再包一层：左侧放大镜（同一颗 `SearchIcon`）
+                + 有内容时的清空键，
                 盒高 / 圆角 / 描边 / 底色 / hover 与聚焦全部走同一套 `--cc-field-*`。
                 参照物只存在于桌面端，故结构也只在桌面端渲染；插件端维持原来的单颗 input。 */}
             {isDesktopHost() ? (

@@ -323,8 +323,8 @@ export const FileTree: React.FC<FileTreeProps> = ({
       <div className="file-tree-filter-row">
         {/* 2026-11-17 评论（她点 `input.file-tree-filter`）：「按输入框规范优化这里的
             样式，这里可以不用加搜索按钮，需要支持清空，参考
-            `div.desktop-sidebar-search-field` 这里」⇒ 桌面端按侧栏「搜索会话」字段的
-            形制包一层：放大镜 + 有内容时的清空键。**放大镜随后被她拿掉**（「放大镜
+            `div.desktop-sidebar-search-field` 这里」（该 class 已随侧栏搜索框删除，
+            形制以本类为准）⇒ 桌面端包一层：放大镜 + 有内容时的清空键。**放大镜随后被她拿掉**（「放大镜
             可以拿掉」）—— 这个框本来就是给目录树就地筛选的，位置已经说明它是筛选框，
             不占一颗图标；清空键保留。参照物只存在于桌面端，故结构也只在桌面端渲染，
             插件端与远控维持原来的单颗 input（与设置页插件市场搜索框同一处理）。 */}

@@ -2008,28 +2008,27 @@
   gap: 8px;
 }
 
-/* 新对话按钮与品牌行间距：Figma 17094 itemSpacing 12（base margin-top 4） */
-[data-host="desktop"] .desktop-sidebar-new-chat {
+/* 侧栏导航入口组（新对话 / 搜索 / 插件市场 / 创作集）：这四颗是同一组行，行距由
+   容器的 gap 一处给出 = 2px —— 设计师 0921「插件市场距离新对话 2px」、1022「创作集
+   距离插件市场过远」两次评论定的值，也正是会话树的行距（DesktopApp.css
+   `.desktop-session-items` gap: 2px）。与品牌行 12px（Figma 17094 itemSpacing）、与
+   会话树 4px 挂在容器自己的 margin 上；入口各自不带纵向 margin，所以往这条带里再加
+   一颗入口只需多一个子元素，不用再写「谁紧挨着谁」的相邻选择器去补间距。 */
+[data-host="desktop"] .desktop-sidebar-nav {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   margin: 12px 0 4px;
 }
-
-/* 设计师 0921 评论：「插件市场距离新对话 2px」。上一条 margin 是两个固定入口
-   共用的（新对话行下边距 4 + 插件市场行上边距 12），实得行距 16px；会话树同款
-   行距是 2px（DesktopApp.css `.desktop-session-items` gap:2px）→ 插件市场入口用
-   -2px 抵消自己的 12px 上边距，落到 2px。只改这两个入口之间的关系：新对话行到
-   品牌行的 12px、插件市场行到会话树的 4px 均不变（行高 30 / r8 也不动）。
-
-   设计师 2026-10-22 评论（「创作集」入口）：「创作集选项位置距离插件市场过远，
-   参考新对话到插件市场的间距」—— 0921 那条只认「新对话的 tooltip 包裹层 +
-   紧邻按钮」，创作集是**插件市场之后的兄弟**，没吃到 -2px，实得 16px（4 + 12）。
-   这里把「紧邻的下一个固定入口」一并纳入：插件市场 → 创作集也落到 2px，与
-   新对话 → 插件市场同值；创作集 → 会话树仍是 4px，行高 30 / r8 不动。 */
-[data-host="desktop"]
-  .desktop-sidebar-new-chat-tooltip
-  + .desktop-sidebar-new-chat,
-[data-host="desktop"] .desktop-sidebar-new-chat + .desktop-sidebar-new-chat {
-  margin-top: -2px;
+/* 入口自身的纵向 margin 归零：包裹层与按钮都算（base 的 `margin: 4px 0` 也被这条
+   覆盖），间距只剩容器的 gap。 */
+[data-host="desktop"] .desktop-sidebar-nav > *,
+[data-host="desktop"] .desktop-sidebar-nav .desktop-sidebar-new-chat {
+  margin-top: 0;
+  margin-bottom: 0;
 }
+
 
 /* 账户区分隔线：Figma Sidebar 底部分隔 #EBEEF5（codechat --cc-border-lighter），
    base 用 panel-border #e4e7ed 偏深；深色保持中性 */
@@ -2411,7 +2410,7 @@
    文本一致（契约里 UI 文本只有正文档 14 与辅助档 12，13 只属等宽代码角色）。
 
    2026-11-17 评论（她点 `input.file-tree-filter`）：「按输入框规范优化这里的样式，
-   这里可以不用加搜索按钮，需要支持清空，参考 `div.desktop-sidebar-search-field`
+   这里可以不用加搜索按钮，需要支持清空，参考 `div.desktop-sidebar-search-field`（已删）
    这里」⇒ 外框从 input 移到外面包的 `.file-tree-filter-field`，按桌面表单字段族
    （`--cc-field-*`）重做，与侧栏「搜索会话」字段 / 设置页插件市场搜索框同一套。
    改前实测（188×28 盒，树列 201）：
@@ -2467,7 +2466,7 @@
   color: var(--cc-field-placeholder);
   opacity: 1;
 }
-/* 清空键：形态同 `.desktop-sidebar-search-clear` / 设置页插件搜索框那一颗 ——
+/* 清空键：形态同设置页插件搜索框那一颗（旧侧栏那颗 .desktop-sidebar-search-clear 已删）——
    16×16 命中盒 / 12×12 墨水 / 1.5 描边 / r4，有内容才出现；点它不搬焦点
    （`onMouseDown` 拦默认），清空后焦点交还输入框。 */
 [data-host="desktop"] .file-tree-filter-clear {
@@ -7140,11 +7139,13 @@
      · references/common-components.md §Input fields →「Desktop form field colors and focus」
      · 同节「Desktop select trigger and menu composition」
    她是分两步点名的：先「读最新推送的 skill 优化表单样式，先优化设置页的看看效果」，
-   再对着 `div.desktop-sidebar-search-field` 说「可以继续优化这里的表单样式」。
+   再对着 `div.desktop-sidebar-search-field`（该 class 已随侧栏搜索框删除）说「可以继续
+   优化这里的表单样式」。
    所以这里只提供**共享的字段映射**（契约原话：Use a shared desktop form-field mapping），
    具体落到哪一族字段由各族自己的选择器决定 —— 当前两族：
      ① 设置页行内字段（`.settings-page` 下的文本 / 数字 / 多行 / 桌面自绘下拉触发器）
-     ② 侧栏「搜索会话」字段（`.desktop-sidebar-search-field`，写在 SidebarSessionSearch.css）
+     ② 侧栏「搜索会话」字段（`.desktop-sidebar-search-field`）—— 该字段与 SidebarSessionSearch.css
+        已随侧栏搜索框删除（搜索统一走 ⌘K 面板），这里只留历史参照
    不动的面：插件市场页（`.plugin-market-page`）、对话输入区、各类弹窗里的表单、
    原生 `select.settings-select`（插件端专属）、插件端（base 段零改动）。
    做法：契约要求「未命中的值就地作用域化、不要改全局 placeholder / border / fill 角色」，

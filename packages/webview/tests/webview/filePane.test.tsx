@@ -892,8 +892,8 @@ describe("FilePane", () => {
     });
 
     it("桌面端：有内容时出现清空键，点它清空筛选并把焦点交还输入框", async () => {
-      // 清空键随字段壳只在桌面端渲染（参照物 `div.desktop-sidebar-search-field`
-      // 仅存在于桌面端，与设置页插件市场搜索框同一处理）。
+      // 清空键随字段壳只在桌面端渲染（设计参照的侧栏搜索字段只存在于桌面端、且已
+      // 随侧栏搜索框删除，与设置页插件市场搜索框同一处理）。
       window.waveHostType = "desktop";
       try {
         const vscode = makeVscode();

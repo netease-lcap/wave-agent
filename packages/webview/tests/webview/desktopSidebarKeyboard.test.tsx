@@ -118,9 +118,11 @@ describe("Desktop sidebar keyboard navigation", () => {
     // 从树之前开始 Tab：插件市场 / 创作集入口 → 分组头和会话行都在 Tab 序列里
     // （claude.ai 模型），删除按钮永远不在。
     screen.getByTestId("desktop-new-session").focus();
-    // 新对话 → 插件市场 → 创作集 是侧边栏里从上到下相邻的三个入口按钮，Tab 依次
-    // 经过后两者（入口本身见 spec ecosystem/plugin.md「插件市场」场景 1 与
-    // desktop/desktop-artifacts.md「创作集整页」）。
+    // 新对话 → 搜索 → 插件市场 → 创作集 是侧边栏里从上到下相邻的四个入口按钮，
+    // Tab 依次经过后三者（入口本身见 desktop/desktop-search-palette.md 故事 3 场景 9、
+    // ecosystem/plugin.md「插件市场」场景 1 与 desktop/desktop-artifacts.md「创作集整页」）。
+    await userEvent.keyboard("{Tab}");
+    await expectActive("desktop-sidebar-search");
     await userEvent.keyboard("{Tab}");
     await expectActive("desktop-plugin-market");
     await userEvent.keyboard("{Tab}");
