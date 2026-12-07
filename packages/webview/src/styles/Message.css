@@ -241,6 +241,20 @@
   background-color: var(--vscode-button-secondaryHoverBackground);
 }
 
+/* 这一行的字形和行尾那枚时间用同一档墨色（`--vscode-descriptionForeground`）：
+   它们是同一行里的同一类信息（操作 + 时间），图标比旁边的「刚刚」亮一档时，
+   复制那颗静止态看起来就像已经悬停（2026-12-13：「复制回复的颜色太亮了，
+   我觉得应该跟时间保持一样的颜色」）。右上角那组不动，仍是
+   `--vscode-icon-foreground` —— 它压在正文上面、带实底与描边，本来就要比正文
+   亮一档才分得开。
+   必须连 `svg` 与 `.codicon` 一起点名：两者各自有直接声明（`globals.css` 的
+   `.codicon`、下面那条 `.message-action-btn svg`），只给按钮设 `color` 传不下去。
+   桌面端悬停那条提亮规则（`host-desktop.css` 的 `[data-theme] … :hover
+   :is(svg, .codicon)`）特异性更高，悬停仍回亮档 —— 这里只改静止态。 */
+.message-reply-actions .message-action-btn :is(svg, .codicon) {
+  color: var(--vscode-descriptionForeground);
+}
+
 .message-reply-time {
   font-size: 11px;
   line-height: 16px;
