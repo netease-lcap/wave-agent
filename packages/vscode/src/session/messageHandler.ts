@@ -325,6 +325,14 @@ export class MessageHandler {
           windowId,
         );
         break;
+      case "forkSession":
+        await this.handleForkSession(
+          msg.messageId as string,
+          msg.requestId as string | undefined,
+          viewType,
+          windowId,
+        );
+        break;
       case "loadEarlierMessages": {
         // 上翻取更早（spec ui/message-rendering-system.md「首屏一页，上翻按需取更
         // 早」）：SDK 从转录读一页，宿主原样转回去，自己一个字段都不留。
@@ -1940,6 +1948,65 @@ export class MessageHandler {
         );
       }
       vscode.window.showErrorMessage("回滚失败: " + error);
+    }
+  }
+
+  /**
+   * 从这条消息 Fork 新会话（spec ui/message-actions.md 故事 3）：切点由 webview 给，
+   * SDK 会把它挪到那一轮的末尾再复制，所以这里不校验、也不再往上找一个消息。
+   * 成功后与回滚同一条收尾路线 —— 列表由 `handleWebviewReady` 按首屏现取，
+   * 因为此时当前会话已经是新的那一个了。
+   */
+  private async handleForkSession(
+    messageId: string,
+    requestId?: string,
+    viewType?: "sidebar" | "tab" | "window",
+    windowId?: string,
+  ) {
+    const session = this.context.getChatSession(viewType || "tab", windowId);
+    try {
+      await session.branchSession(messageId);
+      if (requestId) {
+        this.context.postMessage(
+          {
+            command: "forkResult",
+            requestId,
+            messageId,
+            ok: true,
+          },
+          viewType,
+          windowId,
+        );
+      }
+      // Fork 到这里已经成功（ok:true 已发出）：下面的收尾失败不能回 ok:false，
+      // 否则页面以为没切成、用户再点一次，真的多出一条会话。
+      try {
+        await this.handleWebviewReady(viewType, windowId);
+        this.context.postMessage({ command: "focusInput" }, viewType, windowId);
+        this.context.postMessage(
+          { command: "scrollToBottom" },
+          viewType,
+          windowId,
+        );
+      } catch (tailError) {
+        console.error(`Fork ${viewType} 已成功，刷新 webview 失败:`, tailError);
+      }
+    } catch (error) {
+      console.error(`Fork ${viewType} 会话失败:`, error);
+      if (requestId) {
+        this.context.postMessage(
+          {
+            command: "forkResult",
+            requestId,
+            messageId,
+            ok: false,
+            error: error instanceof Error ? error.message : String(error),
+          },
+          viewType,
+          windowId,
+        );
+      }
+      vscode.window.showErrorMessage("Fork 失败: " + error);
     }
   }
 

@@ -183,6 +183,79 @@
   right: 0;
 }
 
+/* ── 消息操作条（spec: ui/message-actions.md）─────────────────────────
+   助手回复正文下方那一行：复制、Fork，紧跟其后是这条消息的相对时间。
+   与右上角那组是同一类动作（都在消息上、都作用于这条消息），所以按钮直接复用
+   `.message-action-btn`，显隐也共用同一条 `.message:hover` 规则；另起一套容器
+   只是因为它挂的位置不同（正文下沿之外）、平时是裸字形（见下面那条），
+   且「复制」那颗自己有对勾反馈。
+   时间写「图标后面」而不是推到行右端：它是这条回复的时间戳，跟着动作走，
+   行右端是整条内容列（800px 宽）——推到那儿会和动作隔开半个屏幕。 */
+/* 正文下方这一条操作条是消息盒子里的**流内**一行：高度恒占 28px（4 内衬 + 24
+   按钮），平时只把可见性收起来。占位恒定，悬停显形时不会有任何位移 —— 这也是
+   CC 桌面端的做法（它的行是 `flex pt-[4px]` 加 `opacity-0 pointer-events-none`，
+   靠悬停消息容器显形，不定位到盒子外面）。
+   反过来就有坑：把它挪出盒子（旧的绝对定位 `top: 100%`）或者用 `display: none`，
+   悬停热区就只剩正文那一段，鼠标从正文往下一挪还没碰到按钮就掉出 `.message`，
+   操作条闪没 —— 而按钮所在的那一整行本该都是热区（2026-12-12 真机反馈）。 */
+.message-reply-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  /* 与正文左缘对齐：正文的左缘就是 `.timeline-row` 的左内衬（宿主档各有一个值）。 */
+  padding-left: var(--timeline-row-inset, 12px);
+  padding-top: 4px;
+  /* 高度不写在这里：由组件内联给出（`utils/messageActions.ts` 的
+     REPLY_ACTIONS_ROW_HEIGHT，轮间留白按同一个常量扣，见 MessageList 的
+     `AFTER_TURN_GAP`）—— 一份来源。`border-box` 要写：这仓没有全局的那条重置，
+     内衬 4 否则会加在 28 外面。 */
+  box-sizing: border-box;
+  /* 藏起来但仍占位：`visibility` 既不吞点击、也不让这两颗按钮留在 tab 序里；
+     热区由 `.message` 自己的盒子提供（这一行在盒子里），不靠它被命中。 */
+  visibility: hidden;
+}
+
+/* 聚焦视图里卡外答复那一行的内衬被收成 0（节点与竖线只留在展开的卡里，见
+   MessageList.css 同一条规则），正文因此贴到卡片左缘 —— 这一行跟着收，否则
+   操作条会比它上方的正文右移 20px。卡内的行不在此列（帖子只挂在卡外的行上）。 */
+.messages-container[data-focus-view="true"]
+  .virtual-row:not([data-in-fold])
+  > [data-message-id]
+  > .message-reply-actions {
+  padding-left: 0;
+}
+
+.message:hover .message-reply-actions {
+  visibility: visible;
+}
+
+/* 这两颗平时是**裸字形**，没有底也没有描边：只有鼠标压到这一颗上，它才浮出
+   圆角底（CC 桌面端的同款交互）。右上角那组压在正文上面、要和正文分开，仍保留
+   实底 + 描边 —— 一个容器一套。 */
+.message-reply-actions .message-action-btn {
+  background-color: transparent;
+  border-color: transparent;
+}
+
+.message-reply-actions .message-action-btn:hover:not(:disabled) {
+  background-color: var(--vscode-button-secondaryHoverBackground);
+}
+
+.message-reply-time {
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--vscode-descriptionForeground);
+  cursor: default;
+  user-select: none;
+}
+
+/* 禁用态：Fork 在飞时那颗不能再点（spec 故事 3 场景 7）。底保持透明（悬停也不
+   浮底），只压透明度——整颗消失会让操作条在点下的一瞬间「少一颗」。 */
+.message-action-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
 /* 两颗消息动作键换成自绘矢量后，颜色仍跟原来的字体字形走：`.codicon` 自带
    `--vscode-icon-foreground`（globals.css），内联 svg 默认继承按钮的文字色，
    会亮一档 —— 这条把两者拉回同一个值。三端共用（桌面端 / 插件端 / 远控页），

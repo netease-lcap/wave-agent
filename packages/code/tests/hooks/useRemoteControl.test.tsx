@@ -71,6 +71,7 @@ const baseOptions: Omit<UseRemoteControlOptions, "messages"> = {
   setPageAttached: vi.fn(),
   renameSession: vi.fn(),
   compact: vi.fn(),
+  branchSession: vi.fn(async () => null),
   slashCommands: async () => [],
   messagePage: async () => ({ messages: [], hasMore: false }),
   currentThread: async () => [],

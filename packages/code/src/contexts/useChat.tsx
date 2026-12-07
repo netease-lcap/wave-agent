@@ -1671,6 +1671,28 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({
     [forceRemount, refreshMessages],
   );
 
+  // 「从这条消息 Fork」的引擎一侧（spec `ui/message-actions.md` 故事 3）：远控页
+  // 把切点发过来，复制与切换都走 `agent.branchSession` —— 与 `/branch` 同一段
+  // 逻辑，区别只在切点（这里由页面给），以及不往屏幕上补那句终端 notice：页面
+  // 的列表会随 sessionId 变化整份重拉（`messagesChange` 信号 + getMessages）。
+  const forkSession = useCallback(
+    async (
+      upToMessageId?: string,
+    ): Promise<{ sessionId: string; title: string } | null> => {
+      const agent = agentRef.current;
+      if (!agent) return null;
+      const branched = await agent.branchSession(undefined, { upToMessageId });
+      if (!branched) return null;
+      setSessionId(agent.sessionId);
+      setWorkingDirectory(agent.currentWorkdir);
+      setIsLoading(agent.isLoading);
+      refreshMessages();
+      forceRemount();
+      return branched;
+    },
+    [forceRemount, refreshMessages],
+  );
+
   // /context: append a read-only report of what is occupying the context
   // window (spec: commands/context-command.md). It is a UI-only assistant text
   // message — same display path as /context's notice — so it never enters the
@@ -2096,6 +2118,7 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({
     // 是为了让失败以 RPC 错误回给页面（TUI 那条路径把错误渲染成一条消息）。
     renameSession: (title) => agentRef.current?.renameSession(title),
     compact: (instructions) => compact(instructions),
+    branchSession: forkSession,
     slashCommands: () =>
       agentRef.current?.getSlashCommands() ?? Promise.resolve([]),
     // 手机页取数都读 agent 手上那份列表（压缩后的上下文）：首屏尾段（`limit`）、

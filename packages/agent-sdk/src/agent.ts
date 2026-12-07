@@ -1957,10 +1957,14 @@ export class Agent {
    *
    * @param name - 新会话的标题。不给时是 `<原标题> (Branch)`，被占用就递增成
    *        `(Branch 2)`、`(Branch 3)`…
+   * @param options.upToMessageId - 「从这条消息 Fork」的切点（spec
+   *        `ui/message-actions.md`）：只复制到这条消息**所在那一轮结束**为止。
+   *        不给就从末尾派生，即 CLI 的 `/branch`。
    * @returns 新会话的 id 与标题；空对话或正在跑一轮时返回 null（什么都不做）。
    */
   public async branchSession(
     name?: string,
+    options?: { upToMessageId?: string },
   ): Promise<{ sessionId: string; title: string } | null> {
     // 与 `/clear`、`/rewind` 同一口径：不在回复中途把会话换走，直接忽略。
     if (this.aiManager.isLoading) {
@@ -1997,6 +2001,7 @@ export class Agent {
       title,
       // 会话可能从别的项目目录恢复进来：抄它真正所在的那个文件。
       this.messageManager.getTranscriptPath(),
+      options?.upToMessageId,
     );
 
     // 走 restore 才让新会话是一等公民：SessionStart（source: resume）照常触发，

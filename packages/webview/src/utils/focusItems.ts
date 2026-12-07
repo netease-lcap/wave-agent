@@ -269,6 +269,19 @@ interface Segment {
 }
 
 /**
+ * 片段消息 id → 它来自的那条消息 id（`msg-…:b2` → `msg-…`）。
+ *
+ * 片段 id 由 `splitMessage` 造出来（`<原 id>:b<起点块下标>`），只有聚焦视图的
+ * 渲染层认它；宿主与 SDK 那一侧只认转录里的原消息 id——Fork 的切点、回滚的锚点
+ * 都是按原 id 查的，送片段 id 过去会被答「Message not found」。所以凡是把界面上
+ * 的消息 id 发给宿主的通路，都得先过这里。不是片段 id 就原样返回。
+ */
+export function sourceMessageId(id: string): string {
+  const suffix = /:b\d+$/.exec(id);
+  return suffix ? id.slice(0, suffix.index) : id;
+}
+
+/**
  * 把一条消息按「结果 / 过程」切成片段。
  *
  * 相邻同类块合成一段（`process` 段就是展开后的一行）：一段里的工具调用之间

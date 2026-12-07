@@ -129,6 +129,68 @@ describe("real host · session lifecycle", () => {
     expect(mine).toMatchObject({ title: "你好", workdir: dirA });
   });
 
+  it("forks from a reply: the new conversation shows up in the sidebar tree", async () => {
+    await openProject(dirA);
+    await ctx.turn("会话一");
+    const sourceId = ctx.paneSessionId() as string;
+    expect(ctx.tree().find((s) => s.sessionId === sourceId)).toMatchObject({
+      title: "会话一",
+      workdir: dirA,
+    });
+
+    // 界面送上来的 messageId 就是转录里那条消息的 id（切点由 SDK 挪到轮末）。
+    const turns = readFileSync(transcriptFiles(dirA)[0], "utf-8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l) as Record<string, unknown>)
+      .filter((l) => l.role && !l.isMeta);
+    expect(turns.map((t) => t.role)).toEqual(["user", "assistant"]);
+    const anchorId = turns[1].id as string;
+    // 转录里的消息 id 带 `msg-` 前缀，就是界面上那条消息的 id。
+    expect(anchorId).toMatch(/^msg-[0-9a-f-]{36}$/);
+
+    ctx.clear();
+    await ctx.host.handleWebviewMessage({
+      command: "forkSession",
+      messageId: anchorId,
+      requestId: "fork-1",
+    });
+    await ctx.waitFor("forkResult", {
+      predicate: (m) => m.requestId === "fork-1",
+    });
+    expect(ctx.last("forkResult")?.ok).toBe(true);
+
+    // 侧边栏读的就是这份树：fork 完立刻多一条，同组排在最前面（createdAt 倒序）。
+    const state = await ctx.waitFor("setInitialState", {
+      predicate: (m) => {
+        const id = (m.session as { id?: string } | undefined)?.id;
+        return id !== undefined && id !== sourceId;
+      },
+    });
+    const forkedId = (state.session as { id: string }).id;
+    expect(ctx.tree().map((s) => s.sessionId)).toEqual([forkedId, sourceId]);
+    expect(ctx.tree()[0]).toMatchObject({
+      title: "会话一 (Branch)",
+      workdir: dirA,
+    });
+    // 原对话原样留着，标题也不被 -Branch 覆盖。
+    expect(ctx.tree()[1]).toMatchObject({ title: "会话一", workdir: dirA });
+
+    // 索引落了盘（重启桌面端后侧边栏读的就是它），不是只活在内存里。
+    expect(
+      ctx.store.getSessionIndex().find((e) => e.sessionId === forkedId)?.title,
+    ).toBe("会话一 (Branch)");
+
+    // 界面已经切到新对话：历史正好停在那一轮末尾，标题栏也是同一个。
+    const shown = (state.messages as Array<{ role: string; isMeta?: boolean }>)
+      .filter((m) => !m.isMeta)
+      .map((m) => m.role);
+    expect(shown).toEqual(["user", "assistant"]);
+    expect((state.session as { firstMessage?: string }).firstMessage).toBe(
+      "会话一 (Branch)",
+    );
+  });
+
   it("restores a historical session's context from its transcript", async () => {
     await openProject(dirA);
     await ctx.turn("第一条");

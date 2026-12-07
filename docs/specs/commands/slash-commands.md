@@ -88,7 +88,7 @@ order: 10
 
 **验收场景**：
 
-1. **假设** 要看弹窗里的宿主本地命令（`/config` `/plugin` `/reload-plugins` `/mcp` `/status` `/compact` `/tasks` `/diff` `/workflows` `/agents` `/skills` `/hooks` `/rewind` `/resume` `/btw` `/plan` `/clear` …）来自哪里，**则** 它来自**服务端的一张表**（`packages/code` 里与 `AgentBridge` 同侧的 stdio 服务端），随弹窗那次 `getSlashCommands` 回包一起下发。**不放进 `packages/webview`**（那是纯 UI 包，只准 import SDK 的 `/types` 与 `/constants`；把宿主能力表放进 UI 包等于让 UI 决定宿主能做什么），也**不再由三个宿主各存一份**。**依据**：四个入口本来就都连着同一个服务端——daemon 与 GUI 各端拉起的 `--stdio` 子进程都是 `AgentBridge`，手机请求最终也落到它上面；表放在这个交叉点上才谈得上「一份」。**JB 是另一条理由**：它是 Kotlin，import 不了 TS 模块，但能消费 JSON——经 RPC 下发是它唯一能共享到的形式。
+1. **假设** 要看弹窗里的宿主本地命令（`/config` `/plugin` `/reload-plugins` `/mcp` `/status` `/compact` `/tasks` `/diff` `/workflows` `/agents` `/skills` `/hooks` `/rewind` `/branch` `/resume` `/btw` `/plan` `/clear` …）来自哪里，**则** 它来自**服务端的一张表**（`packages/code` 里与 `AgentBridge` 同侧的 stdio 服务端），随弹窗那次 `getSlashCommands` 回包一起下发。**不放进 `packages/webview`**（那是纯 UI 包，只准 import SDK 的 `/types` 与 `/constants`；把宿主能力表放进 UI 包等于让 UI 决定宿主能做什么），也**不再由三个宿主各存一份**。**依据**：四个入口本来就都连着同一个服务端——daemon 与 GUI 各端拉起的 `--stdio` 子进程都是 `AgentBridge`，手机请求最终也落到它上面；表放在这个交叉点上才谈得上「一份」。**JB 是另一条理由**：它是 Kotlin，import 不了 TS 模块，但能消费 JSON——经 RPC 下发是它唯一能共享到的形式。
 
 2. **假设** 四个入口向服务端要这批命令，**则** 过滤依据是**每次请求**带的入口标识（`desktop` / `vscode` / `jetbrains` / `remote-page`），**不是**进程级宿主类型。**依据**：一台机器上，一个 GUI 宿主拉起的 `--stdio` 子进程可能**同时**服务它自己的会话区和手机（见 `remote/remote-machine.md` 边界的「`--stdio` 子进程与 daemon 都可能是服务方」）——进程级开关会让这两个消费方二选一，出现「手机上看到设置页命令」或「桌面上看不到」这类归属错误。
 
@@ -100,7 +100,7 @@ order: 10
 
 6. **假设** 服务端是**旧版本**（回包里没有这批命令，例如机器还在跑老 CLI），**则** 四个入口**不显示**它们、也不报错，更不回落成一份本地默认表（与 `remote/remote-web.md` 场景 23 的「缺字段就不写」同一条口径）。
 
-7. **假设** 用户打开的是**手机远控页**的弹窗，**则** 页面上确实能用的那批命令（`/btw` `/clear` `/resume` `/rewind` `/tasks` `/workflows` `/status` `/context` `/compact` `/focus`）**出现在弹窗里**，页面上必然无效的那批（设置页 / 插件市场 / `/plan` / `/remote-control` …）**不出现**——同一次回包就决定了，页面不再靠「手打才知道它存在」，也不再自己判断哪些命令归自己。**例外只有一条**：承接进程是**前台 CLI** 时，这同一份集合里少了 `/resume`（场景 4 的「宿主再收窄」）——同一个入口、不同宿主，页面拿到的清单因此可以不同；页面只需按收到的那份渲染。
+7. **假设** 用户打开的是**手机远控页**的弹窗，**则** 页面上确实能用的那批命令（`/btw` `/branch` `/clear` `/resume` `/rewind` `/tasks` `/workflows` `/status` `/context` `/compact` `/focus`）**出现在弹窗里**，页面上必然无效的那批（设置页 / 插件市场 / `/plan` / `/remote-control` …）**不出现**——同一次回包就决定了，页面不再靠「手打才知道它存在」，也不再自己判断哪些命令归自己。**例外只有一条**：承接进程是**前台 CLI** 时，这同一份集合里少了 `/resume`（场景 4 的「宿主再收窄」）——同一个入口、不同宿主，页面拿到的清单因此可以不同；页面只需按收到的那份渲染。
 
 ---
 

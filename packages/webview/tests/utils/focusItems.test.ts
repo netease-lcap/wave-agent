@@ -6,7 +6,7 @@ import {
   SEND_USER_FILE_TOOL_NAME,
 } from "wave-agent-sdk/constants";
 import type { Message, MessageBlock } from "wave-agent-sdk/types";
-import { buildFocusItems } from "../../src/utils/focusItems";
+import { buildFocusItems, sourceMessageId } from "../../src/utils/focusItems";
 
 const user = (id: string): Message => ({
   id,
@@ -953,5 +953,19 @@ describe("buildFocusItems", () => {
 
     expect(items[0].kind).toBe("notice");
     expect(rowIndexByMessageIndex).toEqual([1]);
+  });
+});
+
+describe("sourceMessageId", () => {
+  it("把片段 id 还原成转录里的原消息 id", () => {
+    expect(sourceMessageId("msg-abc:b0")).toBe("msg-abc");
+    expect(sourceMessageId("a1:b12")).toBe("a1");
+  });
+
+  it("本来就不是片段 id 就原样返回（完整转录档位走的都是这条）", () => {
+    expect(sourceMessageId("msg-abc")).toBe("msg-abc");
+    // 消息 id 里本来就带冒号也不是不可能，只认末尾那段 `:b<数字>`。
+    expect(sourceMessageId("msg-a:b")).toBe("msg-a:b");
+    expect(sourceMessageId("msg-a:b1c")).toBe("msg-a:b1c");
   });
 });

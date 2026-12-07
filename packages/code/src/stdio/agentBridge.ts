@@ -534,6 +534,11 @@ export class AgentBridge {
         );
       case "clearMessages":
         return this.clearMessages(sessionId);
+      case "branchSession":
+        return this.branchSession(
+          p.upToMessageId as string | undefined,
+          sessionId,
+        );
       case "rewindToMessage":
         return this.rewindToMessage(p.messageId as string, sessionId);
       case "listRewindCheckpoints":
@@ -2617,6 +2622,25 @@ export class AgentBridge {
     // 否则宿主拿到 ok 之后立刻读到的还是旧会话。
     await entry.agent.clearMessages();
     return null;
+  }
+
+  /**
+   * 「从这条消息 Fork」（spec ui/message-actions.md）：复制转录到该消息所在那一轮
+   * 结束为止，切到新会话；原会话一字不动。
+   *
+   * 切过去这一步在 SDK 里就走 `restoreSession`，所以 `onSessionIdChange` 照常
+   * 触发：本桥会把 `this.sessions` 的键搬到新 id 并推 `sessionIdChange`，宿主侧
+   * 那套「会话换了」的处理（重绑 agent、更新会话索引、刷侧边栏）原地复用，不需要
+   * 在这里再补一遍。
+   *
+   * 不给切点就是从末尾派生，与 CLI 的 `/branch` 同一个操作。
+   */
+  private async branchSession(
+    upToMessageId: string | undefined,
+    sessionId?: string,
+  ): Promise<{ sessionId: string; title: string } | null> {
+    const entry = this.requireSession(sessionId);
+    return entry.agent.branchSession(undefined, { upToMessageId });
   }
 
   private async rewindToMessage(
