@@ -271,6 +271,30 @@ export const MessageList = forwardRef<
     return out;
   }, [messages]);
 
+  /**
+   * 进行态这一段的起点（毫秒时间戳，spec ui/focus-view.md 场景 3）。
+   *
+   * 段起点是 **SDK 给的事实**：开启新一段的那条注入行（轮末 drain 的后台任务 /
+   * 子代理完成通知、Stop 钩子续跑、空闲唤醒）带着 `startsTurn`，界面只取它之后
+   * 的第一条助手消息。所以这里不需要「`isStreaming` 落回过 `false`」这种边沿 ——
+   * 轮末注入重启在同一轮循环里复挂 loading、根本没有边沿（场景 9），而标记随消息
+   * 流一起保存，刷新 / 重挂载后仍是同一段。
+   *
+   * 倒着找，并且**到这一轮自己的输入行就停**：更早的段起点落在这一轮之前，
+   * 对这一轮的结论与「没有段起点」完全相同（整轮口径），所以不必为它扫完整份
+   * 转录 —— 流式期间每来一个分片都会重算这一次，成本得跟转录长度无关。
+   */
+  const liveSegmentStartedAt = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      const message = messages[i];
+      if (message.role === "user" && !message.isMeta) return undefined;
+      if (!message.startsTurn) continue;
+      const startedAt = Date.parse(message.timestamp);
+      return Number.isNaN(startedAt) ? undefined : startedAt;
+    }
+    return undefined;
+  }, [messages]);
+
   // 折叠卡的展开态不在这个组件里：它存在 ChatApp（useSessionKeyedSet），按会话分桶，
   // 切走再切回来仍然展开（spec ui/focus-view.md 场景 4）。留在这里会被列表的
   // 重挂载清掉 —— ChatApp 渲染本组件时用的是 key={currentSession.id}。
@@ -302,6 +326,8 @@ export const MessageList = forwardRef<
         // 才能让行的左内衬、节点、竖线起收、轮间留白、纵向坐标都由虚拟列表
         // 那一套算出来 —— 真实摘要块就地替换它时几何天然重合。
         isCompacting,
+        // 进行态这一段的起点（唤醒过才有值，见上面的 liveSegmentStartedAt）。
+        liveSegmentStartedAt,
       ),
     [
       visibleMessages,
@@ -311,6 +337,7 @@ export const MessageList = forwardRef<
       earlierTruncated,
       hasEarlier,
       isCompacting,
+      liveSegmentStartedAt,
     ],
   );
   const items = focusLayout.items;

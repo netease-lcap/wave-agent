@@ -19,6 +19,8 @@ export interface UserMessageParams {
   customCommandContent?: string;
   images?: UserImage[];
   isMeta?: boolean;
+  /** 见 `Message.startsTurn`：这一行开启新的一段。 */
+  startsTurn?: boolean;
 }
 
 // Parameter interfaces for message operations
@@ -163,6 +165,7 @@ export const addUserMessageToMessages = ({
   images,
   id,
   isMeta,
+  startsTurn,
 }: AddUserMessageParams): Message[] => {
   const blocks: Message["blocks"] = [];
 
@@ -198,6 +201,7 @@ export const addUserMessageToMessages = ({
     blocks,
     timestamp: new Date().toISOString(),
     ...(isMeta !== undefined && { isMeta }),
+    ...(startsTurn !== undefined && { startsTurn }),
   };
   return [...messages, userMessage];
 };
@@ -650,6 +654,8 @@ export interface AddNotificationMessageParams {
   outputFile?: string;
   result?: string;
   usage?: TaskNotificationBlock["usage"];
+  /** 见 `Message.startsTurn`：轮末 drain / 空闲唤醒开启新的一段。 */
+  startsTurn?: boolean;
 }
 
 export const addNotificationMessageToMessages = ({
@@ -661,6 +667,7 @@ export const addNotificationMessageToMessages = ({
   outputFile,
   result,
   usage,
+  startsTurn,
 }: AddNotificationMessageParams): Message[] => {
   const block: TaskNotificationBlock = {
     type: "task_notification",
@@ -679,6 +686,7 @@ export const addNotificationMessageToMessages = ({
     blocks: [block],
     isMeta: true,
     timestamp: new Date().toISOString(),
+    ...(startsTurn !== undefined && { startsTurn }),
   };
 
   return [...messages, notificationMessage];
