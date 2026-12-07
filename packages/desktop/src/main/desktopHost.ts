@@ -5292,6 +5292,12 @@ export class DesktopHost {
     );
     this.sessionTree = sortedGroups.map(({ host, workdir, sorted }) => ({
       host,
+      // Group-level probe: 分组目录自己还在不在 —— 侧栏标题行尾那颗「新建对话」
+      // 按它决定渲不渲染（用的是 group.workdir，不是会话的 cwd，所以不能用
+      // 下面逐会话的 folderMissing 反推：worktree 会话的 cwd 是 worktree 路径）。
+      ...(this.folderMissingFor(host, workdir) === true
+        ? { folderMissing: true }
+        : {}),
       // Sidebar group header: 「Ubuntu (WSL)」 / the connection name rather than
       // the raw host id (spec docs/specs/desktop/desktop-wsl.md 场景 16/17).
       hostLabel: this.displayLabelForHost(host),

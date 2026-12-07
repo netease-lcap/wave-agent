@@ -595,6 +595,10 @@ export interface DesktopSessionGroup {
   hostLabel?: string;
   workdir: string;
   sessions: DesktopSessionEntry[];
+  /** True when the host probed this group's directory and found it gone — 标题行尾的
+   *  「新建对话」不渲染（desktop-sessions.md「侧栏分组标题上直接新建对话」场景 5）。
+   *  按**分组目录**（workdir）判，不是组内会话的 cwd；探测不到（远端主机）时留空。 */
+  folderMissing?: boolean;
 }
 
 /** A session in the desktop sidebar tree, derived from the session index (FR-024). */

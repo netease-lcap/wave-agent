@@ -8290,17 +8290,21 @@ describe("session tree", () => {
     });
     const tree = sent("desktopSessionTree").at(-1);
     // Groups ordered by latest session createdAt desc; sessions within a group desc.
+    // 两个目录都不在 h.existingPaths 里 ⇒ 组级 folderMissing（侧栏标题行尾那颗
+    // 「新建对话」据此不渲染，spec「侧栏分组标题上直接新建对话」场景 5）。
     expect(tree?.groups).toEqual([
       {
         host: "local",
         hostLabel: "本地",
         workdir: "/work/only-index",
+        folderMissing: true,
         sessions: [expect.objectContaining({ sessionId: "s3" })],
       },
       {
         host: "local",
         hostLabel: "本地",
         workdir: "/work/a",
+        folderMissing: true,
         sessions: [
           expect.objectContaining({ sessionId: "s2" }),
           expect.objectContaining({ sessionId: "s1" }),

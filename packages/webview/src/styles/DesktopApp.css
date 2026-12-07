@@ -331,25 +331,24 @@ html[data-theme="dark"] .desktop-sidebar-new-chat.is-active {
   padding-top: 3px;
 }
 
-.desktop-session-group-header {
+/* 组头行（titlebar）：行盒几何、色阶与 hover 底色都挂在这一层。一行里有两件
+   控件——折叠标题按钮 + 行尾「新建对话」，而 HTML 不允许 button 套 button，
+   所以拆成容器 + 两颗兄弟按钮（spec desktop-sessions.md「侧栏分组标题上直接
+   新建对话」）。 */
+.desktop-session-group-titlebar {
   display: flex;
   align-items: center;
-  /* 1029 评论（第三批）：「项目标题的文案要和创作集、插件市场对齐」—— 三个导航入口
-     （新对话 / 插件市场 / 创作集）是 `padding: 0 8px` + `gap: 8px`，组头原本 `gap: 4px`，
-     项目名墨迹比导航文案左缘少 4px（实测 40 vs 44）。行盒 235×30、内衬 8、图标盒
-     16×16 @x=20 本来就逐值相同，所以只把 gap 收到同值，文案墨迹即落到 x=44。 */
-  gap: 8px;
+  gap: 4px;
   width: 100%;
+  /* 这一层是 <div>，没有 <button> 的 UA box-sizing —— 不补的话 width:100% 再加
+     左右各 8px 内衬会把整行撑出滚动容器 16px（列表常驻横向滚动条、行尾按钮
+     被裁）。 */
+  box-sizing: border-box;
   height: 30px; /* 0908 第 3 轮补：分组头与会话行/设置选项统一 30px（原 32） */
   padding: 0 8px;
-  border: none;
-  border-radius: 8px; /* 随统一几何 6 → 8 */
-  /* Native <button> reset — the header is a real button so Enter/Space can
-     toggle the group from the keyboard (spec 「会话管理」scenario 18). */
-  background: none;
-  text-align: left;
-  font-family: inherit;
+  /* 内衬与 gap 也算折叠命中区（旧实现里它们属于那颗折叠按钮自身）。 */
   cursor: pointer;
+  border-radius: 8px; /* 随统一几何 6 → 8 */
   /* Figma 13656:5470「Heading 2 项目1」：14/500 #6C7076 */
   font-size: 14px;
   color: #6c7076;
@@ -358,9 +357,59 @@ html[data-theme="dark"] .desktop-sidebar-new-chat.is-active {
   user-select: none;
 }
 
+/* 折叠标题按钮：吃掉剩余宽度（目录名自己省略），背景与圆角交给外层 titlebar。 */
+.desktop-session-group-header {
+  display: flex;
+  align-items: center;
+  /* 1029 评论（第三批）：「项目标题的文案要和创作集、插件市场对齐」—— 三个导航入口
+     （新对话 / 插件市场 / 创作集）是 `padding: 0 8px` + `gap: 8px`，组头原本 `gap: 4px`，
+     项目名墨迹比导航文案左缘少 4px（实测 40 vs 44）。行盒 235×30、内衬 8、图标盒
+     16×16 @x=20 本来就逐值相同，所以只把 gap 收到同值，文案墨迹即落到 x=44。
+     内衬与行盒已上移到 titlebar，这里只留 gap。 */
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  /* Native &lt;button&gt; reset — the header is a real button so Enter/Space can
+     toggle the group from the keyboard (spec 「会话管理」scenario 18). */
+  background: none;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
 /* 键盘聚焦提示交给浏览器原生焦点环（鼠标键盘同底移除，下同） */
-.desktop-session-group-header:hover {
+.desktop-session-group-titlebar:hover {
   background: #eef0f3;
+}
+
+/* 行尾「新建对话」（spec 场景 1/2）：常态 opacity 0、但盒子留在流里——hover /
+   键盘聚焦才淡入，目录名宽度、省略号、chevron 与主机标签的位置零位移。尺寸
+   24×24、圆角 6、透明底与 hover 底都复用 `.desktop-sidebar-more-btn`（同一族
+   图标按钮，含主题化 hover 与图标提亮），这里只把它 20×20 的加号收进 16 的
+   图标框，与组头文件夹 / chevron 同框。 */
+.desktop-session-group-titlebar .desktop-session-group-new-tooltip {
+  flex: 0 0 auto;
+  display: flex;
+}
+.desktop-session-group-new {
+  opacity: 0;
+  transition: opacity 0.1s ease;
+}
+.desktop-session-group-new svg {
+  width: 16px;
+  height: 16px;
+}
+.desktop-session-group-titlebar:hover .desktop-session-group-new,
+.desktop-session-group-new:focus-visible,
+.desktop-session-group-header:focus-visible
+  ~ .desktop-session-group-new-tooltip
+  .desktop-session-group-new {
+  opacity: 1;
 }
 
 /* 组头 chevron（Figma 13561:39969 up/right 官方矢量，展开=「^」收起=「>」）
@@ -381,7 +430,7 @@ html[data-theme="dark"] .desktop-sidebar-new-chat.is-active {
      回退：改成 -4px（墨迹 9.25）或删掉这行（回到 13.25）。 */
   margin-left: -6px;
 }
-.desktop-session-group-header:hover .desktop-session-group-chevron,
+.desktop-session-group-titlebar:hover .desktop-session-group-chevron,
 .desktop-session-group-header:focus-visible .desktop-session-group-chevron {
   opacity: 1;
 }
@@ -676,7 +725,7 @@ html[data-theme="dark"] .desktop-session-group-header {
   color: #9a9ea5;
 }
 
-html[data-theme="dark"] .desktop-session-group-header:hover {
+html[data-theme="dark"] .desktop-session-group-titlebar:hover {
   background: rgba(255, 255, 255, 0.08);
 }
 

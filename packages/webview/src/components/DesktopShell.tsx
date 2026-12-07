@@ -745,6 +745,15 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
             ),
           )
         }
+        // 分组标题行尾的「新建对话」（spec desktop-sessions.md「侧栏分组标题上
+        // 直接新建对话」）：与在目录选择器里选中该目录同义——宿主会在当前分屏
+        // 起一个全新会话，并把这个目录记成「最近打开」的第一项。草稿守卫由
+        // DesktopApp 的 handleSelectRecentWorkdir 自己带（同一条通路）。
+        onNewSessionInWorkdir={(workdir, hostName) =>
+          closeWholePagesThen(() =>
+            host.onSelectRecentWorkdir(workdir, hostName),
+          )
+        }
         isStreaming={false}
         onOpenSettings={onOpenSettings}
         onOpenEnterpriseConsole={onOpenEnterpriseConsole}
