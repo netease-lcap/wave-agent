@@ -434,22 +434,24 @@ class StdioAgent(
     }
 
     /**
-     * 从这条消息 Fork 新会话（spec ui/message-actions.md 故事 3）：切点由界面给，
-     * 引擎会把它挪到那一轮的末尾再复制，因此宿主不校验锚点。返回新会话的
-     * id 与派生标题；引擎不给（正在回复 / 会话里没有消息）时返回 null。
+     * Fork 新会话：切点由界面给（spec ui/message-actions.md 故事 3），引擎会把它
+     * 挪到那一轮的末尾再复制，因此宿主不校验锚点。**切点为空**就是输入框里的
+     * `/branch`——从末尾整段复制（spec commands/branch-command.md「在界面里也能
+     * 整段另开一条」），这时请求里干脆不带这个字段（与 CLI 那条命令同一个调用）。
+     * 返回新会话的 id 与派生标题；引擎不给（正在回复 / 会话里没有消息）时返回 null。
      *
      * 会话切换本身由 `sessionIdChange` 通知带回（`WaveSession.onSessionIdChange`
      * 里换 sessionId），这里不自己改 —— 与 `updateConfig` 重建会话那条路一样，
      * 谁是新的 sessionId 由引擎说了算。
      */
-    suspend fun branchSession(upToMessageId: String): Pair<String, String>? {
+    suspend fun branchSession(upToMessageId: String?): Pair<String, String>? {
         // `client.request` 回的是 JsonElement：引擎在「正在回复 / 空对话」时给的是
         // `result: null`，那是 JsonNull 而不是 Kotlin null —— 原来的 `.jsonObject`
         // 对它抛异常，界面拿不到「暂时不能 Fork」，那颗按钮会一直停在置灰上。
         // 先按类型收窄：JsonNull 与缺失走同一条「这次没有」的路。
         val result = client.request(
             "branchSession",
-            buildJsonObject { put("upToMessageId", upToMessageId) },
+            buildJsonObject { if (upToMessageId != null) put("upToMessageId", upToMessageId) },
             sessionId,
         ) as? JsonObject ?: return null
         val newSessionId = result["sessionId"]?.jsonPrimitive?.contentOrNull ?: return null

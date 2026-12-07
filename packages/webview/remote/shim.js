@@ -3518,14 +3518,19 @@
         return;
 
       case "forkSession":
-        // 从这条消息派生一段新对话（spec ui/message-actions.md 故事 3）：切点由页面
-        // 给，机器侧把它挪到那一轮末尾再复制转录，页面不校验锚点。
+        // 派生一段新对话（spec ui/message-actions.md 故事 3）：切点由页面给，机器侧
+        // 把它挪到那一轮末尾再复制转录，页面不校验锚点。**没有切点**就是输入框里的
+        // `/branch`——从末尾整段复制（spec commands/branch-command.md「在界面里也能
+        // 整段另开一条」），这时请求里干脆不带 `upToMessageId`。
         //
         // 与回滚不同：回滚是同一段对话被截短，页面手里那份列表改一改就够；这里换的
         // 是**另一段对话**（新 sessionId），影子列表必须整份丢掉重拉。sessionId 直接
         // 取回包里的那个，不等 sessionIdChange 通知——通知先出还是后到都不影响结果，
         // 也就没有「快照按旧会话拉了一遍」的中间帧。
-        request("branchSession", { upToMessageId: msg.messageId })
+        request(
+          "branchSession",
+          msg.messageId ? { upToMessageId: msg.messageId } : {},
+        )
           .then(function (created) {
             if (!created || typeof created.sessionId !== "string")
               throw new Error("当前对话正在生成回复，暂时不能 Fork");
@@ -3533,9 +3538,19 @@
             post({
               command: "forkResult",
               requestId: msg.requestId,
-              messageId: msg.messageId,
+              ...(msg.messageId ? { messageId: msg.messageId } : {}),
               ok: true,
+              // 页面拿不到新会话的标题，提示语要的正是它（见下面那条状态条）。
+              title: created.title,
             });
+            // 这一端的承载物是页面顶部的状态条（spec 同一故事场景 5 / 7 的「承载物
+            // 按端」）：点名换成了哪一条、源对话还在、回哪儿找（页面上的入口是
+            // `/resume`）。页面上不弹 toast —— 那一条归桌面端与插件端。
+            showStatus(
+              "已复制为「" +
+                (created.title || "新对话") +
+                "」；源对话还在，用 /resume 回去看。",
+            );
             resetMessages();
             return pullSnapshot();
           })
@@ -3543,12 +3558,14 @@
             post({
               command: "forkResult",
               requestId: msg.requestId,
-              messageId: msg.messageId,
+              ...(msg.messageId ? { messageId: msg.messageId } : {}),
               ok: false,
               error: String(err.message || err),
             });
-            // 标签带尾空格：`failureText` 直接拼「失败：」，中文与西文之间要有那一格。
-            showStatus(failureText("Fork ", err));
+            // 标签按入口说：页面上的用户敲的是 `/branch`，回一句「Fork 失败」是另一
+            // 个词。带切点时标签末尾留一格空格 —— `failureText` 直接拼「失败：」，
+            // 中文与西文之间要有那一格。
+            showStatus(failureText(msg.messageId ? "Fork " : "复制对话", err));
           });
         return;
 

@@ -327,7 +327,9 @@ export class MessageHandler {
         break;
       case "forkSession":
         await this.handleForkSession(
-          msg.messageId as string,
+          // 不带切点 = 输入框里的 `/branch`（整段复制）；带了就是消息上那颗
+          // Fork（复制到该条所在轮的末尾）。
+          msg.messageId as string | undefined,
           msg.requestId as string | undefined,
           viewType,
           windowId,
@@ -1952,27 +1954,33 @@ export class MessageHandler {
   }
 
   /**
-   * 从这条消息 Fork 新会话（spec ui/message-actions.md 故事 3）：切点由 webview 给，
-   * SDK 会把它挪到那一轮的末尾再复制，所以这里不校验、也不再往上找一个消息。
+   * Fork 新会话：切点由 webview 给（spec ui/message-actions.md 故事 3），SDK 会把
+   * 它挪到那一轮的末尾再复制，所以这里不校验、也不再往上找一个消息。**不给切点**
+   * 就是输入框里的 `/branch`——从末尾整段复制（spec
+   * commands/branch-command.md「在界面里也能整段另开一条」）。
+   *
    * 成功后与回滚同一条收尾路线 —— 列表由 `handleWebviewReady` 按首屏现取，
-   * 因为此时当前会话已经是新的那一个了。
+   * 因为此时当前会话已经是新的那一个了；插件端不开第二个面板，`handleWebviewReady`
+   * 把**当前这个**面板重绑到新会话上（就是这条路线自然的结果）。
    */
   private async handleForkSession(
-    messageId: string,
+    messageId: string | undefined,
     requestId?: string,
     viewType?: "sidebar" | "tab" | "window",
     windowId?: string,
   ) {
     const session = this.context.getChatSession(viewType || "tab", windowId);
     try {
-      await session.branchSession(messageId);
+      const created = await session.branchSession(messageId);
       if (requestId) {
         this.context.postMessage(
           {
             command: "forkResult",
             requestId,
-            messageId,
+            ...(messageId !== undefined ? { messageId } : {}),
             ok: true,
+            // 页面用它在提示里点名「已复制为「X」」。
+            title: created.title,
           },
           viewType,
           windowId,
@@ -1998,7 +2006,7 @@ export class MessageHandler {
           {
             command: "forkResult",
             requestId,
-            messageId,
+            ...(messageId !== undefined ? { messageId } : {}),
             ok: false,
             error: error instanceof Error ? error.message : String(error),
           },

@@ -331,7 +331,7 @@ describe("reply action bar", () => {
     expect(fork.disabled).toBe(true);
   });
 
-  it("点 Fork 发出 forkSession 并在回执前锁住这颗按钮", async () => {
+  it("点 Fork 发出 forkSession、回执前锁住按钮，成功后不弹提示", async () => {
     const { vscode } = renderChatApp();
     sendCommand("updateMessages", {
       messages: [
@@ -358,12 +358,20 @@ describe("reply action bar", () => {
     expect(forkCalls()).toHaveLength(1);
 
     // 回执到了就解锁。
-    sendCommand("forkResult", { requestId, messageId: "a1", ok: true });
+    sendCommand("forkResult", {
+      requestId,
+      messageId: "a1",
+      ok: true,
+      title: "换个思路 (Branch)",
+    });
     await vi.waitFor(() =>
       expect(
         (screen.getByTestId("fork-from-message") as HTMLButtonElement).disabled,
       ).toBe(false),
     );
+    // 这颗不弹「已复制为…」：切完会话列表里多一条就是反馈，
+    // spec commands/branch-command.md 场景 7 只对 `/branch` 要求那句话。
+    expect(screen.queryByText(/已复制为/)).toBeNull();
     fireEvent.click(screen.getByTestId("fork-from-message"));
     expect(forkCalls()).toHaveLength(2);
   });

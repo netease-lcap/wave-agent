@@ -680,7 +680,10 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   const [forkPending, setForkPending] = useState<{
     sessionId?: string;
   } | null>(null);
-  const forkRequestRef = useRef<string | null>(null);
+  // 认领回执的同时记下「这笔要不要弹成功提示」：只有 `/branch` 弹
+  // （spec commands/branch-command.md 场景 7），操作条上那颗 Fork 的形态已经
+  // 由「侧边栏 / 历史对话里多一条并切过去」自己说清，再弹一次是噪音。
+  const forkRequestRef = useRef<{ id: string; announce: boolean } | null>(null);
   const forkTimerRef = useRef<number | null>(null);
   // 卸载时把下面那条超时挂掉：它只动本组件的 state，留着没有意义。
   useEffect(
@@ -3306,18 +3309,40 @@ export const ChatApp: React.FC<ChatAppProps> = ({
         }
         break;
       }
-      case "forkResult":
+      case "forkResult": {
         // 回执只做一件事：把这颗按钮从「在飞」放下来（失败时宿主自己报原因，
         // 与回滚那条同口径）。迟到的旧回执按 requestId 丢弃。
         if (!forThisPane(message)) break;
-        if (forkRequestRef.current !== message.requestId) break;
+        const request = forkRequestRef.current;
+        if (request === null || request.id !== message.requestId) break;
         forkRequestRef.current = null;
         if (forkTimerRef.current !== null) {
           window.clearTimeout(forkTimerRef.current);
           forkTimerRef.current = null;
         }
         setForkPending(null);
+        // 成功时说一句「换到哪条、原对话还在、去哪儿找」——spec
+        // commands/branch-command.md 场景 5 / 7。`title` 是这次新加的字段，旧宿主
+        // 不带，所以缺了就只说成功、不编一个标题出来。
+        //
+        // 只有 `/branch` 这一条入口弹（发起时写进 `announce`）：操作条上那颗
+        // Fork 切完会话，侧边栏 / 历史对话列表里多一条就是反馈，spec 也只对
+        // `/branch` 要求这句话。
+        //
+        // 远控页不走这一条：那一端的承载物是页面顶部的状态条（同样是场景 7 的
+        // 「承载物按端」），由 shim 在拿到回包时自己写，这里再弹一个 toast 会重复。
+        const title = typeof message.title === "string" ? message.title : "";
+        if (!isRemotePage && request.announce && message.ok === true && title) {
+          // 入口按端说：桌面端是侧边栏的对话列表，插件端是顶栏那颗「历史对话」。
+          pushToast(
+            isDesktop
+              ? `已复制为「${title}」，源对话还在对话列表里，随时可以切回去。`
+              : `已复制为「${title}」，源对话还在「历史对话」里，随时可以切回去。`,
+            "success",
+          );
+        }
         break;
+      }
       case "configuredModels":
         if (!forThisPane(message)) break;
         setConfiguredModels(message.models || []);
@@ -4742,6 +4767,48 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     openContextPanel();
   }, [openContextPanel]);
 
+  /**
+   * 发一笔 Fork 请求。两个入口共用这一份「在飞」状态、超时与回执：
+   *  - 操作条上那颗 Fork：给切点，复制到**该条消息所在轮**的末尾；
+   *  - `/branch`：不给切点，从**末尾**整段复制（spec
+   *    commands/branch-command.md「在界面里也能整段另开一条」场景 1）。
+   *
+   * 宿主回的 `forkResult` 按 requestId 认领（`forkRequestRef`），所以两条入口
+   * 连着来时也不会互相放开对方的置灰。
+   */
+  const requestFork = useCallback(
+    (messageId?: string, options?: { announce?: boolean }) => {
+      const requestId = `fork-${Date.now()}-${Math.random()
+        .toString(36)
+        .slice(2, 8)}`;
+      // `announce` 跟着这笔请求走到回执里：见 `case "forkResult"` 那句「只有
+      // `/branch` 弹」。
+      forkRequestRef.current = {
+        id: requestId,
+        announce: options?.announce === true,
+      };
+      setForkPending({ sessionId: state.currentSession?.id });
+      if (forkTimerRef.current !== null) {
+        window.clearTimeout(forkTimerRef.current);
+      }
+      forkTimerRef.current = window.setTimeout(() => {
+        forkTimerRef.current = null;
+        // 回执先到（或已经换了另一笔）：这轮超时不碰当前状态。
+        const current = forkRequestRef.current;
+        if (current === null || current.id !== requestId) return;
+        forkRequestRef.current = null;
+        setForkPending(null);
+      }, FORK_PENDING_TIMEOUT_MS);
+      // 不带切点时**不要**带这个键：宿主按「有没有 messageId」分辨两种派生。
+      postToHost({
+        command: "forkSession",
+        ...(messageId !== undefined ? { messageId } : {}),
+        requestId,
+      });
+    },
+    [postToHost, state.currentSession?.id],
+  );
+
   const handleSendMessage = useCallback(
     (
       text: string,
@@ -4927,6 +4994,32 @@ export const ChatApp: React.FC<ChatAppProps> = ({
         postToHost({ command: "listRewindCheckpoints" });
         return;
       }
+      // `/branch`（spec commands/branch-command.md「在界面里也能整段另开一条」）：
+      // 与操作条上的 Fork **同一条链路**，只是不带切点——整段带走。四端都拦，包括
+      // 远控页：这一条没有宿主界面依赖，页面只发一条命令、切会话全在宿主那侧。
+      //
+      // 只认裸 `/branch`（`trimmedText` 已经 trim 过，所以尾随空白也算裸）；带参数
+      // 的 `/branch 实验` 按普通消息放行，与 `/focus maybe` 同一条规则：不猜用户意思，
+      // 界面上也不提供「先填名字再执行」那一步（改名走 /rename）。
+      //
+      // 两种「这次不做」都得说一句。CLI 那条在流式期间是静默忽略，界面里静默等于
+      // 「点了没反应」，所以这一端必须给说明（同一故事场景 3 / 4）。
+      if (trimmedText === "/branch") {
+        if (stateRef.current.isStreaming) {
+          pushToast("回复完成后才能 branch。");
+          return;
+        }
+        // 判据与 `isNewSessionState` 的后半段同一把尺子：隐藏的 meta 消息不算内容。
+        const hasVisibleMessages = stateRef.current.messages.some(
+          (message) => !(message.role === "user" && message.isMeta),
+        );
+        if (!hasVisibleMessages) {
+          pushToast("还没有可复制的对话。");
+          return;
+        }
+        requestFork(undefined, { announce: true });
+        return;
+      }
       if (trimmedText === "/resume") {
         // Desktop: scan the current conversation's host's disk (all projects),
         // so sessions this app never created are reachable. plugin hosts: reopen
@@ -5046,6 +5139,8 @@ export const ChatApp: React.FC<ChatAppProps> = ({
       openContextPanel,
       focusView,
       focusSessionId,
+      requestFork,
+      pushToast,
     ],
   );
 
@@ -5461,29 +5556,10 @@ export const ChatApp: React.FC<ChatAppProps> = ({
       // 生成回复期间那颗按钮已经置灰（见 `forkDisabled`），这里仍守着：置灰与
       // hover 之间总有一帧能被点到，而此刻切走会把正在跑的这一轮丢下。
       if (state.isStreaming) return;
-      const requestId = `fork-${Date.now()}-${Math.random()
-        .toString(36)
-        .slice(2, 8)}`;
-      forkRequestRef.current = requestId;
-      setForkPending({ sessionId: state.currentSession?.id });
-      if (forkTimerRef.current !== null) {
-        window.clearTimeout(forkTimerRef.current);
-      }
-      forkTimerRef.current = window.setTimeout(() => {
-        forkTimerRef.current = null;
-        // 回执先到（或已经换了另一笔）：这轮超时不碰当前状态。
-        if (forkRequestRef.current !== requestId) return;
-        forkRequestRef.current = null;
-        setForkPending(null);
-      }, FORK_PENDING_TIMEOUT_MS);
       // 聚焦视图里渲染的是片段（`a2:b0`），切点得按转录里的原消息 id 找。
-      postToHost({
-        command: "forkSession",
-        messageId: sourceMessageId(messageId),
-        requestId,
-      });
+      requestFork(sourceMessageId(messageId));
     },
-    [state.isStreaming, state.currentSession?.id, postToHost],
+    [state.isStreaming, requestFork],
   );
 
   // 「把本轮转到后台」：与输入框里的 Ctrl/Cmd+B 是同一条命令、同一段宿主逻辑
