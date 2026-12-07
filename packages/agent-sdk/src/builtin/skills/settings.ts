@@ -1097,7 +1097,7 @@ Enabling it adds:
 
 - a \`SessionStart\` hook that injects the spec-first workflow guidance (update the spec before the code) into every session's context
 - the \`specify\` skill, which creates or updates spec files under \`docs/specs/\` (falling back to \`specs/\`)
-- an allow rule for \`Bash(node *spec-count.js*)\`, so the bundled spec validator runs without a permission prompt
+- an allow rule for \`Bash(node *spec-count.mjs*)\`, so the bundled spec validator runs without a permission prompt
 
 **Enable it per project, not globally.** Its whole purpose is to gate work on that project's own spec directory, and the hook fires in *every* session the scope covers — so \`"sdd@builtin": true\` belongs in \`<workdir>/.wave/settings.json\` (or \`settings.local.json\`), not in \`~/.wave/settings.json\`. In a user-scope enable it would inject spec-first instructions into unrelated repositories that have no specs directory at all.
 

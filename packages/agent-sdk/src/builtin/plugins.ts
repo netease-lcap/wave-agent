@@ -15,7 +15,7 @@ export const sddPlugin: Record<string, string> = {
         "hooks": [
           {
             "type": "command",
-            "command": "node \\"\${WAVE_PLUGIN_ROOT}/scripts/session-start.js\\""
+            "command": "node \\"\${WAVE_PLUGIN_ROOT}/scripts/session-start.mjs\\""
           }
         ]
       }
@@ -23,17 +23,22 @@ export const sddPlugin: Record<string, string> = {
   }
 }
 `,
-  "plugins/sdd/scripts/session-start.js": `#!/usr/bin/env node
+  "plugins/sdd/scripts/session-start.mjs": `#!/usr/bin/env node
 // SessionStart hook for the sdd built-in plugin.
 // Emits the spec-first workflow guidance as additionalContext (JSON form),
 // resolving the absolute path to the plugin's spec-count validator so the
 // agent can run it from its bash tool (which does not carry WAVE_PLUGIN_ROOT).
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
+// This file lives at <pluginRoot>/scripts/session-start.mjs, so the plugin root
+// is its own directory's parent. Derive it with fileURLToPath: URL#pathname
+// keeps percent-escapes and yields "/C:/..." on Windows, and resolving ".."
+// against a directory URL then drops one more segment.
 const root =
   process.env.WAVE_PLUGIN_ROOT ||
-  path.dirname(new URL("..", import.meta.url).pathname);
-const specCount = \`node \${JSON.stringify(path.join(root, "scripts", "spec-count.js"))}\`;
+  path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const specCount = \`node \${JSON.stringify(path.join(root, "scripts", "spec-count.mjs"))}\`;
 
 const guidance = [
   "Spec-First Workflow（规格优先工作流）：",
@@ -51,7 +56,7 @@ console.log(
   JSON.stringify({ hookSpecificOutput: { additionalContext: guidance } }),
 );
 `,
-  "plugins/sdd/scripts/spec-count.js": `#!/usr/bin/env node
+  "plugins/sdd/scripts/spec-count.mjs": `#!/usr/bin/env node
 // Generic, self-contained spec validator. Counts user stories and acceptance
 // scenarios under the project's specs directory and warns on missing sections,
 // on scenario numbers that don't run 1..N inside a user story, and on scenario

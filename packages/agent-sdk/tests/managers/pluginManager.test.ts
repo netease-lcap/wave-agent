@@ -720,7 +720,7 @@ describe("PluginManager", () => {
       await pluginManager.loadPlugins([]);
 
       expect(mockPermissionManager.addInstanceAllowedRule).toHaveBeenCalledWith(
-        "Bash(node *spec-count.js*)",
+        "Bash(node *spec-count.mjs*)",
       );
     });
 
