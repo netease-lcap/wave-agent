@@ -4,6 +4,7 @@ import {
   type FocusFoldEndItem,
   type FocusFoldItem,
 } from "../utils/focusItems";
+import { formatCompactTokens } from "../utils/contextCategories";
 import { QueueChevronIcon } from "./HeaderIcons";
 import "../styles/FocusFoldRow.css";
 
@@ -11,6 +12,24 @@ export interface FocusFoldRowProps {
   item: FocusFoldItem;
   expanded: boolean;
   onToggle: () => void;
+}
+
+/**
+ * 进行态卡头行尾那一段：`12s · 1.2K tokens`（spec ui/focus-view.md 场景 3）。
+ *
+ * 两半各自可能缺：老转录没有 `timestamp` 时就没有时长、估算还是 0 时不写
+ * `0 tokens`。两半都没有就整段不显示（不写 `0s`）。tokens 按量级压缩成
+ * `1.2K` —— 它是每秒都在长的读数，卡头那点宽度放不下 `12,345`。
+ */
+function liveMeta(
+  elapsedSeconds: number | undefined,
+  tokens: number | undefined,
+): string | null {
+  const parts: string[] = [];
+  if (elapsedSeconds !== undefined) parts.push(`${elapsedSeconds}s`);
+  if (tokens !== undefined && tokens > 0)
+    parts.push(`${formatCompactTokens(tokens)} tokens`);
+  return parts.length > 0 ? parts.join(" · ") : null;
 }
 
 function foldMeta(item: FocusFoldItem): string | null {
@@ -59,15 +78,14 @@ export const FocusFoldRow: React.FC<FocusFoldRowProps> = ({
   expanded,
   onToggle,
 }) => {
-  // 进行态：行尾显示这一轮已跑多久（spec ui/focus-view.md 场景 3）；结算态：
-  // 走计数文案（失败数）。两者不会同时出现。
+  // 进行态：行尾显示这张卡跑了多久 + 这一轮已流出多少 tokens（spec
+  // ui/focus-view.md 场景 3）；结算态：走计数文案（失败数）。两者不会同时出现。
   const elapsedSeconds = useLiveElapsedSeconds(
     item.live ? item.liveStartedAt : undefined,
   );
-  const meta =
-    item.live && elapsedSeconds !== undefined
-      ? `${elapsedSeconds}s`
-      : foldMeta(item);
+  const meta = item.live
+    ? liveMeta(elapsedSeconds, item.liveTokens)
+    : foldMeta(item);
   const label = foldLabel(item);
 
   // 卡头文案在轮内会换（「正在思考」↔「正在执行 Bash」），一换宽度就跳一格，
