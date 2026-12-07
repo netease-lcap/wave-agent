@@ -53,7 +53,9 @@ console.log(
 `,
   "plugins/sdd/scripts/spec-count.js": `#!/usr/bin/env node
 // Generic, self-contained spec validator. Counts user stories and acceptance
-// scenarios under the project's specs directory and warns on missing sections.
+// scenarios under the project's specs directory and warns on missing sections,
+// on scenario numbers that don't run 1..N inside a user story, and on scenario
+// items that don't start with **假设**.
 // Detects the specs dir: prefers docs/specs/, else specs/, else exits gracefully.
 // No dependency on any project's VitePress/docs-site modules.
 import fs from "node:fs";
@@ -86,6 +88,47 @@ function countAcceptanceScenarios(content) {
   return m ? m.length : 0;
 }
 
+// 每个用户故事内的场景列表检查：编号须 1..N 连续、每条以 **假设** 开头。
+// 只扫「**验收场景**：」之后的块——故事正文自己也可能带编号列表，
+// 全文扫会把那些正文条目误判成场景。
+function checkStoryScenarios(content) {
+  const warnings = [];
+  let story = null;
+  const verify = () => {
+    if (!story) return;
+    const idx = story.lines.findIndex((l) => /^\\*\\*验收场景\\*\\*[：:]/.test(l));
+    if (idx === -1) return;
+    const items = [];
+    for (let i = idx + 1; i < story.lines.length; i++) {
+      const line = story.lines[i];
+      if (/^---\\s*$/.test(line)) break;
+      const m = line.match(/^(\\d+)\\.\\s+(.*)$/);
+      if (m) items.push({ num: Number(m[1]), text: m[2] });
+    }
+    const nums = items.map((it) => it.num);
+    if (nums.some((n, i) => n !== i + 1))
+      warnings.push(
+        story.title + ": 验收场景编号应为 1.." + items.length + "，实际 " + nums.join(", "),
+      );
+    for (const item of items)
+      if (!item.text.startsWith("**假设**"))
+        warnings.push(
+          story.title + ": 第 " + item.num + " 条验收场景不是「**假设** … **当** … **则** …」句式",
+        );
+  };
+  for (const line of content.split(/\\r?\\n/)) {
+    const h = line.match(/^#{2,3}\\s+(.*)$/);
+    if (h) {
+      verify();
+      story = /^用户故事/.test(h[1]) ? { title: h[1], lines: [] } : null;
+      continue;
+    }
+    if (story) story.lines.push(line);
+  }
+  verify();
+  return warnings;
+}
+
 const specsDir = detectSpecsDir();
 if (!specsDir) {
   console.log("未找到规格目录（docs/specs/ 或 specs/），跳过校验。");
@@ -109,6 +152,7 @@ for (const fp of specFiles) {
   totals.specs++;
   totals.us += usCount;
   totals.ac += acCount;
+  for (const w of checkStoryScenarios(content)) warnings.push(rel + ": " + w);
   if (!content.match(/^## 用户场景与测试/m))
     warnings.push(\`\${rel}: 缺少 "## 用户场景与测试" 章节\`);
   if (usCount === 0)
