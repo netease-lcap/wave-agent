@@ -49,6 +49,20 @@ describe("replyTextOf", () => {
     ).toBeNull();
   });
 
+  // 这一轮被打断 / 报错时最后落下的是一句 notice：正文已经写出来了，不该因为
+  // 它没了整条操作条（用户连那半段都复制不走）。判「收尾」时跳过末尾的 notice，
+  // 但正文后面还跟着工具调用仍不算收尾。
+  it("末尾是中断 / 报错的 notice 时，前面的正文照样能复制", () => {
+    const notice = { type: "notice", content: "已中断" } as MessageBlock;
+    expect(replyTextOf(msg("a", "assistant", [text("写了一半"), notice]))).toBe(
+      "写了一半",
+    );
+    expect(
+      replyTextOf(msg("a", "assistant", [text("先看一下"), tool(), notice])),
+    ).toBeNull();
+    expect(replyTextOf(msg("a", "assistant", [notice]))).toBeNull();
+  });
+
   it("用户消息与空正文都没有", () => {
     expect(replyTextOf(msg("u", "user", [text("你好")]))).toBeNull();
     expect(replyTextOf(msg("a", "assistant", [text("   ")]))).toBeNull();
@@ -68,6 +82,12 @@ describe("formatReplyTime", () => {
     expect(after(3 * 3600_000)?.label).toBe("3 小时前");
     expect(after(3 * 24 * 3600_000)?.label).toBe("3 天前");
     expect(after(30_000)?.full).toBe("2026/12/04 15:32");
+  });
+
+  // 7 天整还在「N 天前」这档里（spec 写的是「超过 7 天」才换日期）。
+  it("7 天整仍写「7 天前」，满 8 天才换日期", () => {
+    expect(after(7 * 24 * 3600_000)?.label).toBe("7 天前");
+    expect(after(7 * 24 * 3600_000 + 60_000)?.label).toBe("7 天前");
   });
 
   it("超过 7 天换成日期，完整时间仍可读", () => {
@@ -152,6 +172,32 @@ describe("reply action bar", () => {
     expect(document.querySelector('[data-message-id="a2"]')).toBeNull();
   });
 
+  it("聚焦视图里点 Fork 送的是原消息 id，不是渲染出来的片段 id", () => {
+    // 真机报障：送 `a2:b0` 过去，宿主回「Message not found in session …」——
+    // 片段 id 只有渲染层认，切点得按转录里的原消息 id 找。
+    const { vscode } = renderChatApp();
+    sendCommand("configurationResponse", {
+      configurationData: { viewMode: "focus" },
+    });
+    sendCommand("updateMessages", {
+      messages: [
+        msg("u1", "user", [text("跑一下测试")]),
+        msg("a1", "assistant", [text("先看一下项目结构"), tool()]),
+        msg("u2", "user", [text("再看一眼")]),
+        msg("a2", "assistant", [text("都通过了。")]),
+      ],
+    });
+    // 界面这一侧仍然按渲染出来的片段行认（操作条贴在 `a2:b0` 上）。
+    expect(toolbarMessageIds()).toEqual(["a2:b0"]);
+
+    fireEvent.click(screen.getByTestId("fork-from-message"));
+    const forkCalls = vscode.postMessage.mock.calls
+      .map((call) => call[0] as Record<string, unknown>)
+      .filter((payload) => payload.command === "forkSession");
+    expect(forkCalls).toHaveLength(1);
+    expect(forkCalls[0]).toMatchObject({ messageId: "a2" });
+  });
+
   it("本轮还在流式输出时不给，结束后才出现", () => {
     renderChatApp();
     sendCommand("startStreaming");
@@ -184,7 +230,7 @@ describe("reply action bar", () => {
 
     const bar = screen.getByTestId("message-reply-actions");
     const reply = bar.closest(".message") as HTMLElement;
-    expect(getComputedStyle(bar).display).toBe("none");
+    expect(getComputedStyle(bar).visibility).toBe("hidden");
     expect(screen.getByTestId("copy-reply").getAttribute("aria-label")).toBe(
       "复制回复",
     );
@@ -198,7 +244,51 @@ describe("reply action bar", () => {
     // :hover 要真鼠标事件（testing-library 那套只派发 DOM 事件、不移动指针），
     // 走 vitest/browser 的 CDP 鼠标，让浏览器自己算这条状态。
     await userEvent.hover(reply);
-    expect(getComputedStyle(bar).display).toBe("flex");
+    expect(getComputedStyle(bar).visibility).toBe("visible");
+  });
+
+  it("操作条是盒子里的一整行：悬停这一行任意位置都算，且轮间留白扣掉了它的高度", async () => {
+    renderChatApp();
+    sendCommand("updateMessages", {
+      messages: [
+        msg("u1", "user", [text("第一问")]),
+        msg("a1", "assistant", [text("第一答。")]),
+        msg("u2", "user", [text("第二问")]),
+        msg("a2", "assistant", [text("第二答。")]),
+      ],
+    });
+
+    const bars = screen.getAllByTestId("message-reply-actions");
+    // 每一轮收尾的那条助手消息各一条，别处没有。
+    expect(bars).toHaveLength(2);
+
+    // 它是消息盒子里的**流内**一行（不是定位到盒子外面的浮层）：底边就是
+    // 消息盒子的底边，高度恒占 28（4 内衬 + 24 按钮）。
+    const firstRow = bars[0].closest(".message") as HTMLElement;
+    const rowRect = firstRow.getBoundingClientRect();
+    const barRect = bars[0].getBoundingClientRect();
+    expect(barRect.height).toBe(28);
+    expect(barRect.bottom).toBeCloseTo(rowRect.bottom, 0);
+
+    // 它真的占了高度，所以轮间留白按它扣过：这一行到下一轮第一条消息只剩 1px
+    // （29 - 28），两段文字的墨迹间距仍是 32，视觉位置与加操作条之前一致。
+    const nextRow =
+      firstRow.parentElement?.nextElementSibling?.querySelector(".message");
+    expect(nextRow).not.toBeNull();
+    expect(
+      (nextRow as HTMLElement).getBoundingClientRect().top - rowRect.bottom,
+    ).toBeCloseTo(1, 0);
+
+    // 这一行在盒子里 → 鼠标压在这一行上（此刻按钮还不可见）命中的就是这条消息
+    // 的盒子，`:hover` 成立、操作条显形。这就是「按钮所在的一整行都是热区」。
+    expect(getComputedStyle(bars[0]).visibility).toBe("hidden");
+    const cx = barRect.left + barRect.width / 2;
+    const cy = barRect.top + barRect.height / 2;
+    expect(document.elementFromPoint(cx, cy)?.closest(".message")).toBe(
+      firstRow,
+    );
+    await userEvent.hover(bars[0]);
+    expect(getComputedStyle(bars[0]).visibility).toBe("visible");
   });
 
   it("点复制把正文原文写进剪贴板（markdown 原样，不含工具块）", async () => {
@@ -219,6 +309,26 @@ describe("reply action bar", () => {
       "这样：\n\n```ts\nconst a = 1;\n```",
     );
     await screen.findByLabelText("已复制");
+  });
+
+  // 生成回复期间不能 Fork：切走会把正在跑的这一轮留在原会话里（页面这边只在
+  // 历史轮上出操作条，历史轮在流式期间照样看得见），所以那颗按钮置灰而不是
+  // 点了没反应。
+  it("生成回复期间历史轮上的 Fork 置灰", () => {
+    renderChatApp();
+    sendCommand("startStreaming");
+    sendCommand("updateMessages", {
+      messages: [
+        msg("u1", "user", [text("第一问")]),
+        msg("a1", "assistant", [text("第一答")]),
+        msg("u2", "user", [text("第二问")]),
+        msg("a2", "assistant", [text("正在答", "streaming")]),
+      ],
+    });
+
+    // 上一轮的 a1 仍有操作条（它会随流式一直挂着），但 Fork 此刻不可点。
+    const fork = screen.getByTestId("fork-from-message") as HTMLButtonElement;
+    expect(fork.disabled).toBe(true);
   });
 
   it("点 Fork 发出 forkSession 并在回执前锁住这颗按钮", async () => {

@@ -189,6 +189,7 @@ import type {
   BtwTurn,
 } from "../utils/sessionUiStore";
 import { derivePanelState } from "../utils/panelState";
+import { sourceMessageId } from "../utils/focusItems";
 import { paneSessionKey } from "../utils/paneBindings";
 import type { DerivedPanelGroup } from "../utils/panelState";
 import {
@@ -341,6 +342,13 @@ const hasRunningBackgroundTask = (tasks: BackgroundTaskSummary[]): boolean =>
  * 的 `btw_history` 同口径——面板里保留全部轮次，发出去的只有这截。
  */
 const BTW_HISTORY_LIMIT = 10;
+
+/**
+ * 等宿主回执的 Fork 最多占住那颗按钮这么久。宿主正常都会回（成功 / 失败各一条
+ * `forkResult`）；进程挂在复制转录中途、桥断了这类情况没有回执，超时后放开，
+ * 免得一颗按钮永久灰着。20 秒比大转录复制（几万条消息）的实测耗时宽出一截。
+ */
+const FORK_PENDING_TIMEOUT_MS = 20_000;
 
 /** 一次旁路提问的请求标识：回包/流式分片按它归位（重复问同一句也分得清）。 */
 function makeBtwRequestId(): string {
@@ -662,8 +670,26 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   // 正在等宿主回执的 Fork（spec `ui/message-actions.md` 故事 3 场景 7）：非空
   // 期间操作条上那颗 Fork 置灰，免得连点生出两条会话。回执按 requestId 认领，
   // 迟到的旧回执不动当前状态。
-  const [forkPendingId, setForkPendingId] = useState<string | null>(null);
+  //
+  // 记的是**发起时所在的会话**：Fork 一成功宿主就换了 sessionId，这一笔随之失去
+  // 意义（下面按当前会话比较），所以不必再写一个 effect 去清它。另有超时兜底——
+  // 宿主不回执（进程挂了 / 桥断了）时按钮不会永久灰着。
+  // 存的是 `{ sessionId }` 而不是裸 id：还没选定会话时它是 `undefined`，
+  // 而这同样是一个「属于当前会话」的合法值（`undefined === undefined`）。
+  const [forkPending, setForkPending] = useState<{
+    sessionId?: string;
+  } | null>(null);
   const forkRequestRef = useRef<string | null>(null);
+  const forkTimerRef = useRef<number | null>(null);
+  // 卸载时把下面那条超时挂掉：它只动本组件的 state，留着没有意义。
+  useEffect(
+    () => () => {
+      if (forkTimerRef.current !== null) {
+        window.clearTimeout(forkTimerRef.current);
+      }
+    },
+    [],
+  );
   // 「放弃未保存的修改？」（spec desktop-file-panel.md「文件面板内编辑与保存」场景
   // 5/6）：对话框只由窗口根的实例渲染（与 showToast 同一条口径，多分屏不叠层），
   // 但发起方既可能是某个 pane（取消编辑、换文件、关 tab），也可能是窗口 chrome
@@ -3285,7 +3311,11 @@ export const ChatApp: React.FC<ChatAppProps> = ({
         if (!forThisPane(message)) break;
         if (forkRequestRef.current !== message.requestId) break;
         forkRequestRef.current = null;
-        setForkPendingId(null);
+        if (forkTimerRef.current !== null) {
+          window.clearTimeout(forkTimerRef.current);
+          forkTimerRef.current = null;
+        }
+        setForkPending(null);
         break;
       case "configuredModels":
         if (!forThisPane(message)) break;
@@ -5428,15 +5458,32 @@ export const ChatApp: React.FC<ChatAppProps> = ({
    */
   const handleForkFromMessage = useCallback(
     (messageId: string) => {
+      // 生成回复期间那颗按钮已经置灰（见 `forkDisabled`），这里仍守着：置灰与
+      // hover 之间总有一帧能被点到，而此刻切走会把正在跑的这一轮丢下。
       if (state.isStreaming) return;
       const requestId = `fork-${Date.now()}-${Math.random()
         .toString(36)
         .slice(2, 8)}`;
       forkRequestRef.current = requestId;
-      setForkPendingId(messageId);
-      postToHost({ command: "forkSession", messageId, requestId });
+      setForkPending({ sessionId: state.currentSession?.id });
+      if (forkTimerRef.current !== null) {
+        window.clearTimeout(forkTimerRef.current);
+      }
+      forkTimerRef.current = window.setTimeout(() => {
+        forkTimerRef.current = null;
+        // 回执先到（或已经换了另一笔）：这轮超时不碰当前状态。
+        if (forkRequestRef.current !== requestId) return;
+        forkRequestRef.current = null;
+        setForkPending(null);
+      }, FORK_PENDING_TIMEOUT_MS);
+      // 聚焦视图里渲染的是片段（`a2:b0`），切点得按转录里的原消息 id 找。
+      postToHost({
+        command: "forkSession",
+        messageId: sourceMessageId(messageId),
+        requestId,
+      });
     },
-    [state.isStreaming, postToHost],
+    [state.isStreaming, state.currentSession?.id, postToHost],
   );
 
   // 「把本轮转到后台」：与输入框里的 Ctrl/Cmd+B 是同一条命令、同一段宿主逻辑
@@ -7481,7 +7528,11 @@ export const ChatApp: React.FC<ChatAppProps> = ({
           // 一次再发——文案由 `pendingRewindId` 那个 ConfirmDialog 按端切。
           onRewindToMessage={handleRewindToMessage}
           onForkFromMessage={handleForkFromMessage}
-          isForkPending={forkPendingId !== null}
+          forkDisabled={
+            state.isStreaming ||
+            (forkPending !== null &&
+              forkPending.sessionId === state.currentSession?.id)
+          }
           onBackgroundCurrentTask={handleBackgroundCurrentTask}
           onOpenBackgroundTask={handleOpenBackgroundTask}
           hasBackgroundTask={hasBackgroundTask}

@@ -760,8 +760,11 @@ export interface MessageListProps {
    * 缺席 = 这个宿主没有这条能力，按钮不渲染。
    */
   onForkFromMessage?: (messageId: string) => void;
-  /** Fork 请求在飞：那颗按钮置灰不可再点（防连点生出两条会话）。 */
-  isForkPending?: boolean;
+  /**
+   * Fork 此刻不可点：请求在飞（连点会生出两条会话），或本会话正在生成回复
+   * （这时切走会把正在跑的那一轮丢下）。置灰，而不是点了没反应。
+   */
+  forkDisabled?: boolean;
   /** 把这一轮正在前台跑的工具转到后台（CLI 的 Ctrl-B 在界面上的入口）。 */
   onBackgroundCurrentTask?: () => void;
   /** 打开后台任务面并定位到某个任务（已后台化的工具行上的入口，见
@@ -844,8 +847,11 @@ export interface MessageProps {
   onBackgroundCurrentTask?: () => void;
   /** 从这条消息 Fork 出一条新会话（spec `ui/message-actions.md` 故事 3）。 */
   onForkFromMessage?: (messageId: string) => void;
-  /** Fork 请求在飞：那颗按钮置灰不可再点。 */
-  isForkPending?: boolean;
+  /**
+   * Fork 此刻不可点：请求在飞（连点会生出两条会话），或本会话正在生成回复
+   * （这时切走会把正在跑的那一轮丢下）。置灰，而不是点了没反应。
+   */
+  forkDisabled?: boolean;
   /**
    * 这条消息下面要不要出「消息操作条」（复制 / Fork / 时间）。
    *

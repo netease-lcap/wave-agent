@@ -76,9 +76,9 @@ import { WriteToolPreview } from "./WriteToolPreview";
 import { ArtifactCard } from "./ArtifactCard";
 import { FileToolHeader } from "./FileToolHeader";
 import { MessageActionButton } from "./MessageActionButton";
-import { ForkIcon, JumpToBackgroundIcon, RewindIcon } from "./HeaderIcons";
-import { Tooltip } from "./Tooltip";
-import { formatReplyTime, replyTextOf } from "../utils/messageActions";
+import { JumpToBackgroundIcon, RewindIcon } from "./HeaderIcons";
+import { MessageReplyTime } from "./MessageReplyTime";
+import { REPLY_ACTIONS_ROW_HEIGHT, replyTextOf } from "../utils/messageActions";
 import { getStageColor, getToolStatusColor } from "../utils/statusColors";
 import { timelineBlockBounds } from "../utils/timelineBlocks";
 import { FileTypeIcon } from "./FileTypeIcon";
@@ -628,32 +628,6 @@ const mdCodeCopyIcon = (kind: "copy" | "check"): string => {
     `</svg>`
   );
 };
-
-/**
- * 消息操作条上「复制」那一颗的图标（spec `ui/message-actions.md` 故事 2）。
- *
- * 与代码块右上角那颗复制键同一份 path 数据、同一套描边档（`COPY_PATH_ICON_PATHS`
- * 两张纸 / `MD_CHECK_ICON_PATH` 对勾），所以「复制」这件事在整条会话里只有一种
- * 图形。两颗按 `copied` 二选一渲染，不靠 CSS 换显隐。
- */
-const ReplyCopyIcon: React.FC<{ copied: boolean }> = ({ copied }) => (
-  <svg
-    width={16}
-    height={16}
-    viewBox="0 0 16 16"
-    className="message-action-icon"
-    aria-hidden="true"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth={1.4}
-    strokeLinecap="round"
-    strokeLinejoin="round"
-  >
-    {(copied ? [MD_CHECK_ICON_PATH] : COPY_PATH_ICON_PATHS).map((d) => (
-      <path key={d} d={d} />
-    ))}
-  </svg>
-);
 
 /**
  * 代码块右上角复制按钮的点击落地（spec: ui/message-rendering-system.md「助手
@@ -1237,7 +1211,7 @@ export const Message: React.FC<MessageProps> = React.memo(
       isQueued = false,
       onRewindToMessage,
       onForkFromMessage,
-      isForkPending = false,
+      forkDisabled = false,
       showReplyActions = false,
       onBackgroundCurrentTask,
       onOpenBackgroundTask,
@@ -2396,9 +2370,6 @@ export const Message: React.FC<MessageProps> = React.memo(
     // 邻居）；这里再就地判「正文后面还有没有工具调用、还在不在流式」——
     // `replyTextOf` 为 null 就整行不出。
     const replyText = showReplyActions ? replyTextOf(message) : null;
-    const replyTime = showReplyActions
-      ? formatReplyTime(message.timestamp)
-      : null;
 
     // 带圆点的块里第一个 / 最后一个是哪个（见 utils/timelineBlocks）。行上据此
     // 打 `timeline-row--first/--last`，替代样式里原先的 `:first-child` /
@@ -2695,35 +2666,27 @@ export const Message: React.FC<MessageProps> = React.memo(
         {replyText !== null && (
           <div
             className="message-reply-actions"
+            // 这一行是流内的一行、真占高度：28 是**唯一来源**（CSS 只负责内衬
+            // 与显隐），轮间留白按同一个常量扣（见 utils/messageActions）。
+            style={{ height: REPLY_ACTIONS_ROW_HEIGHT }}
             data-testid="message-reply-actions"
           >
             <MessageActionButton
-              icon="copy"
-              iconSvg={<ReplyCopyIcon copied={replyCopied} />}
+              icon={replyCopied ? "check" : "copy"}
               label={replyCopied ? "已复制" : "复制回复"}
               testId="copy-reply"
               onClick={() => void handleCopyReply(replyText)}
             />
             {onForkFromMessage && (
               <MessageActionButton
-                icon="git-branch"
-                iconSvg={<ForkIcon className="message-action-icon" />}
+                icon="repo-forked"
                 label="从这里 Fork 新会话"
                 testId="fork-from-message"
-                disabled={isForkPending}
+                disabled={forkDisabled}
                 onClick={() => onForkFromMessage(message.id)}
               />
             )}
-            {replyTime && (
-              <Tooltip text={replyTime.full} position="top">
-                <span
-                  className="message-reply-time"
-                  data-testid="message-reply-time"
-                >
-                  {replyTime.label}
-                </span>
-              </Tooltip>
-            )}
+            <MessageReplyTime timestamp={message.timestamp} />
           </div>
         )}
       </div>
@@ -2737,7 +2700,7 @@ export const Message: React.FC<MessageProps> = React.memo(
       prev.isLastMessage === next.isLastMessage &&
       prev.onRewindToMessage === next.onRewindToMessage &&
       prev.onForkFromMessage === next.onForkFromMessage &&
-      prev.isForkPending === next.isForkPending &&
+      prev.forkDisabled === next.forkDisabled &&
       prev.showReplyActions === next.showReplyActions &&
       prev.onBackgroundCurrentTask === next.onBackgroundCurrentTask &&
       // 这两个决定工具行尾那颗「后台任务」入口的显隐：任务被清掉时列表要跟着

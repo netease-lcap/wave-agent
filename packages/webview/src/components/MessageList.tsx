@@ -21,6 +21,7 @@ import {
 import { EMPTY_TRANSCRIPT_FIND, TranscriptFindBar } from "./TranscriptFindBar";
 import type { TranscriptFindState } from "./TranscriptFindBar";
 import { streamingTail } from "../utils/streamingText";
+import { REPLY_ACTIONS_ROW_HEIGHT, replyTextOf } from "../utils/messageActions";
 import { countTimelineBlocks, rendersNothing } from "../utils/timelineBlocks";
 import {
   buildFindRegex,
@@ -161,7 +162,7 @@ export const MessageList = forwardRef<
     vscode,
     onRewindToMessage,
     onForkFromMessage,
-    isForkPending,
+    forkDisabled,
     onBackgroundCurrentTask,
     onOpenBackgroundTask,
     hasBackgroundTask,
@@ -315,6 +316,17 @@ export const MessageList = forwardRef<
   );
   const items = focusLayout.items;
 
+  // 这一轮还在跑的时候，尾部那一行（正在长的那段）不算「收尾」：它后面还会
+  // 长出工具调用，操作条会「出现—消失」闪一下。其余历史轮次不受影响。
+  const liveMessageId = useMemo(() => {
+    if (!isStreaming) return undefined;
+    for (let i = items.length - 1; i >= 0; i--) {
+      const item = items[i];
+      if (item.kind === "message") return item.message.id;
+    }
+    return undefined;
+  }, [isStreaming, items]);
+
   /**
    * 「消息操作条」贴在哪几行上（spec `ui/message-actions.md` 故事 1 场景 4、
    * 故事 4 场景 1）：**每一轮最后那一行**，且那一行是以正文收尾的助手消息。
@@ -327,6 +339,11 @@ export const MessageList = forwardRef<
    * assistant（那就是这一轮的收尾），碰到 user 说明进了上一轮、重新等下一个；
    * 非消息行（折叠卡头等）同样是这一轮的一行 —— 它落在末尾时这一轮就不是
    * 「以正文收尾」，前面那条正文也拿不到操作条（同一条规则，不开特例）。
+   *
+   * 三条判据（轮末收尾 / 不是在长的那段 / 正文收尾）合起来就是「这一行真会
+   * 渲染出操作条」的那一批，只此一份：渲染侧 `showReplyActions` 直接查它，
+   * 几何侧轮间留白也按它扣（操作条是流内的一行、真占高度，见 timelineRuns）。
+   * 两处各算一套的话，「算进去但没渲染」的行会白丢一份留白。
    */
   const replyToolbarIds = useMemo(() => {
     const ids = new Set<string>();
@@ -340,21 +357,17 @@ export const MessageList = forwardRef<
       }
       if (!expectTurnFinal) continue;
       expectTurnFinal = false;
-      if (message && message.role === "assistant") ids.add(message.id);
+      if (
+        message &&
+        message.role === "assistant" &&
+        message.id !== liveMessageId &&
+        replyTextOf(message) !== null
+      ) {
+        ids.add(message.id);
+      }
     }
     return ids;
-  }, [items]);
-
-  // 这一轮还在跑的时候，尾部那一行（正在长的那段）不算「收尾」：它后面还会
-  // 长出工具调用，操作条会「出现—消失」闪一下。其余历史轮次不受影响。
-  const liveMessageId = useMemo(() => {
-    if (!isStreaming) return undefined;
-    for (let i = items.length - 1; i >= 0; i--) {
-      const item = items[i];
-      if (item.kind === "message") return item.message.id;
-    }
-    return undefined;
-  }, [isStreaming, items]);
+  }, [items, liveMessageId]);
 
   const itemsRef = useRef<FocusItem[]>(items);
   itemsRef.current = items;
@@ -538,8 +551,17 @@ export const MessageList = forwardRef<
       }
     });
     flushRun(items.length - 1);
+    // 操作条是消息盒子里的**流内**一行、真占 REPLY_ACTIONS_ROW_HEIGHT：带操作条的
+    // 行把这份高度从轮间留白里扣掉，两段文字的墨迹间距仍是 32（不扣就变 60 ——
+    // 行占的 28 加留白的 29）。判断复用 replyToolbarIds：与「真渲染出操作条」
+    // 的那一批完全同一批，不会出现「扣了留白却没画操作条」的空行。
+    items.forEach((item, i) => {
+      if (item.kind !== "message") return;
+      if (!replyToolbarIds.has(item.message.id)) return;
+      paddings[i] = Math.max(0, (paddings[i] ?? 0) - REPLY_ACTIONS_ROW_HEIGHT);
+    });
     return { classes, paddings };
-  }, [items]);
+  }, [items, replyToolbarIds]);
 
   const estimate = useCallback(
     (index: number) => {
@@ -549,7 +571,13 @@ export const MessageList = forwardRef<
       // 选项），账本会把两者相加。别在这里再加 `padding-bottom`，否则会和账本
       // 里加回来的那一份重复。
       if (item.kind === "message") {
-        return estimateRowHeight(item.message, { textWidth });
+        // 带操作条的行真占 REPLY_ACTIONS_ROW_HEIGHT（流内的一行，见 Message.tsx），
+        // 而 estimateRowHeight 只估正文与块。不补回来的话，还没挂载的那批行少算
+        // 28px：滚到它们时内容把 spacer 撑开，位置会跳一下。
+        const actions = replyToolbarIds.has(item.message.id)
+          ? REPLY_ACTIONS_ROW_HEIGHT
+          : 0;
+        return estimateRowHeight(item.message, { textWidth }) + actions;
       }
       if (item.kind === "notice") return TRUNCATED_NOTICE_HEIGHT_PX;
       if (item.kind === "compaction") return COMPACTION_HINT_HEIGHT_PX;
@@ -558,7 +586,8 @@ export const MessageList = forwardRef<
       // 级），也让整轮只有一行 —— 虚拟列表没得窗口化。
       return FOCUS_FOLD_HEAD_HEIGHT_PX;
     },
-    [items, textWidth],
+    // `replyToolbarIds` 决定哪些行多出操作条那 28px，估高必须跟着它一起重算。
+    [items, textWidth, replyToolbarIds],
   );
 
   /** 行的定位容器，手势期的视觉补偿写在这上面（见 useVirtualRows）。 */
@@ -714,10 +743,8 @@ export const MessageList = forwardRef<
         hasBackgroundTask={hasBackgroundTask}
         isLastMessage={isLastMessage}
         onForkFromMessage={onForkFromMessage}
-        isForkPending={isForkPending}
-        showReplyActions={
-          message.id !== liveMessageId && replyToolbarIds.has(message.id)
-        }
+        forkDisabled={forkDisabled}
+        showReplyActions={replyToolbarIds.has(message.id)}
         workdir={workdir}
         onOpenPreview={onOpenPreview}
         onOpenFile={onOpenFile}
@@ -733,8 +760,7 @@ export const MessageList = forwardRef<
       onOpenBackgroundTask,
       hasBackgroundTask,
       onForkFromMessage,
-      isForkPending,
-      liveMessageId,
+      forkDisabled,
       replyToolbarIds,
       workdir,
       onOpenPreview,

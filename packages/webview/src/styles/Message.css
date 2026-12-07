@@ -191,19 +191,28 @@
    且「复制」那颗自己有对勾反馈。
    时间写「图标后面」而不是推到行右端：它是这条回复的时间戳，跟着动作走，
    行右端是整条内容列（800px 宽）——推到那儿会和动作隔开半个屏幕。 */
+/* 正文下方这一条操作条是消息盒子里的**流内**一行：高度恒占 28px（4 内衬 + 24
+   按钮），平时只把可见性收起来。占位恒定，悬停显形时不会有任何位移 —— 这也是
+   CC 桌面端的做法（它的行是 `flex pt-[4px]` 加 `opacity-0 pointer-events-none`，
+   靠悬停消息容器显形，不定位到盒子外面）。
+   反过来就有坑：把它挪出盒子（旧的绝对定位 `top: 100%`）或者用 `display: none`，
+   悬停热区就只剩正文那一段，鼠标从正文往下一挪还没碰到按钮就掉出 `.message`，
+   操作条闪没 —— 而按钮所在的那一整行本该都是热区（2026-12-12 真机反馈）。 */
 .message-reply-actions {
-  display: none;
-  /* 挂在正文下沿之外、不占正文的高度：它一出现就多 28px 的话，悬停会把下面
-     的内容整体推下去，长会话里更像「跳了一下」（行高变了还会让虚拟列表重新量
-     这一行）。落点是这一轮的轮间留白（29 / 26px > 24 + 4），压不到下一行。 */
-  position: absolute;
-  top: 100%;
-  left: 0;
+  display: flex;
   align-items: center;
   gap: 4px;
   /* 与正文左缘对齐：正文的左缘就是 `.timeline-row` 的左内衬（宿主档各有一个值）。 */
   padding-left: var(--timeline-row-inset, 12px);
   padding-top: 4px;
+  /* 高度不写在这里：由组件内联给出（`utils/messageActions.ts` 的
+     REPLY_ACTIONS_ROW_HEIGHT，轮间留白按同一个常量扣，见 MessageList 的
+     `AFTER_TURN_GAP`）—— 一份来源。`border-box` 要写：这仓没有全局的那条重置，
+     内衬 4 否则会加在 28 外面。 */
+  box-sizing: border-box;
+  /* 藏起来但仍占位：`visibility` 既不吞点击、也不让这两颗按钮留在 tab 序里；
+     热区由 `.message` 自己的盒子提供（这一行在盒子里），不靠它被命中。 */
+  visibility: hidden;
 }
 
 /* 聚焦视图里卡外答复那一行的内衬被收成 0（节点与竖线只留在展开的卡里，见
@@ -217,7 +226,7 @@
 }
 
 .message:hover .message-reply-actions {
-  display: flex;
+  visibility: visible;
 }
 
 /* 这两颗平时是**裸字形**，没有底也没有描边：只有鼠标压到这一颗上，它才浮出
