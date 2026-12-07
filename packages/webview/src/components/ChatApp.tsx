@@ -659,6 +659,11 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     useDesktopChrome();
   // Message id awaiting rewind confirmation; non-null shows the ConfirmDialog.
   const [pendingRewindId, setPendingRewindId] = useState<string | null>(null);
+  // 正在等宿主回执的 Fork（spec `ui/message-actions.md` 故事 3 场景 7）：非空
+  // 期间操作条上那颗 Fork 置灰，免得连点生出两条会话。回执按 requestId 认领，
+  // 迟到的旧回执不动当前状态。
+  const [forkPendingId, setForkPendingId] = useState<string | null>(null);
+  const forkRequestRef = useRef<string | null>(null);
   // 「放弃未保存的修改？」（spec desktop-file-panel.md「文件面板内编辑与保存」场景
   // 5/6）：对话框只由窗口根的实例渲染（与 showToast 同一条口径，多分屏不叠层），
   // 但发起方既可能是某个 pane（取消编辑、换文件、关 tab），也可能是窗口 chrome
@@ -3274,6 +3279,14 @@ export const ChatApp: React.FC<ChatAppProps> = ({
         }
         break;
       }
+      case "forkResult":
+        // 回执只做一件事：把这颗按钮从「在飞」放下来（失败时宿主自己报原因，
+        // 与回滚那条同口径）。迟到的旧回执按 requestId 丢弃。
+        if (!forThisPane(message)) break;
+        if (forkRequestRef.current !== message.requestId) break;
+        forkRequestRef.current = null;
+        setForkPendingId(null);
+        break;
       case "configuredModels":
         if (!forThisPane(message)) break;
         setConfiguredModels(message.models || []);
@@ -5404,6 +5417,28 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     [state.isStreaming],
   );
 
+  /**
+   * 从这条消息 Fork 出一条新会话（spec `ui/message-actions.md` 故事 3）。
+   *
+   * 页面只发一条命令：复制转录到「这一轮结束」为止、切到新会话都是宿主那侧的事
+   * （SDK 的 `branchSession`）。切过去之后宿主按「换了一条会话」把新会话的首屏
+   * 整份推回来 —— 与回滚同一条「宿主重推、页面不自裁」的路（回滚回执也不带
+   * 列表，但那边宿主会补一次快照）。所以这里既不改消息列表、也不动草稿：
+   * 它们都随那次快照重放。
+   */
+  const handleForkFromMessage = useCallback(
+    (messageId: string) => {
+      if (state.isStreaming) return;
+      const requestId = `fork-${Date.now()}-${Math.random()
+        .toString(36)
+        .slice(2, 8)}`;
+      forkRequestRef.current = requestId;
+      setForkPendingId(messageId);
+      postToHost({ command: "forkSession", messageId, requestId });
+    },
+    [state.isStreaming, postToHost],
+  );
+
   // 「把本轮转到后台」：与输入框里的 Ctrl/Cmd+B 是同一条命令、同一段宿主逻辑
   // （`backgroundCurrentTask`），这里只是把它做成一个可见入口——四个 GUI 宿主
   // 都已注册，远控页亦然（spec: task-background-execution.md「前台工具后台化」）。
@@ -7445,6 +7480,8 @@ export const ChatApp: React.FC<ChatAppProps> = ({
           // （`truncateHistory` + `revertTo` 还原电脑侧工作区文件），页面上先确认
           // 一次再发——文案由 `pendingRewindId` 那个 ConfirmDialog 按端切。
           onRewindToMessage={handleRewindToMessage}
+          onForkFromMessage={handleForkFromMessage}
+          isForkPending={forkPendingId !== null}
           onBackgroundCurrentTask={handleBackgroundCurrentTask}
           onOpenBackgroundTask={handleOpenBackgroundTask}
           hasBackgroundTask={hasBackgroundTask}

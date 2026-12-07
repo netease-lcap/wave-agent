@@ -3517,6 +3517,41 @@
           });
         return;
 
+      case "forkSession":
+        // 从这条消息派生一段新对话（spec ui/message-actions.md 故事 3）：切点由页面
+        // 给，机器侧把它挪到那一轮末尾再复制转录，页面不校验锚点。
+        //
+        // 与回滚不同：回滚是同一段对话被截短，页面手里那份列表改一改就够；这里换的
+        // 是**另一段对话**（新 sessionId），影子列表必须整份丢掉重拉。sessionId 直接
+        // 取回包里的那个，不等 sessionIdChange 通知——通知先出还是后到都不影响结果，
+        // 也就没有「快照按旧会话拉了一遍」的中间帧。
+        request("branchSession", { upToMessageId: msg.messageId })
+          .then(function (created) {
+            if (!created || typeof created.sessionId !== "string")
+              throw new Error("当前对话正在生成回复，暂时不能 Fork");
+            sessionId = created.sessionId;
+            post({
+              command: "forkResult",
+              requestId: msg.requestId,
+              messageId: msg.messageId,
+              ok: true,
+            });
+            resetMessages();
+            return pullSnapshot();
+          })
+          .catch(function (err) {
+            post({
+              command: "forkResult",
+              requestId: msg.requestId,
+              messageId: msg.messageId,
+              ok: false,
+              error: String(err.message || err),
+            });
+            // 标签带尾空格：`failureText` 直接拼「失败：」，中文与西文之间要有那一格。
+            showStatus(failureText("Fork ", err));
+          });
+        return;
+
       case "clearChat":
         // 插件端与页面共用这一条（桌面端 `/clear` 整端移除、走不到这里）：宿主
         // 换绑新 sessionId 并跑 Session hooks，页面执行前已确认过一次。成功不需要

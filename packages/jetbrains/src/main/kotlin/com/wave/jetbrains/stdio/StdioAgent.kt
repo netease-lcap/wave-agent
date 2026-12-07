@@ -434,6 +434,26 @@ class StdioAgent(
     }
 
     /**
+     * 从这条消息 Fork 新会话（spec ui/message-actions.md 故事 3）：切点由界面给，
+     * 引擎会把它挪到那一轮的末尾再复制，因此宿主不校验锚点。返回新会话的
+     * id 与派生标题；引擎不给（正在回复 / 会话里没有消息）时返回 null。
+     *
+     * 会话切换本身由 `sessionIdChange` 通知带回（`WaveSession.onSessionIdChange`
+     * 里换 sessionId），这里不自己改 —— 与 `updateConfig` 重建会话那条路一样，
+     * 谁是新的 sessionId 由引擎说了算。
+     */
+    suspend fun branchSession(upToMessageId: String): Pair<String, String>? {
+        val result = client.request(
+            "branchSession",
+            buildJsonObject { put("upToMessageId", upToMessageId) },
+            sessionId,
+        )?.jsonObject ?: return null
+        val newSessionId = result["sessionId"]?.jsonPrimitive?.contentOrNull ?: return null
+        val title = result["title"]?.jsonPrimitive?.contentOrNull ?: ""
+        return newSessionId to title
+    }
+
+    /**
      * `/btw` side question. `history` carries the earlier side-chat turns and
      * `requestId` is echoed back on every `btwContent` notification so the
      * webview can attribute chunks to the turn that asked (spec

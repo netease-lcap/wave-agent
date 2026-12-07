@@ -753,6 +753,15 @@ export interface MessageListProps {
   compactionStream?: string;
   vscode: VsCodeApi;
   onRewindToMessage?: (messageId: string) => void;
+  /**
+   * 从这条消息 Fork 出一条新会话（spec `ui/message-actions.md` 故事 3）。
+   *
+   * 只在「以正文收尾的助手回复」正文下方出现，形状与回滚那颗同一套盒子。
+   * 缺席 = 这个宿主没有这条能力，按钮不渲染。
+   */
+  onForkFromMessage?: (messageId: string) => void;
+  /** Fork 请求在飞：那颗按钮置灰不可再点（防连点生出两条会话）。 */
+  isForkPending?: boolean;
   /** 把这一轮正在前台跑的工具转到后台（CLI 的 Ctrl-B 在界面上的入口）。 */
   onBackgroundCurrentTask?: () => void;
   /** 打开后台任务面并定位到某个任务（已后台化的工具行上的入口，见
@@ -833,6 +842,17 @@ export interface MessageProps {
    * 远控页同样提供——手机键盘没有 Ctrl/Cmd+B。
    */
   onBackgroundCurrentTask?: () => void;
+  /** 从这条消息 Fork 出一条新会话（spec `ui/message-actions.md` 故事 3）。 */
+  onForkFromMessage?: (messageId: string) => void;
+  /** Fork 请求在飞：那颗按钮置灰不可再点。 */
+  isForkPending?: boolean;
+  /**
+   * 这条消息下面要不要出「消息操作条」（复制 / Fork / 时间）。
+   *
+   * 由列表算：它要求「这条是这一轮最后一条回复、且这一轮已经结束」，单条消息
+   * 看不见邻居（spec `ui/message-actions.md` 故事 1 场景 3/4、故事 4 场景 1）。
+   */
+  showReplyActions?: boolean;
   /** 打开后台任务面并定位到某个任务（已后台化的工具行上的入口）。 */
   onOpenBackgroundTask?: (taskId: string) => void;
   /** 该任务是否还在本会话的任务列表里：不在就不给入口。 */

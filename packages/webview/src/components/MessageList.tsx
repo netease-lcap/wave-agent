@@ -160,6 +160,8 @@ export const MessageList = forwardRef<
     compactionStream,
     vscode,
     onRewindToMessage,
+    onForkFromMessage,
+    isForkPending,
     onBackgroundCurrentTask,
     onOpenBackgroundTask,
     hasBackgroundTask,
@@ -312,6 +314,48 @@ export const MessageList = forwardRef<
     ],
   );
   const items = focusLayout.items;
+
+  /**
+   * 「消息操作条」贴在哪几行上（spec `ui/message-actions.md` 故事 1 场景 4、
+   * 故事 4 场景 1）：**每一轮最后那一行**，且那一行是以正文收尾的助手消息。
+   *
+   * 判据按**布局项**走而不是按消息走：聚焦视图里一条消息会被切成 `a1:b0`
+   * 这种片段行，折叠卡头 / 卡内「收起」/ 压缩中的临时块也是真实的行（见
+   * utils/focusItems）。按原始消息 id 算会和渲染出来的行对不上。
+   *
+   * 单条消息看不见邻居，所以判据放在这里：从尾往前走，收下遇到的第一个
+   * assistant（那就是这一轮的收尾），碰到 user 说明进了上一轮、重新等下一个；
+   * 非消息行（折叠卡头等）同样是这一轮的一行 —— 它落在末尾时这一轮就不是
+   * 「以正文收尾」，前面那条正文也拿不到操作条（同一条规则，不开特例）。
+   */
+  const replyToolbarIds = useMemo(() => {
+    const ids = new Set<string>();
+    let expectTurnFinal = true;
+    for (let i = items.length - 1; i >= 0; i--) {
+      const item = items[i];
+      const message = item.kind === "message" ? item.message : null;
+      if (message && message.role === "user") {
+        expectTurnFinal = true;
+        continue;
+      }
+      if (!expectTurnFinal) continue;
+      expectTurnFinal = false;
+      if (message && message.role === "assistant") ids.add(message.id);
+    }
+    return ids;
+  }, [items]);
+
+  // 这一轮还在跑的时候，尾部那一行（正在长的那段）不算「收尾」：它后面还会
+  // 长出工具调用，操作条会「出现—消失」闪一下。其余历史轮次不受影响。
+  const liveMessageId = useMemo(() => {
+    if (!isStreaming) return undefined;
+    for (let i = items.length - 1; i >= 0; i--) {
+      const item = items[i];
+      if (item.kind === "message") return item.message.id;
+    }
+    return undefined;
+  }, [isStreaming, items]);
+
   const itemsRef = useRef<FocusItem[]>(items);
   itemsRef.current = items;
   const rowIndexByMessageIndexRef = useRef<number[]>(
@@ -669,6 +713,11 @@ export const MessageList = forwardRef<
         onOpenBackgroundTask={onOpenBackgroundTask}
         hasBackgroundTask={hasBackgroundTask}
         isLastMessage={isLastMessage}
+        onForkFromMessage={onForkFromMessage}
+        isForkPending={isForkPending}
+        showReplyActions={
+          message.id !== liveMessageId && replyToolbarIds.has(message.id)
+        }
         workdir={workdir}
         onOpenPreview={onOpenPreview}
         onOpenFile={onOpenFile}
@@ -683,6 +732,10 @@ export const MessageList = forwardRef<
       onBackgroundCurrentTask,
       onOpenBackgroundTask,
       hasBackgroundTask,
+      onForkFromMessage,
+      isForkPending,
+      liveMessageId,
+      replyToolbarIds,
       workdir,
       onOpenPreview,
       onOpenFile,

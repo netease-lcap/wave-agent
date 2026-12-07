@@ -1974,6 +1974,60 @@ describe("remote page shim — the second batch", () => {
     });
   });
 
+  it("fork: branches at that message, then repaints from the new conversation", async () => {
+    const page = await openPage();
+    const asked = page.requests().length;
+
+    page.post({ command: "forkSession", messageId: "a1", requestId: "f1" });
+    await flush();
+    expect(lastRequest(page)).toMatchObject({
+      method: "branchSession",
+      params: { upToMessageId: "a1" },
+    });
+
+    page.reply({ sessionId: "new-session", title: "原标题 (Branch)" });
+    await flush();
+
+    expect(lastPost(page, "forkResult")).toMatchObject({
+      requestId: "f1",
+      messageId: "a1",
+      ok: true,
+    });
+    // 换的是另一段对话：影子列表整份丢掉重拉，不是在本地截断（回滚才那么做）。
+    // 一次快照先读会话表，再按 sessionId 拉第一页——两步都走到了才算真重画。
+    page.reply({
+      sessions: [
+        {
+          sessionId: "new-session",
+          sessionCwd: "/repo",
+          lastActiveAt: "2026-12-04T08:00:00.000Z",
+        },
+      ],
+    });
+    await flush();
+
+    const later = page.requests().slice(asked);
+    const pull = later.filter((frame) => frame.method === "getMessages");
+    expect(pull).toHaveLength(1);
+    expect(pull[0].sessionId).toBe("new-session");
+  });
+
+  it("fork: a machine that declines (no new session) says so and stays put", async () => {
+    const page = await openPage();
+
+    page.post({ command: "forkSession", messageId: "a1", requestId: "f2" });
+    await flush();
+    // 引擎不受理（正在回复 / 会话里没有消息）时回包是空。
+    page.reply(null);
+    await flush();
+
+    expect(lastPost(page, "forkResult")).toMatchObject({
+      requestId: "f2",
+      ok: false,
+    });
+    expect(page.banner()).toContain("Fork 失败：当前对话正在生成回复");
+  });
+
   it("/clear is clearMessages, and a host that cannot says so", async () => {
     const page = await openPage();
 

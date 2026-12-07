@@ -1508,6 +1508,55 @@ export const JumpToBackgroundIcon: React.FC<IconProps> = ({
   </svg>
 );
 
+/**
+ * 「从这条消息 Fork」：一条主干向右分出两支箭头（spec `ui/message-actions.md`
+ * 故事 3）。
+ *
+ * 16×16 / 线宽 1.4 / 圆头圆角，与同组自绘图标同族；**不复用** git 分支图标
+ * ——那颗已经被 worktree 控件占用，语义不同（同一份 spec 的「图标」边界）。
+ */
+export const ForkIcon: React.FC<IconProps> = ({
+  className = "header-icon",
+}) => (
+  <svg
+    width={16}
+    height={16}
+    viewBox="0 0 16 16"
+    fill="none"
+    className={className}
+    aria-hidden="true"
+  >
+    <path
+      d="M2.2 8H4.6C6.3 8 6.6 4.5 8.6 4.5H10.6"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+    <path
+      d="M2.2 8H4.6C6.3 8 6.6 11.5 8.6 11.5H10.6"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+    <path
+      d="M9.4 3.2 10.9 4.5 9.4 5.8"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+    <path
+      d="M9.4 10.2 10.9 11.5 9.4 12.8"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+);
+
 /** 退出全屏（inspector-unmaximize.svg）：窗口四角还原箭头。 */
 export const UnmaximizeIcon: React.FC<IconProps> = ({
   className = "header-icon",

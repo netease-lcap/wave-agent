@@ -188,6 +188,108 @@ describe("/branch：把转录复制成一条新会话", () => {
     );
   });
 
+  // ── 「从这条消息 Fork」的切点（spec ui/message-actions.md） ──
+  //
+  // 一轮 = 两次真人输入之间的全部消息。模型因为工具调用跑的几个来回，后续的
+  // assistant 消息仍属于同一轮，切点必须一起带走，否则新会话里会留下一个只有
+  // tool_use 没有结果的悬空调用。
+  const assistantLine = (id: string, text: string) =>
+    JSON.stringify({
+      id,
+      role: "assistant",
+      blocks: [{ type: "text", content: text }],
+      timestamp: "2026-01-01T00:00:03.000Z",
+    });
+  const twoTurns = () => [
+    messageLine("u1", "2026-01-01T00:00:01.000Z", "第一个问题"),
+    assistantLine("a1", "先看下代码"),
+    assistantLine("a2", "结论是 A"),
+    messageLine("u2", "2026-01-01T00:00:04.000Z", "第二个问题"),
+    assistantLine("a3", "结论是 B"),
+  ];
+
+  const appendTarget = async () => {
+    const fs = await import("fs");
+    const call = vi.mocked(fs.promises.appendFile).mock.calls[0];
+    return call?.[1];
+  };
+
+  it("切点是轮末那条回复时，只复制到它为止", async () => {
+    const fs = await import("fs");
+    const lines = twoTurns();
+    vi.mocked(fs.promises.readFile).mockResolvedValue(lines.join("\n") + "\n");
+
+    const copied = await branchSessionTranscript(
+      "source-id",
+      "new-id",
+      WORKDIR,
+      "t",
+      undefined,
+      "a2",
+    );
+
+    expect(copied).toBe(3);
+    expect(await appendTarget()).toBe(lines.slice(0, 3).join("\n") + "\n");
+  });
+
+  // 点在轮中间（这一轮还没收尾）时，切点退到该轮最后一条消息：a1 后面还跟着
+  // a2，两个都得带走。
+  it("切点落在轮内时退到该轮结束，不留下悬空的工具调用", async () => {
+    const fs = await import("fs");
+    const lines = twoTurns();
+    vi.mocked(fs.promises.readFile).mockResolvedValue(lines.join("\n") + "\n");
+
+    const copied = await branchSessionTranscript(
+      "source-id",
+      "new-id",
+      WORKDIR,
+      "t",
+      undefined,
+      "a1",
+    );
+
+    expect(copied).toBe(3);
+    expect(await appendTarget()).toBe(lines.slice(0, 3).join("\n") + "\n");
+  });
+
+  it("切点是用户消息时只留它自己（轮边界）", async () => {
+    const fs = await import("fs");
+    const lines = twoTurns();
+    vi.mocked(fs.promises.readFile).mockResolvedValue(lines.join("\n") + "\n");
+
+    const copied = await branchSessionTranscript(
+      "source-id",
+      "new-id",
+      WORKDIR,
+      "t",
+      undefined,
+      "u1",
+    );
+
+    expect(copied).toBe(1);
+    expect(await appendTarget()).toBe(lines[0] + "\n");
+  });
+
+  it("切点不在转录里时明确报错，不派生半条会话", async () => {
+    const fs = await import("fs");
+    vi.mocked(fs.promises.readFile).mockResolvedValue(
+      twoTurns().join("\n") + "\n",
+    );
+
+    await expect(
+      branchSessionTranscript(
+        "source-id",
+        "new-id",
+        WORKDIR,
+        "t",
+        undefined,
+        "nope",
+      ),
+    ).rejects.toThrow(/Message not found in session source-id: nope/);
+    expect(mockJsonlHandler.createSession).not.toHaveBeenCalled();
+    expect(vi.mocked(fs.promises.appendFile)).not.toHaveBeenCalled();
+  });
+
   it("会话文件不存在时明确报错，而不是派生出一条空会话", async () => {
     const fs = await import("fs");
     vi.mocked(fs.promises.access).mockRejectedValue(

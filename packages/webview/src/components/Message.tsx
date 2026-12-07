@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ContextTag } from "./ContextTag";
 import { IdeContextPreview } from "./IdeContextPreview";
 import { ideContextProviderInfo } from "../utils/ideContext";
@@ -76,7 +76,9 @@ import { WriteToolPreview } from "./WriteToolPreview";
 import { ArtifactCard } from "./ArtifactCard";
 import { FileToolHeader } from "./FileToolHeader";
 import { MessageActionButton } from "./MessageActionButton";
-import { JumpToBackgroundIcon, RewindIcon } from "./HeaderIcons";
+import { ForkIcon, JumpToBackgroundIcon, RewindIcon } from "./HeaderIcons";
+import { Tooltip } from "./Tooltip";
+import { formatReplyTime, replyTextOf } from "../utils/messageActions";
 import { getStageColor, getToolStatusColor } from "../utils/statusColors";
 import { timelineBlockBounds } from "../utils/timelineBlocks";
 import { FileTypeIcon } from "./FileTypeIcon";
@@ -626,6 +628,32 @@ const mdCodeCopyIcon = (kind: "copy" | "check"): string => {
     `</svg>`
   );
 };
+
+/**
+ * 消息操作条上「复制」那一颗的图标（spec `ui/message-actions.md` 故事 2）。
+ *
+ * 与代码块右上角那颗复制键同一份 path 数据、同一套描边档（`COPY_PATH_ICON_PATHS`
+ * 两张纸 / `MD_CHECK_ICON_PATH` 对勾），所以「复制」这件事在整条会话里只有一种
+ * 图形。两颗按 `copied` 二选一渲染，不靠 CSS 换显隐。
+ */
+const ReplyCopyIcon: React.FC<{ copied: boolean }> = ({ copied }) => (
+  <svg
+    width={16}
+    height={16}
+    viewBox="0 0 16 16"
+    className="message-action-icon"
+    aria-hidden="true"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={1.4}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+  >
+    {(copied ? [MD_CHECK_ICON_PATH] : COPY_PATH_ICON_PATHS).map((d) => (
+      <path key={d} d={d} />
+    ))}
+  </svg>
+);
 
 /**
  * 代码块右上角复制按钮的点击落地（spec: ui/message-rendering-system.md「助手
@@ -1208,6 +1236,9 @@ export const Message: React.FC<MessageProps> = React.memo(
       message,
       isQueued = false,
       onRewindToMessage,
+      onForkFromMessage,
+      isForkPending = false,
+      showReplyActions = false,
       onBackgroundCurrentTask,
       onOpenBackgroundTask,
       hasBackgroundTask,
@@ -1265,6 +1296,32 @@ export const Message: React.FC<MessageProps> = React.memo(
        * 换一份」的起点（见 `IdeContextPreview` 的 `filePath`）。 */
       filePath?: string;
     } | null>(null);
+
+    // 消息操作条上「复制」那颗的反馈：成功后换成对勾、文案变「已复制」，
+    // 1.5 秒回来（与代码块复制键同一时值，同一个常量）。写剪贴板失败时什么都
+    // 不做——不假装复制成功（spec `ui/message-actions.md` 故事 2 场景 1 / 4）。
+    const [replyCopied, setReplyCopied] = useState(false);
+    const replyCopyTimerRef = useRef<number | null>(null);
+    useEffect(
+      () => () => {
+        if (replyCopyTimerRef.current !== null) {
+          window.clearTimeout(replyCopyTimerRef.current);
+        }
+      },
+      [],
+    );
+    const handleCopyReply = useCallback(async (text: string) => {
+      const ok = await copyTextToClipboard(text);
+      if (!ok) return;
+      setReplyCopied(true);
+      if (replyCopyTimerRef.current !== null) {
+        window.clearTimeout(replyCopyTimerRef.current);
+      }
+      replyCopyTimerRef.current = window.setTimeout(
+        () => setReplyCopied(false),
+        CODE_COPY_FEEDBACK_MS,
+      );
+    }, []);
 
     const getMessageClassName = () => {
       const classes = ["message"];
@@ -2334,6 +2391,15 @@ export const Message: React.FC<MessageProps> = React.memo(
       !isQueued &&
       hasRunningBackgroundableTool(message);
 
+    // 消息操作条（spec `ui/message-actions.md`）：这一条是不是「这一轮的最后
+    // 一条、且这一轮已经结束」由列表算（`showReplyActions`，单条消息看不见
+    // 邻居）；这里再就地判「正文后面还有没有工具调用、还在不在流式」——
+    // `replyTextOf` 为 null 就整行不出。
+    const replyText = showReplyActions ? replyTextOf(message) : null;
+    const replyTime = showReplyActions
+      ? formatReplyTime(message.timestamp)
+      : null;
+
     // 带圆点的块里第一个 / 最后一个是哪个（见 utils/timelineBlocks）。行上据此
     // 打 `timeline-row--first/--last`，替代样式里原先的 `:first-child` /
     // `:last-child`：消息末尾的 `.message-actions` 动作组（回滚 / 转后台，
@@ -2623,6 +2689,43 @@ export const Message: React.FC<MessageProps> = React.memo(
             )}
           </div>
         )}
+        {/* 正文下方的消息操作条：复制这条回复、从这条消息 Fork 一条新会话，
+            行尾是这条消息自己的相对时间（悬停给完整时间）。与右上角那组同样是
+            「悬停这条消息才出现」，形状复用同一颗按钮 —— 一条消息上只有这一行。 */}
+        {replyText !== null && (
+          <div
+            className="message-reply-actions"
+            data-testid="message-reply-actions"
+          >
+            <MessageActionButton
+              icon="copy"
+              iconSvg={<ReplyCopyIcon copied={replyCopied} />}
+              label={replyCopied ? "已复制" : "复制回复"}
+              testId="copy-reply"
+              onClick={() => void handleCopyReply(replyText)}
+            />
+            {onForkFromMessage && (
+              <MessageActionButton
+                icon="git-branch"
+                iconSvg={<ForkIcon className="message-action-icon" />}
+                label="从这里 Fork 新会话"
+                testId="fork-from-message"
+                disabled={isForkPending}
+                onClick={() => onForkFromMessage(message.id)}
+              />
+            )}
+            {replyTime && (
+              <Tooltip text={replyTime.full} position="top">
+                <span
+                  className="message-reply-time"
+                  data-testid="message-reply-time"
+                >
+                  {replyTime.label}
+                </span>
+              </Tooltip>
+            )}
+          </div>
+        )}
       </div>
     );
   },
@@ -2633,6 +2736,9 @@ export const Message: React.FC<MessageProps> = React.memo(
       prev.isQueued === next.isQueued &&
       prev.isLastMessage === next.isLastMessage &&
       prev.onRewindToMessage === next.onRewindToMessage &&
+      prev.onForkFromMessage === next.onForkFromMessage &&
+      prev.isForkPending === next.isForkPending &&
+      prev.showReplyActions === next.showReplyActions &&
       prev.onBackgroundCurrentTask === next.onBackgroundCurrentTask &&
       // 这两个决定工具行尾那颗「后台任务」入口的显隐：任务被清掉时列表要跟着
       // 收回去，所以不能漏比（两者都是稳定引用，只在任务 id 集合变化时变）。

@@ -352,6 +352,13 @@ class MessageHandler(
                 handleRewindToMessage(messageId, requestId)
             }
             "listRewindCheckpoints" -> handleListRewindCheckpoints()
+            // ── Fork ───────────────────────────────────────────────────
+            // 与 rewind 同一条收尾路线：切会话 → 首屏重拉 → focusInput + scrollToBottom。
+            "forkSession" -> {
+                val messageId = msg["messageId"]?.jsonPrimitive?.content ?: return
+                val requestId = msg["requestId"]?.jsonPrimitive?.contentOrNull
+                handleForkSession(messageId, requestId)
+            }
             "loadEarlierMessages" -> {
                 val before = msg["before"]?.jsonPrimitive?.contentOrNull ?: return
                 val requestId = msg["requestId"]?.jsonPrimitive?.contentOrNull ?: return
@@ -1464,6 +1471,49 @@ class MessageHandler(
             }
             IdeService.showError(project, "回滚失败: ${e.message}")
         }
+    }
+
+    // ── Fork: 从这条消息派生一段新对话 ──────────────────────────────────
+    //
+    // 切点由界面给（用户点的那条消息），引擎负责把它挪到那一轮末尾再复制转录，
+    // 所以宿主不定位锚点、也不截断（spec ui/message-actions.md 故事 3）。
+    // 换会话后与 rewind 一样由 handleWebviewReady 现取首屏那一页；草稿清空是
+    // `session.inputContent = ""` —— 界面首屏拿到的就是这个字段。
+    private suspend fun handleForkSession(messageId: String, requestId: String?) {
+        var failure: String? = null
+        val created = try {
+            session.agent?.branchSession(messageId)
+        } catch (e: StdioClientException) {
+            LOG.warn("forkSession failed: ${e.message}", e)
+            failure = e.message ?: "unknown"
+            null
+        }
+        if (created == null) {
+            // null 有两种来路：引擎不受理（正在回复 / 没有消息），或上面那次异常。
+            val reason = failure ?: "当前对话正在生成回复，暂时不能 Fork"
+            if (requestId != null) {
+                postMessage("forkResult", buildJsonObject {
+                    put("requestId", requestId)
+                    put("messageId", messageId)
+                    put("ok", false)
+                    put("error", reason)
+                })
+            }
+            IdeService.showError(project, "Fork 失败: $reason")
+            return
+        }
+        session.inputContent = ""
+        if (requestId != null) {
+            postMessage("forkResult", buildJsonObject {
+                put("requestId", requestId)
+                put("messageId", messageId)
+                put("ok", true)
+            })
+        }
+        // 新会话的首屏由它自己现取（此刻 sessionId 已经被 sessionIdChange 换掉）。
+        handleWebviewReady()
+        postMessage("focusInput", JsonObject(emptyMap()))
+        postMessage("scrollToBottom", JsonObject(emptyMap()))
     }
 
     /**

@@ -550,6 +550,23 @@ export class StdioAgent {
     );
   }
 
+  /**
+   * 「从这条消息 Fork」（spec ui/message-actions.md）：复制转录到该消息**所在
+   * 那一轮结束**为止，切到新会话；原会话一字不动。不给切点就是从末尾派生，与
+   * CLI 的 `/branch` 同一个操作。
+   *
+   * 返回新会话的 id 与标题；空对话或正在跑一轮时是 null（什么都没发生）。
+   */
+  async branchSession(
+    upToMessageId?: string,
+  ): Promise<{ sessionId: string; title: string } | null> {
+    return (await this.client.request(
+      "branchSession",
+      { upToMessageId },
+      this.sessionId,
+    )) as { sessionId: string; title: string } | null;
+  }
+
   async rewindToMessage(messageId: string): Promise<{ inputContent: string }> {
     return (await this.client.request(
       "rewindToMessage",

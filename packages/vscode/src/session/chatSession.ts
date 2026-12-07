@@ -822,6 +822,31 @@ export class ChatSession {
     // 回滚到一个很早的消息时，整份列表正是首屏不该再构造一遍的那份东西。
   }
 
+  /**
+   * 从这条消息 Fork 新会话：转录截断与复制全在 SDK 里（`branchSessionTranscript`），
+   * 宿主只拿到一个新的 sessionId —— 列表不在这里取，切会话后
+   * `onSessionIdChange` 会让 webview 重推首屏（与 `restoreSession` 同一口径）。
+   *
+   * 草稿不带过去：新会话是新的一段上下文，上一段没发出去的草稿跟它无关
+   * （spec ui/message-actions.md 故事 3「Fork 之后输入框里的草稿清空」）。
+   */
+  public async branchSession(
+    upToMessageId: string,
+  ): Promise<{ sessionId: string; title: string }> {
+    if (!this.agent) {
+      throw new Error("智能体未初始化");
+    }
+
+    const created = await this.agent.branchSession(upToMessageId);
+    if (!created) {
+      // SDK 侧只有两种「不换会话」：正在回复、或者根本没有消息。
+      throw new Error("当前会话暂时不能 Fork");
+    }
+    this.inputContent = "";
+    await this.clearQueue();
+    return created;
+  }
+
   public async askBtw(
     question: string,
     options?: BtwAskOptions,

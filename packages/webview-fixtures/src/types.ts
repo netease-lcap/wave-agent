@@ -1030,6 +1030,21 @@ export interface RewindResultMessage extends HostToWebviewMessageBase {
   error?: string;
 }
 
+/**
+ * 从这条消息 Fork 的回执（spec `ui/message-actions.md` 故事 3）。
+ *
+ * 只回答「这次 Fork 成没成」：新会话的首屏、会话 id、草稿都走既有的「换了一条
+ * 会话」那套消息（`updateCurrentSession` / `setInitialState`），这里不重复
+ * 携带，免得两处快照互相打架。`messageId` 原样带回，方便失败时定位到哪一条。
+ */
+export interface ForkResultMessage extends HostToWebviewMessageBase {
+  command: "forkResult";
+  requestId: string;
+  messageId: string;
+  ok: boolean;
+  error?: string;
+}
+
 export interface BtwStreamMessage extends HostToWebviewMessageBase {
   command: "btwStream";
   question: string;
@@ -2301,6 +2316,7 @@ export type HostToWebviewMessage =
   | UpdateCommandRunningMessage
   | RewindCheckpointsMessage
   | RewindResultMessage
+  | ForkResultMessage
   | BtwStreamMessage
   | BtwResponseMessage
   | BtwErrorMessage
@@ -2471,6 +2487,9 @@ type ReplyAttribution = {
   remoteControlResponse: "requestId";
   // 回滚：请求生成 id，回复原样带回（同一会话可反复回滚，晚到的旧回复即弃）。
   rewindResult: "requestId";
+  // Fork：一次点击一笔请求，同一会话可连续从不同消息 Fork —— 晚到的旧回执必须
+  // 按 requestId 丢弃，否则会把刚点下去那颗按钮的「在飞」提前放开。
+  forkResult: "requestId";
   // `/context` 面板：面板可反复开关，且每次打开重新取数 —— 晚到的旧回复必须按
   // requestId 丢弃，否则会替刚打开的面板贴上上一次的构成。
   contextBreakdownResponse: "requestId";
@@ -2578,6 +2597,7 @@ export const replyAttributionLocked = {
   desktopSshConnectionResult: true,
   remoteControlResponse: true,
   rewindResult: true,
+  forkResult: true,
   contextBreakdownResponse: true,
   sessionDeleted: true,
   sessionWorktreeChanges: true,

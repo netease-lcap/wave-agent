@@ -6666,6 +6666,14 @@ export class DesktopHost {
         );
         break;
 
+      case "forkSession":
+        await this.handleForkSession(
+          msg.messageId as string,
+          msg.requestId as string | undefined,
+          pid,
+        );
+        break;
+
       case "listRewindCheckpoints":
         await this.handleListRewindCheckpoints(pid);
         break;
@@ -9612,6 +9620,72 @@ export class DesktopHost {
         });
       }
       this.pushSystemMessage(`回滚失败: ${error}`, pid);
+    }
+  }
+
+  /**
+   * 从这条消息 Fork 新会话（spec ui/message-actions.md 故事 3）：切点由界面给，
+   * SDK 会把它挪到那一轮的末尾再复制，宿主不校验锚点、也不截断什么。
+   *
+   * 与回滚同一条收尾路线：列表由 `pushPaneSessionState` 现取首屏那一页 —— 此刻
+   * 这个 pane 的当前会话已经是新建的那一个。这里额外补一件事：`onSessionIdChange`
+   * 登记索引时不带标题，不补的话侧边栏会多出一条空标题的对话；标题由 SDK 从源
+   * 会话的标题派生，直接用它。
+   *
+   * 草稿不用清：草稿按 sessionId 取键，换了会话就是另一格，本来就是空的。
+   */
+  private async handleForkSession(
+    messageId: string,
+    requestId?: string,
+    paneId?: string,
+  ): Promise<void> {
+    const pid = paneId ?? this.focusedPaneId;
+    const agent = this.agentForPane(pid);
+    if (!agent) {
+      if (requestId) {
+        this.postMessage({
+          command: "forkResult",
+          paneId: pid,
+          requestId,
+          messageId,
+          ok: false,
+          error: "当前没有可用的会话",
+        });
+      }
+      return;
+    }
+    try {
+      const created = await agent.branchSession(messageId);
+      if (!created) {
+        throw new Error("当前对话正在生成回复，暂时不能 Fork");
+      }
+      this.registerSessionInIndex(agent, created.sessionId, created.title);
+      this.refreshSessionTree();
+      if (requestId) {
+        this.postMessage({
+          command: "forkResult",
+          paneId: pid,
+          requestId,
+          messageId,
+          ok: true,
+        });
+      }
+      await this.pushPaneSessionState(pid);
+      this.postMessage({ command: "focusInput", paneId: pid });
+      this.postMessage({ command: "scrollToBottom", paneId: pid });
+    } catch (error) {
+      console.error("[DesktopHost] Fork 会话失败:", error);
+      if (requestId) {
+        this.postMessage({
+          command: "forkResult",
+          paneId: pid,
+          requestId,
+          messageId,
+          ok: false,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+      this.pushSystemMessage(`Fork 失败: ${error}`, pid);
     }
   }
 

@@ -183,6 +183,70 @@
   right: 0;
 }
 
+/* ── 消息操作条（spec: ui/message-actions.md）─────────────────────────
+   助手回复正文下方那一行：复制、Fork，紧跟其后是这条消息的相对时间。
+   与右上角那组是同一类动作（都在消息上、都作用于这条消息），所以按钮直接复用
+   `.message-action-btn`，显隐也共用同一条 `.message:hover` 规则；另起一套容器
+   只是因为它挂的位置不同（正文下沿之外）、平时是裸字形（见下面那条），
+   且「复制」那颗自己有对勾反馈。
+   时间写「图标后面」而不是推到行右端：它是这条回复的时间戳，跟着动作走，
+   行右端是整条内容列（800px 宽）——推到那儿会和动作隔开半个屏幕。 */
+.message-reply-actions {
+  display: none;
+  /* 挂在正文下沿之外、不占正文的高度：它一出现就多 28px 的话，悬停会把下面
+     的内容整体推下去，长会话里更像「跳了一下」（行高变了还会让虚拟列表重新量
+     这一行）。落点是这一轮的轮间留白（29 / 26px > 24 + 4），压不到下一行。 */
+  position: absolute;
+  top: 100%;
+  left: 0;
+  align-items: center;
+  gap: 4px;
+  /* 与正文左缘对齐：正文的左缘就是 `.timeline-row` 的左内衬（宿主档各有一个值）。 */
+  padding-left: var(--timeline-row-inset, 12px);
+  padding-top: 4px;
+}
+
+/* 聚焦视图里卡外答复那一行的内衬被收成 0（节点与竖线只留在展开的卡里，见
+   MessageList.css 同一条规则），正文因此贴到卡片左缘 —— 这一行跟着收，否则
+   操作条会比它上方的正文右移 20px。卡内的行不在此列（帖子只挂在卡外的行上）。 */
+.messages-container[data-focus-view="true"]
+  .virtual-row:not([data-in-fold])
+  > [data-message-id]
+  > .message-reply-actions {
+  padding-left: 0;
+}
+
+.message:hover .message-reply-actions {
+  display: flex;
+}
+
+/* 这两颗平时是**裸字形**，没有底也没有描边：只有鼠标压到这一颗上，它才浮出
+   圆角底（CC 桌面端的同款交互）。右上角那组压在正文上面、要和正文分开，仍保留
+   实底 + 描边 —— 一个容器一套。 */
+.message-reply-actions .message-action-btn {
+  background-color: transparent;
+  border-color: transparent;
+}
+
+.message-reply-actions .message-action-btn:hover:not(:disabled) {
+  background-color: var(--vscode-button-secondaryHoverBackground);
+}
+
+.message-reply-time {
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--vscode-descriptionForeground);
+  cursor: default;
+  user-select: none;
+}
+
+/* 禁用态：Fork 在飞时那颗不能再点（spec 故事 3 场景 7）。底保持透明（悬停也不
+   浮底），只压透明度——整颗消失会让操作条在点下的一瞬间「少一颗」。 */
+.message-action-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
 /* 两颗消息动作键换成自绘矢量后，颜色仍跟原来的字体字形走：`.codicon` 自带
    `--vscode-icon-foreground`（globals.css），内联 svg 默认继承按钮的文字色，
    会亮一档 —— 这条把两者拉回同一个值。三端共用（桌面端 / 插件端 / 远控页），

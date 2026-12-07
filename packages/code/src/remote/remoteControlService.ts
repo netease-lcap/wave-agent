@@ -145,6 +145,10 @@ export const REMOTE_ALLOWED_METHODS: ReadonlySet<string> = new Set([
   // 页面执行前有一次确认。
   "rewindToMessage",
   "listRewindCheckpoints",
+  // Fork：同样是「从这条消息里派生」，只是方向反过来 —— 不截断原对话，而是把
+  // 到这条消息为止的历史复制进一段新对话（spec ui/message-actions.md 故事 3）。
+  // 参数只有一个切点消息 id，会话由信封给出，因此不放大暴露面。
+  "branchSession",
   // 清空：换绑新 sessionId（与 IDE 端「新建对话」同一条底层），页面确认一次。
   "clearMessages",
   // 模型：getConfiguredModels 只读；setModel 写用户级 ~/.wave/settings.json。
