@@ -252,6 +252,40 @@ describe("/branch：把转录复制成一条新会话", () => {
     expect(await appendTarget()).toBe(lines.slice(0, 3).join("\n") + "\n");
   });
 
+  // 轮内注入的 `isMeta` 用户行（工具结果摘要、后台任务通知、记忆注入）在转录里
+  // 也是 `role: "user"`，但它不是真人输入、不是轮边界：把它当边界会在这一轮中间
+  // 切断，从 a1 派生就丢了后半段 a2。
+  it("轮内的 meta 用户行不切轮，同一轮的后半段一起带走", async () => {
+    const fs = await import("fs");
+    const metaLine = JSON.stringify({
+      id: "m1",
+      role: "user",
+      isMeta: true,
+      blocks: [{ type: "text", content: "后台任务完成" }],
+      timestamp: "2026-01-01T00:00:02.500Z",
+    });
+    const lines = [
+      messageLine("u1", "2026-01-01T00:00:01.000Z", "跑一下测试"),
+      assistantLine("a1", "先看下代码"),
+      metaLine,
+      assistantLine("a2", "结论是 A"),
+      messageLine("u2", "2026-01-01T00:00:04.000Z", "下一个问题"),
+    ];
+    vi.mocked(fs.promises.readFile).mockResolvedValue(lines.join("\n") + "\n");
+
+    const copied = await branchSessionTranscript(
+      "source-id",
+      "new-id",
+      WORKDIR,
+      "t",
+      undefined,
+      "a1",
+    );
+
+    expect(copied).toBe(4);
+    expect(await appendTarget()).toBe(lines.slice(0, 4).join("\n") + "\n");
+  });
+
   it("切点是用户消息时只留它自己（轮边界）", async () => {
     const fs = await import("fs");
     const lines = twoTurns();

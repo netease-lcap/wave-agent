@@ -9670,9 +9670,16 @@ export class DesktopHost {
           ok: true,
         });
       }
-      await this.pushPaneSessionState(pid);
-      this.postMessage({ command: "focusInput", paneId: pid });
-      this.postMessage({ command: "scrollToBottom", paneId: pid });
+      // 走到这里 Fork 已经**成功**：会话换了、索引登记了。下面的收尾（推首屏、
+      // 抢焦点）再失败也不能回 ok:false —— 那会让用户以为没切成、再点一次，
+      // 于是真的多出一条会话。
+      try {
+        await this.pushPaneSessionState(pid);
+        this.postMessage({ command: "focusInput", paneId: pid });
+        this.postMessage({ command: "scrollToBottom", paneId: pid });
+      } catch (tailError) {
+        console.error("[DesktopHost] Fork 已成功，刷新 pane 失败:", tailError);
+      }
     } catch (error) {
       console.error("[DesktopHost] Fork 会话失败:", error);
       if (requestId) {

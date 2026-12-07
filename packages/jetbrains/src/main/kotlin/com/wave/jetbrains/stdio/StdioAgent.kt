@@ -443,11 +443,15 @@ class StdioAgent(
      * 谁是新的 sessionId 由引擎说了算。
      */
     suspend fun branchSession(upToMessageId: String): Pair<String, String>? {
+        // `client.request` 回的是 JsonElement：引擎在「正在回复 / 空对话」时给的是
+        // `result: null`，那是 JsonNull 而不是 Kotlin null —— 原来的 `.jsonObject`
+        // 对它抛异常，界面拿不到「暂时不能 Fork」，那颗按钮会一直停在置灰上。
+        // 先按类型收窄：JsonNull 与缺失走同一条「这次没有」的路。
         val result = client.request(
             "branchSession",
             buildJsonObject { put("upToMessageId", upToMessageId) },
             sessionId,
-        )?.jsonObject ?: return null
+        ) as? JsonObject ?: return null
         val newSessionId = result["sessionId"]?.jsonPrimitive?.contentOrNull ?: return null
         val title = result["title"]?.jsonPrimitive?.contentOrNull ?: ""
         return newSessionId to title

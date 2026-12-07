@@ -478,8 +478,15 @@ export async function branchSessionTranscript(
 
   const raw = await fs.readFile(sourcePath, "utf8");
   const carried: string[] = [];
-  /** 与 `carried` 一一对应的消息 id / 角色，只有给了切点时才用得上。 */
-  const order: Array<{ id: string; role: Message["role"] }> = [];
+  /**
+   * 与 `carried` 一一对应的消息 id / 角色 / 是不是注入行，只有给了切点时才用
+   * 得上。`isMeta` 决定它算不算轮边界（见 `turnEndIndex`）。
+   */
+  const order: Array<{
+    id: string;
+    role: Message["role"];
+    isMeta?: boolean;
+  }> = [];
   for (const line of raw.split("\n")) {
     const trimmed = line.trim();
     if (!trimmed) continue;
@@ -489,7 +496,11 @@ export async function branchSessionTranscript(
       const parsed = parseTranscriptLine(trimmed);
       if (parsed.kind === "message") {
         carried.push(trimmed);
-        order.push({ id: parsed.message.id, role: parsed.message.role });
+        order.push({
+          id: parsed.message.id,
+          role: parsed.message.role,
+          isMeta: parsed.message.isMeta === true,
+        });
       }
     } catch {
       // 文件尾部被中断的 append 残行：跳过它，别让一条坏行挡住派生。
@@ -531,11 +542,15 @@ export async function branchSessionTranscript(
  * 里留下一个只有 `tool_use` 没有结果的悬空调用（spec `ui/message-actions.md`
  * 边界「切点落在轮内」）。用户消息就是轮边界，遇到即停。
  *
+ * 「用户消息」只算**真人输入**：轮内注入的 `isMeta` 用户行（工具结果摘要、后台
+ * 任务通知、记忆注入这类）也在转录里排成 `role: "user"`，把它们当边界会在
+ * 一轮中间切断 —— 后半段 assistant 消息就丢了。
+ *
  * 同 id 在压缩 append-only 的转录里可能出现多次（压缩前的原件 + 压缩后的重放），
  * 取最后一次，与 `findRewindTarget` 的定位口径一致。
  */
 function turnEndIndex(
-  order: Array<{ id: string; role: Message["role"] }>,
+  order: Array<{ id: string; role: Message["role"]; isMeta?: boolean }>,
   messageId: string,
   sourceSessionId: string,
 ): number {
@@ -549,8 +564,11 @@ function turnEndIndex(
     );
   }
   if (order[target].role !== "assistant") return target;
+  // 只有真人输入才是轮边界（`isMeta` 的 user 行在一轮中间，跳过它接着走）。
+  const isTurnBoundary = (entry: { role: Message["role"]; isMeta?: boolean }) =>
+    entry.role === "user" && entry.isMeta !== true;
   let end = target;
-  while (end + 1 < order.length && order[end + 1].role === "assistant") {
+  while (end + 1 < order.length && !isTurnBoundary(order[end + 1])) {
     end++;
   }
   return end;

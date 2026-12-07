@@ -1978,13 +1978,19 @@ export class MessageHandler {
           windowId,
         );
       }
-      await this.handleWebviewReady(viewType, windowId);
-      this.context.postMessage({ command: "focusInput" }, viewType, windowId);
-      this.context.postMessage(
-        { command: "scrollToBottom" },
-        viewType,
-        windowId,
-      );
+      // Fork 到这里已经成功（ok:true 已发出）：下面的收尾失败不能回 ok:false，
+      // 否则页面以为没切成、用户再点一次，真的多出一条会话。
+      try {
+        await this.handleWebviewReady(viewType, windowId);
+        this.context.postMessage({ command: "focusInput" }, viewType, windowId);
+        this.context.postMessage(
+          { command: "scrollToBottom" },
+          viewType,
+          windowId,
+        );
+      } catch (tailError) {
+        console.error(`Fork ${viewType} 已成功，刷新 webview 失败:`, tailError);
+      }
     } catch (error) {
       console.error(`Fork ${viewType} 会话失败:`, error);
       if (requestId) {

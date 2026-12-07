@@ -121,6 +121,14 @@ export interface RemoteControlCliSession {
   /** Compact this conversation, optionally with custom instructions. */
   compact(customInstructions?: string): void | Promise<void>;
   /**
+   * 从这条消息派生一条新会话（spec `ui/message-actions.md` 故事 3）：复制转录、
+   * 切过去都由 SDK 的 `branchSession` 做，这里只负责把会话状态换到新的那条。
+   * 引擎不给（正在回复 / 空对话）时返回 null，页面据此说「暂时不能 Fork」。
+   */
+  branchSession(
+    upToMessageId?: string,
+  ): Promise<{ sessionId: string; title: string } | null>;
+  /**
    * The slash commands this session offers (skills / custom commands). The
    * page renders these as a menu; the SDK's own list is exactly what a phone
    * can run, since host-local commands (`/plan`, `/config`, …) live outside it.
@@ -227,6 +235,14 @@ export class RemoteControlCliHost implements RemoteControlHost {
             : undefined,
         );
         return null;
+      // Fork：与另外三个宿主同一条 RPC（spec `ui/message-actions.md` 故事 3）。
+      // 白名单早就放行了这个方法；不实现的话，页面上那颗按钮在**前台 CLI 会话**
+      // 上恒定落到 `hostUnsupported`（「白名单放行 ≠ 宿主实现」这份规格已经踩过
+      // 两次，见上面 getImagePreview 的注释）。
+      case "branchSession":
+        return this.session.branchSession(
+          typeof p.upToMessageId === "string" ? p.upToMessageId : undefined,
+        );
       case "getSlashCommands":
         return {
           // Narrowed to what the page renders, like the desktop host does: the

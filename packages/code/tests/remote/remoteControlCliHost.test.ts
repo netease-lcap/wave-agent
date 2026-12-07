@@ -66,6 +66,7 @@ function makeSession(
     setPageAttached: vi.fn(),
     renameSession: vi.fn(),
     compact: vi.fn(),
+    branchSession: async () => null,
     slashCommands: async () => [],
     ...overrides,
   };
@@ -388,6 +389,23 @@ test("compact forwards custom instructions and tolerates their absence", async (
 
   await host.handleRequest("compact", {});
   expect(session.compact).toHaveBeenLastCalledWith(undefined);
+});
+
+test("branchSession forwards the cut point (Fork from this message)", async () => {
+  // 白名单早就放行了这个方法；宿主这一层只做转发 —— 切点由页面给，把它挪到轮末、
+  // 复制转录都在引擎里（spec ui/message-actions.md 故事 3）。
+  const created = { sessionId: "sess-2", title: "原标题 (Branch)" };
+  const session = makeSession({ branchSession: vi.fn(async () => created) });
+  const host = new RemoteControlCliHost(session);
+
+  await expect(
+    host.handleRequest("branchSession", { upToMessageId: "a2" }),
+  ).resolves.toEqual(created);
+  expect(session.branchSession).toHaveBeenCalledWith("a2");
+
+  // 没有切点 = 从末尾派生（与 CLI 的 /branch 同一条），照样转成 undefined。
+  await host.handleRequest("branchSession", {});
+  expect(session.branchSession).toHaveBeenLastCalledWith(undefined);
 });
 
 test("getSlashCommands narrows the SDK command to what the page renders", async () => {
