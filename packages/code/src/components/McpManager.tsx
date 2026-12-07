@@ -19,6 +19,14 @@ const initialState: McpManagerState = {
   pendingEffect: null,
 };
 
+/**
+ * The config as declared: `${VAR}` placeholders intact. `config` is the same
+ * config resolved against the session env snapshot, so it can hold a token
+ * (and depends on when it was read); the panel shows the declaration.
+ */
+const declaredConfig = (server: McpServerStatus) =>
+  server.rawConfig ?? server.config;
+
 export const McpManager: React.FC<McpManagerProps> = ({
   onCancel,
   servers,
@@ -96,6 +104,7 @@ export const McpManager: React.FC<McpManagerProps> = ({
   });
 
   if (state.viewMode === "detail" && selectedServer) {
+    const cfg = declaredConfig(selectedServer);
     return (
       <Box
         flexDirection="column"
@@ -131,7 +140,7 @@ export const McpManager: React.FC<McpManagerProps> = ({
           )}
           <Box>
             <Text>
-              <Text color="blue">Command:</Text> {selectedServer.config.command}
+              <Text color="blue">Command:</Text> {cfg.command}
             </Text>
           </Box>
           {selectedServer.originalUrl && (
@@ -141,11 +150,10 @@ export const McpManager: React.FC<McpManagerProps> = ({
               </Text>
             </Box>
           )}
-          {selectedServer.config.args && (
+          {cfg.args && (
             <Box>
               <Text>
-                <Text color="blue">Args:</Text>{" "}
-                {selectedServer.config.args.join(" ")}
+                <Text color="blue">Args:</Text> {cfg.args.join(" ")}
               </Text>
             </Box>
           )}
@@ -276,49 +284,54 @@ export const McpManager: React.FC<McpManagerProps> = ({
       </Box>
       <Text dimColor>Select a server to view details</Text>
 
-      {servers.map((server, index) => (
-        <Box key={server.name} flexDirection="column">
-          <Text
-            color={index === state.selectedIndex ? "black" : "white"}
-            backgroundColor={index === state.selectedIndex ? "cyan" : undefined}
-          >
-            {index === state.selectedIndex ? "▶ " : "  "}
-            {index + 1}.{" "}
-            <Text color={getStatusColor(server.status)}>
-              {getStatusIcon(server.status)}
-            </Text>{" "}
-            {server.name}
-            {server.status === "connected" && server.toolCount && (
-              <Text color="green"> · {server.toolCount} tools</Text>
-            )}
-            {server.status !== "connected" && server.toolsFromCache && (
-              <Text color="gray" dimColor>
-                {" "}
-                · {server.toolsFromCache.length} tools (cached)
-              </Text>
-            )}
-          </Text>
-          {index === state.selectedIndex && (
-            <Box marginLeft={4} flexDirection="column">
-              {server.config.command ? (
+      {servers.map((server, index) => {
+        const cfg = declaredConfig(server);
+        return (
+          <Box key={server.name} flexDirection="column">
+            <Text
+              color={index === state.selectedIndex ? "black" : "white"}
+              backgroundColor={
+                index === state.selectedIndex ? "cyan" : undefined
+              }
+            >
+              {index === state.selectedIndex ? "▶ " : "  "}
+              {index + 1}.{" "}
+              <Text color={getStatusColor(server.status)}>
+                {getStatusIcon(server.status)}
+              </Text>{" "}
+              {server.name}
+              {server.status === "connected" && server.toolCount && (
+                <Text color="green"> · {server.toolCount} tools</Text>
+              )}
+              {server.status !== "connected" && server.toolsFromCache && (
                 <Text color="gray" dimColor>
-                  {server.config.command}
-                  {server.config.args ? ` ${server.config.args.join(" ")}` : ""}
-                </Text>
-              ) : server.originalUrl ? (
-                <Text color="gray" dimColor>
-                  {server.originalUrl}
-                </Text>
-              ) : null}
-              {server.lastConnected && (
-                <Text color="gray" dimColor>
-                  Last connected: {formatTime(server.lastConnected)}
+                  {" "}
+                  · {server.toolsFromCache.length} tools (cached)
                 </Text>
               )}
-            </Box>
-          )}
-        </Box>
-      ))}
+            </Text>
+            {index === state.selectedIndex && (
+              <Box marginLeft={4} flexDirection="column">
+                {cfg.command ? (
+                  <Text color="gray" dimColor>
+                    {cfg.command}
+                    {cfg.args ? ` ${cfg.args.join(" ")}` : ""}
+                  </Text>
+                ) : server.originalUrl ? (
+                  <Text color="gray" dimColor>
+                    {server.originalUrl}
+                  </Text>
+                ) : null}
+                {server.lastConnected && (
+                  <Text color="gray" dimColor>
+                    Last connected: {formatTime(server.lastConnected)}
+                  </Text>
+                )}
+              </Box>
+            )}
+          </Box>
+        );
+      })}
 
       <Box marginTop={1}>
         <Text dimColor>

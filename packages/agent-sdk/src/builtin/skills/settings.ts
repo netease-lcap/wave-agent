@@ -567,6 +567,14 @@ For example, if you have a server named \`sqlite\` with a tool named \`query\`, 
 
 By default, MCP tools require user permission before execution. When you grant permission, you can choose to "Allow always" for a specific tool. These persistent rules are stored in your \`settings.json\` under the \`permissions\` field.
 
+## Environment Variable Expansion
+
+\`\${VAR}\` and \`\${VAR:-default}\` inside \`command\`, \`args\`, \`env\` values, \`url\` and \`headers\` are expanded **at connection time**, from the session environment (settings.json \`env\` first, then the OS environment). A variable you add to settings.json while a session is running therefore applies from the next connection attempt — no restart needed.
+
+\`\${WAVE_PLUGIN_ROOT}\` / \`\${CLAUDE_PLUGIN_ROOT}\` are not part of this — they are substituted with the plugin directory when the server is spawned (see below).
+
+> A variable that resolves nowhere is **left in the config as the literal \`\${VAR}\`** and reported in a warning that names it, instead of being replaced with an empty string: an empty \`Authorization: Bearer \` header fails with a bare 401 that names nothing. Put such secrets in settings.json \`env\` or your OS environment.
+
 ## Plugin MCP Servers
 
 When MCP servers are registered via a **plugin**, Wave automatically injects the \`WAVE_PLUGIN_ROOT\` environment variable into the server process. Additionally, \`\${WAVE_PLUGIN_ROOT}\` in the \`command\`, \`args\`, and \`env\` fields is substituted with the plugin's directory path before the server is spawned (matching Claude Code's \`\${CLAUDE_PLUGIN_ROOT}\` behavior).
