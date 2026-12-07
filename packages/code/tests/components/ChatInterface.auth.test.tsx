@@ -58,6 +58,9 @@ describe("ChatInterface login hint", () => {
     renderModBand: vi.fn().mockResolvedValue([]),
     sendModPanelEvent: vi.fn(),
     reportModPaneView: vi.fn(),
+    // InputBox 每 300ms 节流问一次输入框那行提示；mock 里缺它会在定时器
+    // 触发时抛 renderModPromptHint is not a function。
+    renderModPromptHint: vi.fn().mockResolvedValue(""),
     sessionId: "test-session",
     messages: [],
     queuedMessages: [],

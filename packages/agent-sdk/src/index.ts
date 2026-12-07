@@ -70,6 +70,7 @@ export * from "./utils/customCommands.js";
 export * from "./utils/errorUtils.js";
 export * from "./utils/hookMatcher.js";
 export * from "./utils/tokenCalculation.js";
+export * from "./utils/tokenEstimate.js";
 export * from "./utils/gitUtils.js";
 // `child_process` with `windowsHide: true` forced in — the only sanctioned way
 // to run a child process. See the module for why it cannot be left to each call

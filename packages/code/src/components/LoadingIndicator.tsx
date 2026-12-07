@@ -14,7 +14,10 @@ export interface LoadingIndicatorProps {
   isLoading?: boolean;
   isCommandRunning?: boolean;
   isCompacting?: boolean;
-  latestTotalTokens?: number;
+  /** 本次模型响应已经流出多少 token（纯字符估算，spec ui/focus-view.md
+   * 场景 3）。不是上下文用量 —— 真实 `usage.total_tokens` 只喂通知组件的
+   * 百分比与远控页的上下文环。0 时整段不显示。 */
+  streamedTokens?: number;
   /** Accumulated streaming text from the compaction fork; its last 30
    * characters render after the compacting hint (same tail style as the
    * main-loop streaming blocks). */
@@ -55,14 +58,62 @@ const SpinnerMark = ({
   );
 };
 
+/** token 数字追帧的节拍：50ms 一帧，与 CC CLI `SpinnerAnimationRow` 同一条
+ * 动画时钟（那边 12 帧的雪花走 120ms，这颗计数走 50ms）。 */
+export const STREAMED_TOKENS_FRAME_MS = 50;
+
+/**
+ * 数字每帧追上目标值的步长（tokens）：差得少走小步、差得多追得快。与 CC CLI
+ * `SpinnerAnimationRow` 的同一条缓动（那边数的是字符，差 70 走 3、差 200 走
+ * 15%、再大走 50），这里按 token 的量级收一档。
+ */
+const streamedTokensStep = (gap: number): number => {
+  if (gap < 40) return 3;
+  if (gap < 200) return Math.max(8, Math.ceil(gap * 0.15));
+  return 30;
+};
+
+/**
+ * 让数字一帧一帧追上目标值，而不是直接跳字（`tick` 每 50ms 前进一格）。
+ *
+ * 目标值变小（模型开始了一次新响应，这条 assistant 消息换了一条）就直接落下，
+ * 不做倒退动画：那不是「增长」，倒着滚看着像掉字。
+ */
+function useSmoothStreamedTokens(target: number, tick: number): number {
+  const counterRef = React.useRef({ tick, displayed: target });
+  const counter = counterRef.current;
+  if (target < counter.displayed) counter.displayed = target;
+  if (counter.tick !== tick) {
+    counter.tick = tick;
+    const gap = target - counter.displayed;
+    if (gap > 0) {
+      counter.displayed = Math.min(
+        counter.displayed + streamedTokensStep(gap),
+        target,
+      );
+    }
+  }
+  return counter.displayed;
+}
+
 export const LoadingIndicator = ({
   isLoading = false,
   isCommandRunning = false,
   isCompacting = false,
-  latestTotalTokens = 0,
+  streamedTokens = 0,
   compactionStream = "",
   reducedMotion = false,
 }: LoadingIndicatorProps) => {
+  // 数字按 50ms 一帧追上；只有这一轮真在跑、又不是压缩期间时才挂定时器。
+  // 「减少动效」时不追，直接显示目标值。
+  const tokenClock = useAnimationClock(
+    isLoading && !isCompacting && !reducedMotion
+      ? STREAMED_TOKENS_FRAME_MS
+      : null,
+  );
+  const smoothedTokens = useSmoothStreamedTokens(streamedTokens, tokenClock);
+  const displayedTokens = reducedMotion ? streamedTokens : smoothedTokens;
+
   return (
     <Box flexDirection="column">
       {/* The label is the constant `Working`, never the activity word: what the
@@ -83,13 +134,13 @@ export const LoadingIndicator = ({
         <Box>
           <SpinnerMark color="yellow" reducedMotion={reducedMotion} />
           <Text color="yellow">Working</Text>
-          {latestTotalTokens > 0 && (
+          {displayedTokens > 0 && (
             <>
               <Text color="gray" dimColor>
                 {" | "}
               </Text>
               <Text color="blue" bold>
-                {latestTotalTokens.toLocaleString()}
+                {displayedTokens.toLocaleString()}
               </Text>
               <Text color="gray" dimColor>
                 {" "}

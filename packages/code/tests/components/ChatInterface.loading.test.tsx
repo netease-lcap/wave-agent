@@ -64,6 +64,9 @@ describe("ChatInterface Loading State", () => {
     renderModBand: vi.fn().mockResolvedValue([]),
     sendModPanelEvent: vi.fn(),
     reportModPaneView: vi.fn(),
+    // InputBox 每 300ms 节流问一次输入框那行提示；mock 里缺它会在定时器触发时
+    // 抛 renderModPromptHint is not a function（整套跑得慢时必现）。
+    renderModPromptHint: vi.fn().mockResolvedValue(""),
   } as unknown as ChatContextType;
 
   const mockInputManager = {
@@ -78,7 +81,16 @@ describe("ChatInterface Loading State", () => {
     vi.mocked(useChat).mockReturnValue({
       ...mockChatContext,
       isLoading: true,
-      latestTotalTokens: 1234,
+      // 行尾那枚 tokens 数的是「本次响应已经流出多少」（spec ui/focus-view.md
+      // 场景 3），从消息里派生，不再读 latestTotalTokens。
+      messages: [
+        {
+          id: "a1",
+          role: "assistant",
+          blocks: [{ type: "text", content: "你好", stage: "streaming" }],
+          timestamp: "2026-01-01T00:00:01.000Z",
+        },
+      ],
     } as unknown as ChatContextType);
     vi.mocked(useInputManager).mockReturnValue(
       mockInputManager as unknown as ReturnType<typeof useInputManager>,
@@ -91,7 +103,7 @@ describe("ChatInterface Loading State", () => {
     const output = lastFrame();
 
     expect(output).toMatch(
-      new RegExp(`${MARK} Working \\| 1,234 tokens \\| Esc to abort`),
+      new RegExp(`${MARK} Working \\| 2 tokens \\| Esc to abort`),
     );
   });
 
@@ -181,7 +193,6 @@ describe("ChatInterface Loading State", () => {
       messages,
       focusView: true,
       isLoading: true,
-      latestTotalTokens: 1234,
     } as unknown as ChatContextType);
     vi.mocked(useInputManager).mockReturnValue(
       mockInputManager as unknown as ReturnType<typeof useInputManager>,
@@ -198,7 +209,7 @@ describe("ChatInterface Loading State", () => {
     expect(running).toContain("● Running Bash…");
     expect(running).not.toMatch(new RegExp(`${MARK} Running`));
     expect(running).toMatch(
-      new RegExp(`${MARK} Working \\| 1,234 tokens \\| Esc to abort`),
+      new RegExp(`${MARK} Working \\| 4 tokens \\| Esc to abort`),
     );
     expect(running.split("Working").length - 1).toBe(1);
 
@@ -218,7 +229,6 @@ describe("ChatInterface Loading State", () => {
       ],
       focusView: true,
       isLoading: true,
-      latestTotalTokens: 1234,
     } as unknown as ChatContextType);
     view.rerender(<ChatInterface />);
     const thinking = view.lastFrame() ?? "";
@@ -226,7 +236,7 @@ describe("ChatInterface Loading State", () => {
     expect(thinking).not.toMatch(new RegExp(`${MARK} Thinking`));
     expect(thinking).not.toContain("Running");
     expect(thinking).toMatch(
-      new RegExp(`${MARK} Working \\| 1,234 tokens \\| Esc to abort`),
+      new RegExp(`${MARK} Working \\| 3 tokens \\| Esc to abort`),
     );
 
     // An automatic compaction in between: the compaction takes the state row
