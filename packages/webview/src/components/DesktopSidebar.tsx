@@ -9,6 +9,7 @@ import { AccountCard, type AccountCardAccount } from "./AccountCard";
 import { CodewaveLogo } from "./CodewaveLogo";
 import {
   NewSessionIcon,
+  PlusIcon,
   CollapseIcon,
   MoreIcon,
   QueueTrashIcon,
@@ -236,6 +237,12 @@ export interface DesktopSidebarProps {
   /** Sessions shown in panes — those other than currentSessionId get a weak highlight. */
   visibleSessionIds?: string[];
   onSelectSession: (workdir: string, sessionId: string) => void;
+  /**
+   * 分组标题行尾的「新建对话」（spec desktop-sessions.md「侧栏分组标题上直接
+   * 新建对话」）：以该分组的主机 + 目录在当前分屏开始全新会话，不必先点开该目录
+   * 下的会话，也不必再经目录选择。不传则不渲染这颗按钮。
+   */
+  onNewSessionInWorkdir?: (workdir: string, host: string) => void;
   /** Cmd/Ctrl+Click: open the session in an additional pane to the right. */
   onOpenPane: (workdir: string, sessionId: string) => void;
   /** Delete a session from the index (also cleans up worktree if applicable). */
@@ -319,6 +326,7 @@ const isMacPlatform = (): boolean =>
 export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
   onNewSession,
   onNewSessionInPane,
+  onNewSessionInWorkdir,
   isStreaming,
   onOpenSettings,
   onOpenEnterpriseConsole,
@@ -1116,42 +1124,87 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
           )}
         {visibleSessionTree.map((group) => {
           const expanded = isExpanded(group);
+          // 分组目录已被宿主判定「目录缺失」⇒ 行尾那颗新建按钮点下去只会失败
+          // （spec 场景 5）。取宿主下发的组级字段：它按 group.workdir 判，且不受
+          // 侧栏搜索/筛选影响（此前按「过滤后组内会话」推断，搜到一条目录缺失的
+          // 会话就会把入口整颗隐藏）。
+          const groupFolderMissing = group.folderMissing === true;
           return (
             <div
               key={groupKey(group)}
               className="desktop-session-group"
               data-testid={`desktop-session-group-${groupKey(group)}`}
             >
-              <button
-                type="button"
-                className="desktop-session-group-header"
-                onClick={() => toggleGroup(group)}
-                aria-expanded={expanded}
-                aria-label={`${expanded ? "收起分组" : "展开分组"} ${dirName(group.workdir)}`}
-                title={group.workdir}
+              {/* 组头是一行两件控件（折叠标题 + 行尾「新建对话」）。HTML 不允许
+                  button 套 button，所以外层 titlebar 只承担行盒几何与 hover
+                  底色，里层仍是原来那颗折叠按钮——aria-expanded 留在它身上，
+                  host-desktop.css 的分组间距判据也读它。 */}
+              <div
+                className="desktop-session-group-titlebar"
+                onClick={(event) => {
+                  // 行的左右内衬与两件控件之间那 4px gap 属于 titlebar 自己：
+                  // 旧实现里它们都在折叠按钮的内部，点哪都能折叠。这里只接住
+                  // 「直接落在容器上」的点击（落在两颗按钮上的由按钮自己处理，
+                  // 冒泡上来时 target 不是 currentTarget）。
+                  if (event.target === event.currentTarget) toggleGroup(group);
+                }}
               >
-                {/* 1029 评论：「在项目名称前面添加个文件夹图标，展开收起跟随变化，
-                    后面的三角仅仅鼠标 hover 时显示，下方对话标题也做相应的缩进」。
-                    图标用设计源矢量 FolderIcon（与工作目录下拉同一颗）；展开/收起
-                    靠文件夹开合表达，chevron 交给 CSS 只在 hover / 键盘聚焦时淡入，
-                    状态仍由本按钮的 aria-expanded 暴露给读屏。 */}
-                <FolderIcon
-                  expanded={expanded}
-                  className="desktop-session-group-folder"
-                />
-                <span className="desktop-session-group-name">
-                  {dirName(group.workdir)}
-                </span>
-                <GroupChevron expanded={expanded} />
-                {group.host !== "local" && (
-                  <span
-                    className="desktop-session-group-host"
-                    title={group.hostLabel ?? group.host}
-                  >
-                    {group.hostLabel ?? group.host}
+                <button
+                  type="button"
+                  className="desktop-session-group-header"
+                  onClick={() => toggleGroup(group)}
+                  aria-expanded={expanded}
+                  aria-label={`${expanded ? "收起分组" : "展开分组"} ${dirName(group.workdir)}`}
+                  title={group.workdir}
+                >
+                  {/* 1029 评论：「在项目名称前面添加个文件夹图标，展开收起跟随变化，
+                      后面的三角仅仅鼠标 hover 时显示，下方对话标题也做相应的缩进」。
+                      图标用设计源矢量 FolderIcon（与工作目录下拉同一颗）；展开/收起
+                      靠文件夹开合表达，chevron 交给 CSS 只在 hover / 键盘聚焦时淡入，
+                      状态仍由本按钮的 aria-expanded 暴露给读屏。 */}
+                  <FolderIcon
+                    expanded={expanded}
+                    className="desktop-session-group-folder"
+                  />
+                  <span className="desktop-session-group-name">
+                    {dirName(group.workdir)}
                   </span>
+                  <GroupChevron expanded={expanded} />
+                  {group.host !== "local" && (
+                    <span
+                      className="desktop-session-group-host"
+                      title={group.hostLabel ?? group.host}
+                    >
+                      {group.hostLabel ?? group.host}
+                    </span>
+                  )}
+                </button>
+                {/* 行尾「新建对话」（spec desktop-sessions.md「侧栏分组标题上直接
+                    新建对话」场景 1/2）：以本分组的主机 + 目录在当前分屏开新会话，
+                    不必先点开该目录下的会话。悬停前不可见但占住位置（零回流）；
+                    这颗按钮留在 Tab 序列里——它没有别的键盘通路（会话行的删除
+                    按钮才只在方向键内到达）。分组已被宿主判定「目录缺失」时不
+                    渲染：点下去只会在建会话时失败（场景 5）。 */}
+                {onNewSessionInWorkdir && !groupFolderMissing && (
+                  <Tooltip
+                    text="新建对话"
+                    position="right"
+                    className="desktop-session-group-new-tooltip"
+                  >
+                    <button
+                      type="button"
+                      className="desktop-sidebar-more-btn desktop-session-group-new"
+                      onClick={() =>
+                        onNewSessionInWorkdir(group.workdir, group.host)
+                      }
+                      aria-label={`在 ${dirName(group.workdir)} 新建对话`}
+                      data-testid={`desktop-session-group-new-${groupKey(group)}`}
+                    >
+                      <PlusIcon className="" />
+                    </button>
+                  </Tooltip>
                 )}
-              </button>
+              </div>
               {expanded &&
                 (group.sessions.length === 0 ? (
                   <div className="desktop-session-empty">无会话</div>

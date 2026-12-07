@@ -125,17 +125,23 @@ describe("Desktop sidebar keyboard navigation", () => {
     await expectActive("desktop-plugin-market");
     await userEvent.keyboard("{Tab}");
     await expectActive("desktop-artifacts");
+    const groupNewEntry = (workdir: string) =>
+      `desktop-session-group-new-local:${workdir}`;
     const tabStops: (string | null)[] = [];
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 7; i++) {
       await userEvent.keyboard("{Tab}");
       tabStops.push(activeIsGroupHeader() ? "group-header" : activeTestId());
     }
-    // 顺序：header A → s1 → s2 → header B → s3（删除按钮被跳过）。
+    // 顺序：header A → 新建 A → s1 → s2 → header B → 新建 B → s3（删除按钮被
+    // 跳过）。分组行尾的「新建对话」留在 Tab 序列里——它没有别的键盘通路
+    // （spec desktop-sessions.md「侧栏分组标题上直接新建对话」场景 9）。
     expect(tabStops).toEqual([
       "group-header",
+      groupNewEntry(DIR_A),
       "desktop-session-main-s1",
       "desktop-session-main-s2",
       "group-header",
+      groupNewEntry(DIR_B),
       "desktop-session-main-s3",
     ]);
 

@@ -1003,11 +1003,11 @@
    `--cc-fill-nav-selected` #E0E3E8（对底 7.5），两态差 2.2。这两档的归属见文件头 token
    块（1126 方案 A：把导航面的选中 / 叠层按钮两档补进 token 体系，不再写散值）。
    深色不动：半透明白 8% / 12% 合成后对底本来就分得开。 */
-[data-host="desktop"][data-theme="light"] .desktop-session-group-header:hover,
+[data-host="desktop"][data-theme="light"] .desktop-session-group-titlebar:hover,
 [data-host="desktop"][data-theme="light"] .desktop-session-item:hover {
   background: var(--cc-fill-pressed, #e7e9ed);
 }
-[data-host="desktop"][data-theme="dark"] .desktop-session-group-header:hover,
+[data-host="desktop"][data-theme="dark"] .desktop-session-group-titlebar:hover,
 [data-host="desktop"][data-theme="dark"] .desktop-session-item:hover {
   background: rgba(255, 255, 255, 0.08);
 }
@@ -1062,7 +1062,7 @@
    间距挂在「后一个分组」的 margin-top 上，所以这里按**上面那个**分组的展开态取值。 */
 [data-host="desktop"]
   .desktop-session-group:has(
-    > .desktop-session-group-header[aria-expanded="false"]
+    .desktop-session-group-header[aria-expanded="false"]
   )
   + .desktop-session-group {
   margin-top: 2px;
@@ -5497,7 +5497,7 @@
     .desktop-sidebar-more-btn:not(.is-active),
     .desktop-sidebar-new-chat,
     .desktop-session-more-btn,
-    .desktop-session-group-header,
+    .desktop-session-group-titlebar,
     .account-card-more-btn,
     .account-card-usage-btn,
     .header-button:not(.active),
@@ -5514,7 +5514,7 @@
     .desktop-sidebar-more-btn:not(.is-active),
     .desktop-sidebar-new-chat,
     .desktop-session-more-btn,
-    .desktop-session-group-header,
+    .desktop-session-group-titlebar,
     .account-card-more-btn,
     .account-card-usage-btn,
     .header-button:not(.active),
@@ -5535,7 +5535,7 @@
     .desktop-sidebar-more-btn:not(.is-active),
     .desktop-sidebar-new-chat,
     .desktop-session-more-btn,
-    .desktop-session-group-header,
+    .desktop-session-group-titlebar,
     .account-card-more-btn,
     .account-card-usage-btn,
     .header-button:not(.active),
@@ -5553,7 +5553,7 @@
     .desktop-sidebar-more-btn:not(.is-active),
     .desktop-sidebar-new-chat,
     .desktop-session-more-btn,
-    .desktop-session-group-header,
+    .desktop-session-group-titlebar,
     .account-card-more-btn,
     .account-card-usage-btn,
     .header-button:not(.active),
