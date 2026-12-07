@@ -360,21 +360,6 @@ describe("对话信息栏「连接器」卡", () => {
     expect(screen.queryByTestId("session-rail-card-connectors")).toBeNull();
   });
 
-  it("给了 onOpenSettings 才出现「管理连接器」箭头，点它回调", () => {
-    const onOpenSettings = vi.fn();
-    const { unmount } = render(
-      <ConnectorsCard servers={SERVERS} onOpenSettings={onOpenSettings} />,
-    );
-
-    const open = screen.getByRole("button", { name: "管理连接器" });
-    fireEvent.click(open);
-    expect(onOpenSettings).toHaveBeenCalledTimes(1);
-    unmount();
-
-    render(<ConnectorsCard servers={SERVERS} />);
-    expect(screen.queryByRole("button", { name: "管理连接器" })).toBeNull();
-  });
-
   it("超过 3 个折成「还有 N 个」，点它展开、再点收起", () => {
     // 参考 Claude Code 桌面端：连接器卡 limit: 3。
     const many = Array.from({ length: 5 }, (_, i) => ({

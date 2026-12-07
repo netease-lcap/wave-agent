@@ -12,8 +12,8 @@ import "../../styles/sessionRailCards/connectors.css";
  * 「连接器（MCP 连接状态）」）。
  *
  * 纯展示：每行一个 MCP 服务器，左边名称、右边状态字；标题行右侧给「已连 N/M」，
- * 一眼看出这一列里还有几个没连上。明细（配置、连接/断开、工具清单）在设置页，
- * 由 `onOpenSettings` 交给卡片壳右端的箭头。
+ * 一眼看出这一列里还有几个没连上。明细（配置、连接/断开、工具清单）在设置页的
+ * MCP 一节，卡头不挂入口（规格场景 81/82）。
  *
  * `servers` 为空返回 `null`：空壳会让整列白占一格（`data-rail-section` 是「有没有
  * 内容」的判据）。
@@ -27,7 +27,6 @@ export interface ConnectorsCardProps extends SessionRailCardSlots {
     status: "connected" | "connecting" | "failed" | "disabled";
     toolCount?: number;
   }>;
-  onOpenSettings?: () => void;
   /** 最多画几行，其余折成「还有 N 个」。默认 3。 */
   maxRows?: number;
 }
@@ -49,7 +48,6 @@ const STATUS_LABEL: Record<
 export const ConnectorsCard: React.FC<ConnectorsCardProps> = ({
   id = "connectors",
   servers,
-  onOpenSettings,
   maxRows = DEFAULT_MAX_ROWS,
   onHide,
   onMoveUp,
@@ -74,8 +72,6 @@ export const ConnectorsCard: React.FC<ConnectorsCardProps> = ({
       onMoveDown={onMoveDown}
       title="连接器"
       summary={`已连 ${connected}/${servers.length}`}
-      onOpenPane={onOpenSettings}
-      openPaneLabel="管理连接器"
     >
       {shown.map((server, index) => (
         <div

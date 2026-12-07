@@ -15,7 +15,11 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { BackgroundTaskSummary, SerializableWorkflowRun } from "../types";
+import type {
+  BackgroundTasksFocus,
+  BackgroundTaskSummary,
+  SerializableWorkflowRun,
+} from "../types";
 import { useBackgroundTaskStop } from "./useBackgroundTaskStop";
 import { useHostMessage } from "./useHostMessage";
 
@@ -56,7 +60,7 @@ export interface UseBackgroundTaskDetailOptions {
    * work. An id that is no longer in `tasks` falls through to the list (the
    * detail view renders only when the task resolves), never an empty pane.
    */
-  focus?: { taskId: string } | null;
+  focus?: BackgroundTasksFocus | null;
   /** Called once the focus request has been applied, so the owner can drop it —
    *  a re-mounted surface (session switch) must land on the list again. */
   onFocusConsumed?: () => void;
@@ -88,7 +92,7 @@ export function useBackgroundTaskDetail({
   // 点出来的选中沿用同一个 `from`，所以同一次请求不会被重复采纳。
   const [selection, setSelection] = useState<{
     id: string | null;
-    from: { taskId: string } | null;
+    from: BackgroundTasksFocus | null;
   }>({ id: null, from: null });
   // 输出只记「哪条任务、哪个状态」的那一次回执；渲染期按当前选中派生成
   // `output` / `loadingOutput`（换任务、状态变了要不要重取，全从这次比较里
@@ -138,7 +142,11 @@ export function useBackgroundTaskDetail({
   // 自己的 state」，比 effect 早一帧）；「同一个请求只采纳一次」由 `from` 记着，
   // 而 `onFocusConsumed` 是给 owner 的副作用，仍旧留在 effect 里。
   if (focus && selection.from !== focus) {
-    setSelection({ id: focus.taskId, from: focus });
+    setSelection({
+      // `{ list: true }` 是「回到列表」的请求（卡底那行汇总），落成空选中。
+      id: "taskId" in focus ? focus.taskId : null,
+      from: focus,
+    });
   }
   useEffect(() => {
     if (!focus) return;
