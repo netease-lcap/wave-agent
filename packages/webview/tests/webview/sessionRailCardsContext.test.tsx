@@ -143,7 +143,6 @@ describe("上下文卡", () => {
     render(<ContextCard usedPercent={42} onCompact={() => {}} />);
 
     const card = screen.getByTestId("session-rail-card-context");
-    expect(card.querySelector(".session-rail-card-open")).toBeNull();
     expect(
       within(card).queryByRole("button", { name: "打开面板" }),
     ).not.toBeInTheDocument();

@@ -1048,7 +1048,7 @@ export interface PanelTab {
    *  multi-agent/task-background-execution.md「从工具行进入后台任务详情」).
    *  Consumed by the pane and cleared right after, so restoring the tab later
    *  (session switch) still lands on the list. */
-  tasksFocus?: { taskId: string };
+  tasksFocus?: BackgroundTasksFocus;
 }
 
 /**
@@ -1540,10 +1540,17 @@ export interface ContextDialogProps extends StatusDialogProps {
   busy?: boolean;
 }
 
+/**
+ * 后台任务面上的一次性定位请求（桌面端面板 tab 与插件端 / 远控页的对话框共用）。
+ * 带 `taskId` 直接进那条任务的详情；`{ list: true }` 是「回到列表」—— 信息栏卡底
+ * 那行「N 个已完成」用它，点下去不该停在用户上次看的那条详情里。
+ */
+export type BackgroundTasksFocus = { taskId: string } | { list: true };
+
 export interface BackgroundTaskManagerProps {
   onClose: () => void;
-  /** 打开时直接进入这个任务的详情（工具行入口）；任务不在列表里则停在列表。 */
-  focus?: { taskId: string } | null;
+  /** 打开时直接进入这个任务的详情（工具行入口），或回到列表；任务不在列表里则停在列表。 */
+  focus?: BackgroundTasksFocus | null;
   /** 定位已应用：上层把请求清掉，避免下次挂载又跳一次。 */
   onFocusConsumed?: () => void;
 }

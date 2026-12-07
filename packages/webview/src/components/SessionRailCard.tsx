@@ -23,7 +23,6 @@ import "../styles/SessionRailCard.css";
  * - `data-rail-section`：列的「有没有内容」判据就靠它（空卡不占位）；
  * - 标题行：左边标题、右边摘要（如「3 个文件」），整行是折叠开关；
  * - 折叠：默认展开，收起后正文不渲染，标题与摘要仍在（长列表不占满整列）；
- * - 打开面板：给了 `onOpenPane` 才出现右端的箭头，点击把这块的详情开到右侧面板；
  * - 卡片动作：给了 `onHide` / `onMoveUp` / `onMoveDown` 任一个，标题行右端出现「⋯」，
  *   浮层里只有隐藏/上移/下移三条，走不通的那条真置灰（disabled）。偏好由列（
  *   `SessionRail`）持有，卡片自己只负责把动作报上去。
@@ -38,10 +37,6 @@ export interface SessionRailCardProps {
   /** 标题行右侧的小字摘要（计数、状态）。 */
   summary?: ReactNode;
   children?: ReactNode;
-  /** 点标题行右端的箭头：把这块的详情打开到右侧面板。 */
-  onOpenPane?: () => void;
-  /** 箭头按钮的无障碍名（`onOpenPane` 给定时必填）。 */
-  openPaneLabel?: string;
   /** 折叠态由调用方控制时传（默认是卡内自管）。 */
   collapsed?: boolean;
   defaultCollapsed?: boolean;
@@ -67,13 +62,30 @@ export interface SessionRailCardSlots
   id?: string;
 }
 
+/**
+ * 列里一行的键盘行为。行是 `div` + `role="button"` + `tabIndex`（行内还要放
+ * 「停止」这类按钮，button 套 button 不合法），所以回车 / 空格得自己补上；
+ * 光挂 `onClick` 的 div 键盘用户打不开。
+ *
+ * 只认落点就是行本身的按键：行内按钮上的回车会有它自己的行为（回车在按钮上本来
+ * 就等于点击），不能顺带把行也开了。
+ */
+export const handleRailRowKeyDown = (
+  event: React.KeyboardEvent<HTMLElement>,
+  openRow: () => void,
+): void => {
+  if (event.target !== event.currentTarget) return;
+  if (event.key !== "Enter" && event.key !== " ") return;
+  // 空格默认会滚动整列，回车在 role=button 上没有默认行为，一并挡掉。
+  event.preventDefault();
+  openRow();
+};
+
 export const SessionRailCard: React.FC<SessionRailCardProps> = ({
   id,
   title,
   summary,
   children,
-  onOpenPane,
-  openPaneLabel = "在面板中打开",
   collapsed,
   defaultCollapsed = false,
   onCollapsedChange,
@@ -210,22 +222,6 @@ export const SessionRailCard: React.FC<SessionRailCardProps> = ({
         </button>
         {summary !== undefined && summary !== null && (
           <span className="session-rail-card-summary">{summary}</span>
-        )}
-        {onOpenPane && (
-          <Tooltip
-            text={openPaneLabel}
-            position="bottom"
-            className="session-rail-card-open-tip"
-          >
-            <button
-              type="button"
-              className="session-rail-card-open"
-              aria-label={openPaneLabel}
-              onClick={onOpenPane}
-            >
-              <ChevronIcon expanded={false} size={14} />
-            </button>
-          </Tooltip>
         )}
         {hasActions && (
           <div className="session-rail-card-menu-wrap">

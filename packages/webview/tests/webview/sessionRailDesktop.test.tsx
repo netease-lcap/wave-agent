@@ -787,9 +787,7 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
     const dialog = () =>
       document.querySelector('[data-testid="context-dialog"]');
 
-    // 卡头不再挂「打开面板」那颗箭头：它落到的是输入框上方的浮层，与折叠箭头
-    // 同族并排 —— 用户照着折叠去点就被浮层挡住（2026-12-01 现场反馈）。
-    expect(card.querySelector(".session-rail-card-open")).toBeNull();
+    // 卡头只有折叠开关：整列的「打开面板」箭头 2026-12-13 下线（规格场景 81）。
     expect(body()).not.toBeNull();
     expect(dialog()).toBeNull();
 
