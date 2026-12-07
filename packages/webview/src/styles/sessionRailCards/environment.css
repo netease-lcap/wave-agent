@@ -1,9 +1,9 @@
 /* 对话信息栏「环境」卡。行本身复用 SessionRailCard.css 的 .session-rail-row 系列
    （主文案省略、次要信息 12px），这里只补这一卡独有的东西：目录行右侧的复制
-   按钮。热区与卡片壳右端「打开面板」的箭头同档（22px 热区、8px 圆角、14px
-   图标），字号不另立一档。
-   颜色跟卡头那组图标按钮（`.session-rail-card-open` / `.session-rail-card-more`，
-   见 SessionRailCard.css）走同一套四档：静止取 `--cc-composer-icon`（浅色
+   按钮。热区与卡头那颗「⋯」图标按钮同档（22px 热区、8px 圆角、14px 图标），
+   字号不另立一档。
+   颜色跟卡头那颗图标按钮（`.session-rail-card-more`，见 SessionRailCard.css）
+   走同一套四档：静止取 `--cc-composer-icon`（浅色
    #565a60 / 深色 #9a9ea5，令牌声明在 host-desktop.css），hover 底
    `--cc-fill-hover`、并把墨色提到 #1f2329 / 深色 8% 白 + 纯白。改前它自己停在
    `--vscode-icon-foreground`（#606060 / #CCCCCC）——整个信息栏 22 个 svg 里唯一

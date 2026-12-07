@@ -1,18 +1,19 @@
 /* 对话信息栏「后台任务」卡（spec desktop-session-rail.md）。行借卡片壳的
-   .session-rail-row--static，这里只补状态色与行尾停止槽。颜色只取 vscode 主题变量。 */
+   .session-rail-row（可点行：点一行就进那条任务的详情），这里只补行首类型图标、
+   行尾停止槽与卡底那行汇总。颜色只取 vscode 主题变量。 */
 
-/* 行首不放任何标记（圆点 / 图标）：这类标记只有部分行有，会把任务名整体推右，
-   同一张卡里就对不齐了。运行与否由下面的文字色 + 行右状态字表达。 */
+/* 卡内只剩进行中的行（场景 85），所以这里没有「跑完的行压成次要色」那一类规则了
+   —— 已结束的不占行，折成卡底一行汇总（样式在本文件末尾）。 */
 
-/* 非运行中的行把描述压成次要色：一行里「已完成 / 失败 / 已停止」是结果，任务名是
-   回顾，不该跟运行中的任务抢同一档亮度。 */
-.session-rail-background-task-row[data-status="completed"]
-  .session-rail-row-primary,
-.session-rail-background-task-row[data-status="failed"]
-  .session-rail-row-primary,
-.session-rail-background-task-row[data-status="killed"]
-  .session-rail-row-primary {
-  color: var(--vscode-descriptionForeground, #999);
+/* 行首的类型图标（规格场景 83）：14px 字形 + 14px 定宽列，与卡头「⋯」同一档。
+   `.codicon` 自己写死 16px 字号，这里覆盖掉；颜色不写 —— 字形跟着 currentColor
+   走（卡里只剩进行中的行，就落在常规前景上）。定宽列是为了让所有行的任务名左缘对齐：
+   当初「行首不放圆点」防的就是「只有部分行有」，改成每行都有就不成立了。 */
+.session-rail-task-kind-icon {
+  flex: 0 0 14px;
+  font-size: 14px;
+  line-height: 1;
+  text-align: center;
 }
 
 /* 行尾的操作槽（spec desktop-session-rail.md 场景 53–56）。它是对齐的**唯一**来源：
@@ -27,9 +28,13 @@
   height: 20px;
 }
 
-/* 停止按钮＝纯图标钮（图标 10px、按钮 20px），与右侧面板的 `.background-task-stop`
+/* 停止按钮＝纯图标钮（图标 12px、按钮 20px），与右侧面板的 `.background-task-stop`
    是同一件事、同一条宿主命令：那列只有 280 宽，装不下「停止」两个字，也装不下
-   「停止中...」，文字一换宽度就抖。 */
+   「停止中...」，文字一换宽度就抖。
+   颜色取**次要前景**（不是最弱的 descriptionForeground）：这颗按钮是常显的 ——
+   不做 hover 才现（CC 同样常显，它的 className 里只有 `shrink-0`）。10px + #999 那版
+   白底对比只有 2.9:1，一悬停又变色出底，看着就像「刚冒出来」；12px + 次要前景
+   （白底 5.2:1）才读得出「这是常驻的一颗钮」。hover 只在自己的底色与字色上反馈。 */
 .session-rail-task-stop {
   display: flex;
   align-items: center;
@@ -40,13 +45,13 @@
   border: none;
   border-radius: 6px;
   background: transparent;
-  color: var(--vscode-descriptionForeground, #999);
+  color: var(--cc-text-secondary, var(--vscode-descriptionForeground, #999));
   cursor: pointer;
 }
 
 .session-rail-task-icon {
-  width: 10px;
-  height: 10px;
+  width: 12px;
+  height: 12px;
 }
 
 .session-rail-task-stop:not(:disabled):hover {
@@ -74,8 +79,8 @@
 }
 
 .session-rail-task-spinner {
-  width: 10px;
-  height: 10px;
+  width: 12px;
+  height: 12px;
   border: 1.5px solid currentColor;
   border-top-color: transparent;
   border-radius: 50%;
@@ -97,4 +102,14 @@
 .session-rail-task-stop:focus-visible {
   outline: 2px solid var(--cc-border-focus, #a0a5a8);
   outline-offset: 1px;
+}
+
+/* 卡底「N 个已完成」汇总（场景 85）。几何借 `.session-rail-row`（button 的内衬、
+   负外边距、悬停底色都在那儿），这里只补两件事：失败数换危险色、条数在空间不够时
+   优先保住（它是这一行的主信息）。整行用常规前景，不压灰 —— 它列的是记录，不是
+   「跑完了所以变次要」的一行。 */
+.session-rail-finished-tasks .session-rail-finished-tasks-failed {
+  flex-shrink: 0;
+  color: var(--cc-color-danger, var(--vscode-errorForeground, #d93025));
+  font-variant-numeric: tabular-nums;
 }

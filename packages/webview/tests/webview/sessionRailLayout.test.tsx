@@ -435,7 +435,6 @@ describe("对话信息栏 · 卡片几何", () => {
           id="tail"
           title="环境"
           summary={extra.summary}
-          onOpenPane={vi.fn()}
           onHide={vi.fn()}
         />
       </div>,
@@ -445,14 +444,13 @@ describe("对话信息栏 · 卡片几何", () => {
     return {
       header: q(".session-rail-card-header"),
       toggle: q(".session-rail-card-toggle"),
-      open: q(".session-rail-card-open"),
       more: q(".session-rail-card-more"),
       container,
     };
   }
 
-  it("没有摘要的卡，尾部按钮仍贴右缘（不靠 summary 撑开）", () => {
-    const { header, toggle, open, more, container } = renderCardInRailWidth({});
+  it("没有摘要的卡，「⋯」仍贴右缘（不靠 summary 撑开）", () => {
+    const { header, toggle, more, container } = renderCardInRailWidth({});
     // summary 是可选 prop：没传时卡头里没有别的 flex-grow，尾部按钮也不能贴标题。
     expect(container.querySelector(".session-rail-card-summary")).toBeNull();
 
@@ -460,22 +458,19 @@ describe("对话信息栏 · 卡片几何", () => {
       0.5,
     );
     // 中间那一大段空白由 margin-left: auto 吸收
-    expect(box(open).left - box(toggle).right).toBeGreaterThan(100);
-    // 两颗尾部按钮之间仍是卡头那一档 gap（6px）：两条 auto 平分会把「打开面板」
-    // 推到行中间，这里钉住它没被平分。
-    expect(box(more).left - box(open).right).toBeCloseTo(6, 0);
+    expect(box(more).left - box(toggle).right).toBeGreaterThan(100);
   });
 
-  it("有摘要时两颗尾部按钮仍紧挨着（auto 不叠加成双倍）", () => {
-    const { header, open, more, container } = renderCardInRailWidth({
+  it("有摘要时「⋯」仍紧挨摘要（auto 不叠加成双倍）", () => {
+    const { header, more, container } = renderCardInRailWidth({
       summary: "3 个",
     });
     const summary = container.querySelector<HTMLElement>(
       ".session-rail-card-summary",
     )!;
 
-    expect(box(open).left - box(summary).right).toBeCloseTo(6, 0);
-    expect(box(more).left - box(open).right).toBeCloseTo(6, 0);
+    // 尾部按钮组与摘要之间是卡头那一档 gap（6px）。
+    expect(box(more).left - box(summary).right).toBeCloseTo(6, 0);
     expect(Math.abs(box(more).right - box(header).right)).toBeLessThanOrEqual(
       0.5,
     );

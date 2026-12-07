@@ -32,7 +32,11 @@ import {
   getLastLines,
   useBackgroundTaskDetail,
 } from "../utils/useBackgroundTaskDetail";
-import type { BackgroundTaskSummary, SerializableWorkflowRun } from "../types";
+import type {
+  BackgroundTasksFocus,
+  BackgroundTaskSummary,
+  SerializableWorkflowRun,
+} from "../types";
 import "../styles/BackgroundTasksPane.css";
 
 /** Log tail length shown per block — unchanged from the dialog's口径. */
@@ -53,7 +57,7 @@ export interface BackgroundTasksPaneProps {
   width: number;
   /** Open straight into this task's detail (a transcript tool row / the Workflow
    *  row asked for it). Absent = the tab opens on the list. */
-  focus?: { taskId: string } | null;
+  focus?: BackgroundTasksFocus | null;
   /** The focus request has been applied — the tab clears it so restoring the
    *  tab later (session switch) lands on the list again. */
   onFocusConsumed?: () => void;

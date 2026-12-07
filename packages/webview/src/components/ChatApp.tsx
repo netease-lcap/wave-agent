@@ -93,6 +93,7 @@ import {
 } from "./ModAbovePrompt";
 import type {
   BackgroundTaskSummary,
+  BackgroundTasksFocus,
   ChatAppProps,
   ConfirmationDecision,
   ConfirmationRequest,
@@ -5092,9 +5093,8 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   // 「打开后台任务面并定位到这个任务」的一次性请求：桌面端挂在 tab 上
   // （`PanelTab.tasksFocus`），这里给没有面板机制的宿主（插件端 / 远控页）用。
   // 消费即清，关掉对话框也清——下次打开该是列表态。
-  const [tasksDialogFocus, setTasksDialogFocus] = useState<{
-    taskId: string;
-  } | null>(null);
+  const [tasksDialogFocus, setTasksDialogFocus] =
+    useState<BackgroundTasksFocus | null>(null);
   const handleTasksFocusConsumed = useCallback(() => {
     setTasksDialogFocus(null);
   }, []);
@@ -5814,7 +5814,9 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   // multi-agent/task-background-execution.md「从工具行进入后台任务详情」）。
   const openTasksSurface = useCallback(
     (taskId?: string) => {
-      const focus = taskId ? { taskId } : null;
+      // 不带 id = 「打开列表」：显式发 `{ list: true }`，否则面板会停在用户上次看的
+      // 那条详情上（卡底的「N 个已完成」就是这么进来的，场景 85）。
+      const focus: BackgroundTasksFocus = taskId ? { taskId } : { list: true };
       if (isDesktop) {
         // 单实例：已有 tab 就激活并换掉它上面的定位请求（新对象 = 新请求，
         // 因此再点一次同一行也有效）。
@@ -8098,7 +8100,10 @@ export const ChatApp: React.FC<ChatAppProps> = ({
       id="backgroundTasks"
       key="backgroundTasks"
       tasks={state.backgroundTasks}
-      onOpen={() => openTasksSurface()}
+      onOpenTask={(taskId) => openTasksSurface(taskId)}
+      // 卡底那行「N 个已完成」：打开面板的任务列表（列表态）—— 逐条详情还是
+      // 点那条任务才进（场景 79 / 85）。
+      onOpenFinished={() => openTasksSurface()}
       onStop={handleStopBackgroundTask}
       stoppingId={stoppingTaskId}
     />,
@@ -8113,8 +8118,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
           ? 0
           : (devServerUnavailable[devServerWorkdir] ?? 0)
       }
-      // 标题/摘要只开面板；行尾只有停止；点行才开日志（场景 1/10/14）。
-      onOpenPane={openDevServerPane}
+      // 行尾只有停止；点行才开日志（场景 1/10/14）；卡头不挂入口（场景 81）。
       onOpenLogs={handleOpenDevServerLogs}
       onStop={handleStopDevServer}
     />,
@@ -8153,7 +8157,6 @@ export const ChatApp: React.FC<ChatAppProps> = ({
       id="connectors"
       key="connectors"
       servers={sessionRailConnectors}
-      onOpenSettings={() => handleOpenSettings("mcp")}
     />,
   ];
   const chatContainer = (
