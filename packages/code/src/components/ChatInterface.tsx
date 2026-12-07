@@ -4,7 +4,7 @@ import { useTerminalSize } from "../contexts/useTerminalSize.js";
 import { authService } from "wave-agent-sdk";
 import { MessageList } from "./MessageList.js";
 import { projectFocusView } from "../utils/focusProjection.js";
-import { estimateStreamedTokens } from "../utils/streamedTokens.js";
+import { estimateTurnStreamedTokens } from "../utils/streamedTokens.js";
 import { InputBox } from "./InputBox.js";
 import { LoadingIndicator } from "./LoadingIndicator.js";
 import { TaskList } from "./TaskList.js";
@@ -49,11 +49,12 @@ export const ChatInterface: React.FC = () => {
 
   const displayMessages = messages;
 
-  // 进行态那枚 tokens 数的是「本次响应已经流出多少」（spec ui/focus-view.md
+  // 进行态那枚 tokens 数的是「这一轮已经流出多少」（spec ui/focus-view.md
   // 场景 3）—— 不是上下文用量；上下文用量归右下角通知组件的百分比与远控页的
-  // 上下文环。只有在一轮真在跑时才数：斜杠命令执行期间没有模型响应。
+  // 上下文环。只有在一轮真在跑时才数：斜杠命令执行期间没有模型响应。一轮里
+  // 模型会被请求多次，这个数接着累加、不归零（见 `estimateTurnStreamedTokens`）。
   const streamedTokens = isLoading
-    ? estimateStreamedTokens(displayMessages)
+    ? estimateTurnStreamedTokens(displayMessages)
     : 0;
 
   // Focus view keeps every assistant text block and folds the process between

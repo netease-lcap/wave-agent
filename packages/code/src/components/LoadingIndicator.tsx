@@ -14,9 +14,10 @@ export interface LoadingIndicatorProps {
   isLoading?: boolean;
   isCommandRunning?: boolean;
   isCompacting?: boolean;
-  /** 本次模型响应已经流出多少 token（纯字符估算，spec ui/focus-view.md
-   * 场景 3）。不是上下文用量 —— 真实 `usage.total_tokens` 只喂通知组件的
-   * 百分比与远控页的上下文环。0 时整段不显示。 */
+  /** 这一轮到现在已经流出多少 token（纯字符估算，spec ui/focus-view.md
+   * 场景 3）。一轮里模型会被请求多次（每次调完工具再来一次），这个数接着
+   * 累加、不归零。不是上下文用量 —— 真实 `usage.total_tokens` 只喂通知组件
+   * 的百分比与远控页的上下文环。0 时整段不显示。 */
   streamedTokens?: number;
   /** Accumulated streaming text from the compaction fork; its last 30
    * characters render after the compacting hint (same tail style as the
@@ -76,8 +77,8 @@ const streamedTokensStep = (gap: number): number => {
 /**
  * 让数字一帧一帧追上目标值，而不是直接跳字（`tick` 每 50ms 前进一格）。
  *
- * 目标值变小（模型开始了一次新响应，这条 assistant 消息换了一条）就直接落下，
- * 不做倒退动画：那不是「增长」，倒着滚看着像掉字。
+ * 目标值变小时（会话被切走、消息列表被压缩替换）就直接落下，不做倒退动画：
+ * 那不是「增长」，倒着滚看着像掉字。
  */
 function useSmoothStreamedTokens(target: number, tick: number): number {
   const counterRef = React.useRef({ tick, displayed: target });
