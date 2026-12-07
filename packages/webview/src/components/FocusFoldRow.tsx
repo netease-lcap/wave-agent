@@ -42,10 +42,10 @@ function foldMeta(item: FocusFoldItem): string | null {
 }
 
 /**
- * 进行态卡头的运行时长（整秒）。起点是这张卡第一段活动所属消息的 `timestamp`
- * （见 `FocusFoldItem.liveStartedAt`），所以中间隔着叙述被切开之后，后面那张卡
- * 从它自己开始计时；切走再切回来那一轮还在跑时，秒数接着累计、不归零（spec
- * ui/focus-view.md 场景 3）。
+ * 进行态卡头的运行时长（整秒）。起点是这一轮第一条助手消息的 `timestamp`
+ * （见 `FocusFoldItem.liveStartedAt`），所以中间隔着叙述被切成几张卡之后，每张卡
+ * 读到的都是同一个整轮起点；切走再切回来那一轮还在跑时，秒数接着累计、不归零
+ * （spec ui/focus-view.md 场景 3）。
  *
  * 只在进行态活着：结算后不调用它，卡头也就不带时长。没有起点（老转录缺
  * `timestamp`）时返回 `undefined`，界面上什么都不显示，不写 0s。
@@ -78,7 +78,7 @@ export const FocusFoldRow: React.FC<FocusFoldRowProps> = ({
   expanded,
   onToggle,
 }) => {
-  // 进行态：行尾显示这张卡跑了多久 + 这一轮已流出多少 tokens（spec
+  // 进行态：行尾显示这一轮跑了多久 + 这一轮已流出多少 tokens（spec
   // ui/focus-view.md 场景 3）；结算态：走计数文案（失败数）。两者不会同时出现。
   const elapsedSeconds = useLiveElapsedSeconds(
     item.live ? item.liveStartedAt : undefined,
