@@ -1,4 +1,5 @@
 import type { OpenFileTab, PanelTab } from "../types";
+import { isFileViewDirty } from "./fileDraftGuard";
 import { baseNameOf } from "./fileTreePaths";
 import { toRelativePath } from "./messageUtils";
 
@@ -21,6 +22,44 @@ export const allOpenFiles = (tabs: PanelTab[]): OpenFileTab[] =>
     const file = fileOf(t);
     return file ? [file] : [];
   });
+
+/**
+ * 绑定文件的 tab 这一档的上限（spec desktop-right-panel.md「一级 Tab 栏与实例
+ * 语义」场景 15）：对齐 Claude 桌面端 Files pane 的 8 个，满了淘汰最久打开的
+ * 那个而不是拒绝新建。预览/终端等跑在另一档（`PANEL_MAX_TABS` = 9，满额拒绝）。
+ */
+export const PANEL_MAX_FILE_TABS = 8;
+
+/**
+ * 追加一个绑定文件的 tab，并把文件 tab 这一档压回上限之内。
+ *
+ * 超出时淘汰**打开时序最久**的文件 tab：tabs 数组本身就是打开/新增时序
+ * （spec「非目标」：不支持手动排序），所以第一个可淘汰项就是它。三类不淘汰 ——
+ * 刚追加的这个、当前激活的那个、带未保存草稿的那个（静默丢用户输入不在这个
+ * 机制范围内，宁可暂时多一个）。
+ */
+export const appendFileTab = (
+  tabs: PanelTab[],
+  tab: PanelTab,
+  activeTabId: string | null,
+): PanelTab[] => {
+  const next = [...tabs, tab];
+  if (
+    next.filter((candidate) => fileOf(candidate)).length <= PANEL_MAX_FILE_TABS
+  ) {
+    return next;
+  }
+  const victim = next.find((candidate) => {
+    const file = fileOf(candidate);
+    return (
+      file !== undefined &&
+      candidate.id !== tab.id &&
+      candidate.id !== activeTabId &&
+      !isFileViewDirty(file.fileView)
+    );
+  });
+  return victim ? next.filter((candidate) => candidate !== victim) : next;
+};
 
 /** Patch one open file by path (the identity every host reply carries). */
 export const patchFileByPath = (

@@ -146,7 +146,13 @@ import type { ModSurfaceMetrics } from "wave-agent-sdk/types";
 // import is erased so nothing runtime-bound survives.
 import type { ConfiguredModel, PushState } from "wave-webview-fixtures";
 import { collectWriteBlocks, pathsMatch } from "../utils/fileAutoRefresh";
-import { allOpenFiles, fileOf, patchFileByPath } from "../utils/fileTabs";
+import {
+  allOpenFiles,
+  appendFileTab,
+  fileOf,
+  PANEL_MAX_FILE_TABS,
+  patchFileByPath,
+} from "../utils/fileTabs";
 import { collectConversationFiles } from "../utils/conversationFiles";
 import {
   askDiscardUnsavedDraft,
@@ -261,11 +267,15 @@ const PANEL_MIN_WIDTH = 202;
 /** The conversation (message) area never shrinks below this when opening/dragging panels. */
 const CHAT_MAIN_MIN_WIDTH = 360;
 /**
- * 一级 tab 上限（含所有 kind：preview / plan / diff / terminal / file / 后台任务）。
- * 对齐 Claude 桌面端 Browser pane：每个 pane 最多 9 个 tab，**达到上限时拒绝新建**
- * 而不是踢掉旧的（spec desktop-right-panel.md「一级 Tab 栏与实例语义」场景 15）。
+ * 非文件 tab 这一档的上限（preview / plan / diff / terminal / 后台任务 / 文件清单
+ * tab / mod）：对齐 Claude 桌面端 Browser/Preview pane，每个 pane 最多 9 个，
+ * **达到上限时拒绝新建**而不是踢掉旧的（spec desktop-right-panel.md「一级 Tab 栏与
+ * 实例语义」场景 16）。这些 tab 各自跑一个 webview / PTY，才需要硬拦。
+ * 绑定文件的 tab 是另一档：`PANEL_MAX_FILE_TABS` = 8，满了淘汰最久未打开的
+ * （场景 15），两档各自计数。
  */
 export const PANEL_MAX_TABS = 9;
+export { PANEL_MAX_FILE_TABS };
 // A slot the user never dragged splits the row 40% conversation / 60% panel
 // (spec desktop-right-panel.md「右侧面板 · 展开/折叠、空间守卫与欢迎页共存」场景 7-9,
 // 2026-09-09 拍板替代 2026-09-03 的「对话列恒 360、面板铺满剩余」语义): the
@@ -5893,19 +5903,31 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   // diff / file) call this for every open action; single-instance kinds route
   // through ensureUniqueTab instead. Returns the new id, or null when a guard
   // refuses (the tab cap, or the space guard) — nothing is opened in that case.
+  // A file tab is the exception: its tier evicts the least recently opened file
+  // tab instead of refusing (spec desktop-right-panel.md 场景 15/16).
   const addTab = useCallback(
     (tab: Omit<PanelTab, "id">): string | null => {
-      // Tab cap first: it is pure state (the space guard below also re-splits
-      // the slot width as a side effect, which a refusal must not do).
-      if (tabsRef.current.length >= PANEL_MAX_TABS) {
-        showPanelHint(
-          `最多同时打开 ${PANEL_MAX_TABS} 个面板标签，请先关闭一个`,
-        );
-        return null;
+      // 上限分两档：绑定文件的 tab 交给 appendFileTab 淘汰最久未打开的那个，其余
+      // 这一档满了就拒绝新建。判定放在纯状态这一步——下面的 space guard 会顺带
+      // 重分槽宽，一次拒绝不该有副作用。
+      const fileTab = tab.kind === "file" && tab.file !== undefined;
+      if (!fileTab) {
+        const others = tabsRef.current.filter((t) => fileOf(t) === undefined);
+        if (others.length >= PANEL_MAX_TABS) {
+          showPanelHint(
+            `面板标签已达上限（${PANEL_MAX_TABS} 个），请先关闭一个`,
+          );
+          return null;
+        }
       }
       if (!ensurePanelSpace()) return null;
       const id = genTabId(tab.kind);
-      setTabs((prev) => [...prev, { ...tab, id }]);
+      const added: PanelTab = { ...tab, id };
+      setTabs((prev) =>
+        fileTab
+          ? appendFileTab(prev, added, activeTabIdRef.current)
+          : [...prev, added],
+      );
       setActiveTabId(id);
       // Opening a tab via any path (link, file path, "＋", empty-state entry)
       // brings the panel back if it was collapsed — the raised tab wins over

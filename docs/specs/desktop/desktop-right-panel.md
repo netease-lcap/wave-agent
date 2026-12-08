@@ -14,9 +14,9 @@ order: 40
 
 作为桌面端用户，我希望右侧面板采用浏览器式一级 Tab 栏：每个打开的实例对应一个 tab，preview 与文件可同时开多个（preview 每次从链接/「＋」打开都新增一个；文件按路径 open-or-activate，一个文件一个 tab），而计划/差异/终端以及文件面板的空态 tab（不绑定文件的那个「文件」tab）同一时刻至多一个实例（重复打开时激活已有 tab 而非新建），以便同时对照多个预览页面与多个文件，又不让面板类型重复堆积。
 
-**为什么是这个优先级**：一级 Tab 栏是面板 tab 化模型的骨架语义：preview 与 file 为多实例（`tryOpenPanel`：preview → `addTab`；file → 按文件路径 open-or-activate；其余 → `ensureUniqueTab`）。文件 tab 直接承载打开的文件，面板内部不再有二级「文件标签带」——最上面一行就是文件 tab，见 [desktop-file-panel.md](./desktop-file-panel.md)「文件以一级 Tab 排列」。plan/diff/terminal 与文件面板的空态 tab（不绑定文件的「文件」实例，至多一个）仍是单实例。本故事以该实例语义为验收目标，必须先定（P1）。每个 pane 的 tab 总数上限为 9（对齐 Claude 桌面端 Browser pane，满了拒绝新建而不是踢旧的；文件 tab 一并计入），见场景 15。
+**为什么是这个优先级**：一级 Tab 栏是面板 tab 化模型的骨架语义：preview 与 file 为多实例（`tryOpenPanel`：preview → `addTab`；file → 按文件路径 open-or-activate；其余 → `ensureUniqueTab`）。文件 tab 直接承载打开的文件，面板内部不再有二级「文件标签带」——最上面一行就是文件 tab，见 [desktop-file-panel.md](./desktop-file-panel.md)「文件以一级 Tab 排列」。plan/diff/terminal 与文件面板的空态 tab（不绑定文件的「文件」实例，至多一个）仍是单实例。本故事以该实例语义为验收目标，必须先定（P1）。tab 上限分两档（对齐 Claude 桌面端的两套机制）：绑定文件的 tab 至多 8 个，满额时淘汰**最久未打开**的那个、不拒绝也不提示（Files pane 的 `MAX_FILE_TABS`）；其余类型（preview/plan/diff/terminal/后台任务与不绑定文件的空态 file tab）至多 9 个，满额拒绝新建并提示（Browser/Preview pane 的 9 个上限）。两档各自计数、互不占用，见场景 15、16。
 
-**独立测试**：preview 连续从两条消息 localhost 链接打开验证新增两个 tab 且各自独立加载、tab 标签用页面标题；plan/diff/terminal 重复打开验证激活已有 tab 不新增；从消息里点两个不同文件路径验证新增两个文件 tab、标签各是文件名，点同一个文件验证激活既有 tab 不新增；点击 tab 切换；关闭激活 tab 落到左侧邻居；关闭最后一个 tab 时右侧面板一并收起（不显示空态）；键盘 ←/→ 在 tab 间移动；tab 溢出可横向滚动；preview tab 标签不显示完整 URL、file tab 标签只显示文件名不显示完整路径；tab 满 9 个后再新建被拒并提示、既有 tab 不受影响。
+**独立测试**：preview 连续从两条消息 localhost 链接打开验证新增两个 tab 且各自独立加载、tab 标签用页面标题；plan/diff/terminal 重复打开验证激活已有 tab 不新增；从消息里点两个不同文件路径验证新增两个文件 tab、标签各是文件名，点同一个文件验证激活既有 tab 不新增；点击 tab 切换；关闭激活 tab 落到左侧邻居；关闭最后一个 tab 时右侧面板一并收起（不显示空态）；键盘 ←/→ 在 tab 间移动；tab 溢出可横向滚动；preview tab 标签不显示完整 URL、file tab 标签只显示文件名不显示完整路径；文件 tab 连开 9 个不同路径验证第 1 个被淘汰、新增与当前 tab 保留且不提示；非文件 tab 满 9 个后再新建被拒并提示、既有 tab 不受影响。
 
 **验收场景**：
 
@@ -25,7 +25,7 @@ order: 40
 3. **假设**preview tab 打开中，**当**查看 tab 标签，**则**显示 guest 页面标题（页面 title 更新事件驱动），无标题时回退「host+path」，空地址回退「新预览」；不显示完整 URL。
 4. **假设**用户通过「＋」菜单或空态入口打开 plan/diff/terminal/后台任务/文件面板的空态 tab，**当**该类面板已有打开实例，**则**只激活既有 tab（`ensureUniqueTab`），不新增重复实例；无实例时才新建。空态 tab 指 file kind 中**不绑定文件**的那个实例（标签为「文件」，正文是目录树 ＋ 引导空态），至多一个，与文件形态的 file tab 并存互不影响。
 5. **假设**消息中出现文件路径点击（desktop 宿主），**当**该路径还没有对应的文件 tab，**则**新增一个绑定该路径的 file tab 并立即显示 loading 桩，宿主读取后回填内容（`desktopFileContent` 链路）；若已有该路径的文件 tab 则只激活它。
-6. **假设**已有文件 tab 显示文件 A，**当**点击另一条消息的文件 B 路径，**则**按 [desktop-file-panel.md](./desktop-file-panel.md)「文件以一级 Tab 排列」新建一个绑定 B 的 file tab 并激活（B 已有 tab 时只激活），A 的 tab 保留在原位；再次点击当前文件路径则激活该 tab 并重新读取刷新。tab 已达上限时按场景 15 拒绝新建并提示，不顶掉 A。
+6. **假设**已有文件 tab 显示文件 A，**当**点击另一条消息的文件 B 路径，**则**按 [desktop-file-panel.md](./desktop-file-panel.md)「文件以一级 Tab 排列」新建一个绑定 B 的 file tab 并激活（B 已有 tab 时只激活），A 的 tab 保留在原位；再次点击当前文件路径则激活该 tab 并重新读取刷新。文件 tab 已达 8 个时按场景 15 淘汰最久未打开的那个（可能是 A），B 照常新建。
 7. **假设**file tab 存在，**当**查看一级 tab 栏标签，**则**文件形态的 file tab 标签显示该文件的**文件名**（同名文件按 [desktop-file-panel.md](./desktop-file-panel.md)「文件以一级 Tab 排列」场景 4 追加最短目录后缀区分），不显示完整路径；不绑定文件的空态 file tab 标签显示面板名「文件」。这正是 Claude 桌面端 Files pane 的形态：面板最上面一行就是打开的文件。
 8. **假设**存在多个 tab，**当**点击某个 tab，**则**切换激活并展示对应面板内容；被切换走的 tab 保持挂载（`display:none`），其 preview guest / 终端 PTY / 文件内容不销毁。
 9. **假设**存在多个 tab，**当**关闭非激活 tab，**则**仅移除该实例（browser-tab 语义：preview guest 销毁、重开是全新加载；终端 PTY 为例外，见「面板关闭销毁」边界）；关闭激活 tab 时激活其**左侧相邻** tab。
@@ -34,7 +34,8 @@ order: 40
 12. **假设**tab 总宽超出槽位宽度，**当**查看 tab 栏，**则**可横向滚动浏览全部 tab（「＋」按钮粘在可视右缘）；新增 tab 后滚动到新 tab 可见。
 13. **假设**preview tab 处于激活且用户点击 tab 栏全屏按钮，**当**进入全屏，**则**右侧面板占满内容区、聊天列隐藏；再次点击或按 Esc 退出全屏恢复（全屏语义见 [desktop-preview.md](./desktop-preview.md)「预览面板全屏」，本故事只规定全屏按钮位于 tab 栏右端、作用于整个槽位）。
 14. **假设**某会话的 preview tab 内曾通过**地址栏手动输入** URL 或 guest **页面内导航**到达新地址，**当**切换到其它会话再切回该会话（或该 tab 所在面板分屏移动重建），**则**预览必须恢复该会话最后实际浏览的地址并自动加载——地址栏输入与页内跳转后的地址与链接打开/转发回复的地址同级持久（随会话面板记忆保存，含 preview 空 tab 首次手动输入的场景），不得回到最初请求的 URL、清空或显示空白，避免用户每次切回都要重新输入。**（2026-10 补充）** 该 guest 仍处于保活状态时直接复用活页面、不重载（更优路径）；只有它已被销毁（关闭 tab／删除会话／关闭分屏）时才按上述记忆地址重新加载——保活语义与销毁时机见「右侧面板 · preview guest 跨会话保活」。
-15. **假设**当前 pane 已打开 9 个 tab（`PANEL_MAX_TABS`，含所有类型与每个文件 tab；对齐 Claude 桌面端 Browser pane），**当**用户再通过任一入口（消息里的链接或文件路径、「＋」菜单、空态入口、plan 内容路由）请求新建 tab，**则**拒绝新建并给出轻量提示「最多同时打开 9 个面板标签，请先关闭一个」：既有 tab 一个都不关闭、激活 tab 不变；单实例类型的「已有则激活」（`ensureUniqueTab`）不算新建，照常生效。
+15. **假设**当前 pane 已有 8 个绑定文件的 tab（`PANEL_MAX_FILE_TABS`；对齐 Claude 桌面端 Files pane 的 8 个上限与「满了淘汰最久打开的那个」语义），**当**用户从消息里的文件路径或文件面板再打开一个**新路径**，**则**新增该文件 tab 并淘汰**打开时序最久**的那个文件 tab（刚新建的 tab 与当前激活 tab 不在淘汰范围内），不弹提示、不拒绝；若该路径已有 tab 则只激活并按场景 5/6 刷新，不新增也不淘汰。
+16. **假设**当前 pane 已有 9 个非文件 tab（`PANEL_MAX_TABS`，含 preview/plan/diff/terminal/后台任务与不绑定文件的空态 file tab；对齐 Claude 桌面端 Browser/Preview pane 的 9 个上限），**当**用户再通过任一入口（消息里的链接、「＋」菜单、空态入口、plan 内容路由）请求新建该档 tab，**则**拒绝新建并给出轻量提示「面板标签已达上限（9 个），请先关闭一个」：既有 tab 一个都不关闭、激活 tab 不变；单实例类型的「已有则激活」（`ensureUniqueTab`）不算新建，照常生效；绑定文件的 tab 不计入本档名额。
 
 ---
 
@@ -161,7 +162,10 @@ order: 40
 
 - **preview guest 保活无上限**：不做数量上限、不做 LRU／空闲回收（2026-11 拍板对齐 Claude 桌面端 Browser pane，原「全局 4 个额度」已取消）：保活范围是窗口级、跨分屏共享（全局只有一个台账），销毁只由「用户关闭该 preview tab／会话被删除／分屏被关闭／退出应用」触发。资源开销的闸门改由「面板 tab 数量上限」承担。
 
-- **面板 tab 数量上限**：每个 pane 至多 9 个 tab（`PANEL_MAX_TABS`，含 preview/plan/diff/terminal/file/后台任务所有类型；对齐 Claude 桌面端 Browser pane）。满额后任何入口的新建请求都被拒，并给轻量提示「最多同时打开 9 个面板标签，请先关闭一个」——**不踢掉任何既有 tab**；单实例类型的「已有则激活」不算新建，不受影响。
+- **面板 tab 数量上限分两档**（2026-12 对齐 Claude 桌面端的两套机制，原「统一 9 个、一律拒绝新建」作废）：
+  - **绑定文件的 tab（`PANEL_MAX_FILE_TABS` = 8）**：对齐 Claude 桌面端 Files pane——上限 8，满额时**淘汰最久未打开的那个**（按打开时序），刚新建的 tab 与当前激活 tab 不动，不提示、不拒绝。理由：文件 tab 只渲染文本/图片，没有 webview 的进程成本，没必要让用户自己去关。
+  - **其余 tab（`PANEL_MAX_TABS` = 9）**：对齐 Claude 桌面端 Browser/Preview pane 的硬上限——这类 tab 各自跑一个 webview/PTY，满额后任何入口的新建请求都被拒，轻量提示「面板标签已达上限（9 个），请先关闭一个」——**不踢掉任何既有 tab**；单实例类型的「已有则激活」不算新建，不受影响。
+  - 两档各自计数、互不占用：同时最多 8 个文件 tab ＋ 9 个其余 tab。
 
 ## 非目标（明确排除）
 
@@ -173,5 +177,5 @@ order: 40
 
 - **面板 tab 手动排序**：tab 顺序按打开/新增时序固定，不支持手动拖拽排序。
 
-- **工具行入口的归属**：对话里已后台化的工具行上的「后台任务」入口属 [task-background-execution.md](../multi-agent/task-background-execution.md)「从工具行进入后台任务详情」，本规格只约束它打开面板时的定位语义（场景 16 / 17）。
+- **工具行入口的归属**：对话里已后台化的工具行上的「后台任务」入口属 [task-background-execution.md](../multi-agent/task-background-execution.md)「从工具行进入后台任务详情」，本规格只约束它打开面板时的定位语义（「后台任务面板」场景 16 / 17）。
 - **后台任务的入口与清理动作**：消息操作按钮上的「转后台」、运行中状态提示、`Ctrl/Cmd+B` 快捷键都不属于本规格（见 [task-background-execution.md](../multi-agent/task-background-execution.md)），本次不改；面板也不提供「清空已结束任务」这类批量清理动作。
