@@ -168,6 +168,34 @@
   var REQUEST_TIMEOUT_MS = 20000;
   var TURN_METHODS = { sendMessage: true, compact: true, askBtw: true };
   /**
+   * The other class that gets no budget: **a write whose reply waits on the
+   * machine doing real work**, as opposed to the machine answering.
+   *
+   * `createWorktree` is one `git worktree add` plus a settings / screenshots
+   * copy — git has to materialise every tracked file of the repository, so the
+   * wall time follows the repo's file count, not the link's health. Measured on
+   * this machine (2026-12-08, 2 720 tracked files, NVMe SSD, Defender real-time
+   * on): **5.2–6.0 s** with nothing else loading the box, **16.7–18.0 s** on the
+   * three attempts the page reported as timeouts (read off the worktrees those
+   * attempts left behind), **24.0 s** for the first checkout of the day. It
+   * crosses 20 s as a matter of course, and it grows with the repo.
+   *
+   * Charging it to the 20 s class can only produce a false 「没响应」 for a machine
+   * that was busy working — and this one is not recoverable the way a read is:
+   * the page tears the flow down, so the worktree the machine had already
+   * finished gets no session and no way back (`.wave/worktrees/clever-brave-hawk`,
+   * `wild-long-sun`, `fast-bold-valley` on this machine: complete checkouts with
+   * not one session in them), while the retry builds another one. Same verdict
+   * as `TURN_METHODS` and for the same reason: the reply is a one-shot frame, so
+   * no number can sort 「还在建」 from 「回执丢了」.
+   *
+   * The host is **not** blocked meanwhile — a concurrent `listDirectories` on the
+   * same stdio pipe answered in 0–7 ms while `createWorktree` was running — so
+   * the fix is not to make it async (it already is, `execFile`) but to stop
+   * calling it a request the machine answers at once.
+   */
+  var SLOW_WRITE_METHODS = { createWorktree: true };
+  /**
    * The enterprise login page, and the parameter it reads to know where to send
    * the user back to. Same-origin coupling like the `token` key below: this page
    * is served from the enterprise's own domain, so both names belong to its
@@ -1853,12 +1881,13 @@
       if (forSession) frame.sessionId = forSession;
       else if (withSession !== false && sessionId) frame.sessionId = sessionId;
       send(frame);
-      // A turn-length method is never timed (see `REQUEST_TIMEOUT_MS`). Its entry
-      // stays in `pending` so a real error frame still lands in the caller's
-      // `.catch`; if the reply is lost with the link it simply never settles, and
-      // nothing awaits it for UI — the turn's progress and its end are read off
-      // the message stream, and `resetMachineView` drops the leftovers.
-      if (TURN_METHODS[method]) return;
+      // Neither untimed class is timed (see `REQUEST_TIMEOUT_MS` and
+      // `SLOW_WRITE_METHODS`). The entry stays in `pending` so a real error frame
+      // still lands in the caller's `.catch`; if the reply is lost with the link
+      // it simply never settles — a turn reads its progress and its end off the
+      // message stream, a slow write has nothing to read it from, and
+      // `resetMachineView` drops the leftovers either way.
+      if (TURN_METHODS[method] || SLOW_WRITE_METHODS[method]) return;
       setTimeout(function () {
         if (!pending[id]) return;
         delete pending[id];
