@@ -1621,9 +1621,17 @@ export const ChatApp: React.FC<ChatAppProps> = ({
    */
   /**
    * 对话信息栏此刻是否在屏上（spec desktop-session-rail.md 场景 1–4）：偏好开着
-   * **且**行宽放得下。判据用行宽而不是窗口宽度——分屏时一个 pane 只有半窗宽；
-   * 「面板算不算开着」与槽位自身的渲染条件同源，否则会出现「面板其实藏着、列却
-   * 按它在算」的错档。预览全屏时对话列缩成浮动对话框，列没有落脚处，一并收起。
+   * **且**行宽放得下。判据用行宽而不是窗口宽度——分屏时一个 pane 只有半窗宽。
+   * 预览全屏时对话列缩成浮动对话框，列没有落脚处，一并收起。
+   *
+   * 「面板算不算占宽」只认 `panelExpanded`，**不是**槽位的渲染条件
+   * （`panelExpanded || tabs.length > 0`）：折叠态槽位仍挂载，但那只是为了保活
+   * preview guest / 终端 PTY，样式上是 `display:none`，一点宽度都不占（见槽位的
+   * `display: panelExpanded ? undefined : "none"`）。早先这里抄了渲染条件，于是
+   * 「展开过预览又折叠」的会话（tab 留着、面板藏着）把面板的记忆宽度照样从行宽里
+   * 扣掉：1920 最大化下行宽 1659 扣掉 995 只剩 664，判成放不下，可屏幕上那 995
+   * 一分都没占——列在明明够宽（≥ 640）的窗口里恒不出现，要一直拉到行宽 1895
+   * （窗口约 2156）它才回来。判据必须与槽位的**占宽条件**同源，别再退回渲染条件。
    *
    * 面板优先：面板按用户拖出的宽度占位，列在扣掉面板之后剩下的行宽里再要自己的
    * 位置（面板开着时要 900 = 正文舒适宽 620 + 列 280，面板关着时要 640 = 正文最小
@@ -1631,7 +1639,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
    * 文件树按自己的宽度规则收起，用户拖好的宽度白丢。所以这里排在
    * `effectivePanelWidth` 之后算。
    */
-  const sessionRailPanelOpen = panelExpanded || tabs.length > 0;
+  const sessionRailPanelOpen = panelExpanded;
   const effectivePanelWidth =
     chatRowWidth === null
       ? panelWidth
@@ -1686,14 +1694,19 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   // —— 列收起 / 让位时不该有 git 读取或 RPC 往返；生成结束时再取一次，这一轮的改动
   // 是那时才定下来的。
   //
-  // 「真在屏上」= 会话已经开始（新对话页整列不出现，spec 场景 55）+ 偏好开着 +
-  // 行宽放得下 + **这个实例真的量到过行宽**。最后一条不能
+  // 「真在屏上」= 会话已经开始（新对话页整列不出现，spec 场景 55）+ 没在全屏里
+  // （全屏把列整块收起，与行宽无关）+ 偏好开着 + 行宽放得下 + **这个实例真的量到过
+  // 行宽**。判据与下面的渲染闸同源，别只改一处。最后一条不能
   // 省：行宽是 `.chat-container` 的实测值，量不到就说明这个实例压根没挂对话列（桌面端
   // root 实例只画 DesktopShell、握手期只画占位），而几何判据把「还没量到」当成放得下
   // （首帧先画出来的取舍）。少了它，每切一次会话宿主就多收一轮 git 读取和一次
   // getMcpServers，屏幕上的列却只有一份（#3206）。
   const sessionRailDataEnabled =
-    isDesktop && !showWelcome && sessionRailFits && chatRowWidth !== null;
+    isDesktop &&
+    !previewFullscreen &&
+    !showWelcome &&
+    sessionRailFits &&
+    chatRowWidth !== null;
   const sessionRailConnectors = useSessionRailConnectors(
     sessionRailDataEnabled,
     vscode,
@@ -8430,12 +8443,19 @@ export const ChatApp: React.FC<ChatAppProps> = ({
             ? {
                 expanded: sessionRailEnabled,
                 onToggle: handleToggleSessionRail,
-                // 偏好开着却看不到时，唯一的解释入口：列在窄窗里自动让位时，
-                // 点这颗当下不会有任何变化（spec 场景 17）。
+                // 偏好开着却看不到时，唯一的解释入口：列在窄窗里自动让位、
+                // 或全屏里整块收起时，点这颗当下都不会有任何变化。两档按「这一刻
+                // 到底被谁挡住」分，且互斥：行宽不够时一律指向行宽 —— 退出全屏并
+                // 不改善几何，说了「退出后显示」也兑现不了；行宽够、只是被全屏收起
+                // 时才是全屏那一档，那时「窗口放不下」是假话（spec
+                // desktop-session-rail.md 场景 6/7）。
+                // 两档都不改按钮语义：它记的仍是偏好，点它照旧把偏好关掉。
                 blockedHint:
                   sessionRailEnabled && !sessionRailFits
                     ? "窗口放不下，拉宽后显示"
-                    : undefined,
+                    : sessionRailEnabled && previewFullscreen
+                      ? "全屏中，退出全屏后显示"
+                      : undefined,
               }
             : undefined
         }
