@@ -1242,6 +1242,105 @@ describe("SlashCommandManager", () => {
     });
   });
 
+  describe("Subtask Command", () => {
+    /**
+     * 派发卡与 `!cmd` / 手动 fork 技能同一种形态（spec
+     * `multi-agent/subtask-command.md` 场景 9）：user 消息挂一个到手就收尾的
+     * 工具块，不再是 notice + isMeta 双载体。
+     */
+    it("leaves a finished Agent tool block on a user message", async () => {
+      messageManager.addUserMessage({ content: "先聊两句，再派活" });
+      vi.mocked(mockSubagentManager.executeAgent).mockResolvedValueOnce(
+        "task-1234",
+      );
+
+      const addUserMessageSpy = vi.spyOn(messageManager, "addUserMessage");
+      const addToolBlockSpy = vi.spyOn(messageManager, "addToolBlockToMessage");
+      const updateToolBlockSpy = vi.spyOn(messageManager, "updateToolBlock");
+      const addNoticeSpy = vi.spyOn(messageManager, "addNoticeBlock");
+
+      await slashCommandManager.getCommand("subtask")?.handler("改掉那个接口");
+
+      expect(addUserMessageSpy).toHaveBeenCalledWith({
+        content: "/subtask 改掉那个接口",
+      });
+      const messageId = addUserMessageSpy.mock.results[0].value;
+
+      expect(addToolBlockSpy).toHaveBeenCalledWith(messageId, {
+        name: "Agent",
+        parameters: "改掉那个接口",
+        stage: "running",
+      });
+
+      // 到手即收尾：没有 running 期可看，卡片不会被当成进行中的工具调用；
+      // 后台任务 id 挂在块上，卡与后台任务面板里的同一条任务对得上。
+      expect(updateToolBlockSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          messageId,
+          stage: "end",
+          success: true,
+          backgroundTaskId: "task-1234",
+          result: expect.stringContaining("子任务已派到后台：改掉那个接口"),
+        }),
+      );
+
+      // 单一载体：既不再另开 notice，也不再写 isMeta 用户消息。
+      expect(addNoticeSpy).not.toHaveBeenCalled();
+      expect(
+        messageManager.getMessages().some((message) => message.isMeta === true),
+      ).toBe(false);
+
+      // 派发不是本轮的 tool result —— 不能把主对话拉进一轮模型回复。
+      expect(aiManager.sendAIMessage).not.toHaveBeenCalled();
+    });
+
+    it("carries the receipt into the model's context as stdout text", async () => {
+      messageManager.addUserMessage({ content: "先聊两句" });
+
+      await slashCommandManager.getCommand("subtask")?.handler("跑个长任务");
+
+      const toolBlock = messageManager
+        .getMessages()
+        .flatMap((message) => message.blocks)
+        .find((block) => block.type === "tool");
+      if (toolBlock?.type !== "tool") {
+        throw new Error("subtask left no tool block");
+      }
+      // 末句是给模型的许可证：不问它就重做一遍是这条命令最常见的误用。
+      expect(toolBlock.result).toContain("不要重复做这件事");
+    });
+
+    it("keeps an empty session unforkable and shows no card when dispatch fails", async () => {
+      messageManager.addUserMessage({ content: "先聊两句" });
+      vi.mocked(mockSubagentManager.createInstance).mockRejectedValueOnce(
+        new Error("no such subagent"),
+      );
+
+      const addToolBlockSpy = vi.spyOn(messageManager, "addToolBlockToMessage");
+      const addNoticeSpy = vi.spyOn(messageManager, "addNoticeBlock");
+
+      await slashCommandManager.getCommand("subtask")?.handler("派不出去");
+
+      expect(addToolBlockSpy).not.toHaveBeenCalled();
+      expect(addNoticeSpy).toHaveBeenCalledWith(
+        expect.stringContaining("Failed to start the subtask"),
+        "error",
+      );
+    });
+
+    it("allows a second dispatch after the first one succeeded", async () => {
+      messageManager.addUserMessage({ content: "先聊两句" });
+      const command = slashCommandManager.getCommand("subtask");
+
+      await command?.handler("第一件事");
+      const addNoticeSpy = vi.spyOn(messageManager, "addNoticeBlock");
+      await command?.handler("第二件事");
+
+      expect(addNoticeSpy).not.toHaveBeenCalled();
+      expect(mockSubagentManager.executeAgent).toHaveBeenCalledTimes(2);
+    });
+  });
+
   describe("registerModCommand（mod 注册的命令）", () => {
     /** spec「注册命令」：注册只给菜单元数据，逻辑在 `command.run` 钩子里。 */
     const modCommand = (
