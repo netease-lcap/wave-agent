@@ -34,6 +34,7 @@ function makeHost(): ReplSandboxHost {
     consoleBuffer: () => "",
     consoleDropped: () => 0,
     running: () => [],
+    now: () => Date.now(),
     // Same shape as the production host's text: which ceiling fired, and its limit.
     budgetError: (kind, limit) =>
       new Error(

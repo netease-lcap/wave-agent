@@ -1564,6 +1564,10 @@ const REPL_HOST: ReplSandboxHost = {
   consoleBuffer: () => currentFrame().consoleText,
   consoleDropped: () => currentFrame().consoleDroppedChars,
   running: () => listRunningReplScripts(currentFrame().id),
+  // The process clock. The boundary measures its sync-segment deadlines with
+  // this reading — it never touches the realm's own `Date`, which a fake on this
+  // side could not reach.
+  now: () => Date.now(),
   budgetError: (kind, limit) => budgetErrorOf(kind, limit),
 };
 

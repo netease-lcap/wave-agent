@@ -102,6 +102,15 @@ export interface ReplGlobalsConfig {
   /** Sync-segment wall clock ceiling, refreshed whenever the host hands control back. */
   timeoutMs: number;
   timers: ReplBoundaryTimers;
+  /**
+   * The clock that ceiling is measured with, injected the same way `timers` is.
+   * The realm has a `Date` of its own and the host is the side that knows what
+   * "now" means, so the reading comes from there: production passes the process
+   * clock, a test passes one it can move by hand. There is deliberately no
+   * fallback to the realm's `Date.now` — a boundary built without a clock must
+   * fail loudly instead of quietly measuring real time again.
+   */
+  now: () => number;
 }
 
 export interface ReplBoundaryGlobals {
@@ -166,7 +175,6 @@ export const REPL_BOUNDARY_SOURCE = `(() => {
   const NumberCtor = Number;
   const MathFloor = Math.floor;
   const WeakMapCtor = WeakMap;
-  const DateNow = () => Date.now();
   const SQUOTE = StringCtor.fromCharCode(39);
   const BACKSLASH = StringCtor.fromCharCode(92);
   const realmGlobal = globalThis;
@@ -388,6 +396,10 @@ export const REPL_BOUNDARY_SOURCE = `(() => {
     const budget = typeof config.stepBudget === "number" && config.stepBudget > 0 ? config.stepBudget : DEFAULT_BUDGET;
     const syncWallMs = typeof config.timeoutMs === "number" && config.timeoutMs > 0 ? config.timeoutMs : 30000;
     const timers = config.timers;
+    // The one clock the deadlines below are read from. Injected, never the
+    // realm's own Date.now: that is what lets a test move time without waiting
+    // for it.
+    const DateNow = config.now;
     const toolNames = [];
     const requested = config.toolNames || [];
     for (let i = 0; i < requested.length; i++) {
