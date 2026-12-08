@@ -183,6 +183,10 @@ export class SlashCommandManager {
           prompt: task,
           subagent_type: FORK_SUBAGENT_TYPE,
           inheritParentContext: true,
+          // The conversation this command was typed into. Same object the
+          // manager would find in the root container today, named explicitly so
+          // that stays true.
+          inheritFrom: this.messageManager,
           maxTurns: FORK_SUBTASK_MAX_TURNS,
         },
         true,

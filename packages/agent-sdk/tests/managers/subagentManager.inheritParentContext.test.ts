@@ -189,6 +189,48 @@ describe("SubagentManager - inheritParentContext", () => {
     vi.clearAllMocks();
   });
 
+  it("leaves `fork` unresolvable — the name is reserved by the Agent tool, not here", async () => {
+    const { loadSubagentConfigurations } = await import(
+      "../../src/utils/subagentParser.js"
+    );
+    vi.mocked(loadSubagentConfigurations).mockResolvedValue([]);
+    await subagentManager.refreshConfigurations();
+
+    // No definition named `fork` exists: it is not something any caller of
+    // `findSubagent` may hand out (workflows, skills and plugin paths
+    // included). The Agent tool synthesizes it before lookup, so the reserved
+    // name is enforced where the model names it, not on every resolver.
+    await expect(subagentManager.findSubagent("fork")).resolves.toBeNull();
+    expect(
+      subagentManager.getConfigurations().map((c) => c.name),
+    ).not.toContain("fork");
+  });
+
+  it("inherits from the conversation the caller names, not from the main session", async () => {
+    // A named subagent dispatching a fork: its own conversation is the one to
+    // continue, and the root container knows nothing about it.
+    const dispatcher = new MessageManager(container.createChild(), {
+      callbacks: {},
+      workdir: "/tmp/test",
+    });
+    dispatcher.addUserMessage({ content: "子代理收到的指令" });
+    dispatcher.addAssistantMessage("我看过了，派个 fork 去改");
+
+    const instance = await subagentManager.createInstance(FORK_CONFIG, {
+      description: "把接口改成 JWT",
+      prompt: "按上面的结论把接口改了",
+      subagent_type: "fork",
+      inheritParentContext: true,
+      inheritFrom: dispatcher,
+    });
+
+    // Not a message of the parent session: the fork continues its dispatcher.
+    expect(textOf(instance.messageManager.getMessages())).toEqual([
+      "子代理收到的指令",
+      "我看过了，派个 fork 去改",
+    ]);
+  });
+
   it("starts the subagent from an in-order copy of the parent's messages", async () => {
     const instance = await subagentManager.createInstance(FORK_CONFIG, {
       description: "把接口改成 JWT",
@@ -415,8 +457,10 @@ describe("SlashCommandManager - /subtask", () => {
     expect(configuration).toMatchObject({
       name: "fork",
       scope: "builtin",
-      systemPrompt: "",
     });
+    // The fork has a role of its own: it inherits the parent's conversation, so
+    // without this it reads as the parent and keeps talking to the user.
+    expect(configuration.systemPrompt).toContain("worker fork");
     expect(configuration.disallowedTools).toContain(EXIT_PLAN_MODE_TOOL_NAME);
 
     expect(parameters).toMatchObject({

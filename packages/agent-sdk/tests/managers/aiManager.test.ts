@@ -709,7 +709,10 @@ describe("AIManager", () => {
       // - Once for user
       // - Once for the initial call (recursionDepth = 0)
       // - Once for the recursive call (recursionDepth = 1)
-      expect(mockMessageManager.saveSession).toHaveBeenCalledTimes(3);
+      // - Once per turn for the subagent listing announcement, which this
+      //   fixture's `addUserMessage` saves like any other message (the marker
+      //   never lands in the static `getMessages` result, so it re-announces)
+      expect(mockMessageManager.saveSession).toHaveBeenCalledTimes(5);
     });
 
     it("should save session even when AI call fails during recursion", async () => {
@@ -750,8 +753,10 @@ describe("AIManager", () => {
       // Call sendAIMessage with recursion depth = 0 (will trigger recursion that fails)
       await aiManager.sendAIMessage({ recursionDepth: 0 });
 
-      // Verify that saveSession was called for user and both initial and recursive calls
-      expect(mockMessageManager.saveSession).toHaveBeenCalledTimes(3);
+      // Verify that saveSession was called for user and both initial and
+      // recursive calls, plus the per-turn subagent listing announcement that
+      // this fixture's `addUserMessage` saves.
+      expect(mockMessageManager.saveSession).toHaveBeenCalledTimes(5);
 
       // Verify that error was handled in the recursive call — and that it is
       // scoped to the turn (it is what ended the turn).
@@ -945,8 +950,9 @@ describe("AIManager", () => {
       // Call sendAIMessage with recursion depth > 0
       await aiManager.sendAIMessage({ recursionDepth: 1 });
 
-      // Verify that saveSession was still called despite tool failure
-      expect(mockMessageManager.saveSession).toHaveBeenCalledTimes(1);
+      // Verify that saveSession was still called despite tool failure (twice:
+      // the turn's own save plus the listing announcement's meta message).
+      expect(mockMessageManager.saveSession).toHaveBeenCalledTimes(2);
     });
   });
 

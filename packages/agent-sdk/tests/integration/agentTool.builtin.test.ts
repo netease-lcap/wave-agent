@@ -184,7 +184,7 @@ describe("Agent Tool Integration with Built-in Subagents", () => {
       expect(result.success).toBe(false);
       expect(result.error).toContain('No agent found matching "InvalidAgent"');
       expect(result.error).toContain(
-        "Available agents: Explore, general-purpose",
+        "Available agents: fork, Explore, general-purpose",
       );
     });
 
@@ -442,7 +442,7 @@ describe("Agent Tool Integration with Built-in Subagents", () => {
       expect(result.success).toBe(false);
       expect(result.error).toContain('No agent found matching "InvalidAgent"');
       expect(result.error).toContain(
-        "Available agents: Explore, general-purpose, Plan",
+        "Available agents: fork, Explore, general-purpose, Plan",
       );
     });
   });

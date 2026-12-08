@@ -280,6 +280,13 @@ export interface ToolContext {
    */
   agentId?: string;
   /**
+   * 本代理是不是一个 fork（继承父会话完整上下文的子代理，spec
+   * multi-agent/fork-subagent-tool）。`Agent` 工具据此拒绝「fork 再派
+   * fork」：工具仍在它的工具池里（与父的工具清单一致），所以拒绝发生在调用
+   * 时，不在清单里。
+   */
+  forkChild?: boolean;
+  /**
    * Per-session merged environment (OS env overlaid with the settings env
    * snapshot) for this session. Tools that spawn subprocesses (Bash, hooks)
    * should merge this on top of `process.env` so settings `env` vars reach
