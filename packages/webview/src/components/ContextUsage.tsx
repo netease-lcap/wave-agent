@@ -65,6 +65,15 @@ export interface ContextUsageInlineProps {
   breakdown?: ContextBreakdown;
   /** 「压缩对话」：与敲 `/compact`（不带附加指令）发的是同一条请求。 */
   onCompact?: () => void;
+  /**
+   * 为什么这颗按钮此刻点不动（不传 = 可点）。
+   *
+   * 这一轮还在回复 / 压缩时给「这一轮结束后可用」：压缩会撞上正在进行的请求，
+   * 没落地之前不给点。按钮**留在原位、只置灰** —— 直接把它藏起来会让卡底那行
+   * 跟着忽隐忽现，用户以为卡坏了（对齐 CC 桌面端：`Yp` 在 `reason:"replying"` 档
+   * 返回的是禁用态而不是 hidden，`~/github/claude-ai/c0e82e24a-qZNoISxv.js:2081`）。
+   */
+  compactDisabledReason?: string;
 }
 
 export type ContextUsageProps = ContextUsageRingProps | ContextUsageInlineProps;
@@ -154,6 +163,7 @@ const ContextUsageInline: React.FC<ContextUsageInlineProps> = ({
   window: windowTokens,
   breakdown,
   onCompact,
+  compactDisabledReason,
 }) => {
   const view = describeContextUsage({
     percent,
@@ -254,16 +264,27 @@ const ContextUsageInline: React.FC<ContextUsageInlineProps> = ({
         </div>
       )}
       {/* 卡底只有「压缩对话」这一颗（场景 79/80/83）：卡里不另放明细入口，逐条清单
-          从用量环 / `/context` 进 —— CC 桌面端的 rail 卡底也是这一颗。 */}
+          从用量环 / `/context` 进 —— CC 桌面端的 rail 卡底也是这一颗。
+          这一轮还在回复时**留在屏上但置灰**、悬停说原因（场景 6）；「用量不到半个
+          窗口就整行不出现」那条闸在 ContextCard 里（它手里才有百分比的口径），
+          所以这一层拿到 onCompact 就照画。 */}
       {onCompact && (
-        <button
-          type="button"
-          className="session-rail-context-compact"
-          data-testid="session-rail-context-compact"
-          onClick={onCompact}
+        <Tooltip
+          text={compactDisabledReason ?? ""}
+          position="top"
+          className="session-rail-context-compact-tooltip"
+          disabled={compactDisabledReason === undefined}
         >
-          压缩对话
-        </button>
+          <button
+            type="button"
+            className="session-rail-context-compact"
+            data-testid="session-rail-context-compact"
+            disabled={compactDisabledReason !== undefined}
+            onClick={onCompact}
+          >
+            压缩对话
+          </button>
+        </Tooltip>
       )}
     </>
   );

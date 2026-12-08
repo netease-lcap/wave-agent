@@ -24,6 +24,22 @@ export const CONTEXT_USAGE_DANGER_PERCENT = 90;
 export const AUTO_COMPACT_SOON_TOKENS = 30_000;
 
 /**
+ * 卡底那颗「压缩对话」从这一档百分比开始出现：**用量不到半个窗口时整行都不渲染**
+ * （不是置灰、不是留白，是连按钮带同行小字一起没有）。
+ *
+ * 阈值对齐 CC 桌面端：它的 rail 上下文卡把「给不给这颗按钮」算成
+ * `contextPct >= minPct`（`~/github/claude-ai/c0e82e24a-qZNoISxv.js:2079` 的 `Jp`），
+ * `minPct` 在 `sm` 里缺省 50（同文件 `:2122`）；不到阈值的档是 `{kind:"hidden"}`，
+ * 卡底那一行因此整行不渲染（`c2d611398-7iyUUxTr.js:165`）。那颗按钮回答的是
+ * 「快满了、要不要就地腾一下」，离窗口还有大半时它只是一颗常驻而没事可做的按钮
+ * （spec desktop-session-rail.md 场景 25）。
+ *
+ * 判的是**取整后**的那个百分比（与卡头写出来的那个数同一个），所以界面里不会出现
+ * 「卡头写 50% 而按钮没出现」这种自相矛盾。
+ */
+export const CONTEXT_COMPACT_VISIBLE_PERCENT = 50;
+
+/**
  * 百分比收敛成能画的那个整数：**界面里唯一一处取整**。
  *
  * 缺省 / 非数给 `undefined`（读作「这一份没说」，不是 0），其余夹到 0–100 再四舍五入

@@ -140,7 +140,8 @@ describe("上下文卡", () => {
     // 与折叠箭头同族并排、落点却不同 —— 照着折叠去点会被浮层挡住（2026-12-01 现场
     // 反馈）。卡里也不另放「完整明细」：CC 桌面端的 rail 卡底只有「压缩对话」（同日
     // 裁定「CC 没有我们也不要有」），逐条清单从用量环 / `/context` 进。
-    render(<ContextCard usedPercent={42} onCompact={() => {}} />);
+    // 用量取过半（62%）：卡底那一行才会出现（场景 25）。
+    render(<ContextCard usedPercent={62} onCompact={() => {}} />);
 
     const card = screen.getByTestId("session-rail-card-context");
     expect(
@@ -274,14 +275,58 @@ describe("上下文卡", () => {
 
   it("给了 onCompact 才出现「压缩对话」，点了回调一次（场景 81）", () => {
     const onCompact = vi.fn();
-    const { unmount } = render(<ContextCard usedPercent={42} />);
+    const { unmount } = render(<ContextCard usedPercent={62} />);
     expect(
       screen.queryByRole("button", { name: "压缩对话" }),
     ).not.toBeInTheDocument();
     unmount();
 
-    // 生成中照常可点：不自己发明禁用条件（场景 81）。
-    render(<ContextCard usedPercent={42} onCompact={onCompact} />);
+    render(<ContextCard usedPercent={62} onCompact={onCompact} />);
+    const button = screen.getByRole("button", { name: "压缩对话" });
+    expect(button).not.toBeDisabled();
+    fireEvent.click(button);
+    expect(onCompact).toHaveBeenCalledTimes(1);
+  });
+
+  it("用量不到半个窗口时卡底整行不出现，过半才出（场景 25）", () => {
+    // 这颗按钮回答的是「快满了、要不要就地腾一下」，离窗口还有大半时它只是一颗
+    // 常驻而没事可做的按钮 —— 阈值对齐 CC 桌面端（Jp 的 minPct 缺省 50）。
+    const { unmount } = render(
+      <ContextCard usedPercent={49} onCompact={() => {}} />,
+    );
+    expect(screen.queryByTestId("session-rail-context-compact")).toBeNull();
+    // 卡本身照旧：收的是那一行动作，不是整张卡。
+    expect(
+      screen.getByTestId("session-rail-context-meter"),
+    ).toBeInTheDocument();
+    unmount();
+
+    // 判的是取整后写进卡头的那个数：50 就出现，与卡头写的「50% 已用」同源。
+    render(<ContextCard usedPercent={50} onCompact={() => {}} />);
+    expect(screen.getByTestId("session-rail-card-context")).toHaveTextContent(
+      "50%",
+    );
+    expect(
+      screen.getByTestId("session-rail-context-compact"),
+    ).toBeInTheDocument();
+  });
+
+  it("这一轮还在回复时按钮置灰并给出原因，本轮结束自己变回可点（场景 6）", () => {
+    const onCompact = vi.fn();
+    const { unmount } = render(
+      <ContextCard usedPercent={62} onCompact={onCompact} turnRunning />,
+    );
+    const disabledButton = screen.getByRole("button", { name: "压缩对话" });
+    // 留在原位、只置灰：藏起来会让卡底那行忽隐忽现，用户以为卡坏了。
+    expect(disabledButton).toBeDisabled();
+    // 原因挂在气泡里（禁用按钮自己收不到 hover，所以是外面那层 span 在收）。
+    expect(screen.getByText("这一轮结束后可用")).toBeInTheDocument();
+    expect(disabledButton).toHaveAttribute("aria-describedby");
+    fireEvent.click(disabledButton);
+    expect(onCompact).not.toHaveBeenCalled();
+    unmount();
+
+    render(<ContextCard usedPercent={62} onCompact={onCompact} />);
     const button = screen.getByRole("button", { name: "压缩对话" });
     expect(button).not.toBeDisabled();
     fireEvent.click(button);
