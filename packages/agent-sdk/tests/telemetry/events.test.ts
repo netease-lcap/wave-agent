@@ -429,6 +429,7 @@ describe("events", () => {
       ["session_end", 9, "INFO"],
       ["user_prompt", 9, "INFO"],
       ["tool_decision", 9, "INFO"],
+      ["tool_result", 9, "INFO"],
       ["compaction", 9, "INFO"],
       ["system_prompt", 9, "INFO"],
       ["tool_schema", 9, "INFO"],

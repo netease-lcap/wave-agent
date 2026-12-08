@@ -39,6 +39,7 @@ describe("ToolManager tool filtering", () => {
     container.register("PermissionManager", {
       isToolDenied: vi.fn().mockReturnValue(false),
       getCurrentEffectiveMode: vi.fn().mockReturnValue("default"),
+      takePermissionDecision: vi.fn().mockReturnValue(undefined),
     });
     container.register("TaskManager", {} as unknown as Record<string, unknown>);
     container.register(
@@ -164,6 +165,7 @@ describe("ToolManager feature-gated tools (Artifact)", () => {
     container.register("PermissionManager", {
       isToolDenied: vi.fn().mockReturnValue(false),
       getCurrentEffectiveMode: vi.fn().mockReturnValue("default"),
+      takePermissionDecision: vi.fn().mockReturnValue(undefined),
     });
     container.register("TaskManager", {} as unknown as Record<string, unknown>);
     container.register(

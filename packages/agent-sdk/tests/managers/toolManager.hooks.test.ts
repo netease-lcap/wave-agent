@@ -100,6 +100,8 @@ function build(
     isToolDenied: vi.fn().mockReturnValue(false),
     getCurrentEffectiveMode: vi.fn().mockReturnValue("default"),
     getPlanFilePath: vi.fn().mockReturnValue(undefined),
+    // 记录侧按 tool_use id 把权限结论取走；这些用例没有结论可给。
+    takePermissionDecision: vi.fn().mockReturnValue(undefined),
     // 插件注册的工具要在 `ToolManager` 里自己问一次权限（内置工具各自在
     // `execute` 里问）。默认放行，要拦的用例自己改 `checkPermission`。
     createContext: vi.fn((toolName: string) => ({ toolName })),

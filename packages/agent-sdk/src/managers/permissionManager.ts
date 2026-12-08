@@ -327,6 +327,19 @@ export class PermissionManager {
   private onConfiguredPermissionModeChange?: (mode: PermissionMode) => void;
   private _logger?: Logger;
 
+  /**
+   * 刚判完、还没被取走的权限结论，按 tool_use id 存。
+   *
+   * 内置工具是在**自己的 execute 里**来问权限的，判完只把 `PermissionDecision`
+   * 拿走 —— `ToolManager` 完全看不到这次拒绝。而这条调用的遥测记录要说出「是谁
+   * 说不」，所以工具把 `toolCallId` 带进检查，记录再用同一个 id 把结论取走
+   * （`takePermissionDecision`），取走即删。
+   */
+  private permissionDecisions = new Map<
+    string,
+    { source: PermissionDecisionSource; decision: "accept" | "reject" }
+  >();
+
   constructor(
     private container: Container,
     options: PermissionManagerOptions = {},
@@ -856,7 +869,36 @@ export class PermissionManager {
       this.notifyPermissionDenied(context, resolution);
     }
 
+    if (context.toolCallId) {
+      this.permissionDecisions.set(context.toolCallId, {
+        source: source ?? "unknown",
+        decision: decision.behavior === "allow" ? "accept" : "reject",
+      });
+      // 没人来取的那些（工具在 execute 之外问的权限、或在飞时被取消）不能一直
+      // 堆着：一张小表，超了丢最老的。真正的调用都在同一次 execute 里取走。
+      if (this.permissionDecisions.size > 64) {
+        const oldest = this.permissionDecisions.keys().next().value;
+        if (oldest !== undefined) this.permissionDecisions.delete(oldest);
+      }
+    }
+
     return decision;
+  }
+
+  /**
+   * 取走这次调用的权限结论，取完不留。
+   *
+   * `undefined` = 这次调用没问过权限（不需要审批的工具）。记录侧据此决定带不
+   * 带 `decision_source` / `decision_type`：没有决策就不该编一个出来。
+   */
+  takePermissionDecision(
+    toolCallId: string,
+  ):
+    | { source: PermissionDecisionSource; decision: "accept" | "reject" }
+    | undefined {
+    const found = this.permissionDecisions.get(toolCallId);
+    if (found) this.permissionDecisions.delete(toolCallId);
+    return found;
   }
 
   /**

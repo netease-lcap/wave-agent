@@ -14,6 +14,10 @@ vi.mock("@/telemetry/failureEvents.js", () => ({
   reportToolFailure: mockReportToolFailure,
 }));
 
+vi.mock("@/telemetry/toolResults.js", () => ({
+  reportToolResult: vi.fn(),
+}));
+
 vi.mock("@/services/artifactAvailability.js", () => ({
   isArtifactEnabled: vi.fn().mockReturnValue(false),
 }));

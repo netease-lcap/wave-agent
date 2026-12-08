@@ -359,6 +359,45 @@ order: 30
 
 ---
 
+### 用户故事：工具调用的逐次结果记录（对齐 Claude Code 的 `tool_result`，优先级：P1）
+
+作为按客户反馈排障的维护者，我希望**每一次工具调用**都留一条遥测记录、而不只是失败的那些，以便日志侧能分辨「模型根本没调」「调了但失败」「调了且成功但结果不对」，并按工具算成功率。
+
+**为什么现在要补**：`tool_error` 只在失败时发、每会话 50 条上限，成功调用零记录——日志侧因此只能证明「有失败」，算不出成功率。Claude Code 的口径是把每次工具调用发成一条 `claude_code.tool_result` 日志记录（成功 `success="true"`，失败 `success="false"` 并带 `error_type`），失败另有第一方事件与 span 属性；两条腿各管各的消费方，互不替代。
+
+**属性面**（逐字对齐 Claude Code 的 `claude_code.tool_result`，不自创分类维度）：
+
+- 每次都带 `tool_use_id`、`tool_name`、`success`（字符串 `"true"` / `"false"`）、`duration_ms`（字符串化的毫秒数）、`tool_input_size_bytes`（入参字节数）与成功时的 `tool_result_size_bytes`。
+- 脚本内嵌套调用（REPL / Code Mode 里一次脚本执行里多次工具调用）另带 `inner_call_index`：从 0 起、按外层 `tool_use_id` 递增。这种场景下 `tool_use_id` 单独不唯一，`tool_use_id` + `inner_call_index` 才是「一次调用」。
+- 失败时另带 `error_type`——**技术分类，不承担业务语义**：`tool_shell_error` / `tool_fs_error` / `tool_mcp_call_error` / `tool_mcp_auth_error` / `tool_mcp_transport_error` / `tool_malformed_command` / `tool_expected_error`（工具正常返回的失败）/ `tool_other_error`。
+- MCP 工具另带 `mcp_server_scope`。
+- 有权限决策时另带 `decision_source` / `decision_type`：这是「用户拒绝」「规则拒绝」「hook 拒绝」的唯一归因处，`error_type` 不承担（与 Claude Code 相同）。
+- 有模型请求上下文时另带 `request_id`，用于把同一次请求下的多次工具调用串起来。
+- `OTEL_LOG_TOOL_CONTENT` 开启时另带 `tool_input`（入参原文，截断到 4096 字符）与 `tool_parameters`，失败时另带 `error`（原文，截断）；**默认关闭**——入参出参里是客户的代码与文件内容。
+
+**MCP 的失败目前只有 `tool_mcp_call_error` 一档**：`tool_mcp_auth_error` / `tool_mcp_transport_error` 是 Claude Code 按错误类型再分的档，我方 MCP 调用失败一律是工具返回的 `success: false`，没有可分辨的鉴权 / 传输信号，先归到同一档；值域保留，等有信号再分。
+**不发 `git_commit_id` / `git_branch`**（与 Claude Code 唯一的字段面偏离）：它在每次调用后带上当时的 HEAD 状态，我方没有调用级的 git 快照，为它多跑一次 `git rev-parse` 与这两个字段对「算成功率」的用途不匹配。
+
+**用户取消不发 `tool_result`**：与 Claude Code 的 `tengu_tool_use_interrupted` 同形——中断有自己的信号，不塞进 `tool_result` 的 `error_type`。
+
+**`tool_error` 不合并进来**：两者的消费方不同——`tool_error` 是 WARN 级失败信号（告警口径、每会话 50 条上限），`tool_result` 是 INFO 级调用流水（全量）。一次失败会同时产生两条。
+
+**量级**：无会话上限、无采样（与 Claude Code 相同）。这是现有事件面里量最大的一类，按全量发；量级问题由导出器侧（批量、采样）解决，不在采集点丢。
+
+**验收场景**：
+
+1. **假设** 工具正常返回成功结果，**当** 执行结束时，**则** 产生一条 `tool_result` 事件，`success = "true"`、`severityText = INFO`，带 `tool_use_id` / `tool_name` / `duration_ms` / `tool_input_size_bytes` / `tool_result_size_bytes`，且不产生 `tool_error` / `error`。
+2. **假设** 工具返回失败结果，**当** 执行结束时，**则** `tool_result` 与 `tool_error` 各产生一条：前者 `success = "false"` 并带 `error_type`，后者仍是 WARN。
+3. **假设** 工具抛出异常，**当** 执行结束时，**则** 除 `error`（`error.category = tool`）外仍产生一条 `tool_result`，`success = "false"`，`error_type` 按工具所属的技术域归类（shell / 文件 / MCP），域也说不清的才是 `tool_other_error`。
+4. **假设** 该轮被用户按 Esc 取消，**当** 在飞的工具调用结束时，**则** 不产生 `tool_result`——中断走独立信号，不塞进 `error_type`。
+5. **假设** REPL / Code Mode 的一次脚本执行里调用了多个工具，**当** 记录 `tool_result` 时，**则** 每次嵌套调用各一条，`tool_use_id` 相同而 `inner_call_index` 从 0 递增，二者合起来唯一。
+6. **假设** 调用的是 MCP 工具，**当** 记录 `tool_result` 时，**则** 带 `mcp_server_scope`；`tool_name` 原样输出、不截断（它是分组与去重键）。
+7. **假设** 用户在权限提示上拒绝，或某条规则拒绝了这次调用，**当** 记录 `tool_result` 时，**则** 带 `decision_source` / `decision_type`；`error_type` 仍是技术分类，不因「被拒绝」而改写。
+8. **假设** `OTEL_LOG_TOOL_CONTENT` 未开启（默认），**当** 记录 `tool_result` 时，**则** 不带 `tool_input` / `tool_parameters` / `error` 原文；开启后才带，且都截断。
+9. **假设** 不认识 `tool_result` 的旧消费方收到该事件，**当** 落库时，**则** 按普通日志记录处理，既有事件与字段不受影响（纯增量）。
+
+---
+
 ### 用户故事：console 导出器（零依赖本地观察，优先级：P2）
 
 作为开发者，我希望把事件与指标直接以可读形式打印到终端来观察遥测内容，以便不配置任何收集器就能当场调试（对齐 Claude Code 的 `console` 导出器）。

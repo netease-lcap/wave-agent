@@ -43,6 +43,9 @@ const EVENT_SEVERITY: Record<
 > = {
   error: { severityNumber: SEVERITY_ERROR, severityText: "ERROR" },
   tool_error: { severityNumber: SEVERITY_WARN, severityText: "WARN" },
+  // One record per tool call, successes included: this is the denominator the
+  // failure stream cannot provide.
+  tool_result: { severityNumber: SEVERITY_INFO, severityText: "INFO" },
   session_start: { severityNumber: SEVERITY_INFO, severityText: "INFO" },
   session_end: { severityNumber: SEVERITY_INFO, severityText: "INFO" },
   user_prompt: { severityNumber: SEVERITY_INFO, severityText: "INFO" },
