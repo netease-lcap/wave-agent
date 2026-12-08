@@ -60,6 +60,9 @@ export interface ReplBoundaryTimers {
   clearInterval(handle: number): void;
 }
 
+/** The two ceilings the realm's step counter enforces. */
+export type ReplBudgetKind = "steps" | "wallClock";
+
 /** Host functions the realm wrappers delegate to. Arguments arrive as JSON text. */
 export interface ReplBoundaryBridge {
   callTool(name: string, argsText: string): Promise<unknown>;
@@ -79,8 +82,12 @@ export interface ReplBoundaryBridge {
   consoleBuffer(): string;
   consoleDropped(): number;
   running(): unknown;
-  /** Text of the "budget exhausted" error is the host's call. */
-  stepError(): Error;
+  /**
+   * Text of a "budget exhausted" error is the host's call. `kind` says which
+   * ceiling ran out and `limit` is that ceiling as configured here, so the
+   * message can name one instead of hedging between the two.
+   */
+  budgetError(kind: ReplBudgetKind, limit: number): Error;
   /**
    * Marks the error a stop threw (the realm's own value, not the host's), so the
    * host can claim its rejection instead of crashing on it later.
@@ -409,18 +416,21 @@ export const REPL_BOUNDARY_SOURCE = `(() => {
     // A stop that script code never observes rejects a promise nobody holds, and
     // the host reports it as an unhandled rejection. Marking it here is what lets
     // the host tell its own crash apart from a script that outran its budget.
-    const stepError = () => {
-      const error = toRealmError(bridge.stepError());
+    // The ceiling that fired is named along with it: "reduce the loop count" and
+    // "split the synchronous segment" are different fixes, so a stop that only
+    // says "a budget ran out" sends the model to the wrong one.
+    const stopError = (kind, limit) => {
+      const error = toRealmError(bridge.budgetError(kind, limit));
       bridge.markStopped(error);
       return error;
     };
 
     const step = () => {
       steps = steps + 1;
-      if (steps > budget) throw stepError();
+      if (steps > budget) throw stopError("steps", budget);
       // Checking the clock on every step would dominate the loop it is meant to
       // bound; every 1024 steps still trips within a millisecond of a tight spin.
-      if ((steps & 1023) === 0 && !syncPhase && DateNow() > deadline) throw stepError();
+      if ((steps & 1023) === 0 && !syncPhase && DateNow() > deadline) throw stopError("wallClock", syncWallMs);
     };
 
     const settleHostCall = (pending, onValue) =>

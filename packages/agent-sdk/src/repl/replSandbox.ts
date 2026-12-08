@@ -42,6 +42,7 @@ import {
   REPL_SEALED_MESSAGE,
   type ReplBoundary,
   type ReplBoundaryBridge,
+  type ReplBudgetKind,
   type ReplBoundaryGlobals,
   type ReplBoundaryTimers,
   type ReplGlobalsConfig,
@@ -68,8 +69,8 @@ export interface ReplSandboxHost {
   consoleDropped(): number;
   /** running() —— 后台脚本列表 */
   running(): unknown;
-  /** 步数预算耗尽/已中止时抛出的错误文本由宿主决定 */
-  stepError(): Error;
+  /** 预算耗尽/已中止时抛出的错误文本由宿主决定；kind 说明是步数还是同步段墙钟 */
+  budgetError(kind: ReplBudgetKind, limit: number): Error;
 }
 
 export interface ReplRunOptions {
@@ -1506,7 +1507,7 @@ class ReplSandboxImpl implements ReplSandbox {
       consoleBuffer: () => this.host.consoleBuffer(),
       consoleDropped: () => this.host.consoleDropped(),
       running: () => this.host.running(),
-      stepError: () => this.host.stepError(),
+      budgetError: (kind, limit) => this.host.budgetError(kind, limit),
       markStopped: (error) => markStoppedError(error),
     };
   }
