@@ -11,7 +11,7 @@ import { security_reviewSkill } from "./skills/security-review.js";
 import { simplifySkill } from "./skills/simplify.js";
 import { settingsSkills } from "./skills/settings.js";
 import { verifySkill } from "./skills/verify.js";
-import { waveDaemonSkill } from "./skills/wave-daemon.js";
+import { waveDaemonSkill, waveDaemonSkillHooks } from "./skills/wave-daemon.js";
 import { workflowAuthoringSkill } from "./skills/workflow-authoring.js";
 import { subagents } from "./subagents.js";
 import { diffPlugin, sddPlugin } from "./plugins.js";
@@ -26,6 +26,7 @@ import type { BuiltinSkillHook } from "./skillHooks.js";
  */
 export const BUILTIN_SKILL_HOOKS: Record<string, BuiltinSkillHook> = {
   ...code_reviewSkillHooks,
+  ...waveDaemonSkillHooks,
 };
 
 export const BUILTIN_CONTENT: Record<string, string> = {

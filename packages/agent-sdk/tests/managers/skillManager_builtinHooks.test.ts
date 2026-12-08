@@ -79,6 +79,34 @@ describe("builtin skill code hooks", () => {
     expect(content.indexOf("single pass, inline")).toBeGreaterThan(argsAt);
   });
 
+  it("feeds this process's own CLI into the wave-daemon section", () => {
+    // 三项事实只能从本进程取（spec ecosystem/agent-skills 场景 1）：换掉它们，
+    // 段落里的前缀必须跟着换，否则读到的是别处的拼法或者旧事实。
+    const argv = process.argv;
+    const execPath = process.execPath;
+    try {
+      process.argv = [argv[0], "/fake/cli/bin/wave-code.js", ...argv.slice(2)];
+      process.execPath = "/fake/runtime/node";
+      const content = render(
+        makeSkill({
+          name: "wave-daemon",
+          frontmatter: {
+            name: "wave-daemon",
+            description: "Delegate the task",
+          },
+          content:
+            "---\nname: wave-daemon\ndescription: Delegate the task\n---\n\nDelegate the task.\n",
+        }),
+      );
+      expect(content).toContain(
+        '"/fake/runtime/node" "/fake/cli/bin/wave-code.js" daemon list',
+      );
+    } finally {
+      process.argv = argv;
+      process.execPath = execPath;
+    }
+  });
+
   it("marks an implied level as the default", () => {
     const content = render(makeSkill({}), "");
     expect(content).toContain("## Arguments");

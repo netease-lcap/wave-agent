@@ -1,10 +1,29 @@
+import { basename } from "path";
 import { BASH_TOOL_NAME, READ_TOOL_NAME } from "../../constants/tools.js";
+import type { BuiltinSkillHook, SkillPromptContext } from "../skillHooks.js";
 
+/**
+ * `allowed-tools` 为什么长这样：注入的绝对路径前缀（见 `buildWaveDaemonPrompt`）
+ * 不在 `Bash(wave daemon *)` 的覆盖范围内，不补规则就是每条命令都重新要一次确认
+ * （`dontAsk` 下直接自动拒）。三条判据都在权限层：规则按**整串**匹配
+ * （`^pattern$`，`*` → `.*`），叶子级还会拿去掉一层引号的版本再比一次
+ * （`unquotedLeafCommand`），前导 `VAR=value` 由 `stripEnvVars` 剥掉——所以
+ * 带引号、带 `ELECTRON_RUN_AS_NODE=1` 的命令照样命中；行为钉在
+ * `tests/builtin-skills/wave-daemon-allowed-tools.test.ts`。
+ *
+ * 前导 `*` 会把「任意解释器 + 任意路径下同名文件」一起放开，所以按**目录 + 文件名**
+ * 钉住入口：随包分发的是 `…/bin/wave-code.js`，dev 经 `WAVE_CLI_PATH` 跑的是
+ * `…/dist/bundle/wave.mjs`（规则里那两条前导 `*` 是 glob，不是本注释的星号）。
+ * 两种路径分隔符各写一条（glob 没有交替语法）；反斜杠
+ * 那两条只在「Windows 上由 bash 类 shell 驱动」时才有机会命中——PowerShell 会话里
+ * 工具名是 `PowerShell`，`Bash(…)` 规则一条都不匹配（`matchesRule` 先比工具名），
+ * 那些会话照旧走确认，这是权限层的现状，不是这里能补的。
+ */
 export const waveDaemonSkill: Record<string, string> = {
   "skills/wave-daemon/SKILL.md": `---
 name: wave-daemon
 description: Delegate a development or research task to a background daemon session — create it in an isolated worktree, dispatch and re-scope messages, monitor progress, approve permissions, answer AskUserQuestion, and destroy it.
-allowed-tools: ${BASH_TOOL_NAME}(wave daemon *), ${BASH_TOOL_NAME}(git *), ${READ_TOOL_NAME}
+allowed-tools: ${BASH_TOOL_NAME}(wave daemon *), ${BASH_TOOL_NAME}(*/bin/wave-code.js daemon *), ${BASH_TOOL_NAME}(*\\bin\\wave-code.js daemon *), ${BASH_TOOL_NAME}(*/dist/bundle/wave.mjs daemon *), ${BASH_TOOL_NAME}(*\\dist\\bundle\\wave.mjs daemon *), ${BASH_TOOL_NAME}(git *), ${READ_TOOL_NAME}
 ---
 
 # Wave daemon delegation
@@ -199,4 +218,67 @@ Whose session is it? Only tear down sessions you created with \`wave daemon crea
 - \`destroy --remove-worktree\` last, after user confirmation, only for sessions you created.
 - Sessions the desktop app manages churn quickly on their own; a shifting \`wave daemon list\` is normal, not a fault.
 `,
+};
+
+/**
+ * `/wave-daemon` 的段落选择：把正文里的 `wave` 换成本会话自己的 CLI。
+ *
+ * 桌面端与 IDE 插件把 CLI 打包在安装包里、用自带运行时执行，客户机的 PATH 上
+ * 没有 `wave`——正文里那几十条 `wave daemon …` 在那些端上全是 command not found。
+ * 命令本身不用变：客户端连接失败时拉起 daemon 走的是重执行自己
+ * （`process.execPath` + `process.argv[1]`），所以只要把前缀告诉模型，socket、
+ * 协议与输出口径全都不动。
+ *
+ * 反过来，入口是 PATH 上的 shim 时**不**注入：npm 全局安装的 `wave` 就是 bin
+ * 软链本身（`/usr/local/bin/wave`，node 不 realpath），正文里的 `wave …` 直接
+ * 可用、也已由 `Bash(wave daemon *)` 预授权；改成绝对路径只会让每条命令重新
+ * 要一次确认，还把那句「这台机器不一定有 wave」说成假话。
+ */
+export function buildWaveDaemonPrompt(ctx: SkillPromptContext): string {
+  const { entry, runtime, electron } = ctx.cli;
+  // 源码直跑（`pnpm run wave` 用 tsx 跑 `src/index.ts`）照源文件重执行跑不起来：
+  // 此时不注入，正文里的 `wave` 继续按 PATH 解析。
+  if (!entry || /\.(ts|mts|cts|tsx)$/i.test(entry)) return "";
+  // PATH 上的 shim（见函数注释）：没有 `.js` 扩展名的入口就是 `wave` 本身，正文
+  // 照写即可。
+  if (!/\.[cm]?js$/i.test(basename(entry))) return "";
+
+  const quoted = (value: string) => `"${value}"`;
+  // 前缀 = 本会话自己的运行时 + 入口。Electron 运行时还差一个环境变量，否则
+  // 拉起来的是第二个应用窗口而不是 CLI。
+  const direct = `${quoted(runtime)} ${quoted(entry)}`;
+  // 引号必须留着（路径里可能有空格），而它不影响 `allowed-tools` 命中：叶子级规则
+  // 会去掉一层引号再比一次，前导这条赋值也会被 `stripEnvVars` 剥掉再比。
+  const prefix = electron ? `ELECTRON_RUN_AS_NODE=1 ${direct}` : direct;
+  const powerShellNote = electron
+    ? [
+        "The leading `ELECTRON_RUN_AS_NODE=1` is what makes the runtime of the app behave as node. Drop it and the command opens a second app window instead of a CLI. In a PowerShell session write it this way instead:",
+        [
+          "```",
+          `$env:ELECTRON_RUN_AS_NODE=1; & ${direct} daemon list; Remove-Item Env:ELECTRON_RUN_AS_NODE`,
+          "```",
+        ].join("\n"),
+      ].join("\n\n")
+    : "";
+
+  return [
+    "## This session's own CLI",
+    "Desktop apps and IDE extensions ship this CLI inside the app and run it on the app's own runtime, so `wave` is not necessarily on `PATH`. Where it is missing, put this prefix in place of a leading `wave` and copy the rest of the line unchanged — `wave daemon list` becomes:",
+    ["```", `${prefix} daemon list`, "```"].join("\n"),
+    powerShellNote,
+    "- The socket is unchanged (`~/.wave/daemon.sock`), so this reaches the same daemon `wave daemon …` would, and a daemon missing at that socket is started on demand from this same bundle.",
+    "- A `wave` on `PATH` reaches that same daemon — either form works, and nothing here needs the two to be the same version. Everything else in this skill — socket, subcommands, exit codes, approvals — is unaffected.",
+  ]
+    .filter((block) => block.trim())
+    .join("\n\n");
+}
+
+/** `/wave-daemon` 的代码钩子：正文里的 `wave` 要换成本会话自己的 CLI。 */
+export const waveDaemonSkillHooks: Record<string, BuiltinSkillHook> = {
+  // `buildPrompt` 的形状固定是 `(raw, ctx)`。这个技能的段落只读运行时事实、不看
+  // 参数，所以按位置取第二个——不为了凑形状留一个没人用的形参。
+  "wave-daemon": {
+    buildPrompt: (...[, ctx]: [string, SkillPromptContext]) =>
+      buildWaveDaemonPrompt(ctx),
+  },
 };

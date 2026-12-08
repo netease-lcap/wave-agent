@@ -2654,7 +2654,24 @@ ${question}`;
           // (spec core/message-compact 场景 4). A re-rendered body goes through
           // `skill.prompt` again so the model sees the same text it saw the
           // first time; the recorded body already did.
-          let skillContent = invoked.content?.trim();
+          //
+          // 内置技能是例外：它的覆盖段带**本进程**的事实（这一会话自己的 CLI
+          // 绝对路径、运行时、是不是 Electron）。冻结的那份会把调用时的路径原样
+          // 回灌——换端 `--resume` 之后（例如卸载了桌面端，改用 npm 的 CLI 恢复
+          // 该会话）模型拿到的是一条跑不通的命令。所以内置技能按当前进程重渲染，
+          // 参数用调用时记录的那份，正文与段落与调用时同形。重渲染不跑
+          // `executeBashInSkillContent`——内置技能正文里目前没有 `!`cmd`` 注入；
+          // 往内置技能正文里加注入要改这里，否则回灌的是命令原文而不是它的输出。
+          let skillContent =
+            skill?.type === "builtin"
+              ? await this.skillManager.applySkillPrompt(
+                  skill,
+                  this.skillManager.renderSkillContent(
+                    skill,
+                    invoked.args ?? "",
+                  ),
+                )
+              : invoked.content?.trim();
           if (!skillContent && skill) {
             skillContent = await this.skillManager.applySkillPrompt(
               skill,

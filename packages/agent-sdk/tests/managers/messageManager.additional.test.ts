@@ -103,7 +103,7 @@ describe("MessageManager additional coverage", () => {
       id: "call-1",
       name: "Skill",
       stage: "end",
-      parameters: JSON.stringify({ skill_name: "demo" }),
+      parameters: JSON.stringify({ skill_name: "demo", args: "high" }),
       result: rendered,
       success: true,
     };
@@ -117,8 +117,13 @@ describe("MessageManager additional coverage", () => {
       },
     ] as unknown as Parameters<typeof messageManager.setMessages>[0]);
 
+    // `args` 一起记：内置技能压缩后要按**当前进程**重渲染，参数得是调用时那份
     expect(messageManager.getInvokedSkills()).toEqual([
-      expect.objectContaining({ skillName: "demo", content: rendered }),
+      expect.objectContaining({
+        skillName: "demo",
+        content: rendered,
+        args: "high",
+      }),
     ]);
   });
 
