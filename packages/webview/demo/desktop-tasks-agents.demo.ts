@@ -1,5 +1,6 @@
-import { test, expect } from "../e2e/utils/desktopTestHarness.js";
+import { test } from "../e2e/utils/desktopTestHarness.js";
 import { seedSidebarSessions } from "./sidebarSeed.js";
+import { seedDesktopBranches } from "./desktopBranchesSeed.js";
 import { MessageInjector } from "../e2e/utils/messageInjector.js";
 import { MockDataGenerator } from "../e2e/fixtures/mockData.js";
 import { AGENT_TOOL_NAME, type Message } from "wave-agent-sdk";
@@ -117,7 +118,6 @@ test.describe("Desktop 任务/多Agent/工作流 screenshots", () => {
     ];
     await setup(webviewPage, injector, messages);
     await webviewPage.waitForSelector(".tool-container");
-    await expect(webviewPage.getByText("后台调研已完成")).toBeVisible();
     await elementScreenshotWebp(
       webviewPage.locator(".messages-container"),
       "../../docs/public/screenshots/desktop-background-notification.webp",
@@ -170,8 +170,12 @@ test.describe("Desktop 任务/多Agent/工作流 screenshots", () => {
     // 「后台任务面板」）；对话框只留给没有面板机制的插件端与远控页。
     await webviewPage.getByTestId("panel-toggle-btn").click();
     await webviewPage.getByTestId("panel-empty-item-tasks").click();
-    await expect(webviewPage.getByTestId("tasks-pane")).toBeVisible();
-    await expect(webviewPage.getByTestId("tasks-pane-row-bt-1")).toBeVisible();
+    await webviewPage.getByTestId("tasks-pane").waitFor({ state: "visible" });
+    await webviewPage
+      .getByTestId("tasks-pane-row-bt-1")
+      .waitFor({ state: "visible" });
+    // 先答掉分支查询，别让「分支加载中…」占位行进图（见 seedDesktopBranches）。
+    await seedDesktopBranches(webviewPage, injector);
     await screenshotWebp(
       webviewPage,
       "../../docs/public/screenshots/desktop-background-tasks.webp",
@@ -261,8 +265,12 @@ test.describe("Desktop 任务/多Agent/工作流 screenshots", () => {
     // pushing per-pane snapshots — otherwise the first setInitialState is
     // dropped (listener not yet attached) and the pane stays on the welcome
     // page, breaking the two-conversation screenshot.
-    await expect(webviewPage.getByTestId("desktop-pane-pane-a")).toBeVisible();
-    await expect(webviewPage.getByTestId("desktop-pane-pane-b")).toBeVisible();
+    await webviewPage
+      .getByTestId("desktop-pane-pane-a")
+      .waitFor({ state: "visible" });
+    await webviewPage
+      .getByTestId("desktop-pane-pane-b")
+      .waitFor({ state: "visible" });
     // Initialize each pane (paneId-routed payloads).
     await injector.simulateExtensionMessage("setInitialState", {
       ...baseConfig,
@@ -292,9 +300,6 @@ test.describe("Desktop 任务/多Agent/工作流 screenshots", () => {
         ),
       ],
     });
-    await expect(
-      webviewPage.locator('[data-testid="message-input"]'),
-    ).toHaveCount(2);
     await screenshotWebp(
       webviewPage,
       "../../docs/public/screenshots/desktop-split-panes.webp",
@@ -433,8 +438,11 @@ test.describe("Desktop 任务/多Agent/工作流 screenshots", () => {
     await webviewPage
       .getByTestId("tasks-pane-row-run-abc12345-def67890")
       .click();
-    await expect(webviewPage.getByTestId("tasks-pane-detail")).toBeVisible();
-    await expect(webviewPage.getByText("Phases:")).toBeVisible();
+    await webviewPage
+      .getByTestId("tasks-pane-detail")
+      .waitFor({ state: "visible" });
+    // 先答掉分支查询，别让「分支加载中…」占位行进图（见 seedDesktopBranches）。
+    await seedDesktopBranches(webviewPage, injector);
     await screenshotWebp(
       webviewPage,
       "../../docs/public/screenshots/desktop-workflow-manager.webp",

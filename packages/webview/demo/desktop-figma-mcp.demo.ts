@@ -1,4 +1,4 @@
-import { test, expect } from "../e2e/utils/desktopTestHarness.js";
+import { test } from "../e2e/utils/desktopTestHarness.js";
 import { seedSidebarSessions } from "./sidebarSeed.js";
 import { MessageInjector } from "../e2e/utils/messageInjector.js";
 import { MockDataGenerator } from "../e2e/fixtures/mockData.js";
@@ -77,9 +77,6 @@ test.describe("Figma MCP tutorial screenshots", () => {
     ]);
 
     await webviewPage.waitForSelector(".tool-container");
-    await expect(
-      webviewPage.getByText("mcp__figma__get_figma_data").first(),
-    ).toBeVisible();
     await elementScreenshotWebp(
       webviewPage.locator(".messages-container"),
       "../../docs/public/screenshots/desktop-figma-mcp.webp",

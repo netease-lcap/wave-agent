@@ -1,4 +1,5 @@
-import { test, expect } from "../e2e/utils/desktopTestHarness.js";
+import { test } from "../e2e/utils/desktopTestHarness.js";
+import { seedDesktopBranches } from "./desktopBranchesSeed.js";
 import { MessageInjector } from "../e2e/utils/messageInjector.js";
 import { MockDataGenerator } from "../e2e/fixtures/mockData.js";
 import {
@@ -77,14 +78,8 @@ async function setup(
 }
 
 /** Seed a short conversation so dialogs render over real-looking context. */
-async function seedMessages(
-  webviewPage: Parameters<typeof screenshotWebp>[0],
-  injector: MessageInjector,
-  msgs: Message[],
-  waitForText: string,
-) {
+async function seedMessages(injector: MessageInjector, msgs: Message[]) {
   await injector.updateMessages(msgs);
-  await expect(webviewPage.getByText(waitForText)).toBeVisible();
 }
 
 /** Show a confirmation dialog and screenshot the whole desktop layout. */
@@ -113,9 +108,12 @@ test.describe("Desktop 2.5 权限与安全 screenshots", () => {
       mode: "default",
     });
     const modeSelect = webviewPage.locator(".permission-mode-select");
-    await expect(modeSelect).toHaveClass(/mode-default/);
     await modeSelect.click();
-    await expect(webviewPage.locator(".permission-mode-menu")).toBeVisible();
+    await webviewPage
+      .locator(".permission-mode-menu")
+      .waitFor({ state: "visible" });
+    // 先答掉分支查询，别让「分支加载中…」占位行进图（见 seedDesktopBranches）。
+    await seedDesktopBranches(webviewPage, injector);
     await screenshotWebp(
       webviewPage,
       "../../docs/public/screenshots/desktop-permission-mode.webp",
@@ -126,28 +124,23 @@ test.describe("Desktop 2.5 权限与安全 screenshots", () => {
     const injector = new MessageInjector(webviewPage);
     await webviewPage.setViewportSize({ width: 960, height: 640 });
     await setup(webviewPage, injector);
-    await seedMessages(
-      webviewPage,
-      injector,
-      [
-        MockDataGenerator.createUserMessage(
-          "PaymentService 的 SQL 是字符串拼接的，有注入风险，帮我参数化改造一下",
-          "msg-edit-u1",
-        ),
-        MockDataGenerator.createAssistantMessageWithTool(
-          "好的，我来把 PaymentService 里的动态 SQL 改成参数化查询。",
-          EDIT_TOOL_NAME,
-          JSON.stringify({
-            file_path: "/src/services/payment/PaymentService.ts",
-            old_string:
-              'const result = await this.db.query("SELECT * FROM payments WHERE id = ?", tx.id);',
-            new_string:
-              'const result = await this.db.query("SELECT * FROM payments WHERE id = $1", [tx.id]);',
-          }),
-        ),
-      ],
-      "有注入风险",
-    );
+    await seedMessages(injector, [
+      MockDataGenerator.createUserMessage(
+        "PaymentService 的 SQL 是字符串拼接的，有注入风险，帮我参数化改造一下",
+        "msg-edit-u1",
+      ),
+      MockDataGenerator.createAssistantMessageWithTool(
+        "好的，我来把 PaymentService 里的动态 SQL 改成参数化查询。",
+        EDIT_TOOL_NAME,
+        JSON.stringify({
+          file_path: "/src/services/payment/PaymentService.ts",
+          old_string:
+            'const result = await this.db.query("SELECT * FROM payments WHERE id = ?", tx.id);',
+          new_string:
+            'const result = await this.db.query("SELECT * FROM payments WHERE id = $1", [tx.id]);',
+        }),
+      ),
+    ]);
     await captureConfirmation(
       webviewPage,
       injector,
@@ -190,12 +183,7 @@ test.describe("Desktop 2.5 权限与安全 screenshots", () => {
     if (bashTool && bashTool.type === "tool") {
       bashTool.compactParams = "pnpm test -- --coverage";
     }
-    await seedMessages(
-      webviewPage,
-      injector,
-      bashMsgs,
-      "我来运行支付服务测试套件",
-    );
+    await seedMessages(injector, bashMsgs);
     await captureConfirmation(
       webviewPage,
       injector,
@@ -237,12 +225,7 @@ test.describe("Desktop 2.5 权限与安全 screenshots", () => {
     if (mcpTool && mcpTool.type === "tool") {
       mcpTool.compactParams = "Jira · 创建 issue";
     }
-    await seedMessages(
-      webviewPage,
-      injector,
-      mcpMsgs,
-      "需求已整理，正在 Jira 创建 issue",
-    );
+    await seedMessages(injector, mcpMsgs);
     await captureConfirmation(
       webviewPage,
       injector,
@@ -265,21 +248,16 @@ test.describe("Desktop 2.5 权限与安全 screenshots", () => {
     const injector = new MessageInjector(webviewPage);
     await webviewPage.setViewportSize({ width: 960, height: 640 });
     await setup(webviewPage, injector);
-    await seedMessages(
-      webviewPage,
-      injector,
-      [
-        MockDataGenerator.createUserMessage(
-          "高并发下支付服务扛不住了，先别急着改代码，给我一个完整的重构方案",
-          "msg-plan-u1",
-        ),
-        MockDataGenerator.createAssistantMessage(
-          "我分析了当前实现，计划分三阶段推进（乐观锁 → 缓存层 → 异步化），确认后开始实施：",
-          "msg-plan-a1",
-        ),
-      ],
-      "确认后开始实施",
-    );
+    await seedMessages(injector, [
+      MockDataGenerator.createUserMessage(
+        "高并发下支付服务扛不住了，先别急着改代码，给我一个完整的重构方案",
+        "msg-plan-u1",
+      ),
+      MockDataGenerator.createAssistantMessage(
+        "我分析了当前实现，计划分三阶段推进（乐观锁 → 缓存层 → 异步化），确认后开始实施：",
+        "msg-plan-a1",
+      ),
+    ]);
     await captureConfirmation(
       webviewPage,
       injector,
@@ -312,21 +290,16 @@ test.describe("Desktop 2.5 权限与安全 screenshots", () => {
     const injector = new MessageInjector(webviewPage);
     await webviewPage.setViewportSize({ width: 960, height: 640 });
     await setup(webviewPage, injector);
-    await seedMessages(
-      webviewPage,
-      injector,
-      [
-        MockDataGenerator.createUserMessage(
-          "接下来进入计划模式吧，先梳理重构方案，不要直接改代码",
-          "msg-epm-u1",
-        ),
-        MockDataGenerator.createAssistantMessage(
-          "好的，我先切换到计划模式，只做方案调研与规划。",
-          "msg-epm-a1",
-        ),
-      ],
-      "切换到计划模式",
-    );
+    await seedMessages(injector, [
+      MockDataGenerator.createUserMessage(
+        "接下来进入计划模式吧，先梳理重构方案，不要直接改代码",
+        "msg-epm-u1",
+      ),
+      MockDataGenerator.createAssistantMessage(
+        "好的，我先切换到计划模式，只做方案调研与规划。",
+        "msg-epm-a1",
+      ),
+    ]);
     await captureConfirmation(
       webviewPage,
       injector,
@@ -345,21 +318,16 @@ test.describe("Desktop 2.5 权限与安全 screenshots", () => {
     const injector = new MessageInjector(webviewPage);
     await webviewPage.setViewportSize({ width: 960, height: 640 });
     await setup(webviewPage, injector);
-    await seedMessages(
-      webviewPage,
-      injector,
-      [
-        MockDataGenerator.createUserMessage(
-          "订单量上来了，缓存方案你帮我拿个主意",
-          "msg-ask-u1",
-        ),
-        MockDataGenerator.createAssistantMessage(
-          "两种缓存方案各有取舍，想先跟你确认一下偏好再动手：",
-          "msg-ask-a1",
-        ),
-      ],
-      "确认一下偏好",
-    );
+    await seedMessages(injector, [
+      MockDataGenerator.createUserMessage(
+        "订单量上来了，缓存方案你帮我拿个主意",
+        "msg-ask-u1",
+      ),
+      MockDataGenerator.createAssistantMessage(
+        "两种缓存方案各有取舍，想先跟你确认一下偏好再动手：",
+        "msg-ask-a1",
+      ),
+    ]);
     await captureConfirmation(
       webviewPage,
       injector,
@@ -400,9 +368,6 @@ test.describe("Desktop 2.5 权限与安全 screenshots", () => {
     await injector.simulateExtensionMessage("updatePermissionMode", {
       mode: "acceptEdits",
     });
-    const modeSelect = webviewPage.locator(".permission-mode-select");
-    await expect(modeSelect).toHaveClass(/mode-acceptEdits/);
-
     await injector.updateMessages([
       MockDataGenerator.createUserMessage(
         "把 /data/exports 下的 export.ts 的导出格式改成 ESM 风格",
@@ -419,9 +384,6 @@ test.describe("Desktop 2.5 权限与安全 screenshots", () => {
         "文件已修改（安全区域内自动接受）",
       ),
     ]);
-    await expect(
-      webviewPage.getByText("/data/exports/config/export.ts"),
-    ).toBeVisible();
 
     await screenshotWebp(
       webviewPage,

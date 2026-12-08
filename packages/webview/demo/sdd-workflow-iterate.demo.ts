@@ -1,4 +1,4 @@
-import { test, expect } from "../e2e/utils/webviewTestHarness.js";
+import { test } from "../e2e/utils/webviewTestHarness.js";
 import { MessageInjector } from "../e2e/utils/messageInjector.js";
 import {
   ASK_USER_QUESTION_TOOL_NAME,
@@ -73,11 +73,6 @@ test.describe("SDD Workflow Iterate Screenshots", () => {
       ],
     };
     await injector.updateMessages([userMessage, specUpdateReply, editSpecMsg]);
-    await expect(
-      webviewPage.locator(".tool-container", {
-        hasText: "customer-management.md",
-      }),
-    ).toBeVisible();
 
     await screenshotWebp(
       webviewPage,

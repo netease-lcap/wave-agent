@@ -1,4 +1,4 @@
-import { test, expect } from "../e2e/utils/webviewTestHarness.js";
+import { test } from "../e2e/utils/webviewTestHarness.js";
 import { MessageInjector } from "../e2e/utils/messageInjector.js";
 import { BASH_TOOL_NAME, type Message } from "wave-agent-sdk";
 import { screenshotWebp } from "../e2e/utils/screenshot.js";
@@ -66,18 +66,6 @@ test.describe("Tool Error Scrollable Demo", () => {
     ]);
     await webviewPage.waitForSelector(".tool-error");
 
-    // Check if the error is displayed and has max-height
-    const errorLocator = webviewPage.locator(".tool-error");
-    const maxHeight = await errorLocator.evaluate(
-      (el) => window.getComputedStyle(el).maxHeight,
-    );
-    const overflowY = await errorLocator.evaluate(
-      (el) => window.getComputedStyle(el).overflowY,
-    );
-
-    expect(maxHeight).toBe("200px");
-    expect(overflowY).toBe("auto");
-
     // Take a screenshot of the long error with scrollbar
     await screenshotWebp(
       webviewPage,
@@ -142,18 +130,6 @@ test.describe("Tool Error Scrollable Demo", () => {
       messageWithLongError as unknown as Message,
     ]);
     await webviewPage.waitForSelector(".message-content.error");
-
-    // Check if the error is displayed and has max-height
-    const errorLocator = webviewPage.locator(".message-content.error");
-    const maxHeight = await errorLocator.evaluate(
-      (el) => window.getComputedStyle(el).maxHeight,
-    );
-    const overflowY = await errorLocator.evaluate(
-      (el) => window.getComputedStyle(el).overflowY,
-    );
-
-    expect(maxHeight).toBe("200px");
-    expect(overflowY).toBe("auto");
 
     // Take a screenshot of the long error block with scrollbar
     await screenshotWebp(

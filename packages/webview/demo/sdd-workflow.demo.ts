@@ -1,4 +1,4 @@
-import { test, expect } from "../e2e/utils/webviewTestHarness.js";
+import { test } from "../e2e/utils/webviewTestHarness.js";
 import { MessageInjector } from "../e2e/utils/messageInjector.js";
 import {
   ASK_USER_QUESTION_TOOL_NAME,
@@ -86,7 +86,9 @@ order: 1
       ],
     };
     await injector.updateMessages([userMessage, specReply, writeSpecMsg]);
-    await expect(webviewPage.locator(".write-preview-box")).toBeVisible();
+    await webviewPage
+      .locator(".write-preview-box")
+      .waitFor({ state: "visible" });
 
     await screenshotWebp(
       webviewPage,

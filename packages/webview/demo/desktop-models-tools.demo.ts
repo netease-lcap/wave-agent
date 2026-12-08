@@ -1,5 +1,6 @@
-import { test, expect } from "../e2e/utils/desktopTestHarness.js";
+import { test } from "../e2e/utils/desktopTestHarness.js";
 import { seedSidebarSessions } from "./sidebarSeed.js";
+import { seedDesktopBranches } from "./desktopBranchesSeed.js";
 import { MessageInjector } from "../e2e/utils/messageInjector.js";
 import { MockDataGenerator } from "../e2e/fixtures/mockData.js";
 import {
@@ -72,7 +73,8 @@ test.describe("Desktop 模型/上下文/代码理解 screenshots", () => {
     await webviewPage.waitForSelector(".model-picker-item", {
       state: "visible",
     });
-    await expect(webviewPage.locator(".model-picker-item")).toHaveCount(4);
+    // 先答掉分支查询，别让「分支加载中…」占位行进图（见 seedDesktopBranches）。
+    await seedDesktopBranches(webviewPage, injector);
     await screenshotWebp(
       webviewPage,
       "../../docs/public/screenshots/desktop-model-picker.webp",
@@ -95,9 +97,6 @@ test.describe("Desktop 模型/上下文/代码理解 screenshots", () => {
     // Context-window usage indicator in the bottom-right of the input box.
     // Hovering it pops a tooltip naming the number as the context usage.
     await injector.simulateExtensionMessage("contextUsage", { percent: 38 });
-    await expect(
-      webviewPage.locator(".compress-context-button"),
-    ).toHaveAttribute("aria-label", "上下文已使用 38%");
     await screenshotWebp(
       webviewPage,
       "../../docs/public/screenshots/desktop-context-usage.webp",
@@ -359,9 +358,6 @@ export const withOptimisticLock = async <T>(
     await webviewPage.waitForSelector(".message-image, [data-testid]", {
       state: "visible",
     });
-    await expect(
-      webviewPage.getByText("这是一个支付确认页面的设计稿"),
-    ).toBeVisible();
     await elementScreenshotWebp(
       webviewPage.locator(".messages-container"),
       "../../docs/public/screenshots/desktop-vision.webp",

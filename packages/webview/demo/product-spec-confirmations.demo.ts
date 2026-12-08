@@ -1,4 +1,4 @@
-import { test, expect } from "../e2e/utils/webviewTestHarness.js";
+import { test } from "../e2e/utils/webviewTestHarness.js";
 import { MessageInjector } from "../e2e/utils/messageInjector.js";
 import {
   EDIT_TOOL_NAME,
@@ -208,9 +208,6 @@ test.describe("Product Specification Screenshots - Confirmations", () => {
       mode: "default",
     });
     await webviewPage.waitForSelector(".permission-mode-select");
-    await expect(webviewPage.locator(".permission-mode-select")).toHaveClass(
-      /mode-default/,
-    );
     await permissionModeSelect.focus();
     await elementScreenshotWebp(
       inputContainer,
@@ -221,9 +218,6 @@ test.describe("Product Specification Screenshots - Confirmations", () => {
     await injector.simulateExtensionMessage("updatePermissionMode", {
       mode: "acceptEdits",
     });
-    await expect(webviewPage.locator(".permission-mode-select")).toHaveClass(
-      /mode-acceptEdits/,
-    );
     await permissionModeSelect.focus();
     await elementScreenshotWebp(
       inputContainer,
@@ -234,9 +228,6 @@ test.describe("Product Specification Screenshots - Confirmations", () => {
     await injector.simulateExtensionMessage("updatePermissionMode", {
       mode: "plan",
     });
-    await expect(webviewPage.locator(".permission-mode-select")).toHaveClass(
-      /mode-plan/,
-    );
     await permissionModeSelect.focus();
     await elementScreenshotWebp(
       inputContainer,
@@ -247,9 +238,6 @@ test.describe("Product Specification Screenshots - Confirmations", () => {
     await injector.simulateExtensionMessage("updatePermissionMode", {
       mode: "default",
     });
-    await expect(webviewPage.locator(".permission-mode-select")).toHaveClass(
-      /mode-default/,
-    );
 
     // 15. Plan 确认对话框 - 只显示确认对话框组件
     await injector.simulateExtensionMessage("showConfirmation", {

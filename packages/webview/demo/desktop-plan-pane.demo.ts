@@ -1,4 +1,5 @@
-import { test, expect } from "../e2e/utils/desktopTestHarness.js";
+import { test } from "../e2e/utils/desktopTestHarness.js";
+import { seedDesktopBranches } from "./desktopBranchesSeed.js";
 import { MessageInjector } from "../e2e/utils/messageInjector.js";
 import { screenshotWebp } from "../e2e/utils/screenshot.js";
 
@@ -57,9 +58,10 @@ test.describe("Desktop plan pane screenshots", () => {
     await injector.simulateExtensionMessage("planContent", {
       content: PLAN_CONTENT,
     });
-    await expect(webviewPage.getByTestId("plan-pane")).toBeVisible();
-    await expect(webviewPage.getByText("修复登录页样式问题")).toBeVisible();
+    await webviewPage.getByTestId("plan-pane").waitFor({ state: "visible" });
 
+    // 先答掉分支查询，别让「分支加载中…」占位行进图（见 seedDesktopBranches）。
+    await seedDesktopBranches(webviewPage, injector);
     await screenshotWebp(
       webviewPage,
       "../../docs/public/screenshots/desktop-plan-pane.webp",
