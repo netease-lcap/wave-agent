@@ -376,6 +376,18 @@ wave -w my-feature
 
 通过 `/mcp` 管理 MCP（Model Context Protocol）服务器连接，扩展 AI 的外部工具能力。支持在项目根目录的 `.mcp.json` 中配置，或通过 `--mcp-config` 命令行传入。
 
+需要登录的远程服务器（如 `https://mcp.plane.so/http/mcp`）走标准 OAuth：首次连接返回 401 时，会话里给出授权链接（设置页「MCP 服务」显示「需要授权」+「去授权」），浏览器完成登录后 token 落到 `~/.wave/mcp-oauth.json`（权限 0600），此后每个会话零配置可用、过期自动刷新。
+
+在没有浏览器、或在远端主机上时，用子命令完成同一件事：
+
+```bash
+wave mcp login <名字>                # 授权链接打印到 stdout，回调监听保持打开
+wave mcp login <名字> --no-browser    # 不尝试拉起浏览器，只打印链接
+wave mcp logout <名字>               # 忘掉本机凭据（配置里的服务器条目保留）
+```
+
+守护/自动化场景通常这样接力：在远端主机上 `wave mcp login plane` 拿到 URL，在自己机器的浏览器里打开，登录完成后把回调地址粘回终端——凭据就落在远端主机上。
+
 ### 7.8 插件系统 {#plugin}
 
 通过插件扩展 AI 的 Skill 和命令。支持插件市场的发现、安装和管理，插件可在 user、project、local 三种作用域下激活。

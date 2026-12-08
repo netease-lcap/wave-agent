@@ -18,6 +18,7 @@ import type {
   Message,
   MessageBlock,
   McpServerStatus,
+  McpOAuthClearResult,
   BackgroundTask,
   Task,
   SlashCommand,
@@ -237,6 +238,15 @@ export interface ChatContextType {
   mcpServers: McpServerStatus[];
   connectMcpServer: (serverName: string) => Promise<boolean>;
   disconnectMcpServer: (serverName: string) => Promise<boolean>;
+  /** Authenticate / re-authenticate: forget the stored token, start a flow. */
+  reauthorizeMcpServer: (serverName: string) => Promise<boolean>;
+  /** Finish a running flow with a pasted callback URL (or a bare code). */
+  completeMcpAuthorization: (
+    serverName: string,
+    value: string,
+  ) => Promise<boolean>;
+  /** Revoke where possible, then delete this machine's copy. */
+  clearMcpAuthorization: (serverName: string) => Promise<McpOAuthClearResult>;
   // Background tasks
   backgroundTasks: BackgroundTask[];
   // Workflow runs
@@ -1981,6 +1991,36 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({
     return (await agentRef.current?.disconnectMcpServer(serverName)) ?? false;
   }, []);
 
+  // Authorization actions the MCP panel drives in place (spec ecosystem/mcp.md
+  // 场景 28). All three are plain Agent calls: the panel owns the interaction,
+  // the SDK owns the flow and the credential file, so there is no second
+  // implementation of OAuth in the CLI.
+  const reauthorizeMcpServer = useCallback(async (serverName: string) => {
+    return (await agentRef.current?.reauthorizeMcpServer(serverName)) ?? false;
+  }, []);
+
+  const completeMcpAuthorization = useCallback(
+    async (serverName: string, value: string) => {
+      const result = await agentRef.current?.completeMcpAuthorization(
+        serverName,
+        value,
+      );
+      return result?.ok ?? false;
+    },
+    [],
+  );
+
+  const clearMcpAuthorization = useCallback(async (serverName: string) => {
+    return (
+      (await agentRef.current?.clearMcpAuthorization(serverName)) ?? {
+        ok: false,
+        revoked: false,
+        kept: 0,
+        error: "会话还没有准备好",
+      }
+    );
+  }, []);
+
   // Background task management methods - delegate to Agent
   const getBackgroundTaskOutput = useCallback((taskId: string) => {
     if (!agentRef.current) return null;
@@ -2277,6 +2317,9 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({
     mcpServers: mcpServerStatuses,
     connectMcpServer,
     disconnectMcpServer,
+    reauthorizeMcpServer,
+    completeMcpAuthorization,
+    clearMcpAuthorization,
     backgroundTasks,
     workflowRuns,
     getWorkflowAgentActivity,

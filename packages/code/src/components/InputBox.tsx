@@ -35,6 +35,7 @@ import { MOD_PROMPT_HINT_DEBOUNCE_MS } from "wave-agent-sdk";
 
 import type {
   McpServerStatus,
+  McpOAuthClearResult,
   SlashCommand,
   HookEventConfig,
 } from "wave-agent-sdk";
@@ -62,6 +63,13 @@ export interface InputBoxProps {
   mcpServers?: McpServerStatus[];
   connectMcpServer?: (serverName: string) => Promise<boolean>;
   disconnectMcpServer?: (serverName: string) => Promise<boolean>;
+  /** 面板内授权：发起/重新发起、粘贴回调、清除（spec ecosystem/mcp.md 场景 28）。 */
+  reauthorizeMcpServer?: (serverName: string) => Promise<boolean>;
+  completeMcpAuthorization?: (
+    serverName: string,
+    value: string,
+  ) => Promise<boolean>;
+  clearMcpAuthorization?: (serverName: string) => Promise<McpOAuthClearResult>;
   // Slash Command related properties
   slashCommands?: SlashCommand[];
   hasSlashCommand?: (commandId: string) => boolean;
@@ -86,6 +94,14 @@ export const InputBox: React.FC<InputBoxProps> = ({
   mcpServers = [],
   connectMcpServer = async () => false,
   disconnectMcpServer = async () => false,
+  reauthorizeMcpServer = async () => false,
+  completeMcpAuthorization = async () => false,
+  clearMcpAuthorization = async () => ({
+    ok: false,
+    revoked: false,
+    kept: 0,
+    error: "授权能力不可用",
+  }),
   slashCommands = [],
   hasSlashCommand = () => false,
   hooks = {},
@@ -455,6 +471,9 @@ export const InputBox: React.FC<InputBoxProps> = ({
           servers={mcpServers}
           onConnectServer={connectMcpServer}
           onDisconnectServer={disconnectMcpServer}
+          onAuthorizeServer={reauthorizeMcpServer}
+          onCompleteAuthorization={completeMcpAuthorization}
+          onClearAuthorization={clearMcpAuthorization}
         />
       )}
 

@@ -771,6 +771,16 @@ export class AgentBridge {
         return this.connectMcpServer(p.serverName as string, sessionId);
       case "disconnectMcpServer":
         return this.disconnectMcpServer(p.serverName as string, sessionId);
+      case "completeMcpAuthorization":
+        return this.completeMcpAuthorization(
+          p.serverName as string,
+          p.value as string,
+          sessionId,
+        );
+      case "reauthorizeMcpServer":
+        return this.reauthorizeMcpServer(p.serverName as string, sessionId);
+      case "clearMcpAuthorization":
+        return this.clearMcpAuthorization(p.serverName as string, sessionId);
       case "removeMcpServer":
         return this.removeMcpServer(
           p.scope as "user" | "project",
@@ -2993,6 +3003,44 @@ export class AgentBridge {
     const entry = this.requireSession(sessionId);
     const success = await entry.agent.disconnectMcpServer(serverName);
     return { success };
+  }
+
+  /**
+   * Pasted callback URL / code for an MCP authorization in flight. The flow lives
+   * in the session's own agent (the loopback listener belongs to it), so this
+   * must reach that session — not a fresh `McpOAuthService` like the standalone
+   * `wave mcp login` uses.
+   */
+  private async completeMcpAuthorization(
+    serverName: string,
+    value: string,
+    sessionId?: string,
+  ): Promise<{ ok: boolean; error?: string }> {
+    const entry = this.requireSession(sessionId);
+    return await entry.agent.completeMcpAuthorization(serverName, value);
+  }
+
+  private async reauthorizeMcpServer(
+    serverName: string,
+    sessionId?: string,
+  ): Promise<{ success: boolean }> {
+    const entry = this.requireSession(sessionId);
+    const success = await entry.agent.reauthorizeMcpServer(serverName);
+    return { success };
+  }
+
+  private async clearMcpAuthorization(
+    serverName: string,
+    sessionId?: string,
+  ): Promise<{
+    ok: boolean;
+    revoked: boolean;
+    kept: number;
+    note?: string;
+    error?: string;
+  }> {
+    const entry = this.requireSession(sessionId);
+    return await entry.agent.clearMcpAuthorization(serverName);
   }
 
   private async removeMcpServer(

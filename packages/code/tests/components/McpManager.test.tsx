@@ -13,7 +13,19 @@ import {
   McpManager,
   McpManagerProps,
 } from "../../src/components/McpManager.js";
-import { McpServerStatus } from "wave-agent-sdk";
+import { McpServerStatus, type McpOAuthClearResult } from "wave-agent-sdk";
+
+// The panel really opens the browser and really writes the OSC 52 sequence when
+// a flow produces a URL; a unit test must do neither (xdg-open would spawn, and
+// the clipboard sequence would land in the test runner's stdout).
+const h = vi.hoisted(() => ({
+  openBrowser: vi.fn(),
+  setClipboardText: vi.fn(async () => true),
+}));
+vi.mock("../../src/commands/mcp.js", () => ({ openBrowser: h.openBrowser }));
+vi.mock("../../src/utils/clipboard.js", () => ({
+  setClipboardText: h.setClipboardText,
+}));
 
 // Mock server data
 const mockServers: McpServerStatus[] = [
@@ -59,6 +71,13 @@ describe("McpManager", () => {
   let mockOnCancel: Mock<() => void>;
   let mockOnConnectServer: Mock<(serverName: string) => Promise<boolean>>;
   let mockOnDisconnectServer: Mock<(serverName: string) => Promise<boolean>>;
+  let mockOnAuthorizeServer: Mock<(serverName: string) => Promise<boolean>>;
+  let mockOnCompleteAuthorization: Mock<
+    (serverName: string, value: string) => Promise<boolean>
+  >;
+  let mockOnClearAuthorization: Mock<
+    (serverName: string) => Promise<McpOAuthClearResult>
+  >;
   let defaultProps: McpManagerProps;
 
   beforeEach(() => {
@@ -70,11 +89,24 @@ describe("McpManager", () => {
       .fn<(serverName: string) => Promise<boolean>>()
       .mockResolvedValue(true);
 
+    mockOnAuthorizeServer = vi
+      .fn<(serverName: string) => Promise<boolean>>()
+      .mockResolvedValue(true);
+    mockOnCompleteAuthorization = vi
+      .fn<(serverName: string, value: string) => Promise<boolean>>()
+      .mockResolvedValue(true);
+    mockOnClearAuthorization = vi
+      .fn<(serverName: string) => Promise<McpOAuthClearResult>>()
+      .mockResolvedValue({ ok: true, revoked: false, kept: 0 });
+
     defaultProps = {
       onCancel: mockOnCancel,
       servers: mockServers,
       onConnectServer: mockOnConnectServer,
       onDisconnectServer: mockOnDisconnectServer,
+      onAuthorizeServer: mockOnAuthorizeServer,
+      onCompleteAuthorization: mockOnCompleteAuthorization,
+      onClearAuthorization: mockOnClearAuthorization,
     };
   });
 
@@ -533,5 +565,173 @@ describe("McpManager", () => {
 
       expect(lastFrame()).toContain("⟳");
     });
+  });
+});
+
+describe("McpManager — OAuth authorization in the panel", () => {
+  const AUTH_URL = "https://auth.example.com/authorize?client_id=abc&state=xyz";
+  const CALLBACK_URL = "http://127.0.0.1:45123/callback?code=xyz789&state=abc";
+
+  const authServer: McpServerStatus = {
+    name: "vault",
+    config: { url: "https://vault.example.com/mcp" },
+    originalUrl: "https://vault.example.com/mcp",
+    status: "error",
+    auth: { state: "required", url: AUTH_URL },
+  };
+
+  let props: McpManagerProps;
+  let onAuthorize: Mock<(serverName: string) => Promise<boolean>>;
+  let onComplete: Mock<(serverName: string, value: string) => Promise<boolean>>;
+  let onClear: Mock<(serverName: string) => Promise<McpOAuthClearResult>>;
+
+  beforeEach(() => {
+    h.openBrowser.mockClear();
+    h.setClipboardText.mockClear();
+    onAuthorize = vi.fn(async () => true);
+    onComplete = vi.fn(async () => true);
+    onClear = vi.fn(async () => ({ ok: true, revoked: true, kept: 0 }));
+    props = {
+      onCancel: vi.fn(),
+      servers: [authServer],
+      onConnectServer: vi.fn(async () => true),
+      onDisconnectServer: vi.fn(async () => true),
+      onAuthorizeServer: onAuthorize,
+      onCompleteAuthorization: onComplete,
+      onClearAuthorization: onClear,
+    };
+  });
+
+  it("offers the pending authorization URL instead of sending the user to the terminal", () => {
+    const { lastFrame } = render(<McpManager {...props} />);
+    const output = lastFrame();
+
+    expect(output).toContain("待授权");
+    expect(output).toContain(AUTH_URL);
+    // The old copy told the user this panel could not do it; that is no longer
+    // true, and the keys below are how it is done.
+    expect(output).toContain("a to authorize");
+    expect(output).toContain("c to copy link");
+    expect(output).toContain("p to paste callback");
+    expect(output).toContain("x to clear");
+  });
+
+  it("issues a new flow and opens the browser when a is pressed", async () => {
+    const { stdin, lastFrame } = render(<McpManager {...props} />);
+
+    stdin.write("a");
+    await vi.waitFor(() => expect(onAuthorize).toHaveBeenCalledWith("vault"));
+    // A URL was already waiting, so it is the one that gets opened — a
+    // re-authorization is only needed when there is nothing to open.
+    await vi.waitFor(() =>
+      expect(h.openBrowser).toHaveBeenCalledWith(AUTH_URL),
+    );
+    expect(lastFrame()).toContain("等待");
+  });
+
+  it("submits a pasted callback URL to the running flow", async () => {
+    const { stdin, lastFrame } = render(<McpManager {...props} />);
+
+    stdin.write("p");
+    await vi.waitFor(() => expect(lastFrame()).toContain("URL >"));
+
+    stdin.write(CALLBACK_URL);
+    await vi.waitFor(() => expect(lastFrame()).toContain(CALLBACK_URL));
+    stdin.write("\r");
+
+    await vi.waitFor(() =>
+      expect(onComplete).toHaveBeenCalledWith("vault", CALLBACK_URL),
+    );
+  });
+
+  it("rejects a paste that carries no authorization code", async () => {
+    const { stdin, lastFrame } = render(<McpManager {...props} />);
+
+    stdin.write("p");
+    await vi.waitFor(() => expect(lastFrame()).toContain("URL >"));
+    stdin.write("just some words");
+    await vi.waitFor(() => expect(lastFrame()).toContain("just some words"));
+    stdin.write("\r");
+
+    await vi.waitFor(() =>
+      expect(lastFrame()).toContain("这看起来不是一个地址"),
+    );
+    expect(onComplete).not.toHaveBeenCalled();
+  });
+
+  it("copies the authorization URL with c", async () => {
+    const { stdin, lastFrame } = render(<McpManager {...props} />);
+
+    stdin.write("c");
+    await vi.waitFor(() =>
+      expect(h.setClipboardText).toHaveBeenCalledWith(AUTH_URL),
+    );
+    await vi.waitFor(() => expect(lastFrame()).toContain("授权链接已复制"));
+  });
+
+  it("asks before clearing and says 撤销 only when the server confirmed it", async () => {
+    const { stdin, lastFrame } = render(<McpManager {...props} />);
+
+    stdin.write("x");
+    await vi.waitFor(() =>
+      expect(lastFrame()).toContain("清除 MCP 服务「vault」的授权？"),
+    );
+    expect(onClear).not.toHaveBeenCalled();
+
+    stdin.write("y");
+    await vi.waitFor(() => expect(onClear).toHaveBeenCalledWith("vault"));
+    await vi.waitFor(() => expect(lastFrame()).toContain("撤销了它"));
+  });
+
+  it("does not claim a revocation when the server offers no way to revoke", async () => {
+    onClear.mockResolvedValueOnce({
+      ok: true,
+      revoked: false,
+      kept: 0,
+      note: "已清除 vault 在本机的授权凭据；服务端授权可能仍然有效",
+    });
+    const { stdin, lastFrame } = render(<McpManager {...props} />);
+
+    stdin.write("x");
+    await vi.waitFor(() =>
+      expect(lastFrame()).toContain("清除 MCP 服务「vault」的授权？"),
+    );
+    stdin.write("y");
+
+    await vi.waitFor(() =>
+      expect(lastFrame()).toContain("服务端授权可能仍然有效"),
+    );
+    expect(lastFrame()).not.toContain("撤销了它");
+  });
+
+  it("offers clear authentication even when the server is connected", () => {
+    const connected: McpServerStatus = {
+      ...authServer,
+      status: "connected",
+      auth: undefined,
+      toolCount: 3,
+    };
+    const { lastFrame } = render(
+      <McpManager {...props} servers={[connected]} />,
+    );
+
+    expect(lastFrame()).toContain("x to clear");
+    expect(lastFrame()).toContain("d to disconnect");
+  });
+
+  it("offers nothing OAuth-related for a stdio server", () => {
+    const stdioServer: McpServerStatus = {
+      name: "shell",
+      config: { command: "npx", args: ["-y", "some-mcp"] },
+      status: "error",
+      error: "Connection failed",
+    };
+    const { lastFrame } = render(
+      <McpManager {...props} servers={[stdioServer]} />,
+    );
+
+    expect(lastFrame()).not.toContain("a to authorize");
+    expect(lastFrame()).not.toContain("x to clear");
+    expect(lastFrame()).toContain("c to connect");
   });
 });
