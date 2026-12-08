@@ -1,6 +1,7 @@
 import type { Message, MessageBlock, ToolBlock } from "wave-agent-sdk";
 import {
   EXIT_PLAN_MODE_TOOL_NAME,
+  POLL_TOOL_NAME,
   SEND_USER_FILE_TOOL_NAME,
 } from "wave-agent-sdk";
 
@@ -367,9 +368,14 @@ const projectRound = (
         // the webview's card header was reported for (2026-12-15, same
         // judgement here). A call that is done keeps the label: no falling back
         // to `Thinking` between two calls.
+        // `Poll` is the wait of the REPL's async lane (a dispatched script has
+        // not come back yet): naming it says nothing, so the line stays on the
+        // last call that actually did something — the same exception the
+        // webview's card header makes (spec ui/focus-view.md 场景 3).
         if (
           block.type === "tool" &&
           block.name &&
+          block.name !== POLL_TOOL_NAME &&
           block.stage !== "start" &&
           block.stage !== "streaming"
         ) {
