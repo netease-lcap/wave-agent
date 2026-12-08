@@ -2884,6 +2884,45 @@ describe("remote page shim", () => {
     });
   });
 
+  test("a worktree creation is not charged the 20 s read budget", async () => {
+    const { page } = await openPage();
+
+    page.api.postMessage({
+      command: "newSessionCreate",
+      workdir: "/repo",
+      useWorktree: true,
+      baseBranch: "main",
+      requestId: "mk-slow",
+    });
+    await flush();
+    expect(page.socket.framesFor("createWorktree")).toHaveLength(1);
+
+    // 20 s of silence is exactly what a real `git worktree add` looks like on a
+    // big repository (measured 16.7-18.0 s on this machine, 24.0 s cold), so the
+    // 「超时（中继或电脑侧没有响应）」 budget must not be spent on it — see
+    // SLOW_WRITE_METHODS in the shim. A false timeout is not just a wrong
+    // message: the page abandons the flow, and the worktree the machine did
+    // finish is left behind with no session.
+    await vi.advanceTimersByTimeAsync(20000);
+    await flush();
+    expect(
+      page.posted.some((m) => m.command === "newSessionCreateFailed"),
+    ).toBe(false);
+    // …and the page does not fire the request a second time on its own.
+    expect(page.socket.framesFor("createWorktree")).toHaveLength(1);
+
+    // The reply lands whenever the checkout finishes, and the flow continues.
+    await page.answer("createWorktree", {
+      name: "warm-bear",
+      path: "/repo/.wave/worktrees/warm-bear",
+      branch: "warm-bear",
+      repoRoot: "/repo",
+    });
+    expect(page.socket.framesFor("initialize")[0].params).toMatchObject({
+      workdir: "/repo/.wave/worktrees/warm-bear",
+    });
+  });
+
   test("a refused creation leaves the page where it was, with the reason said", async () => {
     const { page } = await openPage();
     const pulls = page.requests("getMessages");
