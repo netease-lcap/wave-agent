@@ -143,7 +143,6 @@ export const remoteWire = {
     const trimmed = toolBlockUpdateForUi(params);
     if (trimmed.stage !== "streaming") return trimmed;
     const { parameters, ...rest } = trimmed;
-    void parameters;
     return rest;
   },
 

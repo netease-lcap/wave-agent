@@ -242,7 +242,6 @@ export function planConclusion(
       // 编译期穷尽性检查：仓内新增 AccountBillingDegradeReason 却忘了处理时，这里会编译失败。
       // （跨仓拦不住：后端先加枚举、客户端后发版，所以这条兜底不能省。）
       const _exhaustive: never = billing.reason;
-      void _exhaustive;
       // 未知原因照渲染、按琥珀（沿用本函数的分档规则：按「会不会自愈」分）。未知原因不预设
       // 「需人工干预」（那是 error 那档的语义），避免无谓制造焦虑。
       console.warn("未知 billing.reason，已按兜底文案渲染:", billing.reason);

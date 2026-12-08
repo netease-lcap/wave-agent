@@ -55,7 +55,6 @@ export function toolBlockUpdateForUi(
 ): ToolBlockUpdateCallbackParams {
   if (!params.images || params.images.length === 0) return params;
   const { images, ...rest } = params;
-  void images;
   return rest;
 }
 
@@ -108,6 +107,5 @@ function hasImages(block: ToolBlock): boolean {
 
 function withoutImages(block: ToolBlock): ToolBlock {
   const { images, ...rest } = block;
-  void images;
   return rest;
 }
