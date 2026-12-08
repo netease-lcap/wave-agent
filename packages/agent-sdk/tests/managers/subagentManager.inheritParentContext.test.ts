@@ -295,6 +295,8 @@ describe("SubagentManager - inheritParentContext", () => {
 describe("SlashCommandManager - /subtask", () => {
   let addNoticeBlock: ReturnType<typeof vi.fn>;
   let addUserMessage: ReturnType<typeof vi.fn>;
+  let addToolBlockToMessage: ReturnType<typeof vi.fn>;
+  let updateToolBlock: ReturnType<typeof vi.fn>;
   let createInstance: ReturnType<typeof vi.fn>;
   let executeAgent: ReturnType<typeof vi.fn>;
   let slashCommandManager: SlashCommandManager;
@@ -306,10 +308,14 @@ describe("SlashCommandManager - /subtask", () => {
     const container = new Container();
     addNoticeBlock = vi.fn();
     addUserMessage = vi.fn().mockReturnValue("msg-receipt");
+    addToolBlockToMessage = vi.fn().mockReturnValue("block-1");
+    updateToolBlock = vi.fn();
     const messageManager = {
       getMessages: () => messages,
       addNoticeBlock,
       addUserMessage,
+      addToolBlockToMessage,
+      updateToolBlock,
       saveSession: vi.fn().mockResolvedValue(undefined),
     } as unknown as MessageManager;
     container.register("MessageManager", messageManager);
@@ -441,7 +447,7 @@ describe("SlashCommandManager - /subtask", () => {
     );
   });
 
-  it("leaves a receipt the user can see and the model is told about", async () => {
+  it("leaves a receipt as a finished Agent card on the user message", async () => {
     build(parentMessages);
 
     await slashCommandManager.executeCommand(
@@ -449,21 +455,37 @@ describe("SlashCommandManager - /subtask", () => {
       "帮我改接口\n然后跑一下测试",
     );
 
-    // The user-facing half: one line saying the fork went out, in the
-    // non-error level (a notice never reaches `convertMessagesForAPI`).
-    expect(addNoticeBlock).toHaveBeenCalledTimes(1);
-    expect(addNoticeBlock).toHaveBeenCalledWith(
-      "⑂ forked 帮我改接口 (9f2d)",
-      "info",
-    );
-
-    // The model-facing half: hidden from the transcript, read by the model.
+    // One carrier for both readers (spec `multi-agent/subtask-command.md`
+    // 场景 9/10): a user message holding a tool block that is finished on
+    // arrival — the same shape bash mode's `!cmd` and a manually started fork
+    // skill already use. No notice, no `isMeta` message.
     expect(addUserMessage).toHaveBeenCalledTimes(1);
-    const [receipt] = addUserMessage.mock.calls[0] as [
-      { content: string; isMeta?: boolean },
-    ];
-    expect(receipt.isMeta).toBe(true);
-    expect(receipt.content).toContain("帮我改接口");
-    expect(receipt.content).toContain("后台任务通知");
+    expect(addUserMessage).toHaveBeenCalledWith({
+      content: "/subtask 帮我改接口\n然后跑一下测试",
+    });
+
+    expect(addToolBlockToMessage).toHaveBeenCalledWith("msg-receipt", {
+      name: "Agent",
+      parameters: "帮我改接口\n然后跑一下测试",
+      stage: "running",
+    });
+
+    // Finished on the spot: a dispatch has no running phase to watch, and the
+    // background task id lets the card and the task panel name the same task.
+    expect(updateToolBlock).toHaveBeenCalledWith({
+      id: "block-1",
+      messageId: "msg-receipt",
+      stage: "end",
+      success: true,
+      shortResult: "帮我改接口",
+      result: expect.stringContaining("子任务已派到后台：帮我改接口（9f2d）"),
+      backgroundTaskId: "task-1",
+    });
+    // The receipt says out loud what the model must not do twice.
+    expect(
+      (updateToolBlock.mock.calls[0][0] as { result: string }).result,
+    ).toContain("不要重复做这件事");
+
+    expect(addNoticeBlock).not.toHaveBeenCalled();
   });
 });
