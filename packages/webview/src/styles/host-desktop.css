@@ -2545,7 +2545,8 @@
 }
 /* 文件夹 / 文件图标（1029 第十三轮）：原先和箭头一样是 codicon 字体字形，
    设计师评论「展开收起文件夹和以下保持一致」「文件图标和以下保持一致」——分别指
-   侧栏会话分组头的 FolderIcon 与文件标签页的 PanelKindIcon kind="file"。现在两处
+   侧栏会话分组头的 FolderIcon 与文件标签页的 PanelKindIcon kind="file"（分组头那颗
+   已在 2026-12-14 随「组头对齐 CC」移除，本文件树的两颗仍是同一套矢量）。现在两处
    直接用那两颗官方矢量（同一个组件、同一份设计源路径、同一 1.4 描边）。
    几何零变化：改前 codicon 的被 globals.css 的 `.codicon{font-size:16px}` 覆盖
    （FilePane.css 的 13px 实际没生效），盒本来就是 16×16 —— 实测名字 x 与行高逐值

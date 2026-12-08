@@ -466,7 +466,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
                     <span className="file-tree-caret" aria-hidden="true" />
                   )}
                   {/* 文件夹 / 文件图标（1029 第十三轮）：桌面端换成产品里已在用的两颗
-                      官方矢量 —— 目录 = FolderIcon（与侧栏会话分组头、工作目录下拉同一颗，
+                      官方矢量 —— 目录 = FolderIcon（与工作目录下拉同一颗，
                       展开 / 收起就是文件夹开合），文件 = 按文件类型解析的 FileTypeIcon
                       （spec「文件行按类型显示图标」；数据来自 @pierre/trees 的图标集，
                       与 Claude 桌面端文件树同一套图形/配色）。codicon 是字体字形：笔画由字体

@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect, RefObject } from "react";
 import { Tooltip } from "./Tooltip";
 import { ChevronIcon } from "./ChevronIcon";
-import { FolderIcon } from "./FolderIcon";
+import { PanelKindIcon } from "./PanelKindIcon";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { SessionRenameDialog } from "./SessionRenameDialog";
 import { AccountCard, type AccountCardAccount } from "./AccountCard";
@@ -68,6 +68,50 @@ export const WORKTREE_CHANGES_TIMEOUT_MS = 8000;
 const GroupChevron: React.FC<{ expanded: boolean }> = ({ expanded }) => (
   <ChevronIcon expanded={expanded} className="desktop-session-group-chevron" />
 );
+
+/** 放不下就淡出，不画省略号（对齐 CC 的 dframe-fade-label）。
+ *
+ *  CC 侧栏里这类「一行放不下的文字」不走 text-overflow: ellipsis：组头是
+ *  dframe-fade-label（卷 A shared-18-B81GVIH5.js 的 CE，mask 常量 pE =
+ *  linear-gradient(to right, black calc(100% - 24px), transparent 100%)，只在
+ *  [data-overflowing] 时挂），会话标题同样是渐隐而不是「…」。所以这层把
+ *  「量溢出 + 打标记」抽出来，class 由调用方给：
+ *   - 组头：.desktop-session-group-label（目录名 + 主机名整段一起淡出）
+ *   - 会话标题：.desktop-session-title
+ *  溢出与否只能真布局量（scrollWidth > clientWidth），两种变化都要重判：
+ *  容器尺寸（拖动侧栏 / 折叠）走 ResizeObserver，文案换掉时容器尺寸不变，
+ *  所以再挂一个 MutationObserver 看子节点与文本。 */
+const FadeLabel: React.FC<{
+  className: string;
+  children: React.ReactNode;
+}> = ({ className, children }) => {
+  const ref = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const sync = () => {
+      el.toggleAttribute("data-overflowing", el.scrollWidth > el.clientWidth);
+    };
+    sync();
+    const resize = new ResizeObserver(sync);
+    resize.observe(el);
+    const mutation = new MutationObserver(sync);
+    mutation.observe(el, {
+      childList: true,
+      characterData: true,
+      subtree: true,
+    });
+    return () => {
+      resize.disconnect();
+      mutation.disconnect();
+    };
+  }, []);
+  return (
+    <span ref={ref} className={className}>
+      {children}
+    </span>
+  );
+};
 
 /** Row menu anchored under a session row's "更多" button (fixed positioning
  *  escapes the sidebar's overflow:hidden). 并排打开 + 重命名 + 删除会话 —
@@ -619,9 +663,9 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
               to the row's right-end 24px slot (Figma 13656:5470), rendered as a
               sibling after this button.
             */}
-            <span className="desktop-session-title">
+            <FadeLabel className="desktop-session-title">
               {session.title || "新对话"}
-            </span>
+            </FadeLabel>
             {/*
               目录缺失缀标（spec desktop-sessions.md「会话目录缺失后的恢复（换文件夹
               继续）」场景 1）：标题后面的行内缀标，**不是**行右端那个 24px 状态槽——
@@ -946,27 +990,38 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
                   aria-label={`${expanded ? "收起分组" : "展开分组"} ${dirName(group.workdir)}`}
                   title={group.workdir}
                 >
-                  {/* 1029 评论：「在项目名称前面添加个文件夹图标，展开收起跟随变化，
-                      后面的三角仅仅鼠标 hover 时显示，下方对话标题也做相应的缩进」。
-                      图标用设计源矢量 FolderIcon（与工作目录下拉同一颗）；展开/收起
-                      靠文件夹开合表达，chevron 交给 CSS 只在 hover / 键盘聚焦时淡入，
-                      状态仍由本按钮的 aria-expanded 暴露给读屏。 */}
-                  <FolderIcon
-                    expanded={expanded}
-                    className="desktop-session-group-folder"
-                  />
-                  <span className="desktop-session-group-name">
-                    {dirName(group.workdir)}
-                  </span>
-                  <GroupChevron expanded={expanded} />
-                  {group.host !== "local" && (
-                    <span
-                      className="desktop-session-group-host"
-                      title={group.hostLabel ?? group.host}
-                    >
-                      {group.hostLabel ?? group.host}
+                  {/* 2026-12-14 按用户「对齐 CC」的要求去掉了项目名前的文件夹图标：
+                      CC 的组头只有一段文字（hover 才出 caret），没有类别图标。展开/
+                      收起改由本按钮的 aria-expanded 暴露给读屏，视觉上靠 hover / 键盘
+                      聚焦时淡入的 chevron（1029 评论原话里的「加个文件夹图标」随本轮
+                      移除，「展开收起跟随变化」由 chevron 的朝向接住）。 */}
+                  {/* 「目录名 · 主机名」同属一段文字：放不下时整段在末尾淡出，
+                      不画省略号（对齐 CC 组头，见 GroupFadeLabel）。终端图标与
+                      chevron 是图形、不参与淡出，留在这一段之外。 */}
+                  <FadeLabel className="desktop-session-group-label">
+                    <span className="desktop-session-group-name">
+                      {dirName(group.workdir)}
                     </span>
+                    {group.host !== "local" && (
+                      <span
+                        className="desktop-session-group-host"
+                        title={group.hostLabel ?? group.host}
+                      >
+                        {/* 分隔符跟着名字走（对齐 CC 组头「目录 · 主机」的写法），
+                            不占 flex gap：点与主机名同属一段文字，一起收缩。 */}
+                        {"· "}
+                        {group.hostLabel ?? group.host}
+                      </span>
+                    )}
+                  </FadeLabel>
+                  {group.host !== "local" && (
+                    <PanelKindIcon
+                      kind="terminal"
+                      size={14}
+                      className="desktop-session-group-host-icon"
+                    />
                   )}
+                  <GroupChevron expanded={expanded} />
                 </button>
                 {/* 行尾「新建对话」（spec desktop-sessions.md「侧栏分组标题上直接
                     新建对话」场景 1/2）：以本分组的主机 + 目录在当前分屏开新会话，

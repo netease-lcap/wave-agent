@@ -349,10 +349,15 @@ html[data-theme="dark"] .desktop-sidebar-new-chat.is-active {
   /* 内衬与 gap 也算折叠命中区（旧实现里它们属于那颗折叠按钮自身）。 */
   cursor: pointer;
   border-radius: 8px; /* 随统一几何 6 → 8 */
-  /* Figma 13656:5470「Heading 2 项目1」：14/500 #6C7076 */
-  font-size: 14px;
-  color: #6c7076;
-  font-weight: 500;
+  /* 2026-12-14 对齐 CC 桌面端的组头：字号 14 → 13、字重 500 → 400、字色换成更浅
+     一档（浅色 #8B8F95，深色见下面 dark 档）。CC 那一行是
+     text-[length:var(--df-group-font)]（comfortable 档 = 13px）+ font-normal +
+     text-muted —— 卷 A shared-18-B81GVIH5.js 的 kE、shared-styles-ByOod88T.css
+     的 --df-group-font: 13px。同级会话标题仍是 14px，层次靠这一档拉开。
+     （改前是 Figma 13656:5470「Heading 2 项目1」的 14/500 #6C7076。） */
+  font-size: 13px;
+  color: #8b8f95;
+  font-weight: 400;
   line-height: 22px;
   user-select: none;
 }
@@ -434,103 +439,92 @@ html[data-theme="dark"] .desktop-sidebar-new-chat.is-active {
 .desktop-session-group-header:focus-visible .desktop-session-group-chevron {
   opacity: 1;
 }
-/* 项目名前的文件夹图标（设计源矢量，展开/收起的开合就是分组状态的可视表达）。
-   1029 评论（第三批）：「图标也要和创作集的图标对齐」，两条分开取：
-   ① 颜色 = 导航条目图标的图标灰（`host-desktop.css` 图标清单：浅 #565A60 / 深 #9A9EA5），
-      不再跟着组头那档字色走 —— 放大对比时它比同列的创作集图标明显偏浅。
-      hover 不用单写：第三十九轮提亮家族那条 `:hover :is(svg, .codicon)` 是 (0,4,1)，
-      高于这里，鼠标移上去仍自动抬到 1 级。
-   ② 光学尺寸：设计源矢量在 16 盒里墨迹 15×14（实测 30×28 设备像素），创作集图标墨迹
-      14×13.5（28×27）⇒ 等比 15/16 ≈ 0.9333 缩到同框，墨迹左右缘落到 20.97 / 35.03
-      （导航图标 21 / 35）。用 transform 而不是改 width/height：不参与 flex 布局，
-      文案左缘仍是 44，其他一切几何零位移。
-   回退：删掉这套声明即回到「原始矢量尺寸 + 跟随组头字色」。 */
-.desktop-session-group-folder {
-  flex-shrink: 0;
-  transform: scale(0.9333);
+/* 项目名前的文件夹图标已在 2026-12-14 移除（用户「按 CC 那样」的要求：CC 的组头
+   只有一段文字 + hover 才出的 caret）。原规则（16 盒、transform: scale(0.9333)
+   与两条主题色 #565A60 / #9A9EA5）随图标一并删除，不用留兜底 —— 没有元素再挂
+   .desktop-session-group-folder。 */
+
+/* 组头「目录名 · 主机名」这一段（对齐 CC 的 dframe-fade-label）。
+
+   CC 侧栏组头不画省略号：文字放不下时由 mask-image 在末 24px 渐变淡出（卷 A
+   shared-18-B81GVIH5.js 的 CE = dframe-fade-label；它的 pE 类就是
+   linear-gradient(to right, black calc(100% - 24px), transparent 100%)，挂在
+   [data-overflowing] 上）。常开会把刚好放得下的尾巴也弄虚，所以溢出与否只能
+   真布局量（scrollWidth > clientWidth，见 GroupFadeLabel），量到才挂面具。
+
+   ⚠ 2026-12-14 起改用淡出、替掉此前的 text-overflow: ellipsis —— 旧写法有个
+   亚像素悬崖：wave-docs 实测文字 71.408px、盒子 71.375px，差 0.03px 就被
+   Chromium 画成「wave-do…」。淡出没有这个悬崖，差多少 px 就淡掉多少。 */
+.desktop-session-group-label {
+  /* 目录名 + 主机名合起来这一段：自己是一条 flex 链（内部 gap 与组头一致），
+     并作为组头里唯一可收缩的一件。 */
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
 }
-html[data-host="desktop"][data-theme="light"] .desktop-session-group-folder {
-  color: #565a60;
-}
-html[data-host="desktop"][data-theme="dark"] .desktop-session-group-folder {
-  color: #9a9ea5;
+
+.desktop-session-group-label[data-overflowing] {
+  -webkit-mask-image: linear-gradient(
+    90deg,
+    #000 calc(100% - 24px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(90deg, #000 calc(100% - 24px), transparent 100%);
 }
 
 .desktop-session-group-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
+  /* 不收缩、也不自己截断：装不下的那截交给外层的 .desktop-session-group-label
+     淡出（CC 的 dframe-fade-label 同理）。 */
+  flex: 0 0 auto;
   white-space: nowrap;
-  font-weight: 500;
 }
 
-/* 1029 评论（第三批）：「项目标题的文案要和创作集、插件市场对齐」—— 字色 / 字重与
-   导航条目文案逐值相同（`host-desktop.css` 的 `.desktop-sidebar-new-chat span`：
-   浅 #1F2329 / 深 #E6E6E6，400）。原口径是 0924 那轮的 4 级 placeholder + 500
-   （`host-desktop.css:746-755` 的字色、`:3971` 的字重），本轮按她最新一句覆盖；
-   skill `design-system.md:84` 也写明 `--cc-text-placeholder` 只给输入占位符用，
-   所以回归 1 级并不违反契约。
-   选择器带 `html[data-host][data-theme]` 是为了压过 host 层同属性那条 (0,3,0)；
-   **本轮不改 host-desktop.css**（另一个窗口正在改它），故这组规则先落在本文件。
-   回退：删掉这两条即回到「4 级字色 + 500」。 */
-html[data-host="desktop"][data-theme="light"] .desktop-session-group-name {
-  color: #1f2329;
-  font-weight: 400;
-}
-html[data-host="desktop"][data-theme="dark"] .desktop-session-group-name {
-  color: #e6e6e6;
-  font-weight: 400;
-}
+/* 2026-12-14：目录名不再单独抬回 1 级字色 —— 整段组头（目录名 + 主机名）统一跟
+   titlebar 的次级灰 + 13/400 走，与 CC 组头「一段 text-muted」的观感一致。
+   （原先是 1029 评论（第三批）「项目标题的文案要和创作集、插件市场对齐」定下的
+   浅 #1F2329 / 深 #E6E6E6 + 400，本轮按用户「换个浅一点的颜色」改口径；
+   回退：把那两条 html[data-host][data-theme] .desktop-session-group-name 规则加回来。） */
 
-/* SSH host tag on a remote session group's header (spec 「SSH 远程主机」): a
-   small pill distinguishing remote groups from same-named local ones.
+/* SSH 主机标识（spec desktop-wsl.md 场景 16/17：分组标签必须能区分主机类型，
+   形如「Ubuntu (WSL)」）。
 
-   宽度预算（用户 2026-11-05 反馈：WSL 标签把项目名称挤没了）：
-   组头内容宽 219px（侧栏 260 − 左右 12px 内衬 − 按钮左右 8px），一行里固定
-   花掉 49px（文件夹 15 + 三段 8px 间隙 + chevron 16 与它的 −6px 外边距），
-   剩下 170px 全归「项目名 + 本 pill」。pill 上限原为 40%（content-box 约
-   88px 文字 + 10px 内衬 ≈ 98px），只给项目名留 71px —— 恰好在 14px 字号下
-   差「wave-agent」1px，Windows 更宽的字形则直接把名字切成「wave-ag…」。
-   pill 是次要信息（全文在 title、菜单条目、AccountCard 里都有），所以上限收到
-   30%（≈76px）：项目名可用宽度 71 → 94px，`Ubuntu-24.04 (WSL)` 截成
-   「Ubuntu-24.0…」仍能认出是哪个发行版。
+   形态对齐 CC 桌面端的组头「codechat · matrix [>_] ˅」：
+   - 主机名不再是自成一颗的胶囊，而是跟在目录名后面的普通次级文字（同字号、
+     跟着名字走），前面缀一个「· 」；
+   - 紧随一颗终端图标（PanelKindIcon kind="terminal"），表示这组会话跑在远程
+     shell 上；字色继承组头那次级灰（浅 #6C7076 / 深 #9A9EA5）；
+   - 折叠箭头与行尾加号都在它之后 —— 主机标识不再钉在行右缘。旧胶囊用
+     margin-left: auto 钉右缘，行尾多出「新建对话」按钮后两者贴成一串（本轮
+     用户反馈的起点）。
 
-   ── 1109 两条并列评论（尺寸改自模型下拉的「视觉」徽标）──────────────────
-   ① `span.desktop-session-group-host`「my-server」：「这里标签的尺寸样式参考」
-   ② `span.model-picker-vision`「视觉」：「参考这个标签，但是颜色用蓝色字浅蓝色背景的」
-   ⇒ 尺寸/排版整组对齐「视觉」徽标（`ModelPicker.css:245` 桌面档实测）：
-     字号 11 / 行高 18 / 内衬 0 6 / 圆角 8 —— 改前本 pill 是 10 / 行高继承 22 /
-     内衬 0 5 / 圆角 8，实测盒 59.17×22，改后落到 18 高（组头 30 高、align-items
-     center，行高变了不动整行）。
-   ⇒ 配色**不照抄**它那套品牌红（`#C1292E` 字 + 8% 底），按她「蓝字 + 浅蓝底」取
-     `--cc-text-link`（Figma 链接蓝：浅 #2F5EDB / 深 #4DAAFC），底色复用同一份
-     已有配方（`host-desktop.css:2596` 预览区选中键那一组，1029 她裁决过的）：
-     浅色 = 链接蓝 10% 混白（#EAEFFB）、深色 = 链接蓝 18% 混透明（压在侧栏
-     #181A1B 上合成 #223444）。实测对比度：浅 4.87:1、深 5.16:1，都过 AA 4.5
-     （改前是白字实心蓝底 5.39 / 5.83，弱了但仍达标）。
-   ⇒ 只动几何与配色：`max-width: 30%` 宽度预算 / 省略号 / `margin-left: auto`
-     全部保留。代价 = 字号 10→11 后同样 65.7px 上限里能显示的字更少，
-     `Ubuntu (WSL)` 这类长标签截得更早（比改前少约 1 个字）。 */
+   宽度预算（用户 2026-11-05 反馈：WSL 标签把项目名称挤没了）：组头内容宽
+   191px（侧栏 260 − 左右 12px 内衬 − 按钮左右 8px 内衬 − 行尾加号 24 与它前
+   那 4px 间隙），一行里固定花掉 71px（文件夹 15 + 四段 8px 间隙 + 终端图标 14
+   + chevron 16 与它的 −6px 外边距），剩下约 120px 由「目录名 + 主机名」共享
+   （实测 260 宽侧栏、wave-agent + 「 · Ubuntu-24.04 (WSL)」：目录名 65 全显示、
+   主机名 129 缩到 55）。让位顺序固定：**主机名先缩**、缩到 0 之后整段由外层的 mask
+   淡出（见 .desktop-session-group-label）。旧胶囊形态（1109 评论①②：
+   尺寸照抄模型下拉的「视觉」徽标、蓝字浅蓝底）随本改动一并移除。 */
 .desktop-session-group-host {
-  flex-shrink: 0;
-  margin-left: auto;
-  max-width: 30%;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  /* 让位优先级：主机名必须排在目录名之前 —— flex 的收缩量按 shrink 权重 ×
+     base size 分，权重给到 1000 后几乎全部落在主机名上（目录名不收缩，主机名
+     缩到 0 还放不下就整段淡出），正好与旧胶囊相反（旧胶囊 shrink:0 恒定吃掉
+     76px，用户看到的是「wave-ag… + Ubuntu-24.04 (WSL)」）。这里**故意不写
+     overflow: hidden**：文字溢到盒子外，由外层 .desktop-session-group-label
+     裁切并量溢出（它自己内部再裁就量不到 scrollWidth 了）。 */
+  flex: 0 1000 auto;
+  min-width: 0;
   white-space: nowrap;
-  font-size: 11px;
+  /* 组头容器是 500，目录名有 html[data-theme] 那条降成 400，主机名与它同级。 */
   font-weight: 400;
-  line-height: 18px;
-  padding: 0 6px;
-  border-radius: 8px;
-  /* 浅色档直接落在基础规则上（本题只有桌面端渲染这个 class；万一个别环境没
-     写 data-theme，也不会掉成透明底 + 继承字色），深色档在下面覆盖。 */
-  background: color-mix(in srgb, var(--cc-text-link, #2f5edb) 10%, #fff);
-  color: var(--cc-text-link, #2f5edb);
 }
 
-html[data-host="desktop"][data-theme="dark"] .desktop-session-group-host {
-  background: color-mix(in srgb, var(--cc-text-link, #4daafc) 18%, transparent);
-  color: var(--cc-text-link, #4daafc);
+.desktop-session-group-host-icon {
+  flex-shrink: 0;
 }
 
 .desktop-session-items {
@@ -582,11 +576,23 @@ html[data-host="desktop"][data-theme="dark"] .desktop-session-group-host {
   font-weight: 400;
 }
 
+/* 会话标题与组头同一套截断：放不下就淡出，不画「…」（CC 侧栏里过长的会话标题
+   也是渐隐；量溢出与打 [data-overflowing] 的是 FadeLabel 组件，口径见
+   .desktop-session-group-label 那段注释）。 */
 .desktop-session-title {
   flex: 1;
+  min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.desktop-session-title[data-overflowing] {
+  -webkit-mask-image: linear-gradient(
+    90deg,
+    #000 calc(100% - 24px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(90deg, #000 calc(100% - 24px), transparent 100%);
 }
 
 /* 「目录缺失」缀标（spec desktop/desktop-sessions.md「会话目录缺失后的恢复（换
@@ -722,7 +728,8 @@ html[data-host="desktop"][data-theme="dark"] .desktop-session-group-host {
 /* Dark theme（Figma 无深色帧，与全桌面端同体系：hover/选中 = 半透明白，文字 #E6E6E6、
    次级图标 #9A9EA5） */
 html[data-theme="dark"] .desktop-session-group-header {
-  color: #9a9ea5;
+  /* 与浅色档同义：比会话标题（#E6E6E6）更浅一档的次级灰，dark 下取 #858B8F。 */
+  color: #858b8f;
 }
 
 html[data-theme="dark"] .desktop-session-group-titlebar:hover {
@@ -850,16 +857,18 @@ html[data-theme="dark"] .desktop-session-status-slot {
   gap: 6px;
   flex: 1 1 0%;
   min-width: 0;
-  /* 标题左距 16（行圆角底内）。右端默认不预留：无状态点行非 hover 让标题
-     用满空间、到行尾才省略（Figma「hover 时才省略」）；hover/focus 或有状态
-     点（见下两条）时让出 24 槽 + 8 边距 = 32px。
-     1029 评论（第二批）：「下方对话标题也做相应的缩进」⇒ 16 → 36，跟着组头新增
-     的文件夹图标一起右移（图标 16 + 组头原 gap 4 = 20）。
-     1029 评论（第四批，点第一条会话标题「登录页按钮圆角与涟漪动效对齐」）：
-     「这里和以下可以对齐」⇒ 36 → 32，标题墨迹 48 落到 **44**，与项目名
-     （`.desktop-session-group-name` 44）和三个导航条目（44）同一条竖线；
-     上一批留下的 4px 级差取消。行盒（12..247，r8）与右侧让位规则都不动。 */
-  padding: 0 8px 0 32px;
+  /* 左距 8（行圆角底内），与组头文字同一条竖线：
+     - 2026-12-14 去掉 32px 缩进 —— 组头的文件夹图标本轮移除后，组头文字墨迹落在
+       **20**（titlebar 左右内衬 8 + 侧栏 12），会话标题跟着落到同一条线上；
+       CC 的会话行也不缩进（卷 A shared-styles-ByOod88T.css 的 --df-row-indent: 0px），
+       组头与会话行左缘齐平。
+     - 历史沿革：1029 评论（第二批）「下方对话标题也做相应的缩进」把 16 加到 36
+       （跟着当时新增的文件夹图标右移），第四批「这里和以下可以对齐」收到 32、
+       让标题墨迹落到 44 与导航条目同线；本轮图标移除，这条缩进一起撤掉。
+     右端默认不预留：无状态点行非 hover 让标题用满空间、放不下时在行尾淡出（Figma
+     「hover 时才省略」）；hover/focus 或有状态点（见下两条）时让出 24 槽 + 8 边距
+     = 32px。 */
+  padding: 0 8px;
   width: 100%;
   /* Native <button> reset — the row main is a real button so Enter/Space
      restores the session from the keyboard (spec 「会话管理」scenario 17). */
@@ -1933,8 +1942,7 @@ body.is-panel-resizing webview {
   padding: 6px 12px;
   font-size: 12px;
   color: var(--vscode-descriptionForeground, #999);
-  border-bottom: 1px solid
-    var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
+  border-bottom: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
 }
 
 .preview-pane-body {
