@@ -285,6 +285,7 @@ order: 22
 6. **假设** 没有可用 shell，**当** 执行 helper 时，**则** 该失败必须被归为 `spawn_failed` 而不是让整条遥测链路抛出（`packages/agent-sdk/src/telemetry/headersHelper.ts:135-159`、`:211-217`）。
 7. **假设** 会话 shell 为 PowerShell，**当** 生成内置 Explore / Plan 子 agent 的提示词时，**则** 搜索指引必须改成 `Glob` / `Grep` 工具、只读命令白名单必须换成 PowerShell 版（`Get-ChildItem`、`git status`、`Select-Object -First/-Last` 等）、禁用清单换成 `New-Item` / `Remove-Item` / `Copy-Item` / `Move-Item`（`packages/agent-sdk/src/utils/subagentParser.ts:323`、`packages/agent-sdk/src/utils/shellPromptGuidance.ts:45-48`、`:52-92`、`:114-128`）。
 8. **假设** 会话没有 shell，**当** 生成子 agent 提示词时，**则** 必须明确写「本会话没有 shell 工具，请用文件与搜索工具」（`packages/agent-sdk/src/utils/shellPromptGuidance.ts:89-91`）。
+9. **假设** 核心工具收进了 REPL（`enableReplCoreTools` 默认开），**当** 生成内置 Explore / Plan / general-purpose / vision 子 agent 的提示词时，**则** 那些点名 `Read` / `Grep` / `Glob` / `Bash` 的行必须换成脚本写法（`await tools.Grep({ pattern })`、`await tools.Read({ file_path })`、`await tools.Bash({ command })`，并说明平铺调用会被拒）——子代理的 `tools[]` 里同样没有这七个工具（它们只在池里），提示词写着平铺调用就是在描述一个它没有的工具面，模型照着读会白跑一拍。只读命令白名单、禁用清单与「本会话没有 shell」那句不受池化影响，仍按会话 shell 判定（场景 7/8）。会话未池化时这些行保持平铺写法。
 
 ---
 

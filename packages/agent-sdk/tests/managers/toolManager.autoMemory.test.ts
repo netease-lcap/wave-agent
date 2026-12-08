@@ -79,6 +79,53 @@ const baseContext = {
   taskManager: {} as unknown as TaskManager,
 };
 
+/**
+ * The memory-extraction fork's gate (`ToolContext.toolCallGate`) is judged in
+ * `executeTool`, before permission and before the tool: with core tools pooled, a
+ * script's second hop re-enters `execute` and would otherwise pick the session's
+ * real permission manager back up — i.e. ask the user about a call they never made.
+ */
+describe("ToolManager fork gate", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("denies a refused call with the gate's own message, before the tool runs", async () => {
+    const { manager, seen } = buildManager({ autoMemoryEnabled: false });
+    const gate = vi.fn(() => ({
+      allow: false as const,
+      message: "Only the memory directory can be written.",
+    }));
+
+    const result = await manager.execute(
+      "Probe",
+      {},
+      { ...baseContext, toolCallGate: gate },
+    );
+
+    expect(gate).toHaveBeenCalledWith("Probe", {});
+    expect(result.success).toBe(false);
+    expect(result.content).toBe("Only the memory directory can be written.");
+    expect(seen).toHaveLength(0);
+  });
+
+  it("keeps the host permission layer out of a gated call", async () => {
+    const { manager, seen } = buildManager({ autoMemoryEnabled: false });
+
+    // Ungated: the session's permission manager is wired in as usual.
+    await manager.execute("Probe", {}, baseContext);
+    // Gated: the gate is the authorization, so nothing else is attached.
+    await manager.execute(
+      "Probe",
+      {},
+      { ...baseContext, toolCallGate: () => ({ allow: true as const }) },
+    );
+
+    expect(seen[0].permissionManager).toBeDefined();
+    expect(seen[1].permissionManager).toBeUndefined();
+    expect(seen[1].canUseToolCallback).toBeUndefined();
+  });
+});
 describe("ToolManager auto-memory context", () => {
   beforeEach(() => {
     vi.clearAllMocks();

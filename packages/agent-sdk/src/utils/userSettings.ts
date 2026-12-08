@@ -193,7 +193,7 @@ function toSettings(data: Record<string, unknown>): UserPreferenceSettings {
   if (typeof data.enableKnowledgeBase === "boolean") {
     settings.enableKnowledgeBase = data.enableKnowledgeBase;
   }
-  // 核心工具收进 REPL（顶层键，缺省为关；spec core/repl-tool.md 边界说明
+  // 核心工具收进 REPL（顶层键，缺省为开；spec core/repl-tool.md 边界说明
   // 「设置页只露二级开关」——总开关 `enableRepl` 不是用户偏好，这里只读二级开关）。
   if (typeof data.enableReplCoreTools === "boolean") {
     settings.enableReplCoreTools = data.enableReplCoreTools;
@@ -377,7 +377,7 @@ export function readUserPreferenceView(
   }
 
   // 核心工具收进 REPL（Code Mode）：托管层优先于用户级文件，与 `isReplCoreToolsEnabled`
-  // 的判定顺序一致（remote → 本地合并 → 默认关；该键没有 env 落点）。
+  // 的判定顺序一致（remote → 本地合并 → 默认开；该键没有 env 落点）。
   const enableReplCoreTools = selectPreference<boolean>([
     ["remote", remote?.enableReplCoreTools],
     ["user", user.enableReplCoreTools],

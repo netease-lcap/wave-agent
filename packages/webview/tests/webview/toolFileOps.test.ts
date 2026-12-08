@@ -178,6 +178,50 @@ describe("collectFileOpList", () => {
     expect(entry.settled).toBe(true);
   });
 
+  it("Poll 块按后台脚本的结算结果展开：每次 eval 的 result.fileOps 都算", () => {
+    // 把写交给后台脚本时，派发它的 REPL 块只有一张 asyncDispatched 回执，
+    // 文件真正落在 Poll 块带回的结算结果里（宿主侧由 pollEventDataOf 组装）。
+    const [entry] = collectFileOps([
+      message(
+        block("Poll", {
+          data: {
+            events: [
+              {
+                evalId: "e1",
+                result: {
+                  ok: true,
+                  stdout: [],
+                  fileOps: [writeOp("/w/src/a.ts", "Edit", 2, 1)],
+                },
+              },
+              {
+                evalId: "e2",
+                result: {
+                  ok: false,
+                  error: "boom",
+                  stdout: [],
+                  fileOps: [writeOp("/w/src/b.ts", "Write", 5, 0)],
+                },
+              },
+            ],
+          },
+        }),
+      ),
+    ]);
+    expect(entry).toMatchObject({ blockName: "Poll", settled: true });
+    expect(entry.ops.map((op) => [op.path, op.tool, op.overwrite])).toEqual([
+      ["/w/src/a.ts", "Edit", false],
+      ["/w/src/b.ts", "Write", true],
+    ]);
+  });
+
+  it("Poll 还没有结算结果时不出 ops，但块本身仍报出来", () => {
+    const [entry] = collectFileOps([
+      message(block("Poll", { data: { events: [] } })),
+    ]);
+    expect(entry).toMatchObject({ blockName: "Poll", settled: true, ops: [] });
+  });
+
   it("不碰文件的读/搜工具不进来", () => {
     expect(
       collectFileOps([

@@ -477,11 +477,11 @@ const SettingsPage: React.FC<SettingsPageProps> = ({
   // 企业知识库开关：缺省**关**（开启后企业文档会进入每次对话的上下文），不做
   // 未设置占位态——真实默认就是关（spec core/agent-config.md「企业知识库开关」）。
   const [enableKnowledgeBase, setEnableKnowledgeBase] = useState(false);
-  // 核心工具收进 REPL（Code Mode）（`enableReplCoreTools`）：缺省**关**（把最高频的调用
-  // 从「一次工具调用」变成「一层脚本包裹」，值不值得取决于工作形态）。总开关
-  // `enableRepl` 不进设置页，因此这一行不因它为 false 置灰（spec
-  // core/repl-tool.md 边界说明「设置页只露二级开关」）。
-  const [enableReplCoreTools, setEnableReplCoreTools] = useState(false);
+  // 核心工具收进 REPL（Code Mode）（`enableReplCoreTools`）：缺省**开**（与 Claude Code 的
+  // code mode 同形态：七个热工具只在脚本里可达，`tools[]` 因此缩到载体本身；读起来更
+  // 该平铺的工作形态用 `enableReplCoreTools: false` 退回）。总开关 `enableRepl` 不进设置页，
+  // 因此这一行不因它为 false 置灰（spec core/repl-tool.md 边界说明「设置页只露二级开关」）。
+  const [enableReplCoreTools, setEnableReplCoreTools] = useState(true);
   // 视图档位（spec ui/focus-view.md 场景 1）：settings.json 顶层键 `viewMode`，
   // 草稿直接存档位字符串（`"focus"` 收起过程块 / `"verbose"` 完整转录），`""` 表示
   // 文件里没有这个键（未设置态，生效值即缺省档聚焦视图）。控件是下拉而非开关：
@@ -682,7 +682,7 @@ const SettingsPage: React.FC<SettingsPageProps> = ({
         setEnableKnowledgeBase(data.enableKnowledgeBase ?? false);
       }
       if (canWrite("enableReplCoreTools")) {
-        setEnableReplCoreTools(data.enableReplCoreTools ?? false);
+        setEnableReplCoreTools(data.enableReplCoreTools ?? true);
       }
       if (canWrite("viewMode")) {
         // 只认这两个档位；别的写法（含退役的 `"default"`）按未设置处理。
@@ -1305,7 +1305,7 @@ const SettingsPage: React.FC<SettingsPageProps> = ({
                     </div>
                   </div>
                   {/* 核心工具收进 REPL（Code Mode）（spec core/repl-tool.md「设置页里的核心
-                      工具收进 REPL（Code Mode）」）：键 enableReplCoreTools，默认关、不做未设置
+                      工具收进 REPL（Code Mode）」）：键 enableReplCoreTools，默认开、不做未设置
                       占位态。总开关 enableRepl 不进设置页，因此这一行不因它为 false
                       置灰——那会给出一个本页解除不了的禁用态。 */}
                   <div className="settings-row">
@@ -1332,7 +1332,7 @@ const SettingsPage: React.FC<SettingsPageProps> = ({
                             commitToggle(
                               "enableReplCoreTools",
                               next,
-                              configurationData?.enableReplCoreTools ?? false,
+                              configurationData?.enableReplCoreTools ?? true,
                             );
                           }}
                         />

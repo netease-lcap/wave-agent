@@ -10,6 +10,7 @@ import {
 } from "./frontmatterYaml.js";
 import { getBuiltinSubagentsDir } from "./configPaths.js";
 import { renderShellGuidance } from "./shellPromptGuidance.js";
+import { isReplCoreToolsEnabled } from "../services/replAvailability.js";
 import {
   collectShellToolGateInput,
   resolveShellKind,
@@ -194,6 +195,8 @@ function parseSubagentFile(
   filePath: string,
   scope: "project" | "user" | "builtin" | "plugin",
   shellKind: ShellKindChoice,
+  /** Whether the seven core tools are pooled in the REPL for this session. */
+  pooledCoreTools: boolean,
   pluginRoot?: string,
 ): SubagentConfiguration {
   try {
@@ -216,7 +219,7 @@ function parseSubagentFile(
     if (scope === "builtin") priority = 3;
     if (scope === "plugin") priority = 2; // Same priority as user-level
 
-    let systemPrompt = renderShellGuidance(body, shellKind);
+    let systemPrompt = renderShellGuidance(body, shellKind, pooledCoreTools);
 
     // Substitute ${WAVE_PLUGIN_ROOT} for plugin scope at parse time
     if (scope === "plugin" && pluginRoot) {
@@ -264,6 +267,9 @@ export function parseAgentFile(
     filePath,
     scope,
     resolveShellKind(collectShellToolGateInput()),
+    // Plugin agents are parsed without a session; pooling is a session setting, so
+    // the flat wording is the safe default here.
+    false,
     pluginRoot,
   );
 }
@@ -275,6 +281,7 @@ function scanSubagentDirectory(
   dirPath: string,
   scope: "project" | "user" | "builtin",
   shellKind: ShellKindChoice,
+  pooledCoreTools: boolean,
 ): SubagentConfiguration[] {
   const configurations: SubagentConfiguration[] = [];
 
@@ -287,7 +294,12 @@ function scanSubagentDirectory(
 
       if (stat.isFile() && extname(entry) === ".md") {
         try {
-          const config = parseSubagentFile(fullPath, scope, shellKind);
+          const config = parseSubagentFile(
+            fullPath,
+            scope,
+            shellKind,
+            pooledCoreTools,
+          );
           configurations.push(config);
         } catch (parseError) {
           // Log error but continue with other files
@@ -330,9 +342,18 @@ export async function loadSubagentConfigurations(
   // name the shell tool, and which tool that is belongs to the session, not to
   // the process (`resolveShellKind`, the same gate that registered the tool).
   const shellKind = resolveShellKind(collectShellToolGateInput(workdir));
+  // The other axis of the same prompts: with `enableReplCoreTools` on, Read /
+  // Grep / Glob / Bash are declared only inside the REPL, so the builtin prompts
+  // must name the script form instead of a flat call.
+  const pooledCoreTools = isReplCoreToolsEnabled(workdir);
 
   // Load configurations from all sources
-  let builtinConfigs = scanSubagentDirectory(builtinDir, "builtin", shellKind);
+  let builtinConfigs = scanSubagentDirectory(
+    builtinDir,
+    "builtin",
+    shellKind,
+    pooledCoreTools,
+  );
   // Conditional registration: builtin subagents whose frontmatter requires the
   // WAVE_VISION_MODEL env var (`model: visionModel`) are only loaded when it is
   // set — otherwise the main model would delegate image recognition to a
@@ -346,17 +367,25 @@ export async function loadSubagentConfigurations(
     userClaudeDir,
     "user",
     shellKind,
+    pooledCoreTools,
   );
-  const userWaveConfigs = scanSubagentDirectory(userWaveDir, "user", shellKind);
+  const userWaveConfigs = scanSubagentDirectory(
+    userWaveDir,
+    "user",
+    shellKind,
+    pooledCoreTools,
+  );
   const projectClaudeConfigs = scanSubagentDirectory(
     projectClaudeDir,
     "project",
     shellKind,
+    pooledCoreTools,
   );
   const projectWaveConfigs = scanSubagentDirectory(
     projectWaveDir,
     "project",
     shellKind,
+    pooledCoreTools,
   );
 
   // Merge configurations, with .wave taking priority over .claude

@@ -940,6 +940,7 @@ describe("readTool", () => {
         triggerFileRead: vi.fn(),
         triggerNestedMemory,
         triggerSkillDiscovery: vi.fn(),
+        recordFileRead: vi.fn(),
       } as unknown as MessageManager;
     }
 
@@ -959,6 +960,29 @@ describe("readTool", () => {
       );
     });
 
+    it("hands the content it read to the manager's read ledger", async () => {
+      // Pooled core tools: this is the only place the read is recorded — the
+      // transcript scan sees a REPL block, not a Read block (recordFileRead).
+      const recordFileRead = vi.fn();
+
+      await readTool.execute(
+        { file_path: "subdir/nested.txt" },
+        {
+          ...testContext,
+          messageManager: {
+            triggerFileRead: vi.fn(),
+            triggerNestedMemory: vi.fn(),
+            triggerSkillDiscovery: vi.fn(),
+            recordFileRead,
+          } as unknown as MessageManager,
+        },
+      );
+
+      expect(recordFileRead).toHaveBeenCalledWith(
+        "/test/workdir/subdir/nested.txt",
+        "Nested file content",
+      );
+    });
     it("resolves a relative path before triggering", async () => {
       const triggerNestedMemory = vi.fn();
 
@@ -1063,6 +1087,7 @@ describe("readTool", () => {
         triggerFileRead: vi.fn(),
         triggerNestedMemory: vi.fn(),
         triggerSkillDiscovery,
+        recordFileRead: vi.fn(),
       } as unknown as MessageManager;
     }
 

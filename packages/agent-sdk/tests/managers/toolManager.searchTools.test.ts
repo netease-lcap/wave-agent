@@ -28,7 +28,7 @@ const gate = vi.hoisted(() => ({
 
 vi.mock("@/services/replAvailability.js", () => ({
   REPL_DEFAULT_ENABLED: true,
-  REPL_CORE_TOOLS_DEFAULT_ENABLED: false,
+  REPL_CORE_TOOLS_DEFAULT_ENABLED: true,
   isReplEnabled: () => gate.execEnabled,
   isReplCoreToolsEnabled: () => gate.execEnabled && gate.coreToolsEnabled,
   getNonDeferrableBuiltins: () => new Set<string>(),

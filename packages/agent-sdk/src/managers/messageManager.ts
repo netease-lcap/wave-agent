@@ -536,6 +536,23 @@ export class MessageManager {
   }
 
   /**
+   * Record a file the `Read` tool just returned, with the content it handed back.
+   *
+   * The ledger is written where the content is still in hand, in the tool itself
+   * — the same place Claude Code writes its `readFileState` entry
+   * (`0981-6367333B-yU.js:189188`). Scanning finished transcript blocks
+   * (`extractFileReadsFromMessage`) alone is enough only while `Read` is a flat
+   * tool: with core tools pooled behind `REPL` the block is a `REPL` block and
+   * every read a script makes goes unrecorded, which empties post-compact file
+   * restoration (`getRecentFileReads`) and the nested-memory dedup
+   * (`hasFileBeenRead`).
+   */
+  public recordFileRead(filePath: string, content: string): void {
+    this.recentFileReads.set(filePath, { content, timestamp: Date.now() });
+    this.trimRecentFileReads();
+  }
+
+  /**
    * Check if a file has been read in this session.
    * Uses recentFileReads Map populated from Read tool execution.
    */
@@ -2072,6 +2089,11 @@ export class MessageManager {
 
   /**
    * Extract file read contents from tool result blocks in a message.
+   *
+   * Only a restored transcript needs this scan: a live session records every read
+   * in the `Read` tool itself (`recordFileRead`), so a pooled read never lands
+   * here — its block is the `REPL` call. Kept for the one source that is only a
+   * transcript.
    */
   private extractFileReadsFromMessage(message: Message): void {
     for (const block of message.blocks) {

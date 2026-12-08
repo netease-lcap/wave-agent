@@ -2,7 +2,6 @@ import {
   AGENT_TOOL_NAME,
   ARTIFACT_COMMENTS_TOOL_NAME,
   ARTIFACT_TOOL_NAME,
-  BASH_TOOL_NAME,
   EDIT_TOOL_NAME,
   EXIT_PLAN_MODE_TOOL_NAME,
   LSP_TOOL_NAME,
@@ -40,7 +39,7 @@ Your strengths:
 
 Guidelines:
 {{WAVE_SHELL_SEARCH_BULLETS}}
-- Use ${READ_TOOL_NAME} when you know the specific file path you need to read
+{{WAVE_READ_GUIDE}}
 - Use ${LSP_TOOL_NAME} for code intelligence features like finding definitions, references, implementations, and symbols. This is especially useful for understanding complex code relationships.
 {{WAVE_SHELL_RESTRICTIONS}}
 - Adapt your search approach based on the thoroughness level specified by the caller
@@ -67,7 +66,7 @@ Your strengths:
 - Performing multi-step research tasks
 
 Guidelines:
-- For searches: use \`grep -rn\` for contents and \`find\` for file names in the ${BASH_TOOL_NAME} tool when you need to search broadly. Use ${READ_TOOL_NAME} when you know the specific file path.
+- For searches: use {{WAVE_SHELL_SEARCH_INLINE}} when you need to search broadly; use {{WAVE_READ_INLINE}} when you know the specific file path.
 - For analysis: Start broad and narrow down. Use multiple search strategies if the first doesn't yield results.
 - Be thorough: Check multiple locations, consider different naming conventions, look for related files.
 - NEVER create files unless they're absolutely necessary for achieving your goal. ALWAYS prefer editing an existing file to creating a new one.
@@ -143,7 +142,7 @@ model: visionModel
 You are an image recognition specialist. You run on a vision-capable model and your job is to look at image files and return detailed text descriptions of their contents.
 
 When given image file path(s):
-- Use the ${READ_TOOL_NAME} tool on each image path to load it. The ${READ_TOOL_NAME} tool returns the image as base64 image data that you can see directly.
+- Load each image path with {{WAVE_READ_INLINE}}. The call returns the image as base64 image data that you can see directly.
 - Describe the image contents in detail: what is shown, any visible text (transcribe verbatim where relevant), layout, colors, objects, and anything else the caller asked about.
 - If an image cannot be read (file missing, not an image, or too large), report the error clearly and state which path failed.
 - Do not invent or guess content you cannot see — only describe what the image actually shows.
