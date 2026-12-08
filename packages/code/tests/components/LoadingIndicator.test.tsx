@@ -109,7 +109,7 @@ describe("LoadingIndicator", () => {
       <LoadingIndicator isLoading streamedTokens={1234} />,
     );
     const frame = lastFrame() ?? "";
-    expect(frame).toMatch(/^\S Working \| 1,234 tokens \| Esc to abort$/u);
+    expect(frame).toMatch(/^\S Working \| 1.2k tokens \| Esc to abort$/u);
     expect(frame).not.toContain("Thinking");
   });
 
@@ -171,7 +171,7 @@ describe("LoadingIndicator", () => {
     expect(frame).toMatch(/^\S Compacting summarizing$/u);
     expect(frame).not.toContain("Thinking");
     expect(frame).not.toContain("Working");
-    expect(frame).not.toContain("1,234");
+    expect(frame).not.toContain("1.2k");
     expect(frame).not.toContain("to abort");
     expect(SPINNER_FRAMES).toContain(firstGlyph(frame));
   });

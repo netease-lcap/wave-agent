@@ -18,7 +18,7 @@ import { DEFAULT_VIEW_MODE } from "wave-agent-sdk/constants";
 /**
  * 引 SDK 的默认值做「显示 ≡ 生效」守卫（spec agent-config 边界说明「语言默认
  * 值」）：设置页未设置态文案里写的默认值必须与 SDK 解析链末尾的兜底同源，否则
- * 会出现「设置页写着中文、实际按别的语言回复」或「占位符写 200K、实际是别的数」
+ * 会出现「设置页写着中文、实际按别的语言回复」或「占位符写 200k、实际是别的数」
  * 这类分叉。跨包引用只读常量，不引入 SDK 运行时代码路径。
  */
 
@@ -127,10 +127,10 @@ describe("SettingsPage「上下文长度」行（未设置时用占位符显示�
 
     const input = contextLengthInput();
     expect(input.value).toBe("");
-    // 占位符里的 200K 必须来自 SDK 默认（DEFAULT_WAVE_CONTEXT_WINDOW = 200000），
+    // 占位符里的 200k 必须来自 SDK 默认（DEFAULT_WAVE_CONTEXT_WINDOW = 200000），
     // 不得各写一份数字（spec agent-config 场景 7）。
     expect(input.placeholder).toBe(
-      `跟随模型配置（默认 ${DEFAULT_WAVE_CONTEXT_WINDOW / 1000}K）`,
+      `跟随模型配置（默认 ${DEFAULT_WAVE_CONTEXT_WINDOW / 1000}k）`,
     );
   });
 
@@ -525,7 +525,7 @@ describe("SettingsPage 被组织配置覆盖的键：显示生效值 + 置灰 + 
     });
 
     const input = contextLengthInput();
-    // 生效值来自 OS 环境变量：不得回落成占位符（否则页面显示 200K 与实际生效的
+    // 生效值来自 OS 环境变量：不得回落成占位符（否则页面显示 200k 与实际生效的
     // 64K 分叉）。
     expect(input.value).toBe("64");
     expect(input).toBeEnabled();

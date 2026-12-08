@@ -778,7 +778,7 @@ describe("BackgroundTaskManager", () => {
       expect(frame).toContain("Scan — 2 agents | 1.2k tokens | 2s");
       expect(frame).toContain("Fix — 1 agents | 800 tokens | 900ms");
       expect(frame).toContain("Agents: 3");
-      expect(frame).toContain("Tokens: 2.0k");
+      expect(frame).toContain("Tokens: 2k");
       expect(frame).toContain("Script: /tmp/workflows/run/script.ts");
       expect(frame).toContain("Logs (last 10 lines):");
       expect(frame).toContain("scanning files");

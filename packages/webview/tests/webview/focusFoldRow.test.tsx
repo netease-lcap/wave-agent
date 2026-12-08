@@ -249,7 +249,7 @@ describe("FocusFoldRow", () => {
       const meta = screen
         .getByTestId("focus-fold")
         .querySelector(".focus-fold-meta");
-      expect(meta?.textContent).toBe("6s · 1.2K tokens");
+      expect(meta?.textContent).toBe("6s · 1.2k tokens");
     });
 
     it("估算还是 0 时只显示时长，不写 0 tokens", () => {

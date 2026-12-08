@@ -17,6 +17,7 @@ import {
   WORKFLOW_SIZE_WARNING_TOKENS,
 } from "wave-agent-sdk/constants";
 import type { SerializableWorkflowRun, WorkflowAgentState } from "../types";
+import { formatCompactTokens } from "../utils/contextCategories";
 import { getLastLines } from "../utils/useBackgroundTaskDetail";
 import {
   useWorkflowAgentActivity,
@@ -38,14 +39,6 @@ export const formatDuration = (ms: number): string => {
 
 export const formatTime = (timestamp: number): string => {
   return new Date(timestamp).toLocaleTimeString();
-};
-
-export const formatTokens = (tokens: number): string => {
-  if (tokens < 1000) return `${tokens}`;
-  // Millions matter here: a run crosses the 1.5M size threshold already showing
-  // "1500.0k", and the oversized line names that threshold.
-  if (tokens < 1_000_000) return `${(tokens / 1000).toFixed(1)}k`;
-  return `${(tokens / 1_000_000).toFixed(1)}M`;
 };
 
 export const workflowStatusColor = (status: string): string => {
@@ -180,7 +173,7 @@ const WorkflowAgentList: React.FC<{
       // not claim "0 tools".
       const meta = [
         agent.status,
-        agent.tokens ? `${formatTokens(agent.tokens)} tokens` : "",
+        agent.tokens ? `${formatCompactTokens(agent.tokens)} tokens` : "",
         agent.toolUses
           ? `${agent.toolUses} ${agent.toolUses === 1 ? "tool" : "tools"}`
           : "",
@@ -279,7 +272,7 @@ const WorkflowRunProgress: React.FC<{
         <span className="workflow-run-label">Agents:</span> {run.totalAgents}
         {" | "}
         <span className="workflow-run-label">Tokens:</span>{" "}
-        {formatTokens(run.totalTokens)}
+        {formatCompactTokens(run.totalTokens)}
       </div>
       <div className="workflow-run-row workflow-run-script">
         <span className="workflow-run-label">Script:</span> {run.scriptPath}
@@ -300,8 +293,8 @@ const WorkflowRunProgress: React.FC<{
             ⚠
           </span>{" "}
           运行过大：{run.scheduledAgents ?? run.totalAgents} agents /{" "}
-          {formatTokens(run.totalTokens)} tokens · 越过阈值 {limits.agents}{" "}
-          agents / {formatTokens(limits.tokens)} tokens
+          {formatCompactTokens(run.totalTokens)} tokens · 越过阈值{" "}
+          {limits.agents} agents / {formatCompactTokens(limits.tokens)} tokens
           {run.status === "running" && " · 运行中，可点「停止」按钮中止"}
         </div>
       )}
@@ -333,8 +326,8 @@ const WorkflowRunProgress: React.FC<{
             <div key={i} className="workflow-run-row workflow-run-phase">
               <span className="workflow-run-phase-title">{phase.title}</span>
               {" — "}
-              {phase.agentCount} agents | {formatTokens(phase.tokens)} tokens |{" "}
-              {formatDuration(phase.elapsed)}
+              {phase.agentCount} agents | {formatCompactTokens(phase.tokens)}{" "}
+              tokens | {formatDuration(phase.elapsed)}
             </div>
           ))}
         </div>
