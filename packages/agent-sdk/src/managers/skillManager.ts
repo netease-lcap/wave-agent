@@ -1160,6 +1160,14 @@ export class SkillManager extends EventEmitter {
       toolNames,
       availableSkills,
       gitRemoteUrl: getRemoteUrl(workdir),
+      // 本会话自己的 CLI：端上就是随包分发的那份（`~/.wave/cli/<端>/`），由
+      // Electron / IDE 宿主的运行时执行，客户机的 PATH 上没有 `wave`。三项都
+      // 是进程自己的事实，不做文件系统探测。
+      cli: {
+        entry: process.argv[1] ?? null,
+        runtime: process.execPath,
+        electron: Boolean(process.versions.electron),
+      },
     };
   }
 

@@ -218,6 +218,15 @@ export interface InvokedSkillRecord {
   skillName: string;
   timestamp: number;
   /**
+   * The arguments the skill was invoked with (`args` of the `Skill` tool call).
+   * Builtin skills are re-rendered at post-compaction re-injection instead of
+   * replaying the recorded body — their prompt sections carry `process` facts
+   * (this session's own CLI path among them), and a body frozen at invocation
+   * would name a path that a different front no longer has. Re-rendering needs
+   * the same arguments to land on the same sections.
+   */
+  args?: string;
+  /**
    * The content the model actually saw when the skill was invoked — directory
    * placeholders already substituted, prefixed with
    * `Base directory for this skill: <path>`. Re-injecting the raw SKILL.md

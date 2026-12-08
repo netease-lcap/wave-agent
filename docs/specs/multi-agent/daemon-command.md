@@ -10,7 +10,7 @@ order: 95
 
 ## 概述
 
-`wave --daemon <socket>` 在主机上启动一个 JSON-RPC over 本机 socket（POSIX：unix domain socket；Windows：命名管道）的 daemon，托管后台 agent 会话（桌面端经 SSH 隧道访问）。目前除了 `--daemon` 启动标志外，没有任何面向用户的 CLI 命令可以查看 daemon 里托管了哪些会话、会话进度如何、或向会话注入消息继续对话——这些能力只存在于 JSON-RPC 协议层，普通用户与脚本无法直接使用。本规格定义 `wave daemon` 子命令组，将已验证的协议流程（创建会话 → attach → 读消息 → 阻塞等待空闲 → 注入消息 → 审批挂起的权限请求 → 中断生成 → 销毁会话 → 优雅停止/重启 daemon 进程）封装为十一条命令（`create` / `list` / `status` / `wait` / `send` / `respond` / `abort` / `destroy` / `rename` / `stop` / `restart`），并让每条命令的会话参数同时接受完整 sessionId、唯一 id 前缀与会话名字（见「按名字寻址会话」故事），供用户在远端主机直接执行（或经 `ssh <host> wave daemon ...` 在远端主机上执行）；运行位置不限远端——本机跑 daemon（内置 wave-daemon 技能把长任务委派给后台会话）与远端主机是同一套命令，平台差异只体现在默认 socket 的形态上（见「平台适配：默认 socket 的形态」故事）。daemon 一经拉起即常驻（空闲不退出，仅在被 stop/restart 优雅关闭、kill / 升级重启 / 机器重启后消失）——除 `stop` 外，任一子命令连接 socket 失败（daemon 未运行）时自动以 nohup 方式拉起 daemon（`wave --daemon ~/.wave/daemon.sock`）并重试连接，按需即用；`stop` 永不自动拉起，daemon 未运行时幂等成功（restart 未运行时等价于直接拉起）。
+`wave --daemon <socket>` 在主机上启动一个 JSON-RPC over 本机 socket（POSIX：unix domain socket；Windows：命名管道）的 daemon，托管后台 agent 会话（桌面端经 SSH 隧道访问）。目前除了 `--daemon` 启动标志外，没有任何面向用户的 CLI 命令可以查看 daemon 里托管了哪些会话、会话进度如何、或向会话注入消息继续对话——这些能力只存在于 JSON-RPC 协议层，普通用户与脚本无法直接使用。本规格定义 `wave daemon` 子命令组，将已验证的协议流程（创建会话 → attach → 读消息 → 阻塞等待空闲 → 注入消息 → 审批挂起的权限请求 → 中断生成 → 销毁会话 → 优雅停止/重启 daemon 进程）封装为十一条命令（`create` / `list` / `status` / `wait` / `send` / `respond` / `abort` / `destroy` / `rename` / `stop` / `restart`），并让每条命令的会话参数同时接受完整 sessionId、唯一 id 前缀与会话名字（见「按名字寻址会话」故事），供用户在远端主机直接执行（或经 `ssh <host> wave daemon ...` 在远端主机上执行），也供桌面端 / IDE 插件随包分发的 CLI 执行（客户机不必全局安装 `wave`，见「桌面端 / IDE 插件里的会话也能跑 daemon 命令」故事）；运行位置不限远端——本机跑 daemon（内置 wave-daemon 技能把长任务委派给后台会话）与远端主机是同一套命令，平台差异只体现在默认 socket 的形态上（见「平台适配：默认 socket 的形态」故事）。daemon 一经拉起即常驻（空闲不退出，仅在被 stop/restart 优雅关闭、kill / 升级重启 / 机器重启后消失）——除 `stop` 外，任一子命令连接 socket 失败（daemon 未运行）时自动以 nohup 方式拉起 daemon（`wave --daemon ~/.wave/daemon.sock`）并重试连接，按需即用；`stop` 永不自动拉起，daemon 未运行时幂等成功（restart 未运行时等价于直接拉起）。
 
 ## 用户场景与测试 _（必填）_
 
@@ -298,6 +298,27 @@ order: 95
 5. **假设** daemon 未运行，**当** 用户运行 `wave daemon restart`，**则** 停止阶段是幂等 no-op，命令等价于按需直接拉起 daemon：等待 socket 就绪后输出「Daemon started」并以退出码 0 结束；拉起的 daemon 在启动超时（默认 10 秒）内未就绪时命令以非零退出码 + stderr 明确报错退出（与其它命令的按需拉起错误语义一致）。
 6. **假设** stop/restart 的优雅停止正作用于一个尚有客户端连接（如桌面端/其它 CLI 命令）的 daemon，**当** shutdown 请求到达，**则** daemon 销毁全部会话后退出，不等待其它客户端断开；daemon 可能不回复 shutdown RPC 本身（销毁会话后即退出、连接随之关闭），客户端以「socket 消失」作为停止完成的判定依据，不得依赖 RPC 响应。
 7. **假设** restart 之前远程控制是 `online`（或 `connecting`——只有这两态表示用户开过且链路是活的或正在拨；`off` 表示没人开过，`error` 一般是 hostToken 被吊销 / 过期，本功能是**保持状态**而不是**重试修复**，所以不恢复它），**当** 用户运行 `wave daemon restart`，**则** 命令在 **stop 之前**向旧 daemon 采样开关状态（采样连接不得拉起 daemon），新 daemon 就绪后自动经 `remoteControlConnect` 拨回（带上 `~/.wave/remote-control.json` 里存的 name 标签，否则手机端那一行的显示名会掉），并以**一行** `Remote control restored (online)` 确认——**不打印**页面地址与二维码（那是 `wave remote-control on` 的呈现，会污染 restart 的输出）。**假设** restart 之前是 `off`、`error`、或根本没有 daemon 在运行（无从采样），**则** 什么都不做，新 daemon 保持 `off`。**这条恢复只属于 `restart`**：开机、以及其它子命令「连接失败时按需拉起」的路径一律不采样、不自动开启——「上次是开的」这个意图**不落盘**，否则它就变成开机自启了；从那个文件里读出的只有 name 这个显示名，不含任何意图。恢复失败（中继拒绝、或新 daemon 的 `enableRemoteControl` 已关）**不改变退出码**（restart 本身已成功），但必须在 stderr 给出原因与可手动执行的 `wave remote-control on`；若只是中继暂时没有应答、拨号仍在进行（服务自身还在有界退避重试中），告警要说「仍在连接」并指向只读的 `wave remote-control status`，**不得**催用户重拨——重拨会把一条可能正要连上的链路推倒。CLI 只拨**一次**、最多等 4 秒（重试归 daemon 自己的退避窗口），不得让 `restart` 挂几十秒。
+
+---
+
+### 用户故事：桌面端 / IDE 插件里的会话也能跑 daemon 命令（优先级：P1）
+
+作为在桌面端或 IDE 插件里干活的用户，我希望内置的 `wave-daemon` 技能在那些端上也能用——哪怕这台机器从来没装过 CLI——以便把长任务委派给后台会话这件事不依赖我另装一个 `wave`。
+
+**为什么是这个优先级**：内置技能对所有前端无条件注册，桌面端 / VS Code / JetBrains 的会话里模型都会调用它；但那三端把 CLI 打包在安装包里、用自带运行时执行（桌面端 `<resources>/wave-cli`、VS Code `dist/wave-cli`、JetBrains 资源目录，按内容哈希拷到 `~/.wave/cli/<端>/`），客户机的 `PATH` 上**没有** `wave`。于是技能正文里的每一条 `wave daemon …` 都是 `command not found`——不是"远端主机没装"，而是"当前这台机器根本没那个命令"。能力本身早就具备：客户端连接失败时拉起 daemon 走的是重执行自己（`process.execPath` + `process.argv[1]`），所以只要能把"本会话自己的 CLI"告诉模型，命令、socket（`~/.wave/daemon.sock`）与协议全都不用变。
+
+**独立测试**：在桌面端（Electron 运行时）与 VS Code / JetBrains（宿主 node）的会话里各调一次 `/wave-daemon`，按正文末尾覆盖段给的前缀执行 `daemon list`，断言命令成功、连的是默认 socket，且与同机 `wave daemon list`（npm 安装的 CLI）列出的会话一致；再把 `wave` 从 `PATH` 里去掉，断言同一前缀仍然跑通。
+
+**验收场景**：
+
+1. **假设**会话运行在桌面端 / IDE 插件随包分发的 CLI 上，**当**调用 `wave-daemon` 技能时，**则**正文末尾追加一段「本会话自己的 CLI」，给出入口与运行时的绝对路径，并明说它替换正文里所有 `wave daemon …` 示例（正文本身仍完整可见）
+2. **假设**按该段给的前缀执行任一子命令（如 `daemon list`），**则**行为与 `wave daemon list` 等价：连默认 socket、输出与退出码同构；daemon 未运行时照样按需拉起，且拉起的是**同一份 bundle**（`process.execPath` + `process.argv[1]`，Electron 运行时补回 `ELECTRON_RUN_AS_NODE=1`）
+3. **假设**运行时是 Electron，**当**给出前缀时，**则**必须带上 `ELECTRON_RUN_AS_NODE=1`（POSIX）或 `$env:ELECTRON_RUN_AS_NODE=1`（PowerShell）——不加这一个是按普通应用启动，开出的是第二个窗口而不是 CLI
+4. **假设**这台机器上同时装了全局 `wave`（npm）且它在 `PATH` 上，**当**模型选择直接用 `wave` 时，**则**两条路等价（同一个 socket），技能不得要求二者版本一致才可用；"升级后要 `restart`" 的既有约束不变
+5. **假设** CLI 是源码直跑（`pnpm run wave`，入口是 `.ts`），**或者**入口是 `PATH` 上的 shim（npm 全局安装时 `process.argv[1]` 就是 bin 软链，没有 `.js` 扩展名），**则**不追加该段——前者照源文件重执行跑不起来，后者 `wave` 本身就是它；此时技能继续用 `wave`，`PATH` 上没有就按原有方式失败并如实报错，不得拼出一条跑不通的命令
+6. **假设**技能要预授权自己这些命令，**则** `allowed-tools` 必须覆盖绝对路径形式，且按「目录 + 文件名」钉住入口（`Bash(*/bin/wave-code.js daemon *)` 与它的 Windows 分隔符写法；dev 由 `WAVE_CLI_PATH` 指向的 `dist/bundle/wave.mjs` 同理），否则每一轮都要用户确认；**不得**写成 `Bash(*wave-code.js daemon *)`——前导 `*` 会把「任意解释器 + 任意路径下叫这个名字的文件」一起放开。`Bash(wave daemon *)` 保持不变以兼容 npm 安装
+   - 带引号的前缀（`"<runtime>" "<entry>" daemon list`）与带 `ELECTRON_RUN_AS_NODE=1` 的前缀都在规则覆盖内：规则按整串正则匹配，叶子级会拿去掉一层引号的版本再比一次，前导 `VAR=value` 先被剥掉
+   - 反斜杠那两条只在「Windows 上由 bash 类 shell 驱动」时才有机会命中：PowerShell 会话里工具名是 `PowerShell`，`Bash(…)` 规则一条都不匹配。**PowerShell 会话里这些命令仍会走确认**（`dontAsk` 下自动拒），与 `Bash(wave daemon *)` 在这些会话上一直以来的处境相同——这是权限层的现状，不是本能力的承诺
 
 ---
 

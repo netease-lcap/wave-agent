@@ -2212,6 +2212,8 @@ export class MessageManager {
               // 不能重新读文件原文（spec core/message-compact 场景 4）。
               // 正是 `result`（双写；`data.content` 落盘时已剥成空串）。
               content: block.result,
+              // 内置技能重渲染时要用同一份参数（见 `InvokedSkillRecord.args`）。
+              args: typeof params.args === "string" ? params.args : undefined,
             });
           }
         } catch {

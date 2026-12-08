@@ -120,6 +120,27 @@ describe("AIManager - invoked skills re-injection", () => {
     expect(context).not.toContain(">-");
   });
 
+  it("re-renders builtin skills so their process facts are current", async () => {
+    // 内置技能的覆盖段带**本进程**的事实（这一会话自己的 CLI 绝对路径、运行时）。
+    // 冻结的那份在换端 `--resume` 后会指向旧端的路径，所以内置技能按当前进程
+    // 重渲染，参数用调用时记录的那份。
+    const builtin = { ...skill, type: "builtin" } as unknown as Skill;
+    loadSkill.mockResolvedValue(builtin);
+
+    const context = await invoke([
+      {
+        skillName: "demo",
+        timestamp: Date.now(),
+        content: "Base directory for this skill: /old/desktop/cli\n\nstale",
+        args: "--help",
+      },
+    ]);
+
+    expect(renderSkillContent).toHaveBeenCalledWith(builtin, "--help");
+    // 冻结的那份（旧端的入口）不能再回灌：换端 --resume 后它就是一条跑不通的命令
+    expect(context).not.toContain("stale");
+  });
+
   it("skips the section when nothing was invoked", async () => {
     const context = await invoke([]);
 
