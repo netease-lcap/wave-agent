@@ -40,6 +40,8 @@ import {
   formatAgentsWithinBudget,
   resolveAgentListingCharBudget,
 } from "../utils/agentListing.js";
+import { createForkSubagentConfiguration } from "../builtin/forkSubagent.js";
+import { FORK_SUBAGENT_TYPE } from "../constants/subagents.js";
 import {
   buildAgentMentionReminder,
   parseAgentMentions,
@@ -1858,6 +1860,13 @@ export class AIManager {
       configs = configs.filter((_, index) => offered[index]);
     }
 
+    // The fork is synthetic (spec multi-agent/fork-subagent-tool): the model has
+    // to be able to select it, but it is not a definition on disk, so it enters
+    // the listing here rather than through `getConfigurations()` — `/agents`
+    // lists editable definitions, and a fork has no file to edit. Appended after
+    // `agent.offer` on purpose: a plugin cannot hide or replace it.
+    configs = [...configs, createForkSubagentConfiguration()];
+
     const charBudget = resolveAgentListingCharBudget(this.getContextWindow());
 
     const text = buildAgentListingAnnouncement(
@@ -1926,9 +1935,20 @@ export class AIManager {
   ): Promise<void> {
     let availableNames: string[] = [];
     try {
-      availableNames = (this.subagentManager?.getConfigurations() ?? []).map(
-        (configuration) => configuration.name,
-      );
+      availableNames = [
+        ...(this.container.get<boolean>("ForkChild") === true
+          ? []
+          : [
+              // `fork` is dispatchable without being a listed definition: a
+              // user who names it should get the "invoke it" nudge, not "no
+              // subagent by that name is loaded". Inside a fork it really is
+              // unavailable, so there the name stays out.
+              FORK_SUBAGENT_TYPE,
+            ]),
+        ...(this.subagentManager?.getConfigurations() ?? []).map(
+          (configuration) => configuration.name,
+        ),
+      ];
     } catch {
       availableNames = [];
     }

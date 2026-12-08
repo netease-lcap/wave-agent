@@ -1,9 +1,10 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { ToolManager } from "@/managers/toolManager.js";
 import { McpManager } from "@/managers/mcpManager.js";
 import { Container } from "@/utils/container.js";
 import { isBashAvailable } from "@/utils/bashAvailability.js";
 import type { ToolContext } from "@/tools/types.js";
+import { POWERSHELL_TOOL_ENV_VAR } from "@/utils/shell/shellToolGate.js";
 
 // Mocked so building the tool set never reads auth files or merges config:
 // Artifact availability is decided per account, not by this suite.
@@ -238,9 +239,17 @@ describe("ToolManager search tools fold", () => {
 describe("Bash description follows the search tools it can call flat", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // The shell gate reads this from the process env too, so a developer machine
+    // that pins it (or a shard that inherits it) would decide which tool these
+    // cases describe. Stated here instead.
+    delete process.env[POWERSHELL_TOOL_ENV_VAR];
     vi.mocked(isBashAvailable).mockReturnValue(true);
     gate.execEnabled = true;
     gate.coreToolsEnabled = false;
+  });
+
+  afterEach(() => {
+    delete process.env[POWERSHELL_TOOL_ENV_VAR];
   });
 
   const shellDescription = (toolName: string, tools?: string[]) =>

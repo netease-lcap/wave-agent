@@ -30,7 +30,7 @@ order: 96
 - `After launching a background fork, you know nothing about what it found.`（结果靠通知回传，不是同步返回值）
 - `Cannot start a subtask before the first conversation turn`
 
-**非目标（本轮不做）**：`/fork`（把整段对话复制成一个新的后台会话、当前继续）、`/branch`（在当前消息处开对话分支）、`/background`（daemon 托管 + 释放终端）、把 fork 型 agent 暴露成 Agent 工具的 `subagent_type` 选项、跨进程/跨机器子任务、子任务之间的消息互通。
+**非目标（本轮不做）**：`/fork`（把整段对话复制成一个新的后台会话、当前继续）、`/branch`（在当前消息处开对话分支）、`/background`（daemon 托管 + 释放终端）、跨进程/跨机器子任务、子任务之间的消息互通。把 fork 型 agent 暴露成 Agent 工具的 `subagent_type` 已由 `fork-subagent-tool.md` 单独立规：同一套继承语义，入口从用户命令换成模型调工具。两条入口共用同一个 fork 身份，所以那条边界对本命令同样生效 —— `/subtask` 派出的子任务也不能再用 `subagent_type: "fork"` 往下 fork（它派具名子代理不受影响）；其余行为不因此改变。
 
 **与既有能力的分工**：`task-background-execution.md` 的 Ctrl+B / `/tasks` 管的是「让已经在跑的工具调用脱离当前回合」；`subagent.md` / `general-purpose-agent.md` 是模型经 Agent 工具发起的零上下文子代理。本规格是唯一一条**用户发起、带父上下文**的入口。
 

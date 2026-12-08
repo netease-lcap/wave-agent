@@ -1139,6 +1139,10 @@ class ToolManager {
       modAgentDepth: this.container.get<number>("ModAgentDepth") ?? 0,
       agentSpawnDepth: this.container.get<number>("AgentSpawnDepth") ?? 0,
       agentId: this.container.get<string>("AgentId"),
+      // Set only on a fork's own container (spec
+      // multi-agent/fork-subagent-tool): the Agent tool reads it to refuse a
+      // fork inside a fork.
+      forkChild: this.container.get<boolean>("ForkChild") === true,
       sandboxManager: this.container.has("SandboxManager")
         ? this.container.get<
             import("../sandbox/SandboxManager.js").SandboxManager

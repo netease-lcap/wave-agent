@@ -172,6 +172,47 @@ describe("BackgroundTaskManager - Message Queue", () => {
     expect(messageQueue.hasNotifications()).toBe(false);
   });
 
+  it("tells the conversation when a subagent is stopped (its answer only comes by notification)", () => {
+    manager.addTask({
+      id: "agent-1",
+      type: "subagent",
+      status: "running",
+      startTime: Date.now(),
+      description: "把接口改成 JWT",
+      stdout: "",
+      stderr: "",
+    });
+
+    expect(manager.stopTask("agent-1")).toBe(true);
+
+    // Both the completion and the failure branch skip themselves on a killed
+    // task, so this is the only thing that reaches the parent
+    // (spec core/background-task-notification 场景 5).
+    const notifications = messageQueue.drainNotifications();
+    expect(notifications).toHaveLength(1);
+    expect(notifications[0]).toContain("<status>killed</status>");
+    expect(notifications[0]).toContain("<task-type>agent</task-type>");
+    expect(notifications[0]).toContain("把接口改成 JWT");
+  });
+
+  it("stays silent when the agent shuts down and stops everything", () => {
+    manager.addTask({
+      id: "agent-2",
+      type: "subagent",
+      status: "running",
+      startTime: Date.now(),
+      description: "跑一半的活",
+      stdout: "",
+      stderr: "",
+    });
+
+    manager.cleanup();
+
+    // Shutdown is not someone stopping one task: reporting it would wake a
+    // conversation that is itself going away.
+    expect(messageQueue.hasNotifications()).toBe(false);
+  });
+
   it("should preserve killed status when onExit fires after stopTask", () => {
     manager.startShell("sleep 999");
     const tasks = manager.getAllTasks();

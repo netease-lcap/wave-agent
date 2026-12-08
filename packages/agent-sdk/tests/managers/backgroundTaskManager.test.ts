@@ -55,7 +55,7 @@ describe("BackgroundTaskManager notification deduplication", () => {
   });
 
   describe("stopTask", () => {
-    it("should NOT enqueue a killed notification for a running subagent task", () => {
+    it("enqueues a killed notification for a running subagent task", () => {
       const task: BackgroundSubagent = {
         id: "task_1",
         type: "subagent",
@@ -71,8 +71,12 @@ describe("BackgroundTaskManager notification deduplication", () => {
 
       expect(result).toBe(true);
       expect(task.status).toBe("killed");
+      // The answer of a subagent reaches the parent only through its
+      // notification, and both the completed and the failed branch skip a
+      // killed task — so this is the one that has to speak.
       const notifications = messageQueue.drainNotifications();
-      expect(notifications.length).toBe(0);
+      expect(notifications.length).toBe(1);
+      expect(notifications[0]).toContain("<status>killed</status>");
     });
 
     it("should not enqueue a killed notification for a task already stopped", () => {

@@ -1,11 +1,20 @@
 import type { ToolPlugin, ToolResult, ToolContext } from "./types.js";
-import { EXPLORE_SUBAGENT_TYPE } from "../constants/subagents.js";
+import {
+  EXPLORE_SUBAGENT_TYPE,
+  FORK_SUBAGENT_TYPE,
+} from "../constants/subagents.js";
+import {
+  createForkSubagentConfiguration,
+  forkWorktreeNotice,
+  FORK_SUBTASK_MAX_TURNS,
+} from "../builtin/forkSubagent.js";
 import {
   AGENT_TOOL_NAME,
   BASH_TOOL_NAME,
   READ_TOOL_NAME,
 } from "../constants/tools.js";
 import type { SubagentInstance } from "../managers/subagentManager.js";
+import type { SubagentConfiguration } from "../utils/subagentParser.js";
 import {
   renderAgentCompletedText,
   renderAgentResultData,
@@ -217,6 +226,44 @@ When using the Agent tool, you must specify a subagent_type parameter to select 
       };
     }
 
+    // 一个 fork 就是「本会话的延续」（spec multi-agent/fork-subagent-tool）。
+    // 它继承的是父会话的上下文，所以必须真的有一轮对话可继承：只有 notice、
+    // 或刚开的新会话都算没有。与 /subtask 同一条判据（subtask-command.md 场景 6）。
+    const isFork = subagent_type === FORK_SUBAGENT_TYPE;
+    if (isFork) {
+      const hasConversation =
+        context.messageManager
+          ?.getMessages()
+          .some(
+            (message) =>
+              message.isMeta !== true &&
+              message.blocks.some((block) => block.type !== "notice"),
+          ) ?? false;
+      if (!hasConversation) {
+        return {
+          success: false,
+          content: "",
+          error:
+            "Cannot start a fork before the first conversation turn: a fork inherits this conversation, and there is nothing to inherit yet.",
+          shortResult: "Fork needs a conversation",
+        };
+      }
+    }
+
+    // fork 里不许再要 fork（`ForkChild` 那个容器槽就是身份）：递归的代价是
+    // 指数级的上下文拷贝，所以拒绝发生在调用时，而不是把 Agent 工具从清单里
+    // 拿掉。只挡 fork —— 派具名子代理不在禁止范围内，CC 同样只在这一支拒绝
+    // （`subagent_recursive_fork`），嵌套深度那条闸门照常约束。
+    if (isFork && context.forkChild) {
+      return {
+        success: false,
+        content: "",
+        error:
+          "Fork is not available inside a forked worker. Complete your task directly using your tools.",
+        shortResult: "Fork cannot fork",
+      };
+    }
+
     // 「mod 派的子代理不再派（深度 1），防递归」（spec「派子代理」）：插件自己
     // 起了个子代理，那个子代理就不能再往下起，否则一个 mod 能指数级地开进程。
     if ((context.modAgentDepth ?? 0) > 0) {
@@ -230,13 +277,25 @@ When using the Agent tool, you must specify a subagent_type parameter to select 
     }
 
     try {
-      // Subagent selection logic with explicit name matching only
-      const configuration = await subagentManager.findSubagent(subagent_type);
+      // Subagent selection logic with explicit name matching only. `fork` is the
+      // one reserved name: it is not a definition anything can resolve — the
+      // tool synthesizes it here, ahead of every lookup, so a same-named file on
+      // disk can never take its meaning (spec multi-agent/fork-subagent-tool).
+      const configuration: SubagentConfiguration | null = isFork
+        ? createForkSubagentConfiguration()
+        : await subagentManager.findSubagent(subagent_type);
 
       if (!configuration) {
         // Error handling for nonexistent subagents with available subagents listing
         const allConfigs = subagentManager.getConfigurations();
-        const availableNames = allConfigs.map((c) => c.name).join(", ");
+        // `fork` is dispatchable without being a configuration anything can
+        // list, so name it here: every available value has to be in this line,
+        // or the model's two sources of truth disagree. Inside a fork it is not
+        // available, and there it is deliberately absent.
+        const availableNames = [
+          ...(context.forkChild ? [] : [FORK_SUBAGENT_TYPE]),
+          ...allConfigs.map((c) => c.name),
+        ].join(", ");
 
         return {
           success: false,
@@ -258,7 +317,7 @@ When using the Agent tool, you must specify a subagent_type parameter to select 
       // at both moments. A plugin's `{ isOffered: false }` refuses here without
       // waiting for `agent.spawn`, which then decides this one call.
       const modManager = context.modManager;
-      if (modManager) {
+      if (modManager && !isFork) {
         const isOffered = await modManager.dispatchAgentOffer(
           {
             agent: configuration.name,
@@ -315,8 +374,12 @@ When using the Agent tool, you must specify a subagent_type parameter to select 
               typeof rewritten.description === "string"
                 ? rewritten.description
                 : description;
-            const finalModel =
-              typeof rewritten.model === "string" && rewritten.model
+            // A fork runs on the session's own model: a model override is
+            // ignored for forks (Claude Code's wording), so neither the
+            // definition nor a plugin-rewritten event may switch it.
+            const finalModel = isFork
+              ? undefined
+              : typeof rewritten.model === "string" && rewritten.model
                 ? rewritten.model
                 : configuration.model;
 
@@ -329,6 +392,23 @@ When using the Agent tool, you must specify a subagent_type parameter to select 
                 subagent_type,
                 worktreeIsolation,
                 ...(finalModel ? { model: finalModel } : {}),
+                // The fork's whole difference: the child starts from a copy of
+                // this conversation instead of from nothing (spec
+                // multi-agent/fork-subagent-tool), and the inherited messages
+                // do not count against the turns it may run.
+                ...(isFork
+                  ? {
+                      inheritParentContext: true,
+                      // Whose conversation to copy: the one this call is being
+                      // made from — the session for a top-level call, or the
+                      // subagent's own history when a named agent forks. The
+                      // manager's container only knows the main session.
+                      ...(context.messageManager
+                        ? { inheritFrom: context.messageManager }
+                        : {}),
+                      maxTurns: FORK_SUBTASK_MAX_TURNS,
+                    }
+                  : {}),
                 // 谁派的：子代理派孙子时要把父记成它自己（spec
                 // multi-agent/subagent「子代理嵌套委派」的父归属）。深度同理——
                 // SubagentManager 是主容器单例，从它自己的 container 读不到父深度。
@@ -398,6 +478,20 @@ When using the Agent tool, you must specify a subagent_type parameter to select 
                 context.onShortResultUpdate?.(shortResult);
               },
             );
+
+            // A fork that was put in a worktree runs somewhere else than the
+            // conversation it inherited (spec multi-agent/fork-subagent-tool
+            // 「fork 跑在 worktree 里」): the notice lands before the directive,
+            // once the worktree path exists.
+            const forkWorktreePath = isFork
+              ? instance.worktree?.session.worktreePath
+              : undefined;
+            if (forkWorktreePath) {
+              instance.messageManager.addUserMessage({
+                content: forkWorktreeNotice(context.workdir, forkWorktreePath),
+                isMeta: true,
+              });
+            }
 
             // Register for backgrounding if not already in background
             if (!run_in_background && context.foregroundTaskManager) {
