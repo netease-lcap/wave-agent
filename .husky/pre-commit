@@ -1,4 +1,12 @@
-pnpm run type-check
+# 只查这次提交碰到的包：pnpm 的 since 过滤认已跟踪文件的改动（含已暂存），
+# 但被 git add 的新文件不在 git diff 里，得自己拼成 --filter=./packages/X。
+# 排除根包：根目录任何改动（AGENTS.md、scripts/、.husky/）都会让 [HEAD] 选中
+# wave-workspace，而它的 type-check 脚本本身就是全仓那一条。
+# 全仓那一次交给 CI（ci.yml 在 pnpm build 之后跑）。
+added=$(git diff --cached --name-only --diff-filter=A | sed -n 's|^\(packages/[^/]*\)/.*|\1|p' | sort -u)
+filters=
+for p in $added; do filters="$filters --filter=./$p"; done
+pnpm -r --workspace-concurrency=1 --filter "[HEAD]" --filter "!wave-workspace" $filters type-check
 pnpm exec lint-staged
 if git diff --cached --name-only | grep -qE '^(docs/|packages/webview/demo/)'; then
   node scripts/check-docs-links.mjs --skip-images && node scripts/check-sidebar-anchors.mjs && node scripts/check-docs-screenshots.mjs --strict
