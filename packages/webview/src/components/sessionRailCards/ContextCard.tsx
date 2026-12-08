@@ -2,7 +2,10 @@ import React from "react";
 import type { ContextBreakdown } from "wave-agent-sdk/types";
 import { SessionRailCard, type SessionRailCardSlots } from "../SessionRailCard";
 import { ContextUsage } from "../ContextUsage";
-import { describeContextUsage } from "../../utils/contextUsage";
+import {
+  CONTEXT_COMPACT_VISIBLE_PERCENT,
+  describeContextUsage,
+} from "../../utils/contextUsage";
 import "../../styles/sessionRailCards/context.css";
 
 /**
@@ -42,6 +45,11 @@ import "../../styles/sessionRailCards/context.css";
  * 卡里**不**出现「最后更新 {time}／本轮结束后自动刷新」这类尾行（场景 87）：百分比
  * 是实时推的（每完成一次模型请求就一份），构成报告才是这一轮结束或发下一条消息时
  * 取一次，两种节奏写在同一行里就成了自相矛盾的话。
+ *
+ * 卡底那颗「压缩对话」是**条件出现**的（场景 25）：用量不到半个窗口时整行不渲染
+ * （`CONTEXT_COMPACT_VISIBLE_PERCENT`）——它回答的是「快满了、要不要就地腾一下」，
+ * 离窗口还有大半时只是一颗常驻而没事可做的按钮。这一轮还在回复 / 压缩时按钮留在
+ * 屏上但置灰（场景 6），判据与「用量还不知道」那行文案用的是同一个 idle 状态。
  */
 export interface ContextCardProps extends SessionRailCardSlots {
   usedPercent?: number; // 0–100
@@ -121,7 +129,14 @@ export const ContextCard: React.FC<ContextCardProps> = ({
         tokens={usedTokens}
         window={windowTokens}
         breakdown={breakdown}
-        onCompact={onCompact}
+        // 用量不到半个窗口就不给这颗按钮，连卡底那一行都不出现（场景 25）。
+        onCompact={
+          view.percent >= CONTEXT_COMPACT_VISIBLE_PERCENT
+            ? onCompact
+            : undefined
+        }
+        // 这一轮还在回复 / 压缩：按钮留着但点不动，悬停说原因（场景 6）。
+        compactDisabledReason={turnRunning ? "这一轮结束后可用" : undefined}
       />
     </SessionRailCard>
   );
