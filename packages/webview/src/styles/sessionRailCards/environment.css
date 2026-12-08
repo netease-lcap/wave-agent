@@ -1,96 +1,85 @@
 /* 对话信息栏「环境」卡。行本身复用 SessionRailCard.css 的 .session-rail-row 系列
-   （主文案省略、次要信息 12px），这里只补这一卡独有的东西：目录行右侧的复制
-   按钮。热区与卡头那颗「⋯」图标按钮同档（22px 热区、8px 圆角、14px 图标），
-   字号不另立一档。
-   颜色跟卡头那颗图标按钮（`.session-rail-card-more`，见 SessionRailCard.css）
-   走同一套四档：静止取 `--cc-composer-icon`（浅色
-   #565a60 / 深色 #9a9ea5，令牌声明在 host-desktop.css），hover 底
-   `--cc-fill-hover`、并把墨色提到 #1f2329 / 深色 8% 白 + 纯白。改前它自己停在
-   `--vscode-icon-foreground`（#606060 / #CCCCCC）——整个信息栏 22 个 svg 里唯一
-   一个异色点。 */
+   （主文案省略、次要信息 12px），这里只补这一卡独有的两样：行首类型图标、文件夹行
+   那截父路径灰字。
 
-/* Tooltip 的包裹层。两件事必须挂在这一层，不能留在按钮上：
-   ① 22px 热区比行盒的 20px 内容高 2px，原样放进来会把行撑到 26px（同卡其余行 24px）
-      ⇒ 纵向各收 1px 外边距，行高不外扩；
-   ② 气泡按包裹层的矩形定位（`position="bottom"` 取它的 bottom + 4px）。包裹层若被
-      外边距压成 20px 高，气泡就会比按钮提前 1px 起算、实测间距 3px 而不是契约的 4px
-      ⇒ 包裹层自己撑回 22px（外边距不进 rect），按钮放在里面居中。 */
-.session-rail-env-copy-tip {
-  align-items: center;
-  justify-content: center;
-  height: 22px;
-  margin: -1px 0;
-}
+   行首图标照 Claude Code 桌面端的 Session info 卡：每行一颗、恒定、不随状态变。
+   尺寸取 16px（CC 那张卡的行图标就是 size 16），比卡内的按钮档 14px 大一号 ——
+   14px 下这三颗 1.4 描边的矢量比旁边 13px 的文字还小一圈，读起来像「缺了一角」。
+   行盒 20px 装得下 16px，行高不变。墨色取次要信息那一路 —— 图标回答「这一行是
+   什么」，不该比值更抢眼。
 
-.session-rail-env-copy {
+   行内没有按钮：文件夹行原来那颗「复制路径」2026-12-13 下线（CC 那张卡的行是
+   干净的，完整路径悬停看 title 就够），此前的「+」更早在 2026-12-11 随附加目录
+   一起下线。 */
+
+/* 行首那颗类型图标（主机 / 文件夹 / 分支）。宽度固定一列 ⇒ 各行值的左缘齐平
+   （图标本身 16 宽、描边粗细不一，靠这一列归一）。 */
+.session-rail-env-icon {
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  width: 22px;
-  height: 22px;
-  /* 那条「纵向各收 1px 外边距」的负外边距挪到了包裹层
-     `.session-rail-env-copy-tip` 上（原因见那段注释）：这里留着会和外层叠成 −2px。 */
-  padding: 0;
-  border: none;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--cc-composer-icon, #565a60);
-  cursor: pointer;
+  width: 16px;
+  height: 16px;
+  color: var(--vscode-descriptionForeground, #999);
 }
 
-.session-rail-env-copy:hover {
-  background: var(--cc-fill-hover, #eef0f3);
-  color: #1f2329;
+/* 五颗图标都是 16 网格的矢量（ContextLocalIcon / ContextDirectoryIcon /
+   GitBranchIcon 等），这里按 16px 原尺寸落地（1× 下等于原尺寸，retina 由 CSS 缩放）；
+   display:block 去掉行内 svg 的基线间隙。 */
+.session-rail-env-icon svg {
+  display: block;
+  width: 16px;
+  height: 16px;
 }
 
-[data-theme="dark"] .session-rail-env-copy:hover {
-  background: rgba(255, 255, 255, 0.08);
-  color: #ffffff;
-}
-
-.session-rail-env-copy:focus-visible {
-  outline: 1px solid var(--vscode-focusBorder, #007fd4);
-  outline-offset: -1px;
-}
-
-/* CopyPathIcon 自带 16px 的 width/height 属性，这里压到桌面端密集图标档 14px。 */
-.session-rail-env-copy-icon {
-  width: 14px;
-  height: 14px;
-}
-
-/* 值那一格：末段名 + 紧跟其后的复制键。照 CC 的槽位分工 —— 复制键在名字之后的
-   `after` 槽、行尾 `trailing` 槽只放「+」——所以这一格的宽度由内容决定（`0 1
-   auto`），不把行里的剩余空间全吃掉。沿用 `.session-rail-row-primary` 的默认
-   `flex: 1 1 auto` 会让复制键跟着「+」一起贴到行尾：文件夹行比工作树行多一颗
-   「+」，它的复制键就要偏离工作树行一整颗键的位置（22px 键 + 6px 间距）。 */
+/* 值那一格：目录名 + 父路径两段，**吃满一行的剩余宽度**（1 1 auto）。
+   按真实宽度决定省多少，而不是按字符数猜：280 宽里右边还空着一大截就已经出现
+   「…」是错的（2026-12-13 用户指出）。间距 2px，父路径自己带前导「· 」。 */
 .session-rail-row-primary.session-rail-env-row-value {
   display: flex;
   align-items: center;
   gap: 2px;
-  flex: 0 1 auto;
-}
-
-/* 名字缩、复制键不缩：目录名再长也只把文字切掉，复制键始终完整（`48px` 的
-   `min-width` 仍来自 `.session-rail-row-primary`，够放下那颗 22px 的键）。 */
-.session-rail-env-row-text {
+  flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
+}
+
+/* 目录名：**不参与收缩**（0 0 auto）——它是这一行的主信息，父路径再长也不许
+   抢它的位置。极端情况下目录名自己就能占满整行，那时靠外层 value 的 overflow
+   裁掉，父路径缩到 0（它是补充信息）。 */
+.session-rail-env-row-text {
+  flex: 0 0 auto;
   white-space: nowrap;
 }
 
-/* 每行左端的小字 label（主机 / 文件夹 / 工作树 / 分支）。照 CC 的 Session info 卡
-   —— 那张卡的行里没有类别图标，只有左侧一枚弱化小字和右侧的值。墨色取次要信息那
-   一路（`.session-rail-row-secondary` 用同一枚令牌），字号也同档 12px，不当主文案
-   抢视线。定宽 3em（12px 下 36px，正好三个汉字）：`主机``分支` 这种两个字的也占
-   同样宽度，右边那一列的左缘才齐平。 */
-.session-rail-env-row-label {
-  flex-shrink: 0;
-  width: 3em;
+/* 父路径那截灰字（`~/dev` 这种）。它是补充信息：目录名不缩，行里剩下的宽度
+   全归它，不够就省它自己。
+
+   内部再拆两段，才拿得到「中间省略」：CSS 的 text-overflow 只会切尾部，而这里
+   恰恰要保住尾部（最后一级说明「挂在哪儿」）。于是前缀吃满剩余宽度、真放不下
+   才被打省略号，最后一级死活不缩 —— 省多少由**真实宽度**决定，不写死字符数。
+   前面那个「·」在前缀盒里，一起被省略，不会剩一个孤零零的点挂在行中。 */
+.session-rail-env-parent {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
   font-size: 12px;
   line-height: 20px;
   color: var(--vscode-descriptionForeground, #999);
   white-space: nowrap;
+}
+
+.session-rail-env-parent-lead {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 最后一级 + 它的分隔符：不参与收缩，永远完整。 */
+.session-rail-env-parent-tail {
+  flex: 0 0 auto;
 }
