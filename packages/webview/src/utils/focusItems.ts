@@ -539,7 +539,7 @@ function foldKeyOf(segments: Segment[]): string {
  * 开始执行（模型推理、参数还在流式写）时的兜底 —— 后者就是 CLI 那行 Thinking 的口径。兜底只有一条，
  * 避免再出一种「进行中…」让同一轮多跳一次文案。两种都不带省略号（2026-12-04
  * 用户点名去掉）：这句是完整文案，不是被截断的一截 —— 省略号会让人以为后面
- * 还有内容没露出来。文案真的被宽度截断时，省略号由 text-overflow 自己出。
+ * 还有内容没露出来。文案真的被宽度截断时，由 CSS 直接切掉、右端渐隐（不吐省略号）。
  */
 export function foldLabel(item: FocusFoldItem): string {
   if (item.live) {
