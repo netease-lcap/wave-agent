@@ -440,14 +440,16 @@ describe("buildFocusItems", () => {
         text("甲"),
         tool("t1", "end"),
         text("乙"),
-        tool("t2", "running"),
+        tool("t2", "running", { compactParams: "pnpm test" }),
       ]),
     ];
     const { items } = buildFocusItems(messages, true, true);
     const folds = foldsOf(items);
 
     expect(folds.map((fold) => fold.live)).toEqual([false, true]);
-    expect(folds[1].runningToolName).toBe("Bash");
+    // 进行态卡头是「这次调用自己的摘要」：工具名与参数在同一个字符串里
+    // （spec ui/focus-view.md 场景 3）。
+    expect(folds[1].runningToolLabel).toBe("Bash pnpm test");
   });
 
   it("文本还在流式输出时，最后那张卡仍是进行态", () => {
@@ -458,7 +460,7 @@ describe("buildFocusItems", () => {
     const fold = foldsOf(items)[0];
 
     expect(fold.live).toBe(true);
-    expect(fold.runningToolName).toBeUndefined();
+    expect(fold.runningToolLabel).toBeUndefined();
   });
 
   it("进行态卡带上这一轮开始的时刻，结算卡不带", () => {
@@ -473,43 +475,6 @@ describe("buildFocusItems", () => {
     expect(
       foldsOf(buildFocusItems(ended, true, false).items)[0].liveStartedAt,
     ).toBeUndefined();
-  });
-
-  it("进行态卡带上这一轮的 token 估算：正文 + 思考 + 工具入参", () => {
-    const messages = [
-      assistant("a1", [
-        text("甲乙丙丁"), // 4 个 CJK = 4
-        tool("t1", "end", {
-          parameters: '{"a":1}', // 7 个非 CJK 字符，按 JSON 比例（2 字符/token）= 4
-          result: "工具输出不算".repeat(50), // 工具结果不是这一轮的生成量
-        }),
-        reasoning("思考"), // 2
-        notice("info", "通知行不算"),
-        text("戊", "streaming"), // 1
-      ]),
-    ];
-    const fold = foldsOf(buildFocusItems(messages, true, true).items)[0];
-
-    expect(fold.liveTokens).toBe(11);
-  });
-
-  it("tokens 是整轮累计，不只这张卡里的过程", () => {
-    const messages = [
-      assistant("a1", [text("甲乙丙丁"), tool("t1", "running")]),
-    ];
-    const fold = foldsOf(buildFocusItems(messages, true, true).items)[0];
-
-    // 卡里只有一次工具调用（入参还没写），卡头那枚数字仍要算上卡外已流出的正文：
-    // 它回答的是「这一轮已经流出多少」，不是「这张卡里有多少」。
-    expect(fold.liveTokens).toBe(4);
-  });
-
-  it("结算卡不带 token 估算（纯估算只属于进行态，不做订正）", () => {
-    const messages = [assistant("a1", [text("甲乙"), tool("t1", "end")])];
-    const fold = foldsOf(buildFocusItems(messages, true, false).items)[0];
-
-    expect(fold.live).toBe(false);
-    expect(fold.liveTokens).toBeUndefined();
   });
 
   it("一轮被中间叙述切成两张卡时，进行态那张仍按这一轮的起点计时", () => {
@@ -527,12 +492,12 @@ describe("buildFocusItems", () => {
 
     // 叙述甲把这一轮切成两张卡：前一张已经结算（不带秒数），进行态是后面那张。
     // 秒数仍按**这一轮**的起点算（取本轮第一条助手消息，不是这张卡的第一段）：
-    // 它回答「这一轮跑了多久」，与卡头那枚 tokens 同一个口径。
+    // 它回答「这一轮跑了多久」。
     expect(folds.map((fold) => fold.live)).toEqual([false, true]);
     expect(folds[1].liveStartedAt).toBe(Date.parse("2025-01-01T00:00:00.000Z"));
   });
 
-  it("被后台通知唤醒的一段重新起算：时长与 tokens 都只算唤醒之后", () => {
+  it("被后台通知唤醒的一段重新起算：时长只算唤醒之后", () => {
     const messages = [
       {
         ...assistant("a1", [tool("t1", "end"), text("甲乙丙丁")]),
@@ -550,11 +515,10 @@ describe("buildFocusItems", () => {
     const whole = wholeFolds[wholeFolds.length - 1];
     expect(whole.live).toBe(true);
     expect(whole.liveStartedAt).toBe(Date.parse("2025-01-01T00:00:00.000Z"));
-    expect(whole.liveTokens).toBe(6);
 
     // 段起点落在第二条消息上（唤醒行带 `startsTurn`，它的 timestamp 就是段起点 ——
     // 由 MessageList 从消息流里读出来传进来）：卡还是同一张 —— 通知不切断这一轮
-    // 的分组 —— 但两枚读数都从唤醒后的第一条助手消息重新起算。
+    // 的分组 —— 但时长从唤醒后的第一条助手消息重新起算。
     const segmentFolds = foldsOf(
       buildFocusItems(
         messages,
@@ -569,10 +533,9 @@ describe("buildFocusItems", () => {
     const segment = segmentFolds[segmentFolds.length - 1];
     expect(segment.key).toBe(whole.key);
     expect(segment.liveStartedAt).toBe(Date.parse("2025-01-01T00:10:00.000Z"));
-    expect(segment.liveTokens).toBe(2);
   });
 
-  it("段起点之后还没有助手消息时两枚读数都不显示", () => {
+  it("段起点之后还没有助手消息时时长不显示", () => {
     const messages = [
       assistant("a1", [text("甲乙丙丁"), tool("t1", "running")]),
     ];
@@ -591,7 +554,6 @@ describe("buildFocusItems", () => {
 
     expect(fold.live).toBe(true);
     expect(fold.liveStartedAt).toBeUndefined();
-    expect(fold.liveTokens).toBe(0);
   });
 
   it("轮首消息的 timestamp 解析不出来时不带开始时刻（界面就不显示秒数）", () => {
@@ -680,7 +642,7 @@ describe("buildFocusItems", () => {
       undefined,
       false,
     );
-    expect(foldLabel(foldsOf(done.items)[0])).toBe("正在执行 Bash");
+    expect(foldLabel(foldsOf(done.items)[0])).toBe("Bash");
   });
 
   it("展开态在卡末多一条收起行，收起态没有", () => {
@@ -709,7 +671,7 @@ describe("buildFocusItems", () => {
     const expanded = new Set(["focus-fold:a1:b0"]);
     const { items } = buildFocusItems(messages, true, true, expanded);
     const end = items.find((item) => item.kind === "foldEnd");
-    expect(end?.kind === "foldEnd" && end.label).toBe("正在执行 Bash");
+    expect(end?.kind === "foldEnd" && end.label).toBe("Bash");
   });
   it("空闲时手动压缩：没有卡就退回列表末尾一行", () => {
     const messages = [assistant("a1", [text("甲")])];

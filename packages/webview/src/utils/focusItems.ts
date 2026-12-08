@@ -4,7 +4,6 @@ import {
 } from "wave-agent-sdk/constants";
 import type { Message, MessageBlock } from "../types";
 import { readDeliveredFiles } from "./deliveredFiles";
-import { estimateTokens } from "./tokenEstimate";
 
 /**
  * Focus 视图的布局项。
@@ -59,7 +58,15 @@ export interface FocusFoldItem {
    * 只可能落在进行态的最后一张卡上：压缩临时块的落点就是它（见 `compactionFoldKey`）。
    */
   compacting?: boolean;
-  runningToolName?: string;
+  /**
+   * 这张卡里**当前在跑的那次调用**的摘要：工具名 + 它的 `compactParams`，如
+   * `Bash pnpm test`（spec ui/focus-view.md 场景 3）。
+   *
+   * 工具名与参数编码在同一个字符串里 —— 卡头是一个文本节点，两者同字号同色
+   * （2026-12-14 拍板：不要拆成两段分别上色）。没有工具在跑（模型在推理、或两次
+   * 工具之间）时没有它，卡头退回「正在思考」；参数还没流到时只有工具名。
+   */
+  runningToolLabel?: string;
   /**
    * 这一轮开始的时刻（Unix ms）：进行态卡头行尾的秒数从它算起（spec
    * ui/focus-view.md 场景 3）。
@@ -70,16 +77,6 @@ export interface FocusFoldItem {
    * 切回来时消息由宿主原样重推，这个值不变，所以秒数接着累计，不归零。
    */
   liveStartedAt?: number;
-  /**
-   * 这一轮到现在已流出的 token 估算（spec ui/focus-view.md 场景 3）：进行态卡头
-   * 行尾与时长并排显示，如 `12s · 1.2k tokens`。
-   *
-   * 只有 `live` 的卡带它，而且是**本轮累计**、不是这张卡自己的量 —— 与
-   * `liveStartedAt` 同一个口径：那枚秒数回答「这一轮跑了多久」，这枚数字回答
-   * 「这一轮已经流出多少」。纯本地估算（`estimateTokens`），不拿 usage 订正，
-   * 结算后不显示。
-   */
-  liveTokens?: number;
 }
 
 export interface FocusMessageItem {
@@ -372,23 +369,32 @@ function endsWithErrorNotice(message: Message): boolean {
   return last?.type === "notice" && last.level === "error";
 }
 
-/** 最后一块还没结束的工具名（文案「正在执行 X」用它）。 */
-function openToolName(message: Message): string | undefined {
-  let name: string | undefined;
+/**
+ * 这张卡里最后一块还没结束的调用，它的摘要：工具名 + 它的 `compactParams`。
+ *
+ * 卡头进行态整段就用它（spec ui/focus-view.md 场景 3）—— 工具名与参数只隔一个
+ * 空格、编码成一个字符串，所以卡头是同一个文本节点、同字号同色；参数还没流到
+ * （流式写 tool call 的那几帧）时只有工具名。
+ */
+function openToolLabel(message: Message): string | undefined {
+  let label: string | undefined;
   for (const block of message.blocks ?? []) {
     if (block.type !== "tool") continue;
     if (block.stage === "end") continue;
-    if (block.name) name = block.name;
+    if (!block.name) continue;
+    label = block.compactParams
+      ? block.name + " " + block.compactParams
+      : block.name;
   }
-  return name;
+  return label;
 }
 
 /**
  * 把这一轮的助手消息裁到「进行态这一段」（spec ui/focus-view.md 场景 3）。
  *
  * `segmentStartedAt` 是这一段的起点（毫秒时间戳）：被后台任务 / 子代理完成的通知
- * 唤醒起来的是新的一段，唤醒前那一段连同等待的空档都不该算进卡头的时长与
- * tokens。没有分段信息（`undefined`）就是整轮口径。
+ * 唤醒起来的是新的一段，唤醒前那一段连同等待的空档都不该算进卡头的时长。
+ * 没有分段信息（`undefined`）就是整轮口径。
  *
  * 基准是时间戳而不是下标或消息 id：段起点由 SDK 打在被唤醒的那条注入行上
  * （`Message.startsTurn`），而那条行是 `isMeta`、不在可见流里；时间戳两边都带，
@@ -431,32 +437,6 @@ function turnStartedAt(run: Message[]): number | undefined {
   if (typeof timestamp !== "string") return undefined;
   const startedAt = Date.parse(timestamp);
   return Number.isNaN(startedAt) ? undefined : startedAt;
-}
-
-/**
- * 这一轮到现在「流出了多少 tokens」—— 字符口径的本地估算（`estimateTokens`），
- * 不读 usage、不做订正（spec ui/focus-view.md 场景 3）。
- *
- * 只累计**模型写出来的东西**：正文、思考、工具调用入参（含还在流式写的那半截）。
- * 工具结果与通知行不算 —— 那是工具的输出，不是这一轮的生成量；压缩块也不算，
- * 它是两次请求之间插进来的一次摘要生成，算进来会让卡头数字凭空跳一大段。
- *
- * 口径对齐参考实现 Claude 桌面端：它的 token 计数 store 就三个累加口 —— 正文
- * `delta.text`、工具入参 `delta.partial_json`、思考文本。工具入参按 JSON 比例估
- * （那本来就是半截 JSON）。
- */
-function estimateTurnTokens(run: Message[]): number {
-  let tokens = 0;
-  for (const message of run) {
-    for (const block of message.blocks ?? []) {
-      if (block.type === "text") tokens += estimateTokens(block.content);
-      else if (block.type === "reasoning")
-        tokens += estimateTokens(block.content);
-      else if (block.type === "tool" && block.parameters)
-        tokens += estimateTokens(block.parameters, "json");
-    }
-  }
-  return tokens;
 }
 
 function countToolBlocks(messages: Message[]): {
@@ -544,9 +524,9 @@ export function foldLabel(item: FocusFoldItem): string {
   // 继续写「正在思考」会让人以为它还在原来那条路上跑（spec 场景 3）。
   if (item.compacting) return "正在压缩";
   if (item.live) {
-    return item.runningToolName
-      ? "正在执行 " + item.runningToolName
-      : "正在思考";
+    // 「此刻在跑哪一次调用、跑的是什么」：工具名 + 它自己的参数摘要，一整段
+    // 字符串（卡头一个文本节点，两者同字号同色）。没有工具在跑时退回「正在思考」。
+    return item.runningToolLabel ?? "正在思考";
   }
   if (item.callCount > 0) return item.callCount + " 次工具调用";
   if (item.hasReasoning) return "思考过程";
@@ -599,12 +579,12 @@ export function buildFocusItems(
    *
    * 有值说明这一轮**是被唤醒起来的新一段**：SDK 在开启新一段的那条注入行上
    * 打了 `startsTurn`（轮末 drain 的后台任务通知、Stop 钩子续跑、空闲唤醒），
-   * 界面取它的 `timestamp` 当基准，卡头的时长与 tokens 都从这个时间点之后的第一条
-   * 助手消息重新起算（spec ui/focus-view.md 场景 3）。轮中注入的通知不打这个标，
-   * 这里就是 `undefined`，数字接着累加。
+   * 界面取它的 `timestamp` 当基准，卡头的时长从这个时间点之后的第一条助手消息
+   * 重新起算（spec ui/focus-view.md 场景 3）。轮中注入的通知不打这个标，这里就是
+   * `undefined`，时长接着累加。
    *
    * 用时间戳而不是消息 id / 可见下标：段起点是运行时给的事实，随消息流一起保存，
-   * 所以压缩后同 id 重复、刷新重挂载都不会让它错位。它只改这两枚读数的基准，
+   * 所以压缩后同 id 重复、刷新重挂载都不会让它错位。它只改时长这一枚读数的基准，
    * 不改卡的分组与身份（场景 2 的「轮结束不重排」）。
    */
   liveSegmentStartedAt?: number,
@@ -707,11 +687,9 @@ export function buildFocusItems(
     const ended = endsWithErrorNotice(lastMessage);
     const isTailRun = runEnd >= messages.length;
     const liveTurn = isTailRun && !ended && isStreaming;
-    // 进行态卡头那枚 tokens 是**本轮**累计（不是这张卡）：它要说的是「这一轮到
-    // 现在流出了多少」。结算态不显示它，所以只在真还在跑时算。
-    // 这一段：唤醒过就只算唤醒之后（唤醒前那段与等待的空档都不算）。
+    // 进行态卡头的时长只属于这一段：唤醒过就只算唤醒之后（唤醒前那段与等待的
+    // 空档都不算）。
     const liveRun = liveTurn ? segmentOfRun(run, liveSegmentStartedAt) : run;
-    const liveTokens = liveTurn ? estimateTurnTokens(liveRun) : undefined;
 
     // 压缩块算不算过程按这一轮的形状算，不看 `liveTurn`（见 `foldableCompactions`）。
     const foldCompactions = foldableCompactions(run);
@@ -781,9 +759,9 @@ export function buildFocusItems(
       const isLastFold = foldKey === lastFoldKey;
       const expanded = expandedFolds?.has(foldKey) === true;
       const folded = entry.segments.map((segment) => segment.message);
-      let runningToolName: string | undefined;
-      for (let i = folded.length - 1; i >= 0 && !runningToolName; i--) {
-        runningToolName = openToolName(folded[i]);
+      let runningToolLabel: string | undefined;
+      for (let i = folded.length - 1; i >= 0 && !runningToolLabel; i--) {
+        runningToolLabel = openToolLabel(folded[i]);
       }
       const { calls, errors } = countToolBlocks(folded);
       const uniqueCovered = [
@@ -809,9 +787,8 @@ export function buildFocusItems(
         hasReasoning: hasReasoningBlock(folded),
         live,
         compacting: compactionFoldKey === foldKey,
-        runningToolName,
+        runningToolLabel,
         liveStartedAt: live ? turnStartedAt(liveRun) : undefined,
-        liveTokens: live ? liveTokens : undefined,
       };
       items.push(foldItem);
       if (expanded) {
