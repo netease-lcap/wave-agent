@@ -8231,28 +8231,13 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     <EnvironmentCard
       key="environment"
       id="environment"
-      // 「文件夹」行给会话**起点目录**、「工作树」行给工作根（spec 环境卡各行）：
-      // 工作树会话里两行各答一件事，不再出现地点行与目录行同名。起点没下发时退回
-      // 工作根，绝不兜到 `recentWorkdirs[0]`（#3225 现象 1）。
+      // 「文件夹」行给会话**起点目录**、工作树只在分支行尾当一枚标注（spec 环境卡
+      // 各行）：起点没下发时退回工作根，绝不兜到 `recentWorkdirs[0]`（#3225 现象 1）。
       workdir={paneSessionRoot ?? ""}
       hostKind={effectiveHostKind}
       hostLabel={effectiveHostLabel}
       worktree={paneWorktreePath}
       branch={sessionBranch}
-      onCopyPath={
-        paneSessionRoot
-          ? () => {
-              void copyTextToClipboard(paneSessionRoot);
-            }
-          : undefined
-      }
-      onCopyWorktreePath={
-        paneWorktreePath
-          ? () => {
-              void copyTextToClipboard(paneWorktreePath);
-            }
-          : undefined
-      }
     />,
     <ProgressCard
       id="progress"

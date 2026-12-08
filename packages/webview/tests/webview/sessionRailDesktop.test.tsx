@@ -498,7 +498,7 @@ describe("对话信息栏 · 工作树会话的环境卡", () => {
     )?.textContent?.trim();
   };
 
-  it("文件夹给主仓、工作树另占一行、分支按工作树查", async () => {
+  it("文件夹给主仓、工作树只作分支行尾的标注、分支按工作树查", async () => {
     const { vscode } = renderDesktopApp();
     bootDesktopInSession({ workdir: REPO });
     act(() =>
@@ -545,10 +545,13 @@ describe("对话信息栏 · 工作树会话的环境卡", () => {
     );
     await twoFrames();
 
-    // 文件夹 = 起点（主仓），工作树 = 工作树末段，两行不同名
+    // 文件夹 = 起点（主仓）；工作树不长新行，只在分支行尾挂一枚标注。
     expect(primaryOf("environment-row-directory")).toBe("wave-agent");
-    expect(primaryOf("environment-row-worktree")).toBe("feat-rail");
+    expect(screen.queryByTestId("environment-row-worktree")).toBeNull();
     expect(primaryOf("environment-row-branch")).toBe("feat-rail");
+    expect(screen.getByTestId("environment-worktree-badge").textContent).toBe(
+      "工作树",
+    );
   });
 });
 

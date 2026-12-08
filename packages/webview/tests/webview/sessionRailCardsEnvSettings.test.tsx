@@ -1,26 +1,38 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import React from "react";
-import { fireEvent, render, screen } from "./test-utils";
+import { render, screen } from "./test-utils";
 import { EnvironmentCard } from "../../src/components/sessionRailCards/EnvironmentCard";
 
 /**
- * 对话信息栏的环境卡（spec desktop-session-rail.md「列里的一块内容」）。
+ * 对话信息栏的环境卡（spec desktop-session-rail.md「环境卡的各行」）。
  *
- * 这里钉三件事：正常数据下关键文本落在哪一行、缺字段时那一行整个不出现（而不是
- * 留一条空行）、一行正文都没有时组件返回 null（卡片壳的注释明确要求调用方别发空
- * 壳 —— `Children.toArray` 丢掉 null，整列才会跟着消失）。
+ * 形态照 CC 桌面端的 Session info 卡：三行（主机 / 文件夹 / 分支），每行行首一颗
+ * 类型图标、左侧没有小字 label；文件夹行写「目录名 · 父路径」（home 缩成 `~`、
+ * 过长中间省略）；工作树不占行，
+ * 只在分支行尾当一枚标注出现，完整路径待在 title 里。
+ *
+ * 这里钉四件事：关键文本落在哪一行、工作树只作为标注出现、缺字段时那一行整个不
+ * 出现（而不是留一条空行）、一行正文都没有时组件返回 null。
  */
 
+/** 行里那条主文案（复制键包着 Tooltip，气泡文案常驻 DOM，读整格会把它算进来）。 */
+const primaryOf = (testId: string) =>
+  screen.getByTestId(testId).querySelector(".session-rail-row-primary");
+
+/** 文件夹行那截父路径灰字。 */
+const parentOf = () =>
+  screen
+    .getByTestId("environment-row-directory")
+    .querySelector(".session-rail-env-parent")?.textContent;
+
 describe("对话信息栏 · 环境卡", () => {
-  it("三行齐活：地点行充当摘要，文件夹行只留末段 + 弱化父目录，分支行带图标", () => {
-    const onCopyPath = vi.fn();
+  it("三行齐活：主机行、文件夹行「末段 · 父路径」、分支行，卡头没有摘要", () => {
     render(
       <EnvironmentCard
-        workdir="/home/dev/wave-agent"
+        workdir="/home/dev/work/wave-agent"
         hostKind="ssh"
         hostLabel="build-01"
         branch="feat/rail"
-        onCopyPath={onCopyPath}
       />,
     );
 
@@ -28,41 +40,57 @@ describe("对话信息栏 · 环境卡", () => {
     expect(card).toBeTruthy();
     expect(screen.getByText("环境")).toBeTruthy();
 
-    // 地点行同时是摘要：远端主机用宿主给的显示名，不再拼 "SSH " 前缀、也不再
-    // 把分支塞进摘要（分支有自己的行）。
-    expect(
-      screen
-        .getByTestId("environment-row-place")
-        .querySelector(".session-rail-row-primary")?.textContent,
-    ).toBe("build-01");
-    expect(card.querySelector(".session-rail-card-summary")?.textContent).toBe(
-      "build-01",
-    );
+    // 主机行用宿主给的显示名，不拼 "SSH " 前缀。
+    expect(primaryOf("environment-row-place")?.textContent).toBe("build-01");
+    // 卡头只有标题：机器在哪已经在正文第一行说过了（2026-12-13 下线摘要）。
+    expect(card.querySelector(".session-rail-card-summary")).toBeNull();
 
+    // 文件夹行两段：目录名（主文案）+ 父路径（灰字，home 缩成 `~`），完整路径进 title。
     const dirRow = screen.getByTestId("environment-row-directory");
-    const dirPrimary = dirRow.querySelector(".session-rail-row-primary");
-    // 名字取 `.session-rail-env-row-text` 那一段：复制键包着 Tooltip，气泡文案
-    // （「复制路径」）常驻 DOM，读整格 textContent 会把它一起算进来。
     expect(
       dirRow.querySelector(".session-rail-env-row-text")?.textContent,
     ).toBe("wave-agent");
-    expect(dirPrimary?.getAttribute("title")).toBe("/home/dev/wave-agent");
-    // 文件夹行只有末段 + 完整路径进 title：父目录不另占一段。
-    expect(dirRow.querySelector(".session-rail-row-secondary")).toBeNull();
+    // 父路径而不是父目录名：`~/work` 是坐标，`work` 只是名字。
+    expect(parentOf()).toBe("· ~/work");
+    expect(primaryOf("environment-row-directory")?.getAttribute("title")).toBe(
+      "/home/dev/work/wave-agent",
+    );
 
-    fireEvent.click(screen.getByTestId("environment-copy-path"));
-    expect(onCopyPath).toHaveBeenCalledTimes(1);
+    // 分支行只说分支名 —— 工作树那枚标注不在这一档出现。
+    expect(primaryOf("environment-row-branch")?.textContent).toBe("feat/rail");
+    expect(screen.queryByTestId("environment-worktree-badge")).toBeNull();
+
+    // 行内没有按钮：复制路径那颗 2026-12-13 下线（完整路径走 title）。
+    expect(dirRow.querySelector("button")).toBeNull();
   });
 
-  it("复制按钮与图标都不撑高行：三行同高 24px、热区仍是 22×22", () => {
-    // 文件夹行带复制键、其余行带 12px 小字 label：这几种行混在一张卡里，盒高
-    // 必须一致（22px 热区不许外扩行高）。
+  it("每行行首一颗类型图标、左侧没有小字 label", () => {
+    render(<EnvironmentCard workdir="/home/dev/wave-agent" branch="main" />);
+
+    // 三行都有图标（一个 16px 宽的图标列），图标列宽一致 ⇒ 值左缘齐平。
+    const icons = ["place", "directory", "branch"].map(
+      (name) =>
+        screen
+          .getByTestId("environment-row-" + name)
+          .querySelector(".session-rail-env-icon svg") as SVGSVGElement | null,
+    );
+    expect(icons.every((icon) => icon !== null)).toBe(true);
+    expect(
+      icons.map((icon) => Math.round(icon!.getBoundingClientRect().width)),
+    ).toEqual([16, 16, 16]);
+
+    // 旧形态那枚 12px 小字 label 整批下线：行首只剩图标。
+    expect(
+      screen
+        .getByTestId("session-rail-card-environment")
+        .querySelectorAll(".session-rail-env-row-label").length,
+    ).toBe(0);
+  });
+
+  it("行首的 16px 图标不撑高行：三行同高 24px", () => {
+    // 图标比行盒里的文字高，塞进来必须仍落在 24px 里（行盒 20 + 上下内衬 2）。
     render(
-      <EnvironmentCard
-        workdir="/home/dev/wave-agent"
-        branch="feat/rail"
-        onCopyPath={vi.fn()}
-      />,
+      <EnvironmentCard workdir="/home/dev/wave-agent" branch="feat/rail" />,
     );
 
     const height = (testId: string) =>
@@ -72,45 +100,84 @@ describe("对话信息栏 · 环境卡", () => {
       height("environment-row-directory"),
       height("environment-row-branch"),
     ]).toEqual([24, 24, 24]);
-
-    // 行高不外扩不能靠缩热区换来：复制键仍是 22×22（真 Chromium 量出来的盒）。
-    const copy = screen
-      .getByTestId("environment-copy-path")
-      .getBoundingClientRect();
-    expect([copy.width, copy.height]).toEqual([22, 22]);
   });
 
-  it("Windows 路径同样按末段取 label，完整路径进 title", () => {
-    const workdir = String.raw`C:\Users\dev\wave-agent`;
+  it("Windows 路径同样按末段取名字、父路径同样缩成 ~", () => {
+    const workdir = "C:\\Users\\dev\\wave-agent";
     render(<EnvironmentCard workdir={workdir} />);
 
     const dirRow = screen.getByTestId("environment-row-directory");
-    const dirPrimary = dirRow.querySelector(".session-rail-row-primary");
-    expect(dirPrimary?.textContent).toBe("wave-agent");
-    expect(dirPrimary?.getAttribute("title")).toBe(workdir);
+    expect(
+      dirRow.querySelector(".session-rail-env-row-text")?.textContent,
+    ).toBe("wave-agent");
+    // 父路径就是 home 本身（C:\Users\dev），整条缩成一个 ~。
+    expect(parentOf()).toBe("· ~");
+    expect(primaryOf("environment-row-directory")?.getAttribute("title")).toBe(
+      workdir,
+    );
   });
 
-  it("缺字段的行整行不渲染（只剩地点行与文件夹行时没有分支、复制按钮）", () => {
+  it("父路径按真实宽度省略：前缀可缩、最后一级恒完整", () => {
+    // 够深：整行内容在 280 宽里放不下（浅一点的路径其实装得下，那就该完整显示）。
+    const workdir =
+      "/Users/ail/projects/big-monorepo/packages/deeply/nested/wave-agent";
+    // 侧栏就是 280 宽（spec desktop-session-rail.md 场景 1），按这个宽度量真实布局。
+    render(
+      <div style={{ width: 280 }}>
+        <EnvironmentCard workdir={workdir} />
+      </div>,
+    );
+
+    const parent = screen
+      .getByTestId("environment-row-directory")
+      .querySelector(".session-rail-env-parent");
+    const lead = parent?.querySelector(
+      ".session-rail-env-parent-lead",
+    ) as HTMLElement;
+    const tail = parent?.querySelector(
+      ".session-rail-env-parent-tail",
+    ) as HTMLElement;
+
+    // 组件不按字符数预切（那会在右边还空一大截时就打省略号）：文本是完整的，
+    // 省多少由 CSS 按可用宽度决定。
+    expect(parent?.textContent).toBe(
+      "· ~/projects/big-monorepo/packages/deeply/nested",
+    );
+    // 最后一级单独一个盒、不参与收缩 —— 它回答「这个项目挂在哪儿」。
+    // 分隔符留在前缀里（完整显示时拼回去仍是 `…/nested`），所以省略态是
+    // `…deeply…nested` 而不是 `…deeply…/nested`，与本机 CC 桌面端的 `C:\\Us…github` 同形。
+    expect(tail.textContent).toBe("nested");
+    // 280 宽放不下 ⇒ 前缀真的被压掉一截；尾部一个字符都没少。
+    expect(lead.scrollWidth).toBeGreaterThan(lead.clientWidth);
+    expect(tail.scrollWidth).toBe(tail.clientWidth);
+    // 省略只发生在灰字上，悬停读到的仍是完整起点目录。
+    expect(primaryOf("environment-row-directory")?.getAttribute("title")).toBe(
+      workdir,
+    );
+  });
+
+  it("根目录下没有父目录：那截灰字整段不出现", () => {
+    render(<EnvironmentCard workdir="/home" />);
+    expect(
+      screen
+        .getByTestId("environment-row-directory")
+        .querySelector(".session-rail-env-row-text")?.textContent,
+    ).toBe("home");
+    expect(parentOf()).toBeUndefined();
+  });
+
+  it("缺字段的行整行不渲染（只剩主机行与文件夹行时没有分支）", () => {
     render(<EnvironmentCard workdir="/home/dev/wave-agent" />);
 
     expect(screen.queryByTestId("environment-row-branch")).toBeNull();
-    expect(screen.queryByTestId("environment-copy-path")).toBeNull();
-    // hostKind 省略 = local。摘要与地点行的**值**同文字（摘要 = 地点行），
-    // 所以锚 primary 而不锚整行：整行还带着左端那枚「主机」label。
-    expect(
-      screen
-        .getByTestId("environment-row-place")
-        .querySelector(".session-rail-row-primary")?.textContent,
-    ).toBe("本地");
+    // hostKind 省略 = local。锚 primary 而不锚整行：整行还带着行首那颗图标。
+    expect(primaryOf("environment-row-place")?.textContent).toBe("本地");
   });
 
-  it("分支行：小字 label「分支」+ 分支名，不再单开仓库那一行", () => {
+  it("分支行：图标 + 分支名，不再单开仓库那一行", () => {
     render(<EnvironmentCard workdir="/home/dev/wave-agent" branch="main" />);
 
     const branchRow = screen.getByTestId("environment-row-branch");
-    expect(
-      branchRow.querySelector(".session-rail-env-row-label")?.textContent,
-    ).toBe("分支");
     expect(
       branchRow.querySelector(".session-rail-row-primary")?.textContent,
     ).toBe("main");
@@ -118,22 +185,14 @@ describe("对话信息栏 · 环境卡", () => {
     expect(screen.queryByTestId("environment-row-repo")).toBeNull();
   });
 
-  it("地点行：本地 / ssh / wsl 用宿主给的显示名，目录名不进地点行", () => {
-    const place = () =>
-      screen
-        .getByTestId("environment-row-place")
-        .querySelector(".session-rail-row-primary")?.textContent;
-    const summary = () =>
-      screen
-        .getByTestId("session-rail-card-environment")
-        .querySelector(".session-rail-card-summary")?.textContent;
+  it("主机行：本地 / ssh / wsl 用宿主给的显示名，目录名不进主机行", () => {
+    const place = () => primaryOf("environment-row-place")?.textContent;
 
     const local = render(<EnvironmentCard workdir="/home/dev/wave-agent" />);
     expect(place()).toBe("本地");
-    expect(summary()).toBe("本地");
     local.unmount();
 
-    // 远端只用宿主给的名字（`Ubuntu (WSL)` / SSH 主机名），不再拼 "SSH " 前缀。
+    // 远端只用宿主给的名字（Ubuntu (WSL) / SSH 主机名），不拼 "SSH " 前缀。
     const ssh = render(
       <EnvironmentCard
         workdir="/home/dev/wave-agent"
@@ -154,8 +213,7 @@ describe("对话信息栏 · 环境卡", () => {
     expect(place()).toBe("Ubuntu (WSL)");
     wsl.unmount();
 
-    // 工作树会话：地点行仍然只回答「在哪台机器上」，工作树另占一行（不再往地点行
-    // 塞目录名——那会和文件夹行同名）。
+    // 工作树会话：主机行仍然只回答「在哪台机器上」。
     render(
       <EnvironmentCard
         workdir="/home/dev/wave-agent"
@@ -163,91 +221,87 @@ describe("对话信息栏 · 环境卡", () => {
       />,
     );
     expect(place()).toBe("本地");
-    expect(summary()).toBe("本地");
   });
 
-  it("工作树会话多出一行工作树：末段 + 完整路径进 title + 复制整条", () => {
-    const onCopyWorktreePath = vi.fn();
+  it("工作树会话不长新行：分支行尾多一枚「工作树」，路径进 title", () => {
     const worktree = "/home/dev/.wave/worktrees/feat-rail";
     render(
       <EnvironmentCard
         workdir="/home/dev/wave-agent"
         worktree={worktree}
         branch="worktree-feat-rail"
-        onCopyWorktreePath={onCopyWorktreePath}
       />,
     );
 
-    // 文件夹行给会话起点、工作树行给工作树：两行各答一件事，不同名。
+    // 卡仍是三行：没有独立的「工作树」行。
+    expect(screen.queryByTestId("environment-row-worktree")).toBeNull();
+    // 文件夹行给会话起点。
     expect(
       screen
         .getByTestId("environment-row-directory")
         .querySelector(".session-rail-env-row-text")?.textContent,
     ).toBe("wave-agent");
-    const row = screen.getByTestId("environment-row-worktree");
-    const primary = row.querySelector(".session-rail-row-primary");
-    expect(row.querySelector(".session-rail-env-row-text")?.textContent).toBe(
-      "feat-rail",
+
+    const branchPrimary = primaryOf("environment-row-branch");
+    expect(branchPrimary?.textContent).toBe("worktree-feat-rail");
+    // 两格的 title 各说各的：分支名那格给完整分支名（省了还能核全名），工作树
+    // 路径挂在「工作树」这三个字上。
+    expect(branchPrimary?.getAttribute("title")).toBe("worktree-feat-rail");
+    const badge = screen.getByTestId("environment-worktree-badge");
+    expect(badge.textContent).toBe("工作树");
+    expect(badge.getAttribute("title")).toBe(worktree);
+  });
+
+  it("分支还没取到时，分支行退回工作树目录名 + 同一枚标注", () => {
+    render(
+      <EnvironmentCard
+        workdir="/home/dev/wave-agent"
+        worktree="/home/dev/.wave/worktrees/feat-rail"
+      />,
     );
-    expect(primary?.getAttribute("title")).toBe(worktree);
 
-    fireEvent.click(screen.getByTestId("environment-copy-worktree"));
-    expect(onCopyWorktreePath).toHaveBeenCalledTimes(1);
+    // 这一行不消失，也不留一条空行：它照样回答「在哪个工作树里跑」。
+    expect(primaryOf("environment-row-branch")?.textContent).toBe("feat-rail");
+    expect(screen.getByTestId("environment-worktree-badge").textContent).toBe(
+      "工作树",
+    );
   });
 
-  it("没有工作树就没有工作树行，也没有那枚复制键", () => {
-    render(<EnvironmentCard workdir="/home/dev/wave-agent" />);
-    expect(screen.queryByTestId("environment-row-worktree")).toBeNull();
-    expect(screen.queryByTestId("environment-copy-worktree")).toBeNull();
+  it("长分支名做中间省略：两头都留得住，完整名进 title", () => {
+    const branch = "claude/casual-something-long-a04873";
+    render(<EnvironmentCard workdir="/home/dev/wave-agent" branch={branch} />);
+
+    const primary = primaryOf("environment-row-branch");
+    // 尾部那截哈希正是分辨同名分支的东西 —— 尾部省略会把它切掉。
+    expect(primary?.textContent).toBe("claude/casual...ong-a04873");
+    expect(primary?.getAttribute("title")).toBe(branch);
   });
 
-  it("远端会话不出现工作树行：工作树在远端，不在这张卡的口径里", () => {
+  it("远端会话不出现「工作树」标注：工作树在远端，不在这张卡的口径里", () => {
     render(
       <EnvironmentCard
         workdir="/home/dev/wave-agent"
         hostKind="ssh"
         hostLabel="build-01"
         worktree="/home/dev/.wave/worktrees/feat-rail"
+        branch="feat-rail"
       />,
     );
 
-    expect(
-      screen
-        .getByTestId("environment-row-place")
-        .querySelector(".session-rail-row-primary")?.textContent,
-    ).toBe("build-01");
-    expect(screen.queryByTestId("environment-row-worktree")).toBeNull();
-  });
-
-  it("四行都是「小字 label + 值」：label 文本各就各位、值不跟着 label 走", () => {
-    render(
-      <EnvironmentCard
-        workdir="/home/dev/wave-agent"
-        hostLabel="build-01"
-        worktree="/home/dev/worktrees/wave-agent/feat-rail"
-        branch="main"
-      />,
-    );
-
-    const labelOf = (id: string) =>
-      screen.getByTestId(id).querySelector(".session-rail-env-row-label")
-        ?.textContent;
-    expect(labelOf("environment-row-place")).toBe("主机");
-    expect(labelOf("environment-row-directory")).toBe("文件夹");
-    expect(labelOf("environment-row-worktree")).toBe("工作树");
-    expect(labelOf("environment-row-branch")).toBe("分支");
-
-    // label 只是分类记号：地点行的值仍是那句话（本地会话 = 本地）。
-    expect(
-      screen
-        .getByTestId("environment-row-place")
-        .querySelector(".session-rail-row-primary")?.textContent,
-    ).toBe("本地");
+    expect(primaryOf("environment-row-place")?.textContent).toBe("build-01");
+    expect(screen.queryByTestId("environment-worktree-badge")).toBeNull();
   });
 
   it("目录为空且没有任何其它字段时整卡不渲染", () => {
     const { container } = render(<EnvironmentCard workdir="   " />);
     expect(container.innerHTML).toBe("");
+  });
+
+  it("只给了工作树、没给目录时卡片仍在屏上", () => {
+    render(<EnvironmentCard workdir="" worktree="/home/dev/wt/feat-rail" />);
+    expect(screen.getByTestId("environment-row-place")).toBeTruthy();
+    expect(screen.queryByTestId("environment-row-directory")).toBeNull();
+    expect(primaryOf("environment-row-branch")?.textContent).toBe("feat-rail");
   });
 });
 
@@ -259,25 +313,24 @@ describe("对话信息栏 · 环境卡", () => {
  * 留着「+」等于让想加第一个目录的人去找一张不存在的行。
  */
 describe("对话信息栏 · 环境卡不列附加目录", () => {
-  it("卡只画主机 / 文件夹 / 工作树 / 分支，没有附加目录行与添加入口", () => {
+  it("卡只画主机 / 文件夹 / 分支，没有附加目录行与添加入口", () => {
     render(
       <EnvironmentCard
         workdir="/home/dev/wave-agent"
         worktree="/home/dev/wave-agent/.wave/worktrees/feat-rail"
         branch="feat-rail"
-        onCopyPath={vi.fn()}
-        onCopyWorktreePath={vi.fn()}
       />,
     );
 
+    expect(screen.getByTestId("environment-row-place")).toBeTruthy();
     expect(screen.getByTestId("environment-row-directory")).toBeTruthy();
-    expect(screen.getByTestId("environment-row-worktree")).toBeTruthy();
     expect(screen.getByTestId("environment-row-branch")).toBeTruthy();
+    expect(screen.queryByTestId("environment-row-worktree")).toBeNull();
     // 这两条查不到：对应的属性已经不在了，谁也画不出这些行 / 这颗键。
     expect(screen.queryByTestId("environment-row-extra-folder-0")).toBeNull();
     expect(screen.queryByTestId("environment-add-directory")).toBeNull();
 
-    // 行高仍是 24px：行尾少一颗键不改变行盒（复制键在值那一格里，不占行尾）。
+    // 行高仍是 24px：行尾那枚标注不改变行盒。
     const height = (testid: string) =>
       screen.getByTestId(testid).getBoundingClientRect().height;
     expect([
