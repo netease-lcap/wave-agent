@@ -119,7 +119,7 @@ export const LoadingIndicator = ({
   return (
     <Box flexDirection="column">
       {/* The label is the constant `Working`, never the activity word: what the
-          turn is doing is written in the message list (`Running Bash…` /
+          segment is about is written in the message list (`Bash` /
           `Thinking`), and a label that changed with it would change width as
           often as that word changes and shove the token count and the abort hint
           left and right (user report: 「后面的 tokens 和 ESC 文案左右晃」,

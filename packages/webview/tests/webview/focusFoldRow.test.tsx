@@ -73,7 +73,7 @@ describe("FocusFoldRow", () => {
     // （desktop 6.28899.6 的 shared-9-BGHwpAny.js：mF / gF）。我们照同一侧
     // 摆：卡头的最后一个元素就是那颗图标，文案变宽时它会跟着挪，不为它另加
     // 钉死规则。
-    renderRow(foldItem({ live: true, runningToolLabel: "WebFetch" }));
+    renderRow(foldItem({ live: true, lastToolLabel: "WebFetch" }));
     const head = screen.getByTestId("focus-fold-head");
 
     expect(head.lastElementChild?.tagName.toLowerCase()).toBe("svg");
@@ -102,7 +102,7 @@ describe("FocusFoldRow", () => {
     // `::after { content: attr(data-label) }` 会在按钮里再生成一份同样的文案，
     // 而伪元素的内容计入 accessible name —— 读屏会把摘要读两遍。换成真实元素
     // 后靠 `aria-hidden` 把它挡在可访问性树外，按钮名仍是那一份文案。
-    renderRow(foldItem({ live: true, runningToolLabel: "Bash" }));
+    renderRow(foldItem({ live: true, lastToolLabel: "Bash" }));
     const head = screen.getByTestId("focus-fold-head");
     expect(screen.getByRole("button", { name: "Bash" })).toBe(head);
 
@@ -142,8 +142,8 @@ describe("FocusFoldRow", () => {
     expect(screen.getByTestId("focus-fold").textContent).toContain("2 个失败");
   });
 
-  it("运行中的一轮说这次调用的摘要，行尾不出计数", () => {
-    renderRow(foldItem({ live: true, callCount: 2, runningToolLabel: "Bash" }));
+  it("运行中的一轮说这一卡最后一个工具的摘要，行尾不出计数", () => {
+    renderRow(foldItem({ live: true, callCount: 2, lastToolLabel: "Bash" }));
     const text = screen.getByTestId("focus-fold").textContent ?? "";
     expect(text).toContain("Bash");
     expect(text).not.toContain("2 次");
@@ -155,16 +155,31 @@ describe("FocusFoldRow", () => {
         live: true,
         callCount: 3,
         errorCount: 2,
-        runningToolLabel: "Bash",
+        lastToolLabel: "Bash",
       }),
     );
     const text = screen.getByTestId("focus-fold").textContent ?? "";
     expect(text).not.toContain("个失败");
   });
 
-  it("运行中但没有在跑的工具时退成「正在思考」", () => {
+  it("这张卡还没有任何工具时退成「正在思考」", () => {
     renderRow(foldItem({ live: true, callCount: 1, hasReasoning: true }));
     expect(screen.getByTestId("focus-fold").textContent).toContain("正在思考");
+  });
+
+  it("压缩时卡里已有工具：卡头仍是最后一个工具，不换成「正在压缩」", () => {
+    // 2026-12-15 拍板：卡头永远显示本卡最后一个工具，压缩只做兜底。
+    renderRow(
+      foldItem({
+        live: true,
+        compacting: true,
+        callCount: 2,
+        lastToolLabel: "Bash pnpm test",
+      }),
+    );
+    const text = screen.getByTestId("focus-fold").textContent ?? "";
+    expect(text).toContain("Bash pnpm test");
+    expect(text).not.toContain("正在压缩");
   });
 
   it("没有任何工具与思考的一轮退成「过程」", () => {
@@ -184,7 +199,7 @@ describe("FocusFoldRow", () => {
         foldItem({
           live: true,
           liveStartedAt: 4_000,
-          runningToolLabel: "Bash",
+          lastToolLabel: "Bash",
         }),
       );
 
@@ -225,7 +240,7 @@ describe("FocusFoldRow", () => {
         foldItem({
           live: true,
           liveStartedAt: 4_000,
-          runningToolLabel: "Bash",
+          lastToolLabel: "Bash",
         }),
       );
 
@@ -235,7 +250,7 @@ describe("FocusFoldRow", () => {
     });
 
     it("没有起点时间（缺 timestamp 的老转录）时不显示时长，不写 0s", () => {
-      renderRow(foldItem({ live: true, runningToolLabel: "Bash" }));
+      renderRow(foldItem({ live: true, lastToolLabel: "Bash" }));
       expect(screen.getByTestId("focus-fold").textContent).not.toMatch(/\d+s/);
     });
 
@@ -254,7 +269,7 @@ describe("FocusFoldRow", () => {
       // spec ui/focus-view.md 场景 3：进行态卡头是「这次调用自己的摘要」，
       // 工具名与 compactParams 连成一个字符串 —— 同一段文本、同字号同色，
       // 不给参数单独包一层再去调字号/颜色。
-      renderRow(foldItem({ live: true, runningToolLabel: "Bash pnpm test" }));
+      renderRow(foldItem({ live: true, lastToolLabel: "Bash pnpm test" }));
 
       const label = screen
         .getByTestId("focus-fold-head")
@@ -323,7 +338,7 @@ describe("FocusFoldRow", () => {
         <FocusFoldRow
           item={foldItem({
             live: true,
-            runningToolLabel: "Bash pnpm test --watch",
+            lastToolLabel: "Bash pnpm test --watch",
           })}
           expanded={false}
           onToggle={vi.fn()}
@@ -352,41 +367,18 @@ describe("FocusFoldRow · 进行态文案的最小时长", () => {
     vi.useRealTimers();
   });
 
-  // 文案本身由 foldLabel 算（这次调用的摘要 /「正在思考」）；这里只盯「什么时候换」。
+  // 文案本身由 foldLabel 算（最后一个工具的摘要 /「正在压缩」/「正在思考」）；这里
+  // 只盯「什么时候换」。
   const heads = () => screen.getByTestId("focus-fold").textContent ?? "";
 
-  it("几十毫秒就执行完的工具不会把文案闪回去", () => {
-    vi.useFakeTimers();
-    const live = (overrides: Partial<FocusFoldItem> = {}) => (
-      <FocusFoldRow
-        item={foldItem({ live: true, ...overrides })}
-        expanded={false}
-        onToggle={vi.fn()}
-      />
-    );
+  it("工具跑完之后卡头仍是它，不回落", () => {
+    // 2026-12-15 拍板：卡头永远显示这一卡里最后一个工具。工具执行完、模型接着
+    // 推理时上一次调用的摘要留在卡头，不换回「正在思考」、也不出轮内计数。
+    renderRow(foldItem({ live: true, callCount: 3, lastToolLabel: "Read" }));
 
-    const { rerender } = render(live({ runningToolLabel: "Read" }));
-    expect(heads()).toContain("Read");
-
-    // 工具 40ms 就结束了：目标文案变回「正在思考」，但卡头还挂在工具上。
-    act(() => {
-      vi.advanceTimersByTime(40);
-    });
-    rerender(live({ runningToolLabel: undefined }));
     expect(heads()).toContain("Read");
     expect(heads()).not.toContain("正在思考");
-
-    // 还不到 650ms：这时候回落就是「闪一下」（spec ui/focus-view.md 场景 3）。
-    act(() => {
-      vi.advanceTimersByTime(100);
-    });
-    expect(heads()).toContain("Read");
-
-    // 挂满才允许回落。
-    act(() => {
-      vi.advanceTimersByTime(550);
-    });
-    expect(heads()).toContain("正在思考");
+    expect(heads()).not.toContain("3 次");
   });
 
   it("进入新的进行态立即跟：工具一开始跑就显示名字，不等最小时长", () => {
@@ -402,11 +394,11 @@ describe("FocusFoldRow · 进行态文案的最小时长", () => {
     expect(heads()).toContain("正在思考");
 
     // 不推时间、也不跑任何定时器：这一帧就得换成工具名。
-    rerender(live({ runningToolLabel: "Grep" }));
+    rerender(live({ lastToolLabel: "Grep" }));
     expect(heads()).toContain("Grep");
   });
 
-  it("连续两个快工具：名字直接跳到后一个，中间不回到「正在思考」", () => {
+  it("连续两个工具：名字直接跳到后一个，第二个跑完就停在它上面", () => {
     vi.useFakeTimers();
     const live = (overrides: Partial<FocusFoldItem> = {}) => (
       <FocusFoldRow
@@ -416,31 +408,23 @@ describe("FocusFoldRow · 进行态文案的最小时长", () => {
       />
     );
 
-    const { rerender } = render(live({ runningToolLabel: "Read" }));
+    const { rerender } = render(live({ lastToolLabel: "Read" }));
     act(() => {
       vi.advanceTimersByTime(30);
     });
-    rerender(live({ runningToolLabel: "Grep" }));
+    rerender(live({ lastToolLabel: "Grep" }));
     expect(heads()).toContain("Grep");
+    expect(heads()).not.toContain("Read");
 
-    act(() => {
-      vi.advanceTimersByTime(30);
-    });
-    rerender(live({ runningToolLabel: undefined }));
-    // 第二个工具也已经结束，但文案仍挂在它上面，直到挂满 650ms。
-    expect(heads()).toContain("Grep");
+    // 第二个工具也结束了：卡头仍停在它上面，不回落「正在思考」。
     act(() => {
       vi.advanceTimersByTime(300);
     });
     expect(heads()).toContain("Grep");
-
-    act(() => {
-      vi.advanceTimersByTime(350);
-    });
-    expect(heads()).toContain("正在思考");
+    expect(heads()).not.toContain("正在思考");
   });
 
-  it("挂满 650ms 之后才结束的工具，回落不再等", () => {
+  it("兜底文案之间仍守最小时长：压缩结束不立即换回「正在思考」", () => {
     vi.useFakeTimers();
     const live = (overrides: Partial<FocusFoldItem> = {}) => (
       <FocusFoldRow
@@ -450,14 +434,18 @@ describe("FocusFoldRow · 进行态文案的最小时长", () => {
       />
     );
 
-    const { rerender } = render(live({ runningToolLabel: "Bash" }));
+    const { rerender } = render(live({ compacting: true }));
+    expect(heads()).toContain("正在压缩");
+
     act(() => {
-      vi.advanceTimersByTime(700);
+      vi.advanceTimersByTime(100);
     });
-    rerender(live({ runningToolLabel: undefined }));
-    // 剩余等待是 0：下一个宏任务就换文案，不必再挂 650ms。
+    rerender(live({ compacting: false }));
+    // 才挂 100ms：还不够 650ms，先留在「正在压缩」。
+    expect(heads()).toContain("正在压缩");
+
     act(() => {
-      vi.advanceTimersByTime(0);
+      vi.advanceTimersByTime(600);
     });
     expect(heads()).toContain("正在思考");
   });
@@ -479,7 +467,7 @@ describe("FocusFoldRow · 进行态文案的最小时长", () => {
       />
     );
 
-    const { rerender } = render(live({ runningToolLabel: "Bash" }));
+    const { rerender } = render(live({ lastToolLabel: "Bash" }));
     expect(heads()).toContain("Bash");
 
     rerender(settled({ callCount: 3 }));

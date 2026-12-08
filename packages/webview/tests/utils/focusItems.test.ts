@@ -447,9 +447,9 @@ describe("buildFocusItems", () => {
     const folds = foldsOf(items);
 
     expect(folds.map((fold) => fold.live)).toEqual([false, true]);
-    // 进行态卡头是「这次调用自己的摘要」：工具名与参数在同一个字符串里
-    // （spec ui/focus-view.md 场景 3）。
-    expect(folds[1].runningToolLabel).toBe("Bash pnpm test");
+    // 进行态卡头是「这一卡里最后一个已开始执行的调用」的摘要：工具名与参数在同一个
+    // 字符串里（spec ui/focus-view.md 场景 3）。
+    expect(folds[1].lastToolLabel).toBe("Bash pnpm test");
   });
 
   it("文本还在流式输出时，最后那张卡仍是进行态", () => {
@@ -460,7 +460,44 @@ describe("buildFocusItems", () => {
     const fold = foldsOf(items)[0];
 
     expect(fold.live).toBe(true);
-    expect(fold.runningToolLabel).toBeUndefined();
+    // 卡里那个工具已经跑完，卡头仍显示它（2026-12-15：跑完不回落）。
+    expect(fold.lastToolLabel).toBe("Bash");
+  });
+
+  it("参数还在流式写时不出工具名，工具开始执行才一次给全", () => {
+    const labelOf = (stage: "start" | "streaming" | "running") =>
+      foldsOf(
+        buildFocusItems(
+          [
+            assistant("a1", [
+              text("甲"),
+              tool("t1", stage, { compactParams: "pnpm test" }),
+            ]),
+          ],
+          true,
+          true,
+        ).items,
+      )[0]?.lastToolLabel;
+
+    // start / streaming 是参数还在传的那几秒：卡头不出只有工具名的那一帧
+    // （2026-12-15 报障：参数到了再变宽，同一次调用抖两次）。
+    expect(labelOf("start")).toBeUndefined();
+    expect(labelOf("streaming")).toBeUndefined();
+    expect(labelOf("running")).toBe("Bash pnpm test");
+  });
+
+  it("工具跑完之后卡头仍是它，不回落「正在思考」", () => {
+    const messages = [
+      assistant("a1", [
+        text("甲"),
+        tool("t1", "end", { compactParams: "pnpm test" }),
+        reasoning("再看看"),
+      ]),
+    ];
+    const fold = foldsOf(buildFocusItems(messages, true, true).items)[0];
+
+    expect(fold.live).toBe(true);
+    expect(fold.lastToolLabel).toBe("Bash pnpm test");
   });
 
   it("进行态卡带上这一轮开始的时刻，结算卡不带", () => {
@@ -619,13 +656,12 @@ describe("buildFocusItems", () => {
     expect(foldsOf(items)[0].live).toBe(true);
   });
 
-  it("压缩进行中：卡头文案换成「正在压缩」，压缩结束换回", () => {
-    const messages = [user("u1"), assistant("a1", [tool("t1", "running")])];
-
-    // spec ui/focus-view.md 场景 3：压缩是两次请求之间插进来的中间请求，这
-    // 时候写「正在思考」会让人以为它还在原来那条路上跑。
+  it("压缩进行中：卡里还没有工具时写「正在压缩」，已有工具就让位", () => {
+    // spec ui/focus-view.md 场景 3：压缩是两次请求之间插进来的中间请求，卡头还
+    // 没有工具时写「正在思考」会让人以为它还在原来那条路上跑。
+    const noTool = [user("u1"), assistant("a1", [reasoning("在想")])];
     const compacting = buildFocusItems(
-      messages,
+      noTool,
       true,
       true,
       undefined,
@@ -635,14 +671,26 @@ describe("buildFocusItems", () => {
     expect(foldLabel(foldsOf(compacting.items)[0])).toBe("正在压缩");
 
     const done = buildFocusItems(
-      messages,
+      noTool,
       true,
       true,
       undefined,
       undefined,
       false,
     );
-    expect(foldLabel(foldsOf(done.items)[0])).toBe("Bash");
+    expect(foldLabel(foldsOf(done.items)[0])).toBe("正在思考");
+
+    // 卡里已经有工具跑过：卡头永远显示本卡最后一个工具，压缩不抢（2026-12-15）。
+    const withTool = [user("u1"), assistant("a1", [tool("t1", "running")])];
+    const holding = buildFocusItems(
+      withTool,
+      true,
+      true,
+      undefined,
+      undefined,
+      true,
+    );
+    expect(foldLabel(foldsOf(holding.items)[0])).toBe("Bash");
   });
 
   it("展开态在卡末多一条收起行，收起态没有", () => {

@@ -386,12 +386,13 @@ describe("聚焦视图", () => {
       sendCommand("compactionStateChange", { isCompacting: true });
     });
 
-    // 卡头文案跟着换成「正在压缩」（spec ui/focus-view.md 场景 3）：这段时间
-    // 模型在给历史写摘要，既不在推理这次答复、也不在执行工具。
+    // 卡头文案不动：卡里已经有工具跑过，就继续显示它（spec ui/focus-view.md
+    // 场景 3，2026-12-15 拍板：卡头永远显示本卡最后一个工具，压缩只做兜底）。
     await waitFor(() =>
-      expect(screen.getByTestId("focus-fold-head")).toHaveTextContent(
-        "正在压缩",
-      ),
+      expect(screen.getByTestId("focus-fold-head")).toHaveTextContent("Read"),
+    );
+    expect(screen.getByTestId("focus-fold-head")).not.toHaveTextContent(
+      "正在压缩",
     );
 
     // 收起态：卡内内容不渲染，「正在压缩对话」不再单独占卡外一行。
@@ -708,10 +709,11 @@ describe("聚焦视图", () => {
     );
     // 展开着的那三条活动又各自成行（新长出来的一条也进来了）。
     expect(document.querySelectorAll("[data-in-fold]")).toHaveLength(3);
-    // 这一轮还没结束：卡头保持进行态，说的是**此刻在跑的那次调用**（工具名 +
-    // 参数摘要，见 spec 场景 3）；轮内不出任何计数（避免文案来回抖）。
+    // 这一轮还没结束：卡头保持进行态，说的是**这一卡里最后一个已经开始执行的
+    // 调用**（工具名 + 参数摘要，见 spec 场景 3）—— 就是刚长出来的那次；轮内
+    // 不出任何计数（避免文案来回抖）。
     const text = screen.getByTestId("focus-fold").textContent ?? "";
-    expect(text).toContain("Write config.json");
+    expect(text).toContain("Bash npm install");
     expect(text).not.toContain("次工具调用");
   });
 
@@ -737,8 +739,8 @@ describe("聚焦视图", () => {
     await waitFor(() =>
       expect(screen.getAllByTestId("focus-fold")).toHaveLength(1),
     );
-    // 跑着的时候是进行态，且不出计数。
-    expect(screen.getByTestId("focus-fold").textContent).toMatch(/正在/);
+    // 跑着的时候是进行态：卡头说这一卡最后一个已开始执行的调用，且不出计数。
+    expect(screen.getByTestId("focus-fold").textContent).toContain("Read");
     expect(screen.getByTestId("focus-fold").textContent).not.toContain(
       "次工具调用",
     );

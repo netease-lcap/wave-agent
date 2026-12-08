@@ -56,17 +56,25 @@ export interface FocusFoldItem {
    * 上下文压缩正落在这张卡上：卡头文案这时换成「正在压缩」（spec ui/focus-view.md
    * 场景 3）—— 模型这段时间在给历史写摘要，既不在推理这次答复、也不在执行工具。
    * 只可能落在进行态的最后一张卡上：压缩临时块的落点就是它（见 `compactionFoldKey`）。
+   *
+   * 它只做兜底：这张卡里已经有工具跑过时，卡头仍显示最后一个工具（2026-12-15
+   * 拍板：卡头永远显示本卡最后一个工具，压缩不抢）。
    */
   compacting?: boolean;
   /**
-   * 这张卡里**当前在跑的那次调用**的摘要：工具名 + 它的 `compactParams`，如
-   * `Bash pnpm test`（spec ui/focus-view.md 场景 3）。
+   * 这张卡里**最后一个已经开始执行的调用**的摘要：工具名 + 它的 `compactParams`，
+   * 如 `Bash pnpm test`（spec ui/focus-view.md 场景 3）。
+   *
+   * 「已经开始执行」＝块进入过 `running`（或已经 `end`）：参数还在流式写的那几秒
+   * （`start` / `streaming`）不算 —— 先只写工具名、参数到了再补上，会让同一次
+   * 调用在卡头变两次宽度（2026-12-15 报障）。
    *
    * 工具名与参数编码在同一个字符串里 —— 卡头是一个文本节点，两者同字号同色
-   * （2026-12-14 拍板：不要拆成两段分别上色）。没有工具在跑（模型在推理、或两次
-   * 工具之间）时没有它，卡头退回「正在思考」；参数还没流到时只有工具名。
+   * （2026-12-14 拍板：不要拆成两段分别上色）。这张卡还没有任何工具开始执行时
+   * 没有它，卡头退回兜底（「正在压缩」/「正在思考」）；工具跑完之后它**不变**，
+   * 卡头永远显示本卡最后一个工具（2026-12-15 拍板）。
    */
-  runningToolLabel?: string;
+  lastToolLabel?: string;
   /**
    * 这一轮开始的时刻（Unix ms）：进行态卡头行尾的秒数从它算起（spec
    * ui/focus-view.md 场景 3）。
@@ -370,17 +378,25 @@ function endsWithErrorNotice(message: Message): boolean {
 }
 
 /**
- * 这张卡里最后一块还没结束的调用，它的摘要：工具名 + 它的 `compactParams`。
+ * 这张卡里最后一个**已经开始执行**的调用，它的摘要：工具名 + 它的 `compactParams`。
  *
  * 卡头进行态整段就用它（spec ui/focus-view.md 场景 3）—— 工具名与参数只隔一个
- * 空格、编码成一个字符串，所以卡头是同一个文本节点、同字号同色；参数还没流到
- * （流式写 tool call 的那几帧）时只有工具名。
+ * 空格、编码成一个字符串，所以卡头是同一个文本节点、同字号同色。
+ *
+ * 只认进入过执行阶段的块（`running` / `end`）：`start` 与 `streaming` 是参数还在
+ * 传的那几秒，摘要还凑不出来 —— 先写工具名、等参数到了再补上，同一次调用就在卡头
+ * 上变两次宽度（2026-12-15 用户报「传输期间只显示工具名，compact params 出现后
+ * 又变宽，多抖一次」）。等工具真正开始执行、`compactParams` 已经算好，才第一次
+ * 摆上卡头。
+ *
+ * 执行完了也不清空：卡头显示的是「这一卡里最后一个工具」，工具跑完、模型接着推理
+ * 都保持这一条不变（2026-12-15 拍板），不回落「正在思考」。
  */
-function openToolLabel(message: Message): string | undefined {
+function lastStartedToolLabel(message: Message): string | undefined {
   let label: string | undefined;
   for (const block of message.blocks ?? []) {
     if (block.type !== "tool") continue;
-    if (block.stage === "end") continue;
+    if (block.stage === "start" || block.stage === "streaming") continue;
     if (!block.name) continue;
     label = block.compactParams
       ? block.name + " " + block.compactParams
@@ -513,20 +529,23 @@ function foldKeyOf(segments: Segment[]): string {
  * 放在布局层而不是组件里：展开态末尾那行「收起」的 aria-label 也要用它
  * （「收起 12 次工具调用」），同一条文案只能有一个来源。
  *
- * 进行态只有两种文案：在跑具体工具，或者「没有工具在跑」（模型推理、两次工具
- * 之间）的兜底 —— 后者就是桌面端 focus 行的 Thinking… 口径。兜底只有一条，
+ * 进行态只有两种文案：本卡最后一个已开始执行的工具，或者这张卡还没有任何工具
+ * 开始执行（模型推理、参数还在流式写）时的兜底 —— 后者就是 CLI 那行 Thinking 的口径。兜底只有一条，
  * 避免再出一种「进行中…」让同一轮多跳一次文案。两种都不带省略号（2026-12-04
  * 用户点名去掉）：这句是完整文案，不是被截断的一截 —— 省略号会让人以为后面
  * 还有内容没露出来。文案真的被宽度截断时，省略号由 text-overflow 自己出。
  */
 export function foldLabel(item: FocusFoldItem): string {
-  // 压缩占着这一轮时，卡头要说的不是「模型在想什么」而是「它此刻在干什么」：
-  // 继续写「正在思考」会让人以为它还在原来那条路上跑（spec 场景 3）。
-  if (item.compacting) return "正在压缩";
   if (item.live) {
-    // 「此刻在跑哪一次调用、跑的是什么」：工具名 + 它自己的参数摘要，一整段
-    // 字符串（卡头一个文本节点，两者同字号同色）。没有工具在跑时退回「正在思考」。
-    return item.runningToolLabel ?? "正在思考";
+    // 「这一卡里做过什么」：最后一个工具的名字 + 它自己的参数摘要，一整段字符串
+    // （卡头一个文本节点，两者同字号同色）。工具跑完、模型接着推理都**保持**这一
+    // 条不变（2026-12-15 拍板），所以一张卡里的同一个工具只占一次文案、宽度只跳
+    // 一次；下个工具开始执行时直接换成它的摘要。
+    //
+    // 卡里还没有任何工具开始执行时才退回兜底：压缩进行中先报「正在压缩」（卡头要
+    // 说的不是「模型在想什么」而是「它此刻在干什么」），否则报「正在思考」。
+    if (item.lastToolLabel) return item.lastToolLabel;
+    return item.compacting ? "正在压缩" : "正在思考";
   }
   if (item.callCount > 0) return item.callCount + " 次工具调用";
   if (item.hasReasoning) return "思考过程";
@@ -759,9 +778,9 @@ export function buildFocusItems(
       const isLastFold = foldKey === lastFoldKey;
       const expanded = expandedFolds?.has(foldKey) === true;
       const folded = entry.segments.map((segment) => segment.message);
-      let runningToolLabel: string | undefined;
-      for (let i = folded.length - 1; i >= 0 && !runningToolLabel; i--) {
-        runningToolLabel = openToolLabel(folded[i]);
+      let lastToolLabel: string | undefined;
+      for (let i = folded.length - 1; i >= 0 && !lastToolLabel; i--) {
+        lastToolLabel = lastStartedToolLabel(folded[i]);
       }
       const { calls, errors } = countToolBlocks(folded);
       const uniqueCovered = [
@@ -787,7 +806,7 @@ export function buildFocusItems(
         hasReasoning: hasReasoningBlock(folded),
         live,
         compacting: compactionFoldKey === foldKey,
-        runningToolLabel,
+        lastToolLabel,
         liveStartedAt: live ? turnStartedAt(liveRun) : undefined,
       };
       items.push(foldItem);

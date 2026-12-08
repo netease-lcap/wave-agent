@@ -146,7 +146,7 @@ describe("MessageList focus view", () => {
     await view.settle();
     const frame = view.lastFrame() ?? "";
     expect(frame).toContain("● Thought process");
-    // The live line is the participle with an ellipsis (`Thinking…`); the settled
+    // The live line's resting wording is the participle (`Thinking`); the settled
     // row must not borrow it in any form.
     expect(frame).not.toContain("Thinking");
   });
@@ -186,13 +186,13 @@ describe("MessageList focus view", () => {
     await view.settle();
     const frame = view.lastFrame() ?? "";
     // The paragraph being written is not on screen at all — a text block is
-    // printed once, when it ends. What the turn is doing is the list's one
-    // dynamic row (`Running Bash…`), without a `✻`: that one belongs to the
+    // printed once, when it ends. What the segment is about is the list's one
+    // dynamic row (`Bash`), without a `✻`: that one belongs to the
     // `LoadingIndicator` row below, which keeps the tokens and the abort hint.
     expect(frame).not.toContain("先跑一遍");
     // The live row wears the settled row's marker, so the lead does not jump
     // when the round ends.
-    expect(frame).toContain("● Running Bash…");
+    expect(frame).toContain("● Bash");
     expect(frame).not.toContain("✻");
     // Nothing of the segment itself, and no count line: it is still open.
     expect(frame).not.toContain("tool call");
@@ -236,7 +236,8 @@ describe("MessageList focus view", () => {
     await view.settle();
     const streaming = view.lastFrame() ?? "";
     expect(streaming).not.toContain("tool call");
-    expect(streaming).toContain("● Thinking…");
+    // 这一段还没封口：那行仍是本段最后一个已开始执行的调用，不回落兜底那句。
+    expect(streaming).toContain("● Read");
 
     view.rerender(<FocusList messages={round("end")} />);
     await view.settle();

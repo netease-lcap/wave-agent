@@ -329,19 +329,20 @@ describe("ChatInterface Loading State", () => {
 
     const view = render(<ChatInterface />);
     const running = view.lastFrame() ?? "";
-    // Focus view: what the turn is doing is a row in the message list, without
-    // a mark of its own. The state line below carries the constant label `Working` plus the
-    // tokens and the abort hint, so neither of those moves while the turn runs.
-    expect(running).toContain("● Running Bash…");
+    // Focus view: what the segment is about is a row in the message list,
+    // without a mark of its own. The state line below carries the constant
+    // label `Working` plus the tokens and the abort hint, so neither of those
+    // moves while the turn runs.
+    expect(running).toContain("● Bash");
     expect(running).not.toMatch(new RegExp(`${MARK} Running`));
     expect(running).toMatch(
       new RegExp(`${MARK} Working \\| 4 tokens \\| Esc to abort`),
     );
     expect(running.split("Working").length - 1).toBe(1);
 
-    // The call is done and the model is reasoning again: the list's row stays,
-    // it only changes what it says — and the tokens/abort row below does not
-    // move at all.
+    // The call is done and the model is reasoning again: the list's row keeps
+    // naming that call instead of falling back (spec ui/focus-view.md 场景 2,
+    // 2026-12-15) — and the tokens/abort row below does not move at all.
     vi.mocked(useChat).mockReturnValue({
       ...mockChatContext,
       messages: [
@@ -357,17 +358,17 @@ describe("ChatInterface Loading State", () => {
       isLoading: true,
     } as unknown as ChatContextType);
     view.rerender(<ChatInterface />);
-    // 回落到兜底那句有最小时长（spec ui/focus-view.md 场景 5）：工具刚结束的那
-    // 一帧仍挂在 `Running Bash…` 上，挂满 650ms 才换成 `Thinking…`。
+    // 只有正文落屏封了这一段，这行才会回落到兜底那句；工具跑完不算
+    // （spec ui/focus-view.md 场景 2，2026-12-15）。
     await vi.waitFor(
       () => {
-        expect(view.lastFrame() ?? "").toContain("● Thinking…");
+        expect(view.lastFrame() ?? "").not.toContain("Thinking");
       },
       { timeout: 3000 },
     );
     const thinking = view.lastFrame() ?? "";
-    expect(thinking).not.toMatch(new RegExp(`${MARK} Thinking`));
-    expect(thinking).not.toContain("Running");
+    expect(thinking).toContain("● Bash");
+    expect(thinking).not.toMatch(new RegExp(`${MARK} Bash`));
     expect(thinking).toMatch(
       new RegExp(`${MARK} Working \\| 3 tokens \\| Esc to abort`),
     );
