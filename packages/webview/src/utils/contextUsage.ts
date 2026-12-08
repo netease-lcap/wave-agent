@@ -87,7 +87,7 @@ export function formatContextTokensLine(
  *
  * 阈值来自构成报告（`ContextBreakdown.autoCompactThreshold`）—— 用量推送里没有
  * 它，所以取不到报告时这一行不出现（不是写 0）。剩余量按**上面那一行同一个已用数**
- * 算，两行不会一个说 12.3K 用了、另一个按旧数说还剩多少。
+ * 算，两行不会一个说 12.3k 用了、另一个按旧数说还剩多少。
  */
 export function formatAutoCompactRemaining(
   usedTokens?: number,
@@ -113,7 +113,7 @@ export interface ContextUsageView {
   tooltipLabel: string;
   /** `42% 已用`（卡头摘要） */
   summaryLabel: string;
-  /** `12.3K / 200K`；缺字段时为 `null` */
+  /** `12.3k / 200K`；缺字段时为 `null` */
   tokensLabel: string | null;
   /** 已用 tokens（原样透传，给「离自动压缩还有 N」用）。 */
   tokens?: number;

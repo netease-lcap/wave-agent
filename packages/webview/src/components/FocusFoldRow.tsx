@@ -39,11 +39,11 @@ function formatElapsedSeconds(seconds: number): string {
 }
 
 /**
- * 进行态卡头行尾那一段：`12s · 1.2K tokens`（spec ui/focus-view.md 场景 3）。
+ * 进行态卡头行尾那一段：`12s · 1.2k tokens`（spec ui/focus-view.md 场景 3）。
  *
  * 两半各自可能缺：老转录没有 `timestamp` 时就没有时长、估算还是 0 时不写
  * `0 tokens`。两半都没有就整段不显示（不写 `0s`）。tokens 按量级压缩成
- * `1.2K` —— 它是每秒都在长的读数，卡头那点宽度放不下 `12,345`。
+ * `1.2k` —— 它是每秒都在长的读数，卡头那点宽度放不下 `12,345`。
  */
 function liveMeta(
   elapsedSeconds: number | undefined,

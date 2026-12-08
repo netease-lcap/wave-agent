@@ -61,7 +61,7 @@ order: 116
 
 1. **假设**上一次响应带有 usage，**则**报告顶部总量取该响应的 `total_tokens`（与用量环同源、同一个数）；分项各自为本地估值，二者不保证相加等于总量。
 2. **假设**用户看分类百分比，**则**百分比分母一律是**上下文窗口**（不是压缩阈值）——顶部那个百分比与输入框旁用量环用的也是这份窗口分母；`Autocompact buffer` 一行表示「压缩阈值到窗口」的保留量、`Free space` 表示「到压缩阈值为止的余量」，因此「分类合计 + buffer + free = 窗口」恒成立。
-3. **假设**用户想知道「还能涨多少就该压缩了」，**则**报告必须显式给出自动压缩阈值，并同时给出它占窗口的比例：CLI 为 `Auto-compact at 167,000 tokens (83.5% of window)`，图形界面浮层为「自动压缩于 167,000 tokens（占窗口 83.5%）」。阈值只以**绝对 token 数**出现，不再折算成第二个百分比（同屏只有一个百分比，见 [context-usage-indicator.md](../ui/context-usage-indicator.md) 场景 4）。
+3. **假设**用户想知道「还能涨多少就该压缩了」，**则**报告必须显式给出自动压缩阈值，并同时给出它占窗口的比例：CLI 为 `Auto-compact at 167k tokens (83.5% of window)`，图形界面浮层为「自动压缩于 167,000 tokens（占窗口 83.5%）」。阈值只以**绝对 token 数**出现，不再折算成第二个百分比（同屏只有一个百分比，见 [context-usage-indicator.md](../ui/context-usage-indicator.md) 场景 4）。
 4. **假设**看 `Skills` 与 `Custom agents` 两行，**则**它们量的是**对话里下发的那份清单正文**（`utils/skillListing.ts` / `utils/agentListing.ts` 渲染出的文本），并且这部分体积已从 `Messages` 里扣除——同一段文字只能在报告里出现一次；清单没下发过（新会话）时两行省略。
 
 ---

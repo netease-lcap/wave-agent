@@ -1,6 +1,7 @@
 import React from "react";
 import { Box, Text } from "ink";
 import { streamingTail } from "../utils/streamingText.js";
+import { formatTokens } from "../utils/formatTokens.js";
 import { useAnimationClock } from "../hooks/useAnimationClock.js";
 import {
   REDUCED_MOTION_DOT,
@@ -141,7 +142,7 @@ export const LoadingIndicator = ({
                 {" | "}
               </Text>
               <Text color="blue" bold>
-                {displayedTokens.toLocaleString()}
+                {formatTokens(displayedTokens)}
               </Text>
               <Text color="gray" dimColor>
                 {" "}

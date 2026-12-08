@@ -638,7 +638,7 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
     expect(card()).toBeTruthy();
     expect(card()!.textContent).toContain("42%");
     // 卡里是紧凑写法（千分位留给 /context 浮层那份精确读数，场景 83）。
-    expect(card()!.textContent).toContain("84K / 200K");
+    expect(card()!.textContent).toContain("84k / 200k");
 
     // 下一轮（流式途中也行）：宿主再推一份就够，两行一起前进。
     act(() =>
@@ -650,7 +650,7 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
     );
     await twoFrames();
     expect(card()!.textContent).toContain("47%");
-    expect(card()!.textContent).toContain("94K / 200K");
+    expect(card()!.textContent).toContain("94k / 200k");
   });
 
   it("桌面端环只画环、百分比只写在卡头（同一个数不写两遍）", async () => {
@@ -765,7 +765,7 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
     );
     await twoFrames();
     expect(card()!.textContent).toContain("18%");
-    expect(card()!.textContent).toContain("36K / 200K");
+    expect(card()!.textContent).toContain("36k / 200k");
     expect(screen.queryByTestId("session-rail-context-hint")).toBeNull();
   });
 

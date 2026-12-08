@@ -72,7 +72,7 @@ export interface FocusFoldItem {
   liveStartedAt?: number;
   /**
    * 这一轮到现在已流出的 token 估算（spec ui/focus-view.md 场景 3）：进行态卡头
-   * 行尾与时长并排显示，如 `12s · 1.2K tokens`。
+   * 行尾与时长并排显示，如 `12s · 1.2k tokens`。
    *
    * 只有 `live` 的卡带它，而且是**本轮累计**、不是这张卡自己的量 —— 与
    * `liveStartedAt` 同一个口径：那枚秒数回答「这一轮跑了多久」，这枚数字回答

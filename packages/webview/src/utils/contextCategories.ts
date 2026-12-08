@@ -61,18 +61,30 @@ function trimZero(value: number): string {
 }
 
 /**
- * 紧凑 tokens，如 `12.3K` / `200K` / `1.2M` —— 列里扫一眼的那一档。千分位留给
- * 浮层（那里是精确读数），卡里写 `12,345` 只会在 280 宽里挤掉别的字。
+ * 紧凑 tokens：`1234 → 1.2k` / `1000 → 1k` / `999950 → 1M` / `1.2M` / `1.5B` ——
+ * 列里扫一眼的那一档。千分位留给浮层（那里是精确读数），卡里写 `12,345` 只会在
+ * 280 宽里挤掉别的字。
+ *
+ * 与 CC 桌面端同一口径（claude.ai 前端 `shared-8` 里那个 `EF`/`DF`：≥1000 留一位
+ * 小数、去掉结尾 `.0`，四舍五入后满一千就升一档 —— 所以 999,950 写 `1M` 而不是
+ * `1000k`），单位是小写 `k`，高档是 `M` / `B`。
  */
 export function formatCompactTokens(tokens: number): string {
   if (!Number.isFinite(tokens)) return "0";
   const value = Math.round(tokens);
   const abs = Math.abs(value);
   if (abs < 1000) return String(value);
-  // 两位数以内留一位小数（12.3K）；过了一百就取整（200K），多出来的那位没有信息量。
-  if (abs < 99000) return `${trimZero(value / 1000)}K`;
-  if (abs < 1000000) return `${Math.round(value / 1000)}K`;
-  return `${trimZero(value / 1000000)}M`;
+  const sign = value < 0 ? "-" : "";
+  const scaled = (size: number) => `${sign}${trimZero(abs / size)}`;
+  if (abs >= 1e9) return `${scaled(1e9)}B`;
+  if (abs >= 1e6) {
+    return Number(trimZero(abs / 1e6)) >= 1e3
+      ? `${scaled(1e9)}B`
+      : `${scaled(1e6)}M`;
+  }
+  return Number(trimZero(abs / 1e3)) >= 1e3
+    ? `${scaled(1e6)}M`
+    : `${scaled(1e3)}k`;
 }
 
 /** `tokens` 占窗口的百分比文本，如 `83.5% `；窗口未知给 `—`。 */

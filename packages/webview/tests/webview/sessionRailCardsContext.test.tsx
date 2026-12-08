@@ -68,9 +68,9 @@ describe("上下文卡", () => {
       <ContextCard usedPercent={42} usedTokens={12345} windowTokens={200000} />,
     );
 
-    // 12.3K / 200K —— 千分位（12,345 / 200,000）留给 /context 浮层那份精确读数。
+    // 12.3k / 200k —— 千分位（12,345 / 200,000）留给 /context 浮层那份精确读数。
     expect(screen.getByTestId("session-rail-context-tokens")).toHaveTextContent(
-      "12.3K / 200K",
+      "12.3k / 200k",
     );
   });
 
@@ -206,7 +206,7 @@ describe("上下文卡", () => {
       "session-rail-context-category-messages",
     );
     expect(messages).toHaveTextContent("对话消息");
-    expect(messages).toHaveTextContent("20K");
+    expect(messages).toHaveTextContent("20k");
     expect(messages).toHaveTextContent("10.0%");
     // buffer / free 不占对话可用量：百分比列给「—」（与浮层同一口径）。
     expect(
@@ -234,7 +234,7 @@ describe("上下文卡", () => {
     const other = screen.getByTestId("session-rail-context-category-other");
     // 前 5 项各占一行，余下 2 项并成这一行（tokens 取合计）。
     expect(other).toHaveTextContent("其他（2 项）");
-    expect(other).toHaveTextContent("2K");
+    expect(other).toHaveTextContent("2k");
   });
 
   it("构成报告取不到时退回单色条 + tokens 行，不报错也不整卡消失（场景 79）", () => {
@@ -248,7 +248,7 @@ describe("上下文卡", () => {
       "42",
     );
     expect(screen.getByTestId("session-rail-context-tokens")).toHaveTextContent(
-      "12.3K / 200K",
+      "12.3k / 200k",
     );
   });
 

@@ -327,7 +327,7 @@ const NOTIFICATION_ROWS: Array<{
     description: "一轮对话结束、窗口不在前台时",
   },
 ];
-export const CONTEXT_LENGTH_PLACEHOLDER = "跟随模型配置（默认 200K）";
+export const CONTEXT_LENGTH_PLACEHOLDER = "跟随模型配置（默认 200k）";
 export const AUTO_MEMORY_FREQUENCY_PLACEHOLDER = "默认 1 轮";
 /** 生效值来自机器环境变量时的行内说明（可编辑，保存后写入用户级 settings.json）。 */
 export const ENV_SOURCE_HINT = "当前值来自系统环境变量；保存后以本页设置为准";
@@ -1130,7 +1130,7 @@ const SettingsPage: React.FC<SettingsPageProps> = ({
                     <div className="settings-number-control">
                       {/* 未设置态：文件里没有 env.WAVE_CONTEXT_WINDOW 时留空 +
                           placeholder 显示系统默认（跟随模型配置；SDK 兜底
-                          200000 = 200K），保存时不写该键——系统环境里已设的
+                          200000 = 200k），保存时不写该键——系统环境里已设的
                           WAVE_CONTEXT_WINDOW 因而不被「随手保存」钉住。
                           被组织配置覆盖时显示的是**生效值**并置灰（不可编辑）。 */}
                       <input
