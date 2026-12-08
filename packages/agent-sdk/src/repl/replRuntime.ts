@@ -84,6 +84,7 @@ import {
   type ReplSandbox,
   type ReplSandboxHost,
 } from "./replSandbox.js";
+import type { ReplBudgetKind } from "./replBoundary.js";
 
 export interface RunReplOptions {
   code: string;
@@ -327,21 +328,29 @@ function failureMessage(
 }
 
 /**
- * The `step budget or wall clock` message the sandbox throws back into the script.
+ * The `budget ran out` message the sandbox throws back into the script.
  *
- * The realm's counter reports both budget kinds through one callback
- * (`bridge.stepError()`), so both are named here rather than guessed at: the
- * counts cover loop iterations and calls, the clock bounds one uninterrupted
- * synchronous segment — which is the only thing that can stop a single long
- * built-in call that made no steps at all.
+ * The realm's counter can stop a script on either of two ceilings, and it names
+ * the one that fired with its configured limit: the step budget (loop iterations
+ * and calls), or one uninterrupted synchronous segment's wall clock. Naming one
+ * is what lets the model pick the right fix — fewer steps, or a shorter segment —
+ * and it is what the spec asks the failure text to say.
+ *
+ * The wall-clock text also carries the boundary between them: a single long
+ * built-in call (a slow regex, a huge spread) counts as one step, so raising the
+ * step budget would never have saved it.
  */
-function stepErrorOf(frame: ReplFrame): Error {
+function budgetErrorOf(kind: ReplBudgetKind, limit: number): Error {
+  const kept =
+    "Calls that already completed still apply; variables and functions are kept.";
+  if (kind === "steps")
+    return new Error(
+      `REPL script stopped: step budget ${limit} steps (loop iterations and calls) ran out. ${kept}`,
+    );
   return new Error(
-    "REPL script stopped: its step budget (loop iterations and calls) or the synchronous wall clock " +
-      `(${frame.timeoutMs} ms for one uninterrupted synchronous segment) ran out. ` +
-      "The step budget counts steps, not the time spent inside a single built-in call, so a slow regex or a " +
-      "huge spread is only ever stopped by the wall clock — and a big step count does not buy time either. " +
-      "Calls that already completed still apply; variables and functions are kept.",
+    `REPL script stopped: wall clock ${limit} ms of one uninterrupted synchronous segment ran out. ` +
+      "The step budget counts loop iterations and calls, not the time spent inside a single built-in call, " +
+      `so a slow regex or a huge spread is only ever stopped by this ceiling, and a big step count does not buy time. ${kept}`,
   );
 }
 
@@ -1555,7 +1564,7 @@ const REPL_HOST: ReplSandboxHost = {
   consoleBuffer: () => currentFrame().consoleText,
   consoleDropped: () => currentFrame().consoleDroppedChars,
   running: () => listRunningReplScripts(currentFrame().id),
-  stepError: () => stepErrorOf(currentFrame()),
+  budgetError: (kind, limit) => budgetErrorOf(kind, limit),
 };
 
 // ---------------------------------------------------------------------------

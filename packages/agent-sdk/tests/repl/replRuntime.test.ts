@@ -1555,9 +1555,10 @@ describe("termination reasons are distinguishable", () => {
     );
 
     expect(result.ok).toBe(false);
-    expect(result.error).toContain("step budget");
-    // The realm reports both budgets through one callback, so both are named.
-    expect(result.error).toContain("synchronous wall clock");
+    // The ceiling that fired is named, with its limit, and the other one is not:
+    // a message that hedges between both sends the model to the wrong fix.
+    expect(result.error).toContain("step budget 30 steps");
+    expect(result.error).not.toContain("wall clock");
   });
 
   it("stops an ask-mode script at 600000 ms, counting the wait", async () => {
