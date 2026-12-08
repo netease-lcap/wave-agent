@@ -38,6 +38,7 @@ import {
   FORK_SUBTASK_MAX_TURNS,
 } from "../builtin/forkSubagent.js";
 import { FORK_SUBAGENT_TYPE } from "../constants/subagents.js";
+import { AGENT_TOOL_NAME } from "../constants/tools.js";
 import type { ModCommandInfo, ModCommandRunOutcome } from "../types/mods.js";
 import { logger } from "../utils/globalLogger.js";
 
@@ -174,10 +175,11 @@ export class SlashCommandManager {
         throw new Error("Subagent manager not available");
       }
 
+      const title = subtaskDescription(task);
       const instance = await subagentManager.createInstance(
         createForkSubagentConfiguration(),
         {
-          description: subtaskDescription(task),
+          description: title,
           prompt: task,
           subagent_type: FORK_SUBAGENT_TYPE,
           inheritParentContext: true,
@@ -188,27 +190,39 @@ export class SlashCommandManager {
 
       // run-in-background: `executeAgent` returns as soon as the background
       // task is registered, and the completion (or failure) reaches this
-      // conversation through the parent's message queue.
-      await subagentManager.executeAgent(instance, task, undefined, true);
-
-      // Leave a receipt behind. A subtask has no parent turn, so nothing else
-      // marks it: without this the conversation looks like the user typed
-      // nothing, and the only way to find out is opening the background-task
-      // panel. Two carriers for two readers — the notice is what the user
-      // sees (`convertMessagesForAPI` never reads notices), the `isMeta` user
-      // message is what tells the model a task is running, since otherwise its
-      // next turn reads as if the user had said nothing at all.
-      const title = subtaskDescription(task);
-      this.messageManager.addNoticeBlock(
-        `\u2442 forked ${title} (${instance.subagentId.slice(-4)})`,
-        "info",
+      // conversation through the parent's message queue. Handing back a task id
+      // is what "the dispatch happened" means here, so the receipt below is
+      // written after it — a refused dispatch leaves no card claiming otherwise.
+      const taskId = await subagentManager.executeAgent(
+        instance,
+        task,
+        undefined,
+        true,
       );
-      this.messageManager.addUserMessage({
-        content:
-          `子任务已派到后台（不是用户说的话，也不是错误）：用户起了后台子任务「${title}」，` +
-          "它带着这段对话的完整上下文在跑，结果会以后台任务通知的形式回到这里。" +
-          "不用等它，也不要重复做这件事。",
-        isMeta: true,
+
+      // Leave a receipt behind, in the shape bash mode's `!cmd` and a manually
+      // started fork skill already use: a user message carrying a tool block
+      // that is finished on arrival. One carrier, two readers — the block result
+      // is what the model sees next turn (`convertMessagesForAPI` turns it into
+      // `<local-command-stdout>`), and the very same text is the card the user
+      // sees. No `isMeta` message, and no `sendAIMessage`: a dispatch is a
+      // receipt, not this turn's tool result, so the conversation stays idle.
+      const messageId = this.messageManager.addUserMessage({
+        content: `/subtask ${task}`,
+      });
+      const blockId = this.messageManager.addToolBlockToMessage(messageId, {
+        name: AGENT_TOOL_NAME,
+        parameters: task,
+        stage: "running",
+      });
+      this.messageManager.updateToolBlock({
+        id: blockId,
+        messageId,
+        stage: "end",
+        success: true,
+        shortResult: title,
+        result: renderSubtaskLaunched(title, instance.subagentId),
+        backgroundTaskId: taskId,
       });
     } catch (error) {
       this.messageManager.addNoticeBlock(
@@ -1068,6 +1082,19 @@ export class SlashCommandManager {
     this.currentCommandAbortController?.abort();
     this.currentCommandAbortController = null;
   }
+}
+
+/**
+ * 派发回执正文。一份文本两处读者 —— 卡上给人看，`<local-command-stdout>` 里给
+ * 模型看 —— 所以它既要读得懂是「已经派出去了」，也要带上末那句许可证：不问它
+ * 就再重复做一遍，是这条命令最常见的误用。
+ */
+function renderSubtaskLaunched(title: string, subagentId: string): string {
+  return [
+    `子任务已派到后台：${title}（${subagentId.slice(-4)}）`,
+    "它带着这段对话的完整上下文在跑，结果会以后台任务通知的形式回到这里。",
+    "不用等它，也不要重复做这件事。",
+  ].join("\n");
 }
 
 /**
