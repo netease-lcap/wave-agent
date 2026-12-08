@@ -151,7 +151,7 @@ describe("getRemoteHomeDir", () => {
 describe("daemon socket paths", () => {
   it("builds the remote socket under ~/.wave", () => {
     expect(remoteDaemonSocketPath("/home/alice")).toBe(
-      "/home/alice/.wave/daemon.sock",
+      "/home/alice/.wave/daemon-desktop.sock",
     );
   });
 
@@ -167,7 +167,7 @@ describe("remoteDaemonAlive", () => {
   it("returns true when the probe connection succeeds", async () => {
     stubExec([LOGIN_SHELL, { stdout: "" }]);
     await expect(
-      remoteDaemonAlive("prod", "/home/alice/.wave/daemon.sock"),
+      remoteDaemonAlive("prod", "/home/alice/.wave/daemon-desktop.sock"),
     ).resolves.toBe(true);
   });
 
@@ -179,26 +179,26 @@ describe("remoteDaemonAlive", () => {
   it("returns false when the socket exists but the daemon is dead (stale socket)", async () => {
     stubExec([LOGIN_SHELL, { error: new Error("ECONNREFUSED") }]);
     await expect(
-      remoteDaemonAlive("prod", "/home/alice/.wave/daemon.sock"),
+      remoteDaemonAlive("prod", "/home/alice/.wave/daemon-desktop.sock"),
     ).resolves.toBe(false);
   });
 
   it("probes with a node net.connect so a stale socket reads as dead", async () => {
     stubExec([LOGIN_SHELL, { stdout: "" }]);
-    await remoteDaemonAlive("prod", "/home/alice/.wave/daemon.sock");
+    await remoteDaemonAlive("prod", "/home/alice/.wave/daemon-desktop.sock");
     const remoteCmd = (h.execFile.mock.calls[1][1] as string[]).at(
       -1,
     ) as string;
     expect(remoteCmd).toContain("node -e");
     expect(remoteCmd).toContain(".connect(");
-    expect(remoteCmd).toContain("/home/alice/.wave/daemon.sock");
+    expect(remoteCmd).toContain("/home/alice/.wave/daemon-desktop.sock");
   });
 
   it("runs the probe on the managed runtime when one is resolved", async () => {
     stubExec([LOGIN_SHELL, { stdout: "" }]);
     await remoteDaemonAlive(
       "prod",
-      "/home/alice/.wave/daemon.sock",
+      "/home/alice/.wave/daemon-desktop.sock",
       RUNTIME_NODE,
     );
     const remoteCmd = (h.execFile.mock.calls[1][1] as string[]).at(
@@ -216,7 +216,7 @@ describe("startRemoteDaemon", () => {
       "prod",
       RUNTIME_NODE,
       "/home/alice/.wave/cli/desktop/bin/wave-code.js",
-      "/home/alice/.wave/daemon.sock",
+      "/home/alice/.wave/daemon-desktop.sock",
     );
     const remoteCmd = (h.execFile.mock.calls[1][1] as string[]).at(
       -1,
@@ -224,7 +224,7 @@ describe("startRemoteDaemon", () => {
     // The login-shell wrapper re-quotes the whole command, so the inner
     // shellQuote literals appear escaped — build the expectation the same way.
     const expected = `/bin/bash -lic ${shellQuote(
-      `nohup ${shellQuote(RUNTIME_NODE)} ${shellQuote("/home/alice/.wave/cli/desktop/bin/wave-code.js")} --daemon ${shellQuote("/home/alice/.wave/daemon.sock")} </dev/null >/dev/null 2>&1 &`,
+      `nohup ${shellQuote(RUNTIME_NODE)} ${shellQuote("/home/alice/.wave/cli/desktop/bin/wave-code.js")} --daemon ${shellQuote("/home/alice/.wave/daemon-desktop.sock")} </dev/null >/dev/null 2>&1 &`,
     )}`;
     expect(remoteCmd).toBe(expected);
   });
@@ -241,7 +241,7 @@ describe("waitForRemoteDaemon", () => {
     stubExec([LOGIN_SHELL, { error: SOCKET_MISSING }, { stdout: "" }]);
     const promise = waitForRemoteDaemon(
       "prod",
-      "/home/alice/.wave/daemon.sock",
+      "/home/alice/.wave/daemon-desktop.sock",
     );
     await vi.advanceTimersByTimeAsync(DAEMON_POLL_INTERVAL_MS);
     await expect(promise).resolves.toBeUndefined();
@@ -252,7 +252,7 @@ describe("waitForRemoteDaemon", () => {
     stubExec([LOGIN_SHELL], "fail");
     const promise = waitForRemoteDaemon(
       "prod",
-      "/home/alice/.wave/daemon.sock",
+      "/home/alice/.wave/daemon-desktop.sock",
     );
     // Attach the rejection handler up front — the rejection lands mid-advance
     // and would otherwise be reported as an unhandled rejection.
@@ -284,7 +284,7 @@ describe("ensureRemoteDaemon", () => {
       { stdout: "" }, // probe ok
     ]);
     const socketPath = await ensureRemoteDaemon("prod", SOURCE);
-    expect(socketPath).toBe("/home/alice/.wave/daemon.sock");
+    expect(socketPath).toBe("/home/alice/.wave/daemon-desktop.sock");
     const commands = h.execFile.mock.calls.map(
       (c) => (c[1] as string[]).at(-1) as string,
     );
@@ -303,14 +303,14 @@ describe("ensureRemoteDaemon", () => {
       { stdout: "" }, // probe → alive
     ]);
     const socketPath = await ensureRemoteDaemon("prod", SOURCE);
-    expect(socketPath).toBe("/home/alice/.wave/daemon.sock");
+    expect(socketPath).toBe("/home/alice/.wave/daemon-desktop.sock");
     const commands = h.execFile.mock.calls.map(
       (c) => (c[1] as string[]).at(-1) as string,
     );
     const launch = commands.find((c) => c.includes("nohup"));
     expect(launch).toBe(
       `/bin/bash -lic ${shellQuote(
-        `nohup ${shellQuote(RUNTIME_NODE)} ${shellQuote(SHIM)} --daemon ${shellQuote("/home/alice/.wave/daemon.sock")} </dev/null >/dev/null 2>&1 &`,
+        `nohup ${shellQuote(RUNTIME_NODE)} ${shellQuote(SHIM)} --daemon ${shellQuote("/home/alice/.wave/daemon-desktop.sock")} </dev/null >/dev/null 2>&1 &`,
       )}`,
     );
   });
@@ -327,7 +327,7 @@ describe("connectRemoteDaemonSocket", () => {
 
     const result = await connectRemoteDaemonSocket(
       "prod",
-      "/home/alice/.wave/daemon.sock",
+      "/home/alice/.wave/daemon-desktop.sock",
     );
     expect(result.tunnel).toBe(tunnel);
     expect(h.SocketClient).toHaveBeenCalledWith(sock);
@@ -336,7 +336,11 @@ describe("connectRemoteDaemonSocket", () => {
     const localSocket = localDaemonSocketPath("prod");
     expect(h.spawn).toHaveBeenCalledWith(
       "ssh",
-      buildSshTunnelArgs("prod", localSocket, "/home/alice/.wave/daemon.sock"),
+      buildSshTunnelArgs(
+        "prod",
+        localSocket,
+        "/home/alice/.wave/daemon-desktop.sock",
+      ),
       expect.any(Object),
     );
     // Plain spawn — the tunnel runs no remote command, no login shell needed.
@@ -352,7 +356,10 @@ describe("connectRemoteDaemonSocket", () => {
     h.createConnection.mockReturnValue(sock);
     setTimeout(() => sock.emit("connect"), 0);
 
-    await connectRemoteDaemonSocket("prod", "/home/alice/.wave/daemon.sock");
+    await connectRemoteDaemonSocket(
+      "prod",
+      "/home/alice/.wave/daemon-desktop.sock",
+    );
     expect(h.unlinkSync).toHaveBeenCalledWith(localDaemonSocketPath("prod"));
   });
 
@@ -363,7 +370,7 @@ describe("connectRemoteDaemonSocket", () => {
 
     const pending = connectRemoteDaemonSocket(
       "prod",
-      "/home/alice/.wave/daemon.sock",
+      "/home/alice/.wave/daemon-desktop.sock",
     );
     tunnel.emit("exit", 255, null);
     await expect(pending).rejects.toThrow("无法连接远端 wave daemon");
@@ -382,7 +389,7 @@ describe("connectRemoteDaemonTcp", () => {
 
     const result = await connectRemoteDaemonTcp(
       "prod",
-      "/home/alice/.wave/daemon.sock",
+      "/home/alice/.wave/daemon-desktop.sock",
     );
     expect(result.tunnel).toBe(tunnel);
     expect(h.SocketClient).toHaveBeenCalledWith(sock);
@@ -394,7 +401,7 @@ describe("connectRemoteDaemonTcp", () => {
       buildSshTunnelArgs(
         "prod",
         "127.0.0.1:43211",
-        "/home/alice/.wave/daemon.sock",
+        "/home/alice/.wave/daemon-desktop.sock",
       ),
       expect.any(Object),
     );
@@ -411,7 +418,7 @@ describe("connectRemoteDaemonTcp", () => {
 
     const pending = connectRemoteDaemonTcp(
       "prod",
-      "/home/alice/.wave/daemon.sock",
+      "/home/alice/.wave/daemon-desktop.sock",
     );
     tunnel.emit("exit", 255, null);
     await expect(pending).rejects.toThrow("无法连接远端 wave daemon");
@@ -431,14 +438,17 @@ describe("connectRemoteDaemon transport selection", () => {
       h.createConnection.mockReturnValue(sock);
       setTimeout(() => sock.emit("connect"), 0);
 
-      await connectRemoteDaemon("prod", "/home/alice/.wave/daemon.sock");
+      await connectRemoteDaemon(
+        "prod",
+        "/home/alice/.wave/daemon-desktop.sock",
+      );
       expect(h.createServer).toHaveBeenCalled();
       expect(h.spawn).toHaveBeenCalledWith(
         "ssh",
         buildSshTunnelArgs(
           "prod",
           "127.0.0.1:43211",
-          "/home/alice/.wave/daemon.sock",
+          "/home/alice/.wave/daemon-desktop.sock",
         ),
         expect.any(Object),
       );
@@ -458,7 +468,10 @@ describe("connectRemoteDaemon transport selection", () => {
       h.createConnection.mockReturnValue(sock);
       setTimeout(() => sock.emit("connect"), 0);
 
-      await connectRemoteDaemon("prod", "/home/alice/.wave/daemon.sock");
+      await connectRemoteDaemon(
+        "prod",
+        "/home/alice/.wave/daemon-desktop.sock",
+      );
       expect(h.createServer).not.toHaveBeenCalled();
       const localSocket = localDaemonSocketPath("prod");
       expect(h.spawn).toHaveBeenCalledWith(
@@ -466,7 +479,7 @@ describe("connectRemoteDaemon transport selection", () => {
         buildSshTunnelArgs(
           "prod",
           localSocket,
-          "/home/alice/.wave/daemon.sock",
+          "/home/alice/.wave/daemon-desktop.sock",
         ),
         expect.any(Object),
       );
