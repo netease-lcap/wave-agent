@@ -345,7 +345,19 @@ export async function loadSubagentConfigurations(
   // The other axis of the same prompts: with `enableReplCoreTools` on, Read /
   // Grep / Glob / Bash are declared only inside the REPL, so the builtin prompts
   // must name the script form instead of a flat call.
-  const pooledCoreTools = isReplCoreToolsEnabled(workdir);
+  //
+  // Best-effort, like the shell gate above and for the same reason: reading the
+  // settings chain can fail. A session whose chain cannot be read registers no
+  // REPL either — `ToolManager` asks `isReplEnabled` the same question — so the
+  // flat wording is the truthful fallback, and throwing here would cost the
+  // roster plus everything the caller awaits after it (session initialization
+  // loads permissions right after this).
+  let pooledCoreTools = false;
+  try {
+    pooledCoreTools = isReplCoreToolsEnabled(workdir);
+  } catch {
+    // Flat wording.
+  }
 
   // Load configurations from all sources
   let builtinConfigs = scanSubagentDirectory(
