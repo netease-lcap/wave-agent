@@ -966,9 +966,18 @@ export async function getRemoteHomeDir(host: string): Promise<string> {
   }
 }
 
-/** Remote daemon socket path under the user's home (posix). */
+/**
+ * Remote daemon socket path under the user's home (posix). It is the DESKTOP's
+ * own address, not the CLI's default `~/.wave/daemon.sock`: on a host that also
+ * runs an npm-installed `wave` CLI (or a `wave daemon` the user started by
+ * hand), that default socket belongs to those daemons — sharing it meant the
+ * desktop could adopt a daemon running someone else's CLI bytes and, on a CLI
+ * upgrade, pkill that daemon and its sessions along with its own (spec
+ * desktop-remote.md「远端 daemon 与 CLI 默认 socket 隔离」). One socket per end,
+ * one process per socket, no shared conversations.
+ */
 export function remoteDaemonSocketPath(homeDir: string): string {
-  return path.posix.join(homeDir, ".wave", "daemon.sock");
+  return path.posix.join(homeDir, ".wave", "daemon-desktop.sock");
 }
 
 /** Local end of the tunnel: a unique socket per host in the tmp dir. */
@@ -1051,9 +1060,13 @@ export async function waitForRemoteDaemon(
 /**
  * Terminate the remote daemon for `socketPath` (spec 「自动更新 CLI」 scenario 4:
  * after a CLI upgrade the old daemon still runs pre-upgrade code and must be
- * restarted). The `[w]ave` bracket trick keeps pkill's own shell out of the
- * match — its command line contains the literal `[w]ave...` pattern, which the
- * regex does not match — so only the real daemon process dies.
+ * restarted). `socketPath` is the DESKTOP's own socket, so this kills nothing
+ * else on the host — an npm-installed CLI's daemon (default socket) and any
+ * `wave daemon` the user started keep running (spec desktop-remote.md「远端
+ * daemon 与 CLI 默认 socket 隔离」场景 2). The `[w]ave` bracket trick keeps
+ * pkill's own shell out of the match — its command line contains the literal
+ * `[w]ave...` pattern, which the regex does not match — so only the real daemon
+ * process dies.
  */
 export async function killRemoteDaemon(
   host: string,
