@@ -25,6 +25,8 @@ interface FakeHostOptions {
   behavior?: (name: string, args: unknown) => unknown;
   shell?: (command: string) => unknown;
   ringCap?: number;
+  /** The clock the sync-segment deadlines are measured with (default: real). */
+  now?: () => number;
 }
 
 type FakeHost = ReplSandboxHost & { state: FakeHostState };
@@ -84,6 +86,7 @@ function makeHost(options: FakeHostOptions = {}): FakeHost {
     running: () => [
       { id: 1, snippet: "poll()", state: "running", settled: false },
     ],
+    now: options.now ?? Date.now,
     // Same shape as the production host's text: which ceiling fired, and its limit.
     budgetError: (kind, limit) =>
       new Error(
@@ -991,31 +994,37 @@ describe("repl sandbox: termination", () => {
   });
 
   it("counts only the synchronous segments against the timeout", async () => {
-    // The host call outlives `timeoutMs`; the segment after it is what the test
-    // is about, so it is kept tiny on purpose. 2048 iterations is one full
-    // window of the step counter's clock check (every 1024 steps), which is what
-    // guarantees the refreshed deadline is looked at least once, and it is ~4 ms
-    // of work.
-    // Both ceilings it can hit are wall clock, so the time the process spends
-    // descheduled counts as well: the vm watchdog covers the segment before the
-    // await, the step counter every segment after it. The budget therefore has
-    // to dwarf one scheduling stall, not the loop. It used to be 20000
-    // iterations against 50 ms (a margin of one stalled millisecond, so the loop
-    // itself outran the budget on the Windows shard) and then 2048 against
-    // 400 ms, which still lost the run about once in 30 on a loaded shard, from
-    // either ceiling (the merge-time failures of PR #3363 and #3374).
-    // The three clocks are therefore kept an order of magnitude apart, so an
-    // unrelated stall can only ever land in a gap: ~4 ms of work, a 2 s budget,
-    // and the 15 s runner ceiling this test asks for.
+    // Time is injected, so the two facts this case is about are exact and the run
+    // costs no real time. Measured against a real clock they were neither: the
+    // budget had to dwarf a scheduling stall the process might or might not take,
+    // and the case still lost a run about once in 30 on a loaded shard (the
+    // merge-time failures of PR #3363 and #3374).
+    //
+    //  - While the host owns the run, 5000 ms of the injected clock pass — well
+    //    past the 2000 ms budget, so a deadline left over from before the await
+    //    is already spent.
+    //  - The segment after it reads the same clock and consumes none of it, so a
+    //    deadline refreshed when the host handed control back cannot trip.
+    //
+    // 2048 iterations is one full window of the step counter's clock check (every
+    // 1024 steps), which is what guarantees the refreshed deadline is read at
+    // least once. There is deliberately no sleep: waiting is what made this case
+    // a load test.
+    //
+    // Note what is NOT on this clock: `runInContext({ timeout })` is a real
+    // thread watchdog, so the segment before the await still has to be short in
+    // real time. It is — it only calls the fake host.
+    let clock = 1_000_000;
     const host = makeHost({
+      now: () => clock,
       behavior: async () => {
-        await sleep(2100);
+        // Time passes while the host owns the run (an approval dialog, a slow
+        // server); none of it belongs to the script's own sync segment.
+        clock += 5_000;
         return { ok: true };
       },
     });
     const sandbox = open(host);
-    // The call takes longer than `timeoutMs`, and the work after it would trip a
-    // deadline that had not been refreshed when the host handed control back.
     const result = await sandbox.run(
       [
         "const out = await Slow({});",
@@ -1027,7 +1036,7 @@ describe("repl sandbox: termination", () => {
     );
     expect(result.ok, `repl run failed: ${result.error}`).toBe(true);
     expect(result.value).toBe("true:2096128");
-  }, 15_000);
+  });
 
   it("returns as soon as the run is aborted, without disposing the context", async () => {
     const host = makeHost({ behavior: () => new Promise(() => {}) });

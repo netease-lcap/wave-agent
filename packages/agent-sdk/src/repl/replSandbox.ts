@@ -69,6 +69,12 @@ export interface ReplSandboxHost {
   consoleDropped(): number;
   /** running() —— 后台脚本列表 */
   running(): unknown;
+  /**
+   * 同步段截止时间读的时钟。生产宿主给进程时钟（`Date.now()`），测试给一个自己
+   * 能推的假时钟：沙箱是独立的 vm realm，宿主侧 fake timers 打不到它自己的 `Date`，
+   * 注入这条缝是唯一能把「已经过去多久」定住的办法。
+   */
+  now(): number;
   /** 预算耗尽/已中止时抛出的错误文本由宿主决定；kind 说明是步数还是同步段墙钟 */
   budgetError(kind: ReplBudgetKind, limit: number): Error;
 }
@@ -1204,6 +1210,9 @@ class ReplSandboxImpl implements ReplSandbox {
         stepBudget: replStepBudget,
         timeoutMs,
         timers: this.createTimers(state),
+        // Read through the host on every check, so a host rebound by a later run
+        // (or a test's fake clock) is the one the deadline follows.
+        now: () => this.host.now(),
       };
       built = boundary.createGlobals(this.createBridge(state), config);
     } catch (error) {
