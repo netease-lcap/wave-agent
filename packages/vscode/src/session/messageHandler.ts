@@ -540,6 +540,31 @@ export class MessageHandler {
           windowId,
         );
         break;
+      // 授权交互（spec ecosystem/mcp.md「远程 MCP 服务器的 OAuth 授权」场景 28）：
+      // 粘贴回调、重新授权、清除授权。started 在本端，所以必须落到本端会话的
+      // agent 上（回调端口属于它），不能另起一个 McpOAuthService。
+      case "mcpCompleteAuth":
+        await this.handleCompleteMcpAuthorization(
+          msg.serverName as string,
+          msg.value as string,
+          viewType,
+          windowId,
+        );
+        break;
+      case "mcpReauthorize":
+        await this.handleReauthorizeMcpServer(
+          msg.serverName as string,
+          viewType,
+          windowId,
+        );
+        break;
+      case "mcpClearAuth":
+        await this.handleClearMcpAuthorization(
+          msg.serverName as string,
+          viewType,
+          windowId,
+        );
+        break;
       case "getBackgroundTaskOutput": {
         const session = this.context.getChatSession(
           viewType || "tab",
@@ -1065,6 +1090,20 @@ export class MessageHandler {
         break;
       case "disconnectMcpServer":
         await this.handleSettingsDisconnectMcpServer(msg.serverName as string);
+        break;
+      case "mcpCompleteAuth":
+        await this.handleSettingsCompleteMcpAuthorization(
+          msg.serverName as string,
+          msg.value as string,
+        );
+        break;
+      case "mcpReauthorize":
+        await this.handleSettingsReauthorizeMcpServer(msg.serverName as string);
+        break;
+      case "mcpClearAuth":
+        await this.handleSettingsClearMcpAuthorization(
+          msg.serverName as string,
+        );
         break;
       case "removeMcpServer":
         await this.handleSettingsRemoveMcpServer(
@@ -1801,6 +1840,70 @@ export class MessageHandler {
     } catch (error) {
       console.error("Failed to disconnect MCP server:", error);
       vscode.window.showErrorMessage("断开 MCP 服务器失败: " + error);
+    }
+  }
+
+  private async handleSettingsCompleteMcpAuthorization(
+    serverName: string,
+    value: string,
+  ): Promise<void> {
+    try {
+      const session = this.getSettingsSession();
+      const result = await session.completeMcpAuthorization(serverName, value);
+      if (!result.ok && result.error) {
+        vscode.window.showErrorMessage(`授权未完成：${result.error}`);
+      }
+      const servers = await session.getMcpServers();
+      this.context.postSettingsMessage({
+        command: "mcpServersResponse",
+        servers,
+      });
+    } catch (error) {
+      console.error("完成 MCP 授权失败:", error);
+      vscode.window.showErrorMessage("完成 MCP 授权失败: " + error);
+    }
+  }
+
+  private async handleSettingsReauthorizeMcpServer(
+    serverName: string,
+  ): Promise<void> {
+    try {
+      const session = this.getSettingsSession();
+      await session.reauthorizeMcpServer(serverName);
+      const servers = await session.getMcpServers();
+      this.context.postSettingsMessage({
+        command: "mcpServersResponse",
+        servers,
+      });
+    } catch (error) {
+      console.error("重新授权 MCP 服务器失败:", error);
+      vscode.window.showErrorMessage("重新授权 MCP 服务器失败: " + error);
+    }
+  }
+
+  private async handleSettingsClearMcpAuthorization(
+    serverName: string,
+  ): Promise<void> {
+    try {
+      const session = this.getSettingsSession();
+      const result = await session.clearMcpAuthorization(serverName);
+      // Only a server-confirmed revocation may be reported as 撤销.
+      const message = !result.ok
+        ? `清除 MCP 授权失败：${result.error ?? "未知错误"}`
+        : result.revoked
+          ? `已清除 MCP 服务器 "${serverName}" 的授权，并在授权服务器上撤销了它`
+          : (result.note ??
+            `已清除 MCP 服务器 "${serverName}" 在本机的授权凭据`);
+      if (result.ok) vscode.window.showInformationMessage(message);
+      else vscode.window.showErrorMessage(message);
+      const servers = await session.getMcpServers();
+      this.context.postSettingsMessage({
+        command: "mcpServersResponse",
+        servers,
+      });
+    } catch (error) {
+      console.error("清除 MCP 授权失败:", error);
+      vscode.window.showErrorMessage("清除 MCP 授权失败: " + error);
     }
   }
 
@@ -3555,6 +3658,87 @@ export class MessageHandler {
     } catch (error) {
       console.error("连接 MCP 服务器失败:", error);
       vscode.window.showErrorMessage("连接 MCP 服务器失败: " + error);
+    }
+  }
+
+  /**
+   * The user pasted the redirect URL back into the panel.
+   *
+   * The failure is shown in the webview (via `mcpServersResponse`, whose `auth`
+   * field carries the reason) *and* as an editor toast: the panel's paste box has
+   * to say "that did not work" without the list round-trip being the only witness.
+   */
+  private async handleCompleteMcpAuthorization(
+    serverName: string,
+    value: string,
+    viewType?: "sidebar" | "tab" | "window",
+    windowId?: string,
+  ) {
+    const session = this.context.getChatSession(viewType || "tab", windowId);
+    try {
+      const result = await session.completeMcpAuthorization(serverName, value);
+      if (!result.ok && result.error) {
+        vscode.window.showErrorMessage(`授权未完成：${result.error}`);
+      }
+      const servers = await session.getMcpServers();
+      this.context.postMessage(
+        { command: "mcpServersResponse", servers },
+        viewType,
+        windowId,
+      );
+    } catch (error) {
+      console.error("完成 MCP 授权失败:", error);
+      vscode.window.showErrorMessage("完成 MCP 授权失败: " + error);
+    }
+  }
+
+  private async handleReauthorizeMcpServer(
+    serverName: string,
+    viewType?: "sidebar" | "tab" | "window",
+    windowId?: string,
+  ) {
+    const session = this.context.getChatSession(viewType || "tab", windowId);
+    try {
+      await session.reauthorizeMcpServer(serverName);
+      const servers = await session.getMcpServers();
+      this.context.postMessage(
+        { command: "mcpServersResponse", servers },
+        viewType,
+        windowId,
+      );
+    } catch (error) {
+      console.error("重新授权 MCP 服务器失败:", error);
+      vscode.window.showErrorMessage("重新授权 MCP 服务器失败: " + error);
+    }
+  }
+
+  private async handleClearMcpAuthorization(
+    serverName: string,
+    viewType?: "sidebar" | "tab" | "window",
+    windowId?: string,
+  ) {
+    const session = this.context.getChatSession(viewType || "tab", windowId);
+    try {
+      const result = await session.clearMcpAuthorization(serverName);
+      // The honest sentence, chosen by what the server actually confirmed: only
+      // `revoked` earns 撤销 (see `McpManager.clearAuthorization`).
+      const message = !result.ok
+        ? `清除 MCP 授权失败：${result.error ?? "未知错误"}`
+        : result.revoked
+          ? `已清除 MCP 服务器 "${serverName}" 的授权，并在授权服务器上撤销了它`
+          : (result.note ??
+            `已清除 MCP 服务器 "${serverName}" 在本机的授权凭据`);
+      if (result.ok) vscode.window.showInformationMessage(message);
+      else vscode.window.showErrorMessage(message);
+      const servers = await session.getMcpServers();
+      this.context.postMessage(
+        { command: "mcpServersResponse", servers },
+        viewType,
+        windowId,
+      );
+    } catch (error) {
+      console.error("清除 MCP 授权失败:", error);
+      vscode.window.showErrorMessage("清除 MCP 授权失败: " + error);
     }
   }
 

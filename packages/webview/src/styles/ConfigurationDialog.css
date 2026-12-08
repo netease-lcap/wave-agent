@@ -268,6 +268,12 @@
   color: var(--vscode-errorForeground);
 }
 
+/* 「需要授权」：状态机里它仍是 error（这一轮确实没连上），但可修——用提示色 + ▲，
+   和真故障的红色 ✗ 区分开（对齐 CC 的 "▲ needs authentication"）。 */
+.mcp-status-auth {
+  color: var(--vscode-charts-yellow);
+}
+
 .mcp-status-disconnected {
   color: var(--vscode-descriptionForeground);
 }
@@ -298,6 +304,53 @@
   font-size: 11px;
   color: var(--vscode-errorForeground);
   word-break: break-all;
+}
+
+.mcp-server-auth {
+  font-size: 11px;
+  color: var(--vscode-charts-yellow);
+  word-break: break-all;
+}
+
+/* 粘贴回调（spec ecosystem/mcp.md 场景 28）：等待浏览器超时或授权失败后展开。
+   输入框吃掉整行剩余宽度，按钮不换行 —— 一条回调地址常常上百字符。 */
+.mcp-server-paste {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 8px;
+  border: 1px solid var(--vscode-input-border, var(--vscode-panel-border));
+  border-radius: 4px;
+  background-color: var(--vscode-input-background);
+}
+
+.mcp-server-paste-hint {
+  font-size: 11px;
+  color: var(--vscode-descriptionForeground);
+  word-break: break-all;
+}
+
+.mcp-server-paste-row {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+
+.mcp-server-paste-input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--vscode-input-border, transparent);
+  border-radius: 3px;
+  background-color: var(--vscode-input-background);
+  color: var(--vscode-input-foreground);
+  font-size: 11px;
+}
+
+.mcp-server-paste-input:focus {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: -1px;
 }
 
 .mcp-server-last-connected {

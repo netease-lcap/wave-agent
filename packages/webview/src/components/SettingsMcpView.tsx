@@ -7,6 +7,10 @@
  * 连接/断开、新建（预填 AI 对话框提示词）、编辑（预填提示词 + 打开配置文件）、
  * 删除（二次确认 + 直接删配置）。数据通过 getMcpServers RPC 由 host 下发
  * （含 scope 字段）。
+ *
+ * 授权一类动作（去授权 / 重新授权 / 粘贴回调 / 清除授权）整块交给
+ * `SettingsMcpServerRow`：那是一个按服务器独立的等待 + 粘贴状态机，本视图只
+ * 负责把宿主桥和列表级回调传下去（spec ecosystem/mcp.md 场景 28）。
  */
 
 import React, { useState } from "react";
@@ -14,6 +18,7 @@ import { McpServerStatus } from "../types";
 import { useHostMessage } from "../utils/useHostMessage";
 import { useSettingsList } from "../utils/useSettingsList";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { SettingsMcpServerRow } from "./SettingsMcpServerRow";
 import { SettingsAddIcon } from "./HeaderIcons";
 import { SettingsTabs, type SettingsTabDef } from "./SettingsManageComponents";
 import "../styles/ConfigurationDialog.css";
@@ -24,16 +29,6 @@ const TABS: SettingsTabDef[] = [
   { key: "project", label: "项目级 MCP" },
   { key: "plugin", label: "插件 MCP" },
 ];
-
-/**
- * A server that has not been dialed in this conversation still gets a tool list
- * from the machine-local snapshot (`toolsFromCache`) — shown as cached, never
- * as "connected". Only for a server that is really down: "reconnecting" still
- * holds its live tools, and "connected" has the real ones in `toolCount`.
- */
-const hasCachedTools = (server: McpServerStatus): boolean =>
-  (server.status === "disconnected" || server.status === "error") &&
-  !!server.toolsFromCache;
 
 export interface SettingsMcpViewProps {
   /** Host 消息桥（ChatApp desktop 分支 / settings-preview-entry 传入） */
@@ -158,94 +153,41 @@ const SettingsMcpView: React.FC<SettingsMcpViewProps> = ({
 
   const isEditable = activeTab === "user" || activeTab === "project";
 
+  /**
+   * Hostnames the user has already agreed to open an authorization page on.
+   *
+   * A config file can point a server at any host, and a project-level config can
+   * come from a repository the user did not write — so the first page from an
+   * unfamiliar domain is always confirmed (D6). The answer is remembered for the
+   * session so re-authorizing the same server does not ask twice.
+   */
+  const [trustedHosts, setTrustedHosts] = useState<string[]>([]);
+
+  /**
+   * One row per server. The row owns the authorization state machine — the
+   * waiting window, the paste box, the two confirm dialogs (open this domain /
+   * clear this authorization) — so those states die with the row and never leak
+   * across tabs. The view only supplies the host bridge and list-level actions.
+   */
   const renderServer = (server: McpServerStatus) => (
-    <div key={server.name} className="mcp-server-item">
-      <div className="mcp-server-info">
-        <div className="mcp-server-header">
-          <span
-            className={`mcp-status-icon mcp-status-${server.status}`}
-            title={server.status}
-          >
-            {server.status === "connected"
-              ? "●"
-              : server.status === "connecting" ||
-                  server.status === "reconnecting"
-                ? "⟳"
-                : server.status === "error"
-                  ? "✗"
-                  : "○"}
-          </span>
-          <span className="mcp-server-name">{server.name}</span>
-          {server.toolCount !== undefined && server.status === "connected" && (
-            <span className="mcp-tool-count">{server.toolCount} tools</span>
-          )}
-          {hasCachedTools(server) && (
-            <span className="mcp-tool-count">
-              {server.toolsFromCache?.length} tools
-            </span>
-          )}
-        </div>
-        {configLabel(server) && (
-          <div className="mcp-server-meta mcp-server-meta--break">
-            {configLabel(server)}
-          </div>
-        )}
-        {server.error && <div className="mcp-server-error">{server.error}</div>}
-        {hasCachedTools(server) && (
-          <div className="mcp-server-last-connected">
-            工具来自缓存
-            {server.toolsCachedAt
-              ? ` · 上次连接 ${new Date(
-                  server.toolsCachedAt,
-                ).toLocaleTimeString()}`
-              : ""}
-          </div>
-        )}
-        {server.lastConnected && (
-          <div className="mcp-server-last-connected">
-            最近连接: {new Date(server.lastConnected).toLocaleTimeString()}
-          </div>
-        )}
-      </div>
-      <div className="mcp-server-actions">
-        {(server.status === "disconnected" || server.status === "error") && (
-          <button
-            className="mcp-connect-btn"
-            onClick={() => handleConnect(server.name)}
-            disabled={mcpConnecting[server.name]}
-          >
-            {mcpConnecting[server.name] ? "连接中..." : "连接"}
-          </button>
-        )}
-        {server.status === "connected" && (
-          <button
-            className="mcp-disconnect-btn"
-            onClick={() => handleDisconnect(server.name)}
-            disabled={mcpConnecting[server.name]}
-          >
-            {mcpConnecting[server.name] ? "断开中..." : "断开"}
-          </button>
-        )}
-        {isEditable && (
-          <>
-            <button
-              type="button"
-              className="settings-row-btn"
-              onClick={() => handleEdit(server)}
-            >
-              编辑
-            </button>
-            <button
-              type="button"
-              className="settings-row-btn settings-row-btn-danger"
-              onClick={() => setPendingDelete(server)}
-            >
-              删除
-            </button>
-          </>
-        )}
-      </div>
-    </div>
+    <SettingsMcpServerRow
+      key={server.name}
+      server={server}
+      configLabel={configLabel(server)}
+      vscode={vscode}
+      connecting={!!mcpConnecting[server.name]}
+      isEditable={isEditable}
+      trustedHosts={trustedHosts}
+      onTrustHost={(hostname) =>
+        setTrustedHosts((prev) =>
+          prev.includes(hostname) ? prev : [...prev, hostname],
+        )
+      }
+      onConnect={() => handleConnect(server.name)}
+      onDisconnect={() => handleDisconnect(server.name)}
+      onEdit={() => handleEdit(server)}
+      onRemove={() => setPendingDelete(server)}
+    />
   );
 
   return (

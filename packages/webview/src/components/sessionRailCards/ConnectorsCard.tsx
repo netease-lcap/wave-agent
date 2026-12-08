@@ -1,4 +1,5 @@
 import React from "react";
+import { MCP_OAUTH_AUTH_REQUIRED_BADGE_TEXT } from "wave-agent-sdk/constants";
 import {
   SessionRailCard,
   SessionRailExpander,
@@ -24,7 +25,7 @@ import "../../styles/sessionRailCards/connectors.css";
 export interface ConnectorsCardProps extends SessionRailCardSlots {
   servers: Array<{
     name: string;
-    status: "connected" | "connecting" | "failed" | "disabled";
+    status: "connected" | "connecting" | "auth" | "failed" | "disabled";
     toolCount?: number;
   }>;
   /** 最多画几行，其余折成「还有 N 个」。默认 3。 */
@@ -41,6 +42,9 @@ const STATUS_LABEL: Record<
 > = {
   connected: "已连接",
   connecting: "连接中",
+  // 「待授权」不是失败：差在浏览器里点一下（spec ecosystem/mcp.md 场景 26）。
+  // 文案取 SDK 常量：设置页那一行、CLI 面板、这条侧栏卡必须说同一句话。
+  auth: MCP_OAUTH_AUTH_REQUIRED_BADGE_TEXT,
   failed: "失败",
   disabled: "已停用",
 };
@@ -84,7 +88,9 @@ export const ConnectorsCard: React.FC<ConnectorsCardProps> = ({
             className={`session-rail-row-secondary session-rail-connector-status${
               server.status === "failed"
                 ? " session-rail-connector-status--failed"
-                : ""
+                : server.status === "auth"
+                  ? " session-rail-connector-status--auth"
+                  : ""
             }`}
             data-status={server.status}
             data-testid={`connectors-status-${index}`}

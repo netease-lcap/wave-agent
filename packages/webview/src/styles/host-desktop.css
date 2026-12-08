@@ -6090,7 +6090,8 @@
 
 [data-host="desktop"] .mcp-tool-count,
 [data-host="desktop"] .mcp-server-last-connected,
-[data-host="desktop"] .mcp-server-error {
+[data-host="desktop"] .mcp-server-error,
+[data-host="desktop"] .mcp-server-auth {
   font-size: 12px;
 }
 
@@ -6132,6 +6133,11 @@
 
 [data-host="desktop"] .mcp-status-error {
   color: var(--cc-state-failed, #d92d20);
+}
+
+/* 「需要授权」是「等一等、点一下」而不是失败，桌面端沿用 waiting 语义色。 */
+[data-host="desktop"] .mcp-status-auth {
+  color: var(--cc-state-waiting, #e6a23c);
 }
 
 [data-host="desktop"] .mcp-status-disconnected {

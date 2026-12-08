@@ -1206,6 +1206,73 @@ class MessageHandler(
                     IdeService.showError(project, "断开 MCP 服务器失败: ${e.message}")
                 }
             }
+            // 授权交互（spec ecosystem/mcp.md「远程 MCP 服务器的 OAuth 授权」场景
+            // 28）：粘贴回调 / 重新授权 / 清除授权。三条都落在这条会话自己的
+            // agent 上 —— 回调端口属于它。
+            "mcpCompleteAuth" -> {
+                val name = msg["serverName"]?.jsonPrimitive?.content ?: return
+                val value = msg["value"]?.jsonPrimitive?.content ?: return
+                val agent = session.agent
+                if (agent == null) {
+                    IdeService.showError(project, "完成授权失败: 智能体未初始化")
+                    return
+                }
+                try {
+                    val result = agent.completeMcpAuthorization(name, value)
+                    val error = result?.get("error")?.takeIf { it !is JsonNull }?.jsonPrimitive?.content
+                    if (result?.get("ok")?.jsonPrimitive?.booleanOrNull != true && error != null) {
+                        IdeService.showError(project, "授权未完成：$error")
+                    }
+                    val servers = agent.getMcpServers()?.jsonObject?.get("servers") ?: JsonArray(emptyList())
+                    postMessage("mcpServersResponse", buildJsonObject { put("servers", servers) })
+                } catch (e: StdioClientException) {
+                    LOG.warn("mcpCompleteAuth failed: ${e.message}")
+                    IdeService.showError(project, "完成授权失败: ${e.message}")
+                }
+            }
+            "mcpReauthorize" -> {
+                val name = msg["serverName"]?.jsonPrimitive?.content ?: return
+                val agent = session.agent
+                if (agent == null) {
+                    IdeService.showError(project, "重新授权失败: 智能体未初始化")
+                    return
+                }
+                try {
+                    agent.reauthorizeMcpServer(name)
+                    val servers = agent.getMcpServers()?.jsonObject?.get("servers") ?: JsonArray(emptyList())
+                    postMessage("mcpServersResponse", buildJsonObject { put("servers", servers) })
+                } catch (e: StdioClientException) {
+                    LOG.warn("mcpReauthorize failed: ${e.message}")
+                    IdeService.showError(project, "重新授权失败: ${e.message}")
+                }
+            }
+            "mcpClearAuth" -> {
+                val name = msg["serverName"]?.jsonPrimitive?.content ?: return
+                val agent = session.agent
+                if (agent == null) {
+                    IdeService.showError(project, "清除授权失败: 智能体未初始化")
+                    return
+                }
+                try {
+                    val result = agent.clearMcpAuthorization(name)
+                    val ok = result?.get("ok")?.jsonPrimitive?.booleanOrNull == true
+                    val revoked = result?.get("revoked")?.jsonPrimitive?.booleanOrNull == true
+                    val note = result?.get("note")?.takeIf { it !is JsonNull }?.jsonPrimitive?.content
+                    val error = result?.get("error")?.takeIf { it !is JsonNull }?.jsonPrimitive?.content
+                    // 只有授权服务器确认过的撤销才能说「已撤销」。
+                    val message = when {
+                        !ok -> "清除授权失败：${error ?: "未知错误"}"
+                        revoked -> "已清除 MCP 服务器「$name」的授权，并在授权服务器上撤销了它"
+                        else -> note ?: "已清除 MCP 服务器「$name」在本机的授权凭据"
+                    }
+                    if (ok) IdeService.showInfo(project, message) else IdeService.showError(project, message)
+                    val servers = agent.getMcpServers()?.jsonObject?.get("servers") ?: JsonArray(emptyList())
+                    postMessage("mcpServersResponse", buildJsonObject { put("servers", servers) })
+                } catch (e: StdioClientException) {
+                    LOG.warn("mcpClearAuth failed: ${e.message}")
+                    IdeService.showError(project, "清除授权失败: ${e.message}")
+                }
+            }
             "getMcpConfigPaths" -> {
                 val paths = try {
                     session.agent?.getMcpConfigPaths()?.jsonObject
