@@ -314,11 +314,9 @@ describe("FocusFoldRow", () => {
       vi.restoreAllMocks();
     });
 
-    it("过渡期间禁掉省略号，动画结束交回 CSS", async () => {
-      // `text-overflow: ellipsis` 会给插值出来的窄宽度补省略号：文案换成更长的
-      // 头几帧卡头成了「正在执…」，看着就是那句早已去掉的「点点点」又回来了
-      // （2026-12-05 用户报「工具和思考互切的瞬间能看到点点点」）。过渡期间改走
-      // clip，动画结束再交回 CSS —— 真超宽时那条省略号照旧。
+    it("文案换长时补一段宽度过渡，且过渡中段也不吐省略号", () => {
+      // 卡头溢出改成右端渐隐（CSS 的 `.is-truncated`），不再画省略号 —— 过渡中段
+      // 的宽度是插值出来的、比新文案窄，这一帧同样不许出现「正在执…」。
       // 「减少动效」开着时不动画，这条判据也就不存在 —— 固定成不开。
       vi.spyOn(window, "matchMedia").mockReturnValue({
         matches: false,
@@ -330,8 +328,7 @@ describe("FocusFoldRow", () => {
           .querySelector(".focus-fold-label") as HTMLElement;
 
       const view = renderRow(foldItem({ live: true }));
-      // 首帧没有「上一档宽度」：不动画，overflow 口径也不改。
-      expect(label().style.textOverflow).toBe("");
+      // 首帧没有「上一档宽度」：不动画。
       expect(label().getAnimations()).toHaveLength(0);
 
       view.rerender(
@@ -347,17 +344,44 @@ describe("FocusFoldRow", () => {
 
       const [animation] = label().getAnimations();
       expect(animation).toBeTruthy();
-      // 停在过渡中段：这一帧的宽度还停在旧文案那一档，新文案放不下 —— 不给
-      // clip 的话，省略号正好在这里出现。
+      // 停在过渡中段：这一帧的宽度还停在旧文案那一档、新文案放不下 —— 但过渡
+      // 中间帧不判溢出（插值出来的宽度不是内容真的超宽），渐隐要等落点才定。
       animation.pause();
-      animation.currentTime = 20;
+      // 停在过渡的八分之一处：从实现自己的时长推，别写死毫秒。
+      animation.currentTime =
+        Number(animation.effect?.getComputedTiming().duration) / 8;
       expect(label().scrollWidth).toBeGreaterThan(label().clientWidth);
-      expect(getComputedStyle(label()).textOverflow).toBe("clip");
+      expect(label().classList.contains("is-truncated")).toBe(false);
+      expect(getComputedStyle(label()).textOverflow).not.toBe("ellipsis");
+    });
 
-      animation.finish();
-      await vi.waitFor(() => {
-        expect(label().style.textOverflow).toBe("");
-      });
+    it("文案放不下才挂右端渐隐，放得下不挂", () => {
+      const label = () =>
+        screen
+          .getByTestId("focus-fold-head")
+          .querySelector(".focus-fold-label") as HTMLElement;
+
+      const short = renderRow(
+        foldItem({ live: true, lastToolLabel: "Bash ls" }),
+      );
+      expect(label().classList.contains("is-truncated")).toBe(false);
+      expect(getComputedStyle(label()).maskImage).toBe("none");
+      short.unmount();
+
+      // 400 个字符在 1280px 视口里一定放不下：真布局量 scrollWidth > clientWidth。
+      renderRow(
+        foldItem({ live: true, lastToolLabel: "Bash " + "x".repeat(400) }),
+      );
+      expect(label().classList.contains("is-truncated")).toBe(true);
+      expect(getComputedStyle(label()).maskImage).toContain("linear-gradient");
+      // 扫光那份复制文案要跟可见区同宽：撑到自然宽时光带坐标系就成了整段文案，
+      // 扫过右缘被硬切（2026-12-08「文案溢出时最右边一闪一闪」）。
+      const sweep = screen
+        .getByTestId("focus-fold-head")
+        .querySelector(".focus-fold-sweep") as HTMLElement;
+      expect(sweep.getBoundingClientRect().width).toBeLessThanOrEqual(
+        label().clientWidth,
+      );
     });
   });
 });

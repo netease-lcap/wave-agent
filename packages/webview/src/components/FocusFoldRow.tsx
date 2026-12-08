@@ -26,7 +26,7 @@ export interface FocusFoldRowProps {
  *
  * 换来的是可读性、不是宽度：`3820s` → `1h 3m 40s` 反而更宽。卡头宽度由
  * `.focus-fold-head` 的 `width: 100%` 定死，多出来的宽度只从
- * `.focus-fold-label`（`flex: 0 1 auto` + 省略号）里扣，卡头不会被撑宽。
+ * `.focus-fold-label`（`flex: 0 1 auto` + `overflow: hidden`）里扣，卡头不会被撑宽。
  */
 function formatElapsedSeconds(seconds: number): string {
   const hours = Math.floor(seconds / 3600);
@@ -183,8 +183,6 @@ export const FocusFoldRow: React.FC<FocusFoldRowProps> = ({
   // 插值让行尾**跟着排版**一起走，是唯一不重叠的做法。
   const labelRef = useRef<HTMLSpanElement | null>(null);
   const labelWidthRef = useRef<number | null>(null);
-  /** 正在跑的宽度过渡：只有它仍是「当前这一个」时才轮到它恢复省略号。 */
-  const labelAnimationRef = useRef<Animation | null>(null);
   useLayoutEffect(() => {
     const el = labelRef.current;
     if (!el) return;
@@ -199,30 +197,47 @@ export const FocusFoldRow: React.FC<FocusFoldRowProps> = ({
     if (typeof el.animate !== "function") return;
     if (window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches)
       return;
-    // 过渡期间禁掉省略号：这几帧的宽度是插值出来的中间值，比新文案的自然宽窄，
-    // `text-overflow: ellipsis` 会把它当成「内容被截断」而在末尾吐出省略号 ——
-    // 文案换长的头几帧卡头就成了「正在执…」，正是那句早已去掉的「点点点」又
-    // 回来了（2026-12-05 用户报「工具和思考互切的瞬间能看到点点点」）。这段宽度
-    // 差只存在 160ms、不是内容真的超宽，所以过渡期间换成 clip（末尾切掉一点、
-    // 不吐省略号），动画结束再交回 CSS —— 真超宽时那条省略号照旧。
-    el.style.textOverflow = "clip";
-    const animation = el.animate(
-      [{ width: previous + "px" }, { width: width + "px" }],
-      {
-        duration: 160,
-        easing: "ease",
-      },
-    );
-    labelAnimationRef.current = animation;
-    const restoreEllipsis = () => {
-      // 下一次切换可能已经取消这一条、接上了新动画：那种情况下 clip 由新动画
-      // 负责，这里不能清（cancel 事件可能晚于那次 effect 派发）。
-      if (labelAnimationRef.current !== animation) return;
-      labelAnimationRef.current = null;
-      el.style.textOverflow = "";
+    el.animate([{ width: previous + "px" }, { width: width + "px" }], {
+      duration: 160,
+      easing: "ease",
+    });
+  }, [label]);
+
+  // 文案溢出时右端渐隐（CSS 的 `.is-truncated`，不吐省略号）。卡头宽度会随面板
+  // 缩放变、文案也会随轮内切换换长短，所以跟 ResizeObserver 走而不是只跟
+  // label 走。
+  //
+  // 宽度过渡那 160ms 不量：那些帧的 clientWidth 是插值出来的、比最终文案窄，
+  // 量出来的「溢出」不是真的。不跳的话渐隐全程挂着、动画落点又整条摘掉，尾部
+  // 14px 到那一帧就从渐隐变全亮（每次文案换长都闪一下）。跳过的那几帧由下面
+  // 的 finish/cancel 在落点补一次。
+  useLayoutEffect(() => {
+    const el = labelRef.current;
+    if (!el) return;
+    const inTransition = () =>
+      (el.getAnimations?.() ?? []).some((a) => a.playState === "running");
+    const update = () => {
+      if (inTransition()) return;
+      // scrollWidth / clientWidth 都是取整的：浮点宽度下差 1px 不该算溢出。
+      el.classList.toggle("is-truncated", el.scrollWidth > el.clientWidth + 1);
     };
-    animation.onfinish = restoreEllipsis;
-    animation.oncancel = restoreEllipsis;
+    update();
+    // jsdom 没有布局也没有 ResizeObserver，缺了照常渲染（那里没有「溢出」这回事）。
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    const animations = el.getAnimations?.() ?? [];
+    animations.forEach((animation) => {
+      animation.addEventListener("finish", update);
+      animation.addEventListener("cancel", update);
+    });
+    return () => {
+      observer.disconnect();
+      animations.forEach((animation) => {
+        animation.removeEventListener("finish", update);
+        animation.removeEventListener("cancel", update);
+      });
+    };
   }, [label]);
 
   return (
