@@ -383,4 +383,32 @@ describe("reply action bar", () => {
     fireEvent.click(screen.getByTestId("fork-from-message"));
     expect(forkCalls()).toHaveLength(2);
   });
+
+  // Fork 那颗图标左右两边的空白要等宽。左边是另一颗图标按钮（中间只有 gap），
+  // 右边是裸文本的时间 —— 时间没有按钮盒，所以右侧少了一整份「按钮内衬」，
+  // 行尾还得再补 2px：codicon 的 copy 墨迹在 16px 盒里右空 2px，而 repo-forked
+  // 左右各 1px、时间「1」左空 0，两两抵消后净差 2px。
+  it("Fork 那颗图标左右两边的空白等宽（时间那侧补回按钮内衬）", () => {
+    renderChatApp();
+    sendCommand("updateMessages", {
+      messages: [msg("a1", "assistant", [text("统计完了。")])],
+    });
+
+    const bar = screen.getByTestId("message-reply-actions");
+    const copyBtn = screen.getByTestId("copy-reply");
+    const forkBtn = screen.getByTestId("fork-from-message");
+    const time = screen.getByTestId("message-reply-time");
+    const betweenButtons =
+      forkBtn.getBoundingClientRect().left -
+      copyBtn.getBoundingClientRect().right;
+    const toTime =
+      time.getBoundingClientRect().left - forkBtn.getBoundingClientRect().right;
+    // 数值随盒档走（桌面 24×24 → 4，插件端 26×22 → 5），所以从变量取、不写死。
+    const inset = parseFloat(
+      getComputedStyle(bar).getPropertyValue("--message-action-btn-inset"),
+    );
+
+    expect(inset).toBeGreaterThan(0);
+    expect(toTime - betweenButtons).toBeCloseTo(inset + 2, 1);
+  });
 });

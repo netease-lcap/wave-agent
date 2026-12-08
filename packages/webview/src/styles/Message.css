@@ -213,6 +213,14 @@
   /* 藏起来但仍占位：`visibility` 既不吞点击、也不让这两颗按钮留在 tab 序里；
      热区由 `.message` 自己的盒子提供（这一行在盒子里），不靠它被命中。 */
   visibility: hidden;
+  /* 图标按钮的单侧内衬（padding + border）：时间那枚裸文本没有这一层，
+     行尾那条 `margin-left` 要按它把空白补齐（见 `.message-reply-time`）。 */
+  --message-action-btn-inset: 5px;
+}
+
+[data-host="desktop"] .message-reply-actions {
+  /* 桌面档 24×24 盒 + 16px 图标：padding 0 + border 1，(24 − 16) / 2。 */
+  --message-action-btn-inset: 4px;
 }
 
 /* 聚焦视图里卡外答复那一行的内衬被收成 0（节点与竖线只留在展开的卡里，见
@@ -255,7 +263,15 @@
   color: var(--vscode-descriptionForeground);
 }
 
+/* Fork 那颗图标左右两边的空白要等宽（2026-12-14：「fork 图标左边和右边的空白
+   距离不一样」，实测桌面档 15 / 9、插件端 17 / 10）。两侧邻接的东西不同：左边是
+   另一颗图标按钮，右边是裸文本的时间 —— 时间没有按钮盒，于是右侧少了一整份
+   「按钮内衬」。再叠上字形自身的留白（codicon 的 copy 墨迹在 16px 盒里偏左、右空
+   2px，repo-forked 左右各 1px，时间「1」左空 0），净差 = 按钮单侧内衬 + 2px。
+   补在时间这一侧（它右边没有东西、撑宽不会挤到谁），两侧刻意只按同一份公式算，
+   不写死 6px：换盒档或换字形时跟着 `--message-action-btn-inset` 走。 */
 .message-reply-time {
+  margin-left: calc(var(--message-action-btn-inset, 5px) + 2px);
   font-size: 11px;
   line-height: 16px;
   color: var(--vscode-descriptionForeground);
