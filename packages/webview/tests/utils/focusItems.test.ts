@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   ASK_USER_QUESTION_TOOL_NAME,
+  POLL_TOOL_NAME,
   REPORT_FINDINGS_TOOL_NAME,
   SEND_USER_FILE_TOOL_NAME,
 } from "wave-agent-sdk/constants";
@@ -497,6 +498,46 @@ describe("buildFocusItems", () => {
     const fold = foldsOf(buildFocusItems(messages, true, true).items)[0];
 
     expect(fold.live).toBe(true);
+    expect(fold.lastToolLabel).toBe("Bash pnpm test");
+  });
+
+  it("Poll 不进卡头，卡头留在上一次非 Poll 的调用上", () => {
+    const messages = [
+      assistant("a1", [
+        text("甲"),
+        tool("t1", "end", { compactParams: "pnpm test" }),
+        tool("t2", "running", { name: POLL_TOOL_NAME, compactParams: "2" }),
+      ]),
+    ];
+    const fold = foldsOf(buildFocusItems(messages, true, true).items)[0];
+
+    // `Poll` 是 REPL 异步车道的等待（派发出去的脚本还没回来），卡头写「Poll」
+    // 等于什么都没说 —— 留在最近一次非 `Poll` 的调用上（2026-12-15）。
+    expect(fold.lastToolLabel).toBe("Bash pnpm test");
+  });
+
+  it("卡里一次非 Poll 的调用都没有时退回兜底文案", () => {
+    const messages = [
+      assistant("a1", [
+        text("甲"),
+        tool("t1", "running", { name: POLL_TOOL_NAME }),
+      ]),
+    ];
+    const fold = foldsOf(buildFocusItems(messages, true, true).items)[0];
+
+    expect(fold.lastToolLabel).toBeUndefined();
+    expect(foldLabel(fold)).toBe("正在思考");
+  });
+
+  it("Poll 落在后一条消息里时，卡头回落前一条消息的调用", () => {
+    // 卡可以跨消息：判据不在单条消息内，而在这张卡的整段过程里。
+    const messages = [
+      assistant("a0", [tool("t0", "end", { compactParams: "pnpm test" })]),
+      assistant("a1", [tool("t1", "running", { name: POLL_TOOL_NAME })]),
+    ];
+    const fold = foldsOf(buildFocusItems(messages, true, true).items)[0];
+
+    expect(fold.messages).toHaveLength(2);
     expect(fold.lastToolLabel).toBe("Bash pnpm test");
   });
 

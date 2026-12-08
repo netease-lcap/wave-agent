@@ -1,4 +1,5 @@
 import {
+  POLL_TOOL_NAME,
   REPORT_FINDINGS_TOOL_NAME,
   SEND_USER_FILE_TOOL_NAME,
 } from "wave-agent-sdk/constants";
@@ -398,6 +399,11 @@ function lastStartedToolLabel(message: Message): string | undefined {
     if (block.type !== "tool") continue;
     if (block.stage === "start" || block.stage === "streaming") continue;
     if (!block.name) continue;
+    // `Poll` 不算「这一卡里做过什么」：它是 REPL 异步车道的等待（派发出去的那条
+    // 脚本还没回来），卡头写「Poll」等于什么都没说。跳过它，卡头就留在最近一次
+    // 非 `Poll` 的调用上；一次都没有时退到兜底那句（spec ui/focus-view.md 场景 3，
+    // 2026-12-15 拍板）。
+    if (block.name === POLL_TOOL_NAME) continue;
     label = block.compactParams
       ? block.name + " " + block.compactParams
       : block.name;

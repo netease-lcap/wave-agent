@@ -6,6 +6,7 @@ import {
 } from "../../src/utils/focusProjection.js";
 
 const SEND_USER_FILE = "SendUserFile";
+const POLL = "Poll";
 const ASK_USER_QUESTION = "AskUserQuestion";
 const EXIT_PLAN_MODE = "ExitPlanMode";
 
@@ -581,6 +582,29 @@ describe("projectFocusView", () => {
       isStreaming: true,
     });
     expect(next.live).toEqual({ activity: "Read", lastTool: "Read" });
+  });
+
+  it("skips Poll: the line stays on the last call that did something", () => {
+    // `Poll` waits for a dispatched REPL script: naming it says nothing, so the
+    // line keeps the call before it (spec ui/focus-view.md 场景 3).
+    const polling = projectFocusView({
+      messages: [
+        prompt("跑"),
+        assistant("a1", [tool("Bash"), tool(POLL, { stage: "running" })]),
+      ],
+      isStreaming: true,
+    });
+    expect(polling.live).toEqual({ activity: "Bash", lastTool: "Bash" });
+
+    // Nothing else started in the segment: back to the fallback word.
+    const onlyPoll = projectFocusView({
+      messages: [
+        prompt("跑"),
+        assistant("a1", [tool(POLL, { stage: "running" })]),
+      ],
+      isStreaming: true,
+    });
+    expect(onlyPoll.live).toEqual({ activity: "Thinking" });
   });
 
   it("keeps the settled rows as the prefix of the next projection", () => {
