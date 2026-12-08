@@ -41,6 +41,8 @@ interface FakeAs {
   expireAccessTokens: () => void;
 }
 
+const isWindows = process.platform === "win32";
+
 const s256 = (verifier: string): string =>
   createHash("sha256").update(verifier).digest("base64url");
 
@@ -408,8 +410,12 @@ describe("MCP OAuth end to end (fake authorization server)", () => {
 
     // ── 3. Credentials land in a user-only file, without the PKCE verifier ─
     const storePath = join(dir, "mcp-oauth.json");
-    const mode = (await stat(storePath)).mode & 0o777;
-    expect(mode).toBe(0o600);
+    // POSIX modes only: NTFS ignores chmod and the file already lives inside the
+    // user profile there, so there is no number worth asserting.
+    if (!isWindows) {
+      const mode = (await stat(storePath)).mode & 0o777;
+      expect(mode).toBe(0o600);
+    }
     const stored = await readFile(storePath, "utf-8");
     expect(stored).toContain("access_token");
     expect(stored).not.toContain("codeVerifier");
