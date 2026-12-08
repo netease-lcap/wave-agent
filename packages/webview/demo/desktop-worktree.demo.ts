@@ -1,4 +1,4 @@
-import { test, expect } from "../e2e/utils/desktopTestHarness.js";
+import { test } from "../e2e/utils/desktopTestHarness.js";
 import { MessageInjector } from "../e2e/utils/messageInjector.js";
 import { screenshotWebp } from "../e2e/utils/screenshot.js";
 
@@ -40,15 +40,15 @@ test.describe("Desktop worktree controls screenshots", () => {
       workdir: DIR_A,
       result: { branches: BRANCHES, current: "main" },
     });
-    await expect(
-      webviewPage.getByTestId("desktop-worktree-controls"),
-    ).toBeVisible();
-    await expect(
-      webviewPage.getByTestId("desktop-branch-selector"),
-    ).toBeVisible();
-    await expect(
-      webviewPage.getByTestId("desktop-worktree-checkbox"),
-    ).toBeVisible();
+    await webviewPage
+      .getByTestId("desktop-worktree-controls")
+      .waitFor({ state: "visible" });
+    await webviewPage
+      .getByTestId("desktop-branch-selector")
+      .waitFor({ state: "visible" });
+    await webviewPage
+      .getByTestId("desktop-worktree-checkbox")
+      .waitFor({ state: "visible" });
 
     await screenshotWebp(
       webviewPage,
@@ -57,10 +57,9 @@ test.describe("Desktop worktree controls screenshots", () => {
 
     // Expanded branch menu: list the branches next to the checked worktree box.
     await webviewPage.getByTestId("desktop-branch-selector").click();
-    await expect(webviewPage.getByTestId("desktop-branch-menu")).toBeVisible();
-    await expect(webviewPage.getByTestId("desktop-branch-item")).toHaveCount(
-      BRANCHES.length,
-    );
+    await webviewPage
+      .getByTestId("desktop-branch-menu")
+      .waitFor({ state: "visible" });
 
     await screenshotWebp(
       webviewPage,

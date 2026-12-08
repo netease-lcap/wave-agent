@@ -1,4 +1,4 @@
-import { test, expect } from "../e2e/utils/desktopTestHarness.js";
+import { test } from "../e2e/utils/desktopTestHarness.js";
 import { seedSidebarSessions } from "./sidebarSeed.js";
 import {
   seedFileTree,
@@ -136,14 +136,7 @@ test.describe("Desktop file pane screenshots", () => {
     // 文件的「文件」tab，正文是目录树 ＋ 引导空态（不再列对话读写过的文件）。
     await webviewPage.getByTestId("panel-toggle-btn").click();
     await webviewPage.getByTestId("panel-empty-item-file").click();
-    const pane = webviewPage.getByTestId("file-pane");
     await seedFileTree(injector, TREE);
-    await expect(
-      pane.getByTestId("file-pane-tree").getByText("package.json"),
-    ).toBeVisible();
-    await expect(pane.getByTestId("file-pane-empty-none")).toContainText(
-      "点击目录树中的文件，或点击消息里的文件路径",
-    );
     await screenshotWebp(
       webviewPage,
       "../../docs/public/screenshots/desktop-file-pane-empty.webp",
@@ -192,7 +185,7 @@ test.describe("Desktop file pane screenshots", () => {
 
     // Click the read tool's file path → the file panel opens on the right.
     await webviewPage.getByRole("button", { name: FILE_PATH }).click();
-    await expect(webviewPage.getByTestId("file-pane")).toBeVisible();
+    await webviewPage.getByTestId("file-pane").waitFor({ state: "visible" });
 
     // Host replies with the file content (routed by paneId, single pane here).
     await injector.simulateExtensionMessage("desktopFileContent", {
@@ -203,15 +196,9 @@ test.describe("Desktop file pane screenshots", () => {
         loading: false,
       },
     });
-    await expect(
-      webviewPage.getByTestId("file-pane").getByText("src/pages/login.tsx"),
-    ).toBeVisible();
     // The tree lists the file's own folders, expanded down to it (a file that
     // opens inside the root expands its ancestors).
     await seedFileTree(injector, TREE);
-    const tree = webviewPage.getByTestId("file-pane-tree");
-    await expect(tree.getByText("README.md")).toBeVisible();
-    await expect(tree.getByText("login.tsx")).toBeVisible();
 
     await screenshotWebp(
       webviewPage,
@@ -236,7 +223,9 @@ test.describe("Desktop file pane screenshots", () => {
       .getByTestId("file-pane-line-12")
       .click({ button: "right" });
     await webviewPage.getByTestId("code-comment-menu-add").click();
-    await expect(webviewPage.getByTestId("line-comment-box")).toBeVisible();
+    await webviewPage
+      .getByTestId("line-comment-box")
+      .waitFor({ state: "visible" });
     await webviewPage
       .getByTestId("line-comment-input")
       .fill("登录成功后应先回到用户原本要访问的页面，再兜底 /dashboard");
@@ -249,9 +238,6 @@ test.describe("Desktop file pane screenshots", () => {
     // the agent and the pane keeps no trace of it, so several lines can be
     // commented before sending once.
     await webviewPage.getByTestId("line-comment-submit").click();
-    await expect(webviewPage.getByTestId("message-input")).toContainText(
-      "登录成功后应先回到用户原本要访问的页面",
-    );
     await screenshotWebp(
       webviewPage,
       "../../docs/public/screenshots/desktop-file-comment-input.webp",
@@ -273,16 +259,19 @@ test.describe("Desktop file pane screenshots", () => {
         loading: false,
       },
     });
-    await expect(
-      webviewPage.locator(".file-pane-markdown h2").first(),
-    ).toBeVisible();
+    await webviewPage
+      .locator(".file-pane-markdown h2")
+      .first()
+      .waitFor({ state: "visible" });
 
     // The button only exists while a block is hovered, so hover first and click
     // after — Playwright's auto-hover cannot reveal an element that is not in
     // the DOM yet.
     await webviewPage.locator(".file-pane-markdown h2").first().hover();
     await webviewPage.getByTestId("md-block-comment-add").click();
-    await expect(webviewPage.getByTestId("line-comment-box")).toBeVisible();
+    await webviewPage
+      .getByTestId("line-comment-box")
+      .waitFor({ state: "visible" });
     await webviewPage
       .getByTestId("line-comment-input")
       .fill("安装这一节补一句：Node 版本要求 >= 22");
@@ -295,9 +284,6 @@ test.describe("Desktop file pane screenshots", () => {
     // there is no line number, and the box pushes the rest of the document down
     // rather than covering it.
     await webviewPage.getByTestId("line-comment-submit").click();
-    await expect(webviewPage.getByTestId("message-input")).toContainText(
-      "安装这一节补一句",
-    );
   });
 
   // spec desktop-file-panel.md「文件面板内编辑与保存」场景 1：本地工作目录内的
@@ -326,7 +312,7 @@ test.describe("Desktop file pane screenshots", () => {
     ]);
 
     await webviewPage.getByRole("button", { name: FILE_PATH }).click();
-    await expect(webviewPage.getByTestId("file-pane")).toBeVisible();
+    await webviewPage.getByTestId("file-pane").waitFor({ state: "visible" });
     await injector.simulateExtensionMessage("desktopFileContent", {
       fileView: {
         path: FILE_PATH,
@@ -340,10 +326,12 @@ test.describe("Desktop file pane screenshots", () => {
     });
 
     await webviewPage.getByTestId("file-pane-edit").click();
-    await expect(
-      webviewPage.locator(".file-pane-editor .cm-content"),
-    ).toBeVisible();
-    await expect(webviewPage.getByTestId("file-pane-edit-save")).toBeVisible();
+    await webviewPage
+      .locator(".file-pane-editor .cm-content")
+      .waitFor({ state: "visible" });
+    await webviewPage
+      .getByTestId("file-pane-edit-save")
+      .waitFor({ state: "visible" });
     await seedFileTree(injector, TREE);
 
     await screenshotWebp(

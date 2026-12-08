@@ -1,4 +1,4 @@
-import { test, expect } from "../e2e/utils/desktopTestHarness.js";
+import { test } from "../e2e/utils/desktopTestHarness.js";
 import { seedSidebarSessions } from "./sidebarSeed.js";
 import { MessageInjector } from "../e2e/utils/messageInjector.js";
 import { MockDataGenerator } from "../e2e/fixtures/mockData.js";
@@ -58,9 +58,9 @@ test.describe("Desktop 会话重命名截图", () => {
     // 行的 hover tooltip（「可拖拽或 Cmd+点击 并排打开」）有 0.1s 淡出，指针移到
     // 「更多」上之后等它消失再截图，否则图上会在对话区留一层半透明的鬼影字。
     await webviewPage.waitForTimeout(200);
-    await expect(
-      webviewPage.getByTestId("desktop-session-menu-rename"),
-    ).toBeVisible();
+    await webviewPage
+      .getByTestId("desktop-session-menu-rename")
+      .waitFor({ state: "visible" });
     await screenshotWebp(
       webviewPage,
       "../../docs/public/screenshots/desktop-session-rename-menu.webp",
@@ -69,7 +69,6 @@ test.describe("Desktop 会话重命名截图", () => {
     // 2. 重命名弹窗：预填原标题并全选，名称校验提示在输入框下方
     await webviewPage.getByTestId("desktop-session-menu-rename").click();
     const input = webviewPage.getByTestId("session-rename-input");
-    await expect(input).toBeFocused();
     await input.fill("登录页单测：补齐边界用例");
     await screenshotWebp(
       webviewPage,

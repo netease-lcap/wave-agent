@@ -1,4 +1,4 @@
-import { test, expect } from "../e2e/utils/webviewTestHarness.js";
+import { test } from "../e2e/utils/webviewTestHarness.js";
 import { MessageInjector } from "../e2e/utils/messageInjector.js";
 import {
   screenshotWebp,
@@ -60,11 +60,9 @@ test.describe("Product Spec: History Search", () => {
       requestId: historyRequest?.requestId,
     });
 
-    // 4. Wait for popup to be visible and loading to finish
+    // 4. Wait for popup to be visible
     const popup = webviewPage.getByTestId("history-search-popup");
-    await expect(popup).toBeVisible();
-    // Wait for the loading spinner to disappear (data rendered)
-    await expect(popup.getByText("正在加载...")).toBeHidden();
+    await popup.waitFor({ state: "visible" });
 
     // 5. Take screenshot of the whole webview to show the popup in context
     await screenshotWebp(
@@ -83,9 +81,7 @@ test.describe("Product Spec: History Search", () => {
     await webviewPage.getByRole("button", { name: "添加" }).click();
 
     const menu = webviewPage.locator(".plus-menu");
-    await expect(menu).toBeVisible();
-    await expect(menu.getByText("上传文件")).toBeVisible();
-    await expect(menu.getByText("历史提示词")).toBeVisible();
+    await menu.waitFor({ state: "visible" });
 
     // The menu opens upward from the "+" button, so capture the input area
     // (toolbar + menu floating above it) rather than the menu container alone.

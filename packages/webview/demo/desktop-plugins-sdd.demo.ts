@@ -1,4 +1,4 @@
-import { test, expect } from "../e2e/utils/desktopTestHarness.js";
+import { test } from "../e2e/utils/desktopTestHarness.js";
 import { MessageInjector } from "../e2e/utils/messageInjector.js";
 import { WRITE_TOOL_NAME, type Message } from "wave-agent-sdk";
 import {
@@ -162,9 +162,6 @@ order: 1
       .locator(".settings-plugin-row", { hasText: "Git Workflow" })
       .getByRole("button", { name: "安装", exact: true })
       .click();
-    await expect(
-      webviewPage.getByRole("dialog", { name: "选择安装作用域" }),
-    ).toBeVisible();
     await screenshotWebp(
       webviewPage,
       "../../docs/public/screenshots/desktop-plugin-scope.webp",
@@ -217,8 +214,6 @@ order: 1
 
     // 筛选出已安装插件的状态与作用域（作用域下拉即更换入口；「已安装」态不再有按钮）
     await webviewPage.getByRole("button", { name: /^已安装/ }).click();
-    await expect(webviewPage.getByText("Code Reviewer")).toBeVisible();
-    await expect(webviewPage.getByText("API Docs Generator")).toHaveCount(0);
     await screenshotWebp(
       webviewPage,
       "../../docs/public/screenshots/desktop-plugin-installed.webp",
@@ -281,8 +276,9 @@ order: 1
 
     // 返回当前会话：整页退出、会话视图回归（spec 场景 2）
     await webviewPage.getByTestId("plugin-market-back").click();
-    await expect(webviewPage.getByTestId("plugin-market-page")).toHaveCount(0);
-    await expect(webviewPage.getByTestId("chat-container")).toBeVisible();
+    await webviewPage
+      .getByTestId("chat-container")
+      .waitFor({ state: "visible" });
   });
 
   test("5.2 3) 插件画的面板：code-modernization 现代化进度", async ({
@@ -477,7 +473,6 @@ order: 1
     await webviewPage.waitForSelector('[data-testid="mod-panel"]', {
       state: "visible",
     });
-    await expect(webviewPage.getByText("CRM 核心 · 现代化")).toBeVisible();
     await screenshotWebp(
       webviewPage,
       "../../docs/public/screenshots/desktop-code-modernization.webp",

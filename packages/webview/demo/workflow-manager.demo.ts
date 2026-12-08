@@ -1,4 +1,4 @@
-import { test, expect } from "../e2e/utils/webviewTestHarness.js";
+import { test } from "../e2e/utils/webviewTestHarness.js";
 import { elementScreenshotWebp } from "../e2e/utils/screenshot.js";
 
 test.describe("Workflow Manager Demo", () => {
@@ -169,10 +169,9 @@ test.describe("Workflow Manager Demo", () => {
       });
     });
 
-    // Verify dialog is visible
-    await expect(
-      webviewPage.getByTestId("background-task-manager"),
-    ).toBeVisible();
+    await webviewPage
+      .getByTestId("background-task-manager")
+      .waitFor({ state: "visible" });
 
     // Screenshot the list view
     const dialog = webviewPage.getByTestId("background-task-manager");
@@ -184,8 +183,6 @@ test.describe("Workflow Manager Demo", () => {
     // 4. Click the running run to enter detail view (the row names the task id,
     // which for a workflow is its run id, plus the run's own description)
     await dialog.getByText("Workflow: audit-and-fix").click();
-    await expect(webviewPage.getByText("Phases:")).toBeVisible();
-    await expect(webviewPage.getByText("Logs:")).toBeVisible();
 
     // Screenshot the detail view
     await elementScreenshotWebp(

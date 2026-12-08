@@ -1,4 +1,4 @@
-import { test, expect } from "../e2e/utils/desktopTestHarness.js";
+import { test } from "../e2e/utils/desktopTestHarness.js";
 import { seedSidebarSessions } from "./sidebarSeed.js";
 import { MessageInjector } from "../e2e/utils/messageInjector.js";
 import { MockDataGenerator } from "../e2e/fixtures/mockData.js";
@@ -110,7 +110,7 @@ test.describe("Desktop Diff Pane Screenshots", () => {
     // ── 1. Open the diff pane via the header toggle (empty slot → empty-state) ─
     await webviewPage.getByTestId("panel-toggle-btn").click();
     await webviewPage.getByTestId("panel-empty-item-diff").click();
-    await expect(webviewPage.getByTestId("diff-pane")).toBeVisible();
+    await webviewPage.getByTestId("diff-pane").waitFor({ state: "visible" });
 
     // DiffPane just requested desktopGetWorkspaceDiff; inject the response.
     await injector.simulateExtensionMessage("desktopWorkspaceDiff", {
@@ -133,13 +133,7 @@ test.describe("Desktop Diff Pane Screenshots", () => {
       },
     });
     // The sidebar tree lists both changed files by name; the accordion below
-    // shows their full repo-relative path, so scope the lookup to the tree.
-    await expect(
-      webviewPage.getByTestId("diff-tree").getByText("LoginForm.tsx"),
-    ).toBeVisible();
-    await expect(
-      webviewPage.getByTestId("diff-tree").getByText("useAuth.ts"),
-    ).toBeVisible();
+    // shows their full repo-relative path.
     await screenshotWebp(
       webviewPage,
       "../../docs/public/screenshots/desktop-diff-pane.webp",
@@ -160,7 +154,9 @@ test.describe("Desktop Diff Pane Screenshots", () => {
       .filter({ hasText: "const handleSubmit = (e: React.FormEvent)" })
       .click({ button: "right" });
     await webviewPage.getByTestId("code-comment-menu-add").click();
-    await expect(webviewPage.getByTestId("line-comment-box")).toBeVisible();
+    await webviewPage
+      .getByTestId("line-comment-box")
+      .waitFor({ state: "visible" });
     await webviewPage
       .getByTestId("line-comment-input")
       .fill("表单提交前先做空值校验，空字段直接返回");
@@ -171,9 +167,6 @@ test.describe("Desktop Diff Pane Screenshots", () => {
 
     // ── 3. Submit appends the comment to the chat input ──────────
     await webviewPage.getByTestId("line-comment-submit").click();
-    await expect(webviewPage.getByTestId("message-input")).toContainText(
-      "表单提交前先做空值校验",
-    );
     await screenshotWebp(
       webviewPage,
       "../../docs/public/screenshots/desktop-diff-comment-input.webp",

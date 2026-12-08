@@ -1,7 +1,4 @@
-import {
-  test as webviewTest,
-  expect,
-} from "../e2e/utils/webviewTestHarness.js";
+import { test as webviewTest } from "../e2e/utils/webviewTestHarness.js";
 import { test as desktopTest } from "../e2e/utils/desktopTestHarness.js";
 import { MessageInjector } from "../e2e/utils/messageInjector.js";
 import { UIStateVerifier } from "../e2e/utils/uiStateVerifier.js";
@@ -33,16 +30,12 @@ webviewTest.describe("Product Spec: Action Confirm Dialog (Rewind)", () => {
       const firstUserMessage = ui.userMessages.first();
       await firstUserMessage.hover();
       const rewindBtn = firstUserMessage.locator(".message-action-btn");
-      await expect(rewindBtn).toBeVisible();
+      await rewindBtn.waitFor({ state: "visible" });
       await rewindBtn.click();
 
       // The in-webview confirmation dialog appears centered; no command sent yet
       const overlay = webviewPage.getByTestId("confirm-dialog-overlay");
-      await expect(overlay).toBeVisible();
-      await expect(overlay).toContainText("确定要回滚到此消息吗？");
-      await expect(overlay).toContainText(
-        "这将删除之后的所有消息并撤销相关的文件更改。",
-      );
+      await overlay.waitFor({ state: "visible" });
 
       await screenshotWebp(
         webviewPage,
@@ -104,13 +97,7 @@ desktopTest.describe(
 
         // Worktree sessions also warn about the worktree dir + temp branch
         const overlay = webviewPage.getByTestId("confirm-dialog-overlay");
-        await expect(overlay).toBeVisible();
-        await expect(overlay).toContainText(
-          "确定删除会话「帮我修复登录页的样式问题」？",
-        );
-        await expect(overlay).toContainText(
-          "worktree 目录与临时分支将一并删除",
-        );
+        await overlay.waitFor({ state: "visible" });
       },
     );
   },

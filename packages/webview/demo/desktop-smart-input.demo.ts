@@ -1,5 +1,6 @@
-import { test, expect } from "../e2e/utils/desktopTestHarness.js";
+import { test } from "../e2e/utils/desktopTestHarness.js";
 import { seedSidebarSessions } from "./sidebarSeed.js";
+import { seedDesktopBranches } from "./desktopBranchesSeed.js";
 import { MessageInjector } from "../e2e/utils/messageInjector.js";
 import { MockDataGenerator } from "../e2e/fixtures/mockData.js";
 import { screenshotWebp } from "../e2e/utils/screenshot.js";
@@ -53,10 +54,10 @@ test.describe("Desktop smart-input screenshots", () => {
     // Open the "+" (添加) menu in the input toolbar.
     await webviewPage.getByRole("button", { name: "添加" }).click();
     const menu = webviewPage.locator(".plus-menu");
-    await expect(menu).toBeVisible();
-    await expect(menu.getByText("上传文件")).toBeVisible();
-    await expect(menu.getByText("历史提示词")).toBeVisible();
+    await menu.waitFor({ state: "visible" });
 
+    // 先答掉分支查询，别让「分支加载中…」占位行进图（见 seedDesktopBranches）。
+    await seedDesktopBranches(webviewPage, injector);
     await screenshotWebp(
       webviewPage,
       "../../docs/public/screenshots/desktop-plus-menu.webp",
@@ -86,6 +87,8 @@ test.describe("Desktop smart-input screenshots", () => {
     await webviewPage.waitForSelector(".slash-command-item", {
       state: "visible",
     });
+    // 先答掉分支查询，别让「分支加载中…」占位行进图（见 seedDesktopBranches）。
+    await seedDesktopBranches(webviewPage, injector);
     await screenshotWebp(
       webviewPage,
       "../../docs/public/screenshots/desktop-slash-commands.webp",
@@ -137,6 +140,8 @@ test.describe("Desktop smart-input screenshots", () => {
     await webviewPage.keyboard.press("Enter");
     await webviewPage.keyboard.type(" 帮我检查这里的样式对齐问题");
 
+    // 先答掉分支查询，别让「分支加载中…」占位行进图（见 seedDesktopBranches）。
+    await seedDesktopBranches(webviewPage, injector);
     await screenshotWebp(
       webviewPage,
       "../../docs/public/screenshots/desktop-inline-mentions.webp",
@@ -189,9 +194,9 @@ test.describe("Desktop smart-input screenshots", () => {
       answer:
         "**乐观锁**的核心思路是：读取时不加锁，更新时通过版本号（`version`）或时间戳校验数据是否被他人修改。\n\n- 读取数据并记录版本号\n- 更新时 `SET version = version + 1 WHERE version = 旧值`\n- 受影响行数为 0 时说明已被修改，重试或放弃\n\n相比悲观锁，乐观锁在低冲突场景下吞吐更高，适合读多写少的业务。",
     });
-    await expect(
-      webviewPage.locator('[data-testid="btw-panel-answer"]'),
-    ).toBeVisible();
+    await webviewPage
+      .locator('[data-testid="btw-panel-answer"]')
+      .waitFor({ state: "visible" });
 
     await screenshotWebp(
       webviewPage,

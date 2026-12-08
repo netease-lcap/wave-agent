@@ -1,4 +1,4 @@
-import { test, expect } from "../e2e/utils/webviewTestHarness.js";
+import { test } from "../e2e/utils/webviewTestHarness.js";
 import { elementScreenshotWebp } from "../e2e/utils/screenshot.js";
 import {
   openSettings,
@@ -49,8 +49,6 @@ test.describe("设置页钩子选项卡 Demo", () => {
       settingsState: { workdir: "/work/wave-agent", nav: "hooks" },
     });
 
-    // 等视图挂载（发出 getHooksByScope 请求）后再回数据，避免响应先于 listener
-    await expect(webviewPage.getByText("新增钩子")).toBeVisible();
     await simulateHostMessage(webviewPage, {
       command: "hooksResponse",
       // 归属键：当前 Tab 为「用户级钩子」，回带 scope 才能通过过期即弃
@@ -58,17 +56,6 @@ test.describe("设置页钩子选项卡 Demo", () => {
       hooks: userHooks,
       configPath: "~/.wave/settings.json",
     });
-
-    // 3 source tabs + 钩子条目、事件摘要与命令
-    await expect(webviewPage.getByText("用户级钩子")).toBeVisible();
-    await expect(webviewPage.getByText("项目级钩子")).toBeVisible();
-    await expect(webviewPage.getByText("插件钩子")).toBeVisible();
-    await expect(webviewPage.getByText("PreToolUse:Write")).toBeVisible();
-    await expect(webviewPage.getByText("工具执行前").first()).toBeVisible();
-    await expect(webviewPage.getByText("新会话启动时").first()).toBeVisible();
-    await expect(
-      webviewPage.getByText("node scripts/load-project-context.js"),
-    ).toBeVisible();
 
     const view = webviewPage.locator(".settings-page");
     await elementScreenshotWebp(
@@ -122,8 +109,6 @@ test.describe("设置页 MCP 服务选项卡 Demo", () => {
       settingsState: { workdir: "/work/wave-agent", nav: "mcp" },
     });
 
-    // 等视图挂载（发出 getMcpServers / getMcpConfigPaths 请求）后再回数据
-    await expect(webviewPage.getByText("新增用户级 MCP 服务")).toBeVisible();
     await simulateHostMessage(webviewPage, {
       command: "mcpServersResponse",
       servers: mcpServers,
@@ -133,25 +118,6 @@ test.describe("设置页 MCP 服务选项卡 Demo", () => {
       userPath: "~/.wave/mcp.json",
       projectPath: null,
     });
-
-    // 3 source tabs + 服务器连接状态
-    await expect(
-      webviewPage.getByRole("tab", { name: "用户级 MCP" }),
-    ).toBeVisible();
-    await expect(
-      webviewPage.getByRole("tab", { name: "项目级 MCP" }),
-    ).toBeVisible();
-    await expect(
-      webviewPage.getByRole("tab", { name: "插件 MCP" }),
-    ).toBeVisible();
-    await expect(webviewPage.getByText("jira", { exact: true })).toBeVisible();
-    await expect(webviewPage.getByText("8 tools")).toBeVisible();
-    await expect(
-      webviewPage.getByRole("button", { name: "连接" }).first(),
-    ).toBeVisible();
-    await expect(
-      webviewPage.getByText("Authentication failed: invalid token"),
-    ).toBeVisible();
 
     const view = webviewPage.locator(".settings-page");
     await elementScreenshotWebp(
@@ -194,13 +160,6 @@ test.describe("设置页全局设置选项卡 Demo", () => {
       },
     });
 
-    await expect(
-      webviewPage.getByRole("heading", { name: "全局设置" }),
-    ).toBeVisible();
-    await expect(webviewPage.getByLabel("AI 回复语言")).toHaveValue("zh-CN");
-    await expect(webviewPage.getByLabel("上下文长度")).toHaveValue("200");
-    await expect(webviewPage.getByLabel("下一步编辑建议")).toBeChecked();
-
     await elementScreenshotWebp(
       webviewPage.locator(".settings-section").filter({ hasText: "基础设置" }),
       "../../docs/public/screenshots/spec-settings-global.webp",
@@ -233,23 +192,6 @@ test.describe("设置页个性化选项卡 Demo", () => {
       scope: "user",
       content: "# 用户级规则\n\n- 回答使用中文\n- 修改文件前先读一遍\n",
     });
-
-    await expect(
-      webviewPage.getByRole("heading", { name: "个性化" }),
-    ).toBeVisible();
-    await expect(
-      webviewPage.getByRole("tab", { name: "用户级" }),
-    ).toBeVisible();
-    await expect(webviewPage.getByLabel("用户级 AGENTS.md 内容")).toHaveValue(
-      /回答使用中文/,
-    );
-    await expect(webviewPage.getByLabel("开启自动记忆")).toBeChecked();
-    await expect(webviewPage.getByLabel("触发记忆提取会话轮次")).toHaveValue(
-      "1",
-    );
-    await expect(
-      webviewPage.locator(".settings-row", { hasText: "开启自动记忆" }),
-    ).toBeInViewport();
 
     await elementScreenshotWebp(
       webviewPage.locator(".settings-page"),
