@@ -1,5 +1,6 @@
 import { test, expect } from "./utils/webviewTestHarness.js";
 import { MessageInjector } from "./utils/messageInjector.js";
+import { initFocus } from "./utils/focusFoldFixtures.js";
 import type { Message } from "wave-agent-sdk";
 
 /**
@@ -11,38 +12,6 @@ import type { Message } from "wave-agent-sdk";
  */
 
 test.use({ remotePage: true });
-
-const NOW = new Date().toISOString();
-
-function liveTurn(lastBlocks: Message["blocks"]): Message[] {
-  return [
-    {
-      id: "u0",
-      role: "user",
-      timestamp: NOW,
-      blocks: [{ type: "text", content: "跑一下" }],
-    },
-    {
-      id: "a0",
-      role: "assistant",
-      timestamp: NOW,
-      blocks: [{ type: "text", content: "先看看" }, ...(lastBlocks ?? [])],
-    },
-  ] as unknown as Message[];
-}
-
-async function initFocus(injector: MessageInjector, blocks: Message["blocks"]) {
-  await injector.simulateExtensionMessage("setInitialState", {
-    isAuthenticated: true,
-    messages: [],
-    isStreaming: false,
-    sessions: [],
-    permissionMode: "default",
-    viewMode: "focus",
-  });
-  await injector.updateMessages(liveTurn(blocks));
-  await injector.startStreaming();
-}
 
 test.describe("focus fold card skips the Poll call", () => {
   test("a running Poll keeps the last call that did something", async ({

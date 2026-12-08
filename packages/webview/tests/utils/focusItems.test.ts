@@ -501,6 +501,230 @@ describe("buildFocusItems", () => {
     expect(fold.lastToolLabel).toBe("Bash pnpm test");
   });
 
+  it("进行态的调用给了 description 时，卡头只写它，工具名一个字都不出现", () => {
+    // 2026-12-08 定案：running 态有这个参数时不拼「Bash · 描述」，也不给 shell
+    // 类工具开豁免 —— 工具名在这种文案里不回答任何问题。
+    const labelWith = (name: string) =>
+      foldsOf(
+        buildFocusItems(
+          [
+            assistant("a1", [
+              text("甲"),
+              tool("t1", "running", {
+                name,
+                compactParams: "跑折叠卡相关的 e2e",
+                parameters: JSON.stringify({
+                  command: "pnpm -F wave-webview run test:e2e",
+                  description: "跑折叠卡相关的 e2e",
+                }),
+              }),
+            ]),
+          ],
+          true,
+          true,
+        ).items,
+      )[0]?.lastToolLabel;
+
+    for (const name of [
+      "Bash",
+      "PowerShell",
+      "Agent",
+      "REPL",
+      "TaskCreate",
+      "TaskUpdate",
+    ]) {
+      expect(labelWith(name)).toBe("跑折叠卡相关的 e2e");
+    }
+
+    // 摘要优先用 `compactParams`（formatter 的产物），所以 `Agent` 自带的
+    // 「agent 类型: 」前缀照留 —— 卡头与 formatter 不分叉。
+    const agent = foldsOf(
+      buildFocusItems(
+        [
+          assistant("a1", [
+            text("甲"),
+            tool("t1", "running", {
+              name: "Agent",
+              compactParams: "Explore: 查 focusItems 的渲染点",
+              parameters: JSON.stringify({
+                subagent_type: "Explore",
+                description: "查 focusItems 的渲染点",
+                prompt: "找一下折叠卡卡头是哪段代码拼出来的",
+              }),
+            }),
+          ]),
+        ],
+        true,
+        true,
+      ).items,
+    )[0];
+    expect(agent.lastToolLabel).toBe("Explore: 查 focusItems 的渲染点");
+  });
+
+  it("description 是空串 / 纯空白 / 非字符串时当作没有，退回工具名 + compactParams", () => {
+    const labelWith = (description: unknown) =>
+      foldsOf(
+        buildFocusItems(
+          [
+            assistant("a1", [
+              text("甲"),
+              tool("t1", "running", {
+                compactParams: "pnpm test",
+                parameters: JSON.stringify({
+                  command: "pnpm test",
+                  description,
+                }),
+              }),
+            ]),
+          ],
+          true,
+          true,
+        ).items,
+      )[0]?.lastToolLabel;
+
+    expect(labelWith("")).toBe("Bash pnpm test");
+    expect(labelWith("  \n\t ")).toBe("Bash pnpm test");
+    expect(labelWith(42)).toBe("Bash pnpm test");
+    expect(labelWith(null)).toBe("Bash pnpm test");
+    expect(labelWith(["跑测试"])).toBe("Bash pnpm test");
+  });
+
+  it("description 跨行时压成一行再上卡头", () => {
+    const fold = foldsOf(
+      buildFocusItems(
+        [
+          assistant("a1", [
+            text("甲"),
+            tool("t1", "running", {
+              name: "TaskCreate",
+              compactParams: "",
+              parameters: JSON.stringify({
+                subject: "把折叠卡文案改成 description",
+                description:
+                  "有 description 的工具，进行中卡头只显示 description\n第二段：不要再拼工具名",
+              }),
+            }),
+          ]),
+        ],
+        true,
+        true,
+      ).items,
+    )[0];
+
+    // 卡头恒为一行：连续空白（含换行）压成一个空格。
+    expect(fold.lastToolLabel).toBe(
+      "有 description 的工具，进行中卡头只显示 description 第二段：不要再拼工具名",
+    );
+  });
+
+  it("集外工具（MCP）带 description 也不让位：卡头仍是工具名", () => {
+    // 2026-12-08 限缩：允许集只放我们自己声明了「description = 给人看的一句话」
+    // 的工具。MCP / 插件工具那个字段是它自己 schema 的字段（常常是工单 / 评论
+    // 正文），拿它顶掉 mcp__server__tool 等于丢掉「哪个连接器、哪个动作」这个
+    // 唯一稳定的身份 —— 集外一律「工具名 + 摘要」。
+    const fold = foldsOf(
+      buildFocusItems(
+        [
+          assistant("a1", [
+            text("甲"),
+            tool("t1", "running", {
+              name: "mcp__github__create_issue",
+              compactParams: "",
+              parameters: JSON.stringify({
+                description: "登录接口 500 的工单正文",
+              }),
+            }),
+          ]),
+        ],
+        true,
+        true,
+      ).items,
+    )[0];
+
+    expect(fold.lastToolLabel).toBe("mcp__github__create_issue");
+  });
+
+  it("已经 end 的调用也只写 description（2026-12-08 口径顺延）", () => {
+    // 判据从「只 running」放宽成「已经进入执行阶段」（`running` 或 `end`）：
+    // 同一次调用跑完之后卡头文案不变，不再把工具名补回来 —— 那条「描述 → 工具名 +
+    // 描述」的跳变正是要消掉的东西（2026-12-08 定案）。
+    const foldAt = (stage: "running" | "end") =>
+      foldsOf(
+        buildFocusItems(
+          [
+            assistant("a1", [
+              text("甲"),
+              tool("t1", stage, {
+                compactParams: "跑折叠卡相关的 e2e",
+                parameters: JSON.stringify({
+                  command: "pnpm -F wave-webview run test:e2e",
+                  description: "跑折叠卡相关的 e2e",
+                }),
+              }),
+            ]),
+          ],
+          true,
+          true,
+        ).items,
+      )[0];
+
+    const running = foldAt("running");
+    const ended = foldAt("end");
+    expect(ended.live).toBe(true);
+    expect(ended.lastToolLabel).toBe("跑折叠卡相关的 e2e");
+    // 逐字不跳变：跑之中与跑完之后读到的是同一个字符串。
+    expect(ended.lastToolLabel).toBe(running.lastToolLabel);
+  });
+
+  it("start / streaming 的调用不上卡头文案（判据没被顺手放宽到参数还在流的那几秒）", () => {
+    // 这两档参数还没收齐（`compactParams` 还没算出来），卡头退回兜底那句；
+    // 同一判据放宽到执行阶段时**不能**把它们也带上 —— 否则「先写工具名、参数到了
+    // 再补上」那条 2026-12-15 的抖又回来了。
+    for (const stage of ["start", "streaming"] as const) {
+      const fold = foldsOf(
+        buildFocusItems(
+          [
+            assistant("a1", [
+              text("甲"),
+              tool("t1", stage, {
+                compactParams: "跑折叠卡相关的 e2e",
+                parameters: JSON.stringify({
+                  command: "pnpm -F wave-webview run test:e2e",
+                  description: "跑折叠卡相关的 e2e",
+                }),
+              }),
+            ]),
+          ],
+          true,
+          true,
+        ).items,
+      )[0];
+
+      expect(fold.lastToolLabel).toBeUndefined();
+      expect(foldLabel(fold)).toBe("正在思考");
+    }
+  });
+
+  it("parameters 不是 JSON（bash 模式的 ! 命令整串就是命令）时当作没有 description", () => {
+    const fold = foldsOf(
+      buildFocusItems(
+        [
+          assistant("a1", [
+            text("甲"),
+            tool("t1", "running", {
+              compactParams: "ls -la",
+              parameters: "ls -la",
+            }),
+          ]),
+        ],
+        true,
+        true,
+      ).items,
+    )[0];
+
+    expect(fold.lastToolLabel).toBe("Bash ls -la");
+  });
+
   it("Poll 不进卡头，卡头留在上一次非 Poll 的调用上", () => {
     const messages = [
       assistant("a1", [

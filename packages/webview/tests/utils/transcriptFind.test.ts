@@ -103,6 +103,73 @@ describe("countMessageHits", () => {
     expect(countMessageHits(msg, regex!)).toBe(4);
   });
 
+  it("给了 description 的工具块不把工具名算成可见文本", () => {
+    // 卡头这时只写那段描述、工具名一个字都不出现（2026-12-08 定案）：名字既不
+    // 在工具行上、也不在折叠卡卡头上，查找不该为它报一个点不亮的命中。
+    const msg = message([
+      {
+        type: "tool",
+        name: "Bash",
+        stage: "end",
+        compactParams: "跑折叠卡相关的 e2e",
+        parameters: JSON.stringify({
+          command: "pnpm test",
+          description: "跑折叠卡相关的 e2e",
+        }),
+      },
+    ]);
+    const nameHits = buildFindRegex("Bash", NO_TOGGLES).regex;
+    const summaryHits = buildFindRegex("折叠卡", NO_TOGGLES).regex;
+    expect(countMessageHits(msg, nameHits!)).toBe(0);
+    expect(countMessageHits(msg, summaryHits!)).toBe(1);
+  });
+
+  it("摘要为空时按归一后的描述搜得到（换行压成空格的那一串）", () => {
+    // 任务管理那两个动作没有 formatter（`compactParams` 恒为空串），但它的
+    // `description` 是我们自己声明的一句话摘要、在允许集里：卡头摆的就是归一成
+    // 一行的那段字，而 `parameters` 里是字面的 \n —— 只搜得到原始 JSON 的话，
+    // 用户照屏幕上的字输入会 0 命中，那一行却照样被画上高亮。
+    const msg = message([
+      {
+        type: "tool",
+        name: "TaskCreate",
+        stage: "end",
+        compactParams: "",
+        parameters: JSON.stringify({
+          subject: "折叠卡",
+          description: "第一段\n第二段",
+        }),
+      },
+    ]);
+    const rendered = buildFindRegex("第一段 第二段", NO_TOGGLES).regex;
+    expect(countMessageHits(msg, rendered!)).toBe(1);
+  });
+
+  it("集外工具（MCP）带 description 时不把归一后的描述当可见文本，工具名照旧算", () => {
+    // 反向的那一半：MCP / 插件工具不在允许集里，屏幕上仍是「工具名 + 摘要」，
+    // 参数里那段 description 一个字都不显示（只有展开参数时看得到原始 JSON，
+    // 里面是字面的 \n）—— 归一一行的那个版本要是进了可搜文本，就是「搜得到却
+    // 点不亮」；同时工具名仍然显示，必须还能搜到。
+    const msg = message([
+      {
+        type: "tool",
+        name: "mcp__github__create_issue",
+        stage: "end",
+        compactParams: "",
+        parameters: JSON.stringify({ description: "第一段\n第二段" }),
+      },
+    ]);
+    expect(
+      countMessageHits(msg, buildFindRegex("第一段 第二段", NO_TOGGLES).regex!),
+    ).toBe(0);
+    expect(
+      countMessageHits(
+        msg,
+        buildFindRegex("mcp__github__create_issue", NO_TOGGLES).regex!,
+      ),
+    ).toBe(1);
+  });
+
   it("图片与文件历史这类没有文本的块不贡献命中", () => {
     const msg = message([
       { type: "image", imageUrls: ["data:image/png;base64,AAAA"] },
