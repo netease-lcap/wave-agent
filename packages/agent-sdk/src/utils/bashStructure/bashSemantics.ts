@@ -183,7 +183,6 @@ export class BashSemantics {
       }
       default: {
         const _never: never = stmt;
-        void _never;
         return scope;
       }
     }

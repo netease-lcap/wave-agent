@@ -20,8 +20,7 @@ const probe = vi.hoisted(() => ({
 }));
 
 vi.mock("node:module", () => ({
-  createRequire: (...args: unknown[]) => {
-    void args;
+  createRequire: () => {
     probe.createRequireCalls += 1;
     return (id: string) => {
       probe.requireCalls += 1;
