@@ -93,6 +93,9 @@ describe("AIManager plan file refresh", () => {
       getMemoryForInjection: vi.fn().mockResolvedValue({ prependContent: "" }),
       processTriggeredRules: vi.fn().mockReturnValue([]),
       addNoticeBlock: vi.fn(),
+      // The subagent listing announcement is a meta user message and it always
+      // has at least the built-in `fork` entry to announce.
+      addUserMessage: vi.fn(),
       triggerFileRead: vi.fn(),
       getTranscriptPath: vi.fn().mockReturnValue("/test/transcript.jsonl"),
       getRecentFileReads: vi.fn().mockReturnValue([]),

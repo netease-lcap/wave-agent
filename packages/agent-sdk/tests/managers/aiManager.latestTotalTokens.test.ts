@@ -65,6 +65,9 @@ describe("AIManager - latestTotalTokens calculation", () => {
       getMemoryForInjection: vi.fn().mockResolvedValue({ prependContent: "" }),
       processTriggeredRules: vi.fn().mockReturnValue([]),
       addNoticeBlock: vi.fn(),
+      // The subagent listing announcement is a meta user message and it always
+      // has at least the built-in `fork` entry to announce.
+      addUserMessage: vi.fn(),
       setlatestTotalTokens: vi.fn(),
       saveSession: vi.fn().mockResolvedValue(undefined),
       compactMessagesAndUpdateSession: vi.fn(),
