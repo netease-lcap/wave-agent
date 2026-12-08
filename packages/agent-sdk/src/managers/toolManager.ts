@@ -3,6 +3,8 @@ import {
   reportToolCrash,
   reportToolFailure,
 } from "../telemetry/failureEvents.js";
+import { reportToolResult } from "../telemetry/toolResults.js";
+import type { ToolErrorType } from "../telemetry/toolResults.js";
 import type { StandardAttributeContext } from "../telemetry/attributes.js";
 import type { ModManager } from "./modManager.js";
 import { truncateForModEvent } from "../mods/text.js";
@@ -48,8 +50,14 @@ import { buildReplPool, toolExpression } from "../repl/catalog.js";
 import type { ReplPoolCandidate, ReplPoolEntry } from "../repl/catalog.js";
 import { STRUCTURAL_NON_DEFERRABLE } from "../repl/deferral.js";
 import {
+  EDIT_TOOL_NAME,
+  GLOB_TOOL_NAME,
+  GREP_TOOL_NAME,
+  LSP_TOOL_NAME,
+  READ_TOOL_NAME,
   REPL_TOOL_NAME,
   SEND_USER_FILE_TOOL_NAME,
+  WRITE_TOOL_NAME,
   isShellToolName,
 } from "../constants/tools.js";
 import type { SessionConsumers } from "../services/sessionConsumers.js";
@@ -276,6 +284,117 @@ function recordShellActivity(
  */
 const crashReported = new WeakSet<object>();
 
+/** The tools that read or write the filesystem — `tool_fs_error` covers them. */
+const FILE_TOOL_NAMES = new Set<string>([
+  READ_TOOL_NAME,
+  WRITE_TOOL_NAME,
+  EDIT_TOOL_NAME,
+  GLOB_TOOL_NAME,
+  GREP_TOOL_NAME,
+  LSP_TOOL_NAME,
+]);
+
+/**
+ * Arguments that say what a call was about on their own. Everything else in
+ * `tool_input` is either one of these or a detail inside them.
+ */
+const KEY_ARGUMENTS = [
+  "command",
+  "file_path",
+  "path",
+  "pattern",
+  "query",
+  "url",
+  "prompt",
+  "description",
+];
+
+/**
+ * Which machinery failed, keyed by the result it produced — `error_type`.
+ *
+ * A `ToolResult` is a body plus a flag, so "the user said no" and "the schema
+ * rejected the arguments" look identical from the outside. The classification
+ * has to travel beside the result — the same shape as `crashReported`, and for
+ * the same reason: only the call site knows, and the record is filed further
+ * out.
+ */
+const failureTypes = new WeakMap<object, ToolErrorType>();
+
+/** Mark a result with the machinery that failed, then hand it back. */
+function asFailure(result: ToolResult, errorType: ToolErrorType): ToolResult {
+  failureTypes.set(result, errorType);
+  return result;
+}
+
+/**
+ * The technical classification of a failed call.
+ *
+ * A mark from the call site wins: a hook block on `Bash` is not a shell error,
+ * and only the call site can tell those apart. Otherwise the tool's own domain
+ * decides, and a call that threw where no domain claims it is `tool_other_error`
+ * rather than an ordinary refusal.
+ *
+ * A refusal is never its own type here: whether a rule, the mode, a hook or the
+ * user said no is `decision_source` / `decision_type` on the record, which is
+ * where a dashboard counting refusals groups. Claude Code draws the same line.
+ */
+function toolErrorTypeOf(
+  name: string,
+  result: ToolResult,
+  isMcp: boolean,
+): ToolErrorType {
+  const marked = failureTypes.get(result);
+  if (marked) return marked;
+  if (isMcp) return "tool_mcp_call_error";
+  if (isShellToolName(name)) return "tool_shell_error";
+  if (FILE_TOOL_NAMES.has(name)) return "tool_fs_error";
+  return crashReported.has(result) ? "tool_other_error" : "tool_expected_error";
+}
+
+/**
+ * The few arguments worth reading without opening `tool_input`: what a call was
+ * about is a command, a path or a query, and the rest of the input is inside
+ * them. Same idea as Claude Code's `tool_parameters`.
+ */
+function toolParametersOf(
+  args: Record<string, unknown>,
+): Record<string, string> | undefined {
+  const picked: Record<string, string> = {};
+  for (const key of KEY_ARGUMENTS) {
+    const value = args[key];
+    if (typeof value === "string") picked[key] = value;
+  }
+  return Object.keys(picked).length > 0 ? picked : undefined;
+}
+
+/**
+ * The MCP server behind an `mcp__<server>__<tool>` name, for `mcp_server_scope`.
+ *
+ * Read off the name rather than looked up in the MCP registry: a server that
+ * went away between the request and the call still owns the tool, and the
+ * record has to say which one.
+ */
+function mcpServerScopeOf(name: string): string | undefined {
+  if (!name.startsWith("mcp__")) return undefined;
+  const rest = name.slice("mcp__".length);
+  const separator = rest.indexOf("__");
+  return separator > 0 ? rest.slice(0, separator) : rest;
+}
+
+/**
+ * UTF-8 byte length of a call's payload. Size, never content: it answers "did
+ * the model paste a whole file in here" without carrying the file.
+ */
+function byteSizeOf(value: unknown): number {
+  try {
+    const text =
+      typeof value === "string" ? value : (JSON.stringify(value) ?? "");
+    return Buffer.byteLength(text, "utf8");
+  } catch {
+    return 0;
+  }
+}
+
 /**
  * Tool Manager
  *
@@ -319,6 +438,15 @@ class ToolManager {
   private describeInvalidations = 0;
   /** 「想藏但没有池」已经告诫过的工具（同一句 warn 不刷屏）。 */
   private deferredWarned = new Set<string>();
+
+  /**
+   * 外层 `tool_use` id → 这份脚本里已经发出去的调用数。
+   *
+   * 脚本里的每一次调用共用外层的 `tool_use_id`（replRuntime 原样往下传），
+   * 单靠它分不清是第几跳 —— `inner_call_index` 补上这一维，两者合起来才唯一。
+   * 只记脚本内的调用：模型直接调的那次 id 本身就唯一，恒为 0 只是噪声。
+   */
+  private innerCallCounts = new Map<string, number>();
 
   constructor(options: ToolManagerOptions) {
     this.container = options.container;
@@ -680,16 +808,68 @@ class ToolManager {
     // exited non-zero is not one of these: since spec `core/bash-tools.md`
     // 「退出码不是工具成败」 it reports `success: true`, so it is not a
     // `tool_error` either — the code is in `data.exitCode`.
-    if (!result.success && !crashReported.has(result)) {
-      const telemetry = this.failureTelemetry(context);
-      if (telemetry) {
-        void reportToolFailure({
-          sessionId: telemetry.sessionId,
-          toolName: name,
-          isMcp: this.mcpManager.isMcpTool(name),
-          message: result.error || result.content || "Tool reported failure",
-          context: telemetry.context,
-        });
+    const telemetry = this.failureTelemetry(context);
+    const isMcp = this.mcpManager.isMcpTool(name);
+    if (!result.success && !crashReported.has(result) && telemetry) {
+      void reportToolFailure({
+        sessionId: telemetry.sessionId,
+        toolName: name,
+        isMcp,
+        message: result.error || result.content || "Tool reported failure",
+        context: telemetry.context,
+      });
+    }
+    // 逐次调用流水（spec「工具调用的逐次结果记录」）：一次调用一条，成功也发。
+    // 只有失败流的话，日志能证明「有失败」，却算不出成功率 —— 分母在这条上。
+    // 两条同时发是有意的：tool_error 是 WARN 告警口径，这条是 INFO 流水，
+    // 消费方不同，与 CC 的「客户腿 + 第一方腿」同形。
+    //
+    // 用户取消的那一轮不发：中断有自己的信号，塞进 error_type 只会让「哪种
+    // 技术故障最多」多出一个不是故障的值。成功返回的照发 —— 那一轮是被取消的，
+    // 这一次调用不是。
+    if (telemetry && !(context.abortSignal?.aborted && !result.success)) {
+      const toolUseId = context.toolCallId ?? "";
+      // 脚本里的每一次调用带的都是外层 REPL 的 tool_use id；模型直接调的那次
+      // 才有 declaredToolNames，缺了它就是脚本里的某一跳。
+      const innerCallIndex =
+        toolUseId && context.declaredToolNames === undefined
+          ? this.nextInnerCallIndex(toolUseId)
+          : undefined;
+      const decision = toolUseId
+        ? this.getPermissionManager()?.takePermissionDecision(toolUseId)
+        : undefined;
+      void reportToolResult({
+        sessionId: telemetry.sessionId,
+        toolName: name,
+        toolUseId,
+        success: result.success,
+        durationMs: Date.now() - startedAt,
+        inputSizeBytes: byteSizeOf(args),
+        resultSizeBytes: result.success
+          ? byteSizeOf(result.content ?? "")
+          : undefined,
+        innerCallIndex,
+        errorType: result.success
+          ? undefined
+          : toolErrorTypeOf(name, result, isMcp),
+        mcpServerScope: mcpServerScopeOf(name),
+        decisionSource: decision?.source,
+        decisionType: decision?.decision,
+        // 我方没有单独的模型 API 请求 id；发起这次调用的那条助手消息就是同一
+        // 次响应的产物，用它把同一次请求下的多次工具调用串起来。
+        requestId: context.messageId,
+        // 内容三项只在 OTEL_LOG_TOOL_CONTENT 打开时才进日志（由 reportToolResult
+        // 统一判），这里只负责把原值递过去。
+        toolInput: args,
+        toolParameters: toolParametersOf(args),
+        errorDetail: result.success
+          ? undefined
+          : result.error || result.content || "Tool reported failure",
+        context: telemetry.context,
+      });
+      // 外层那次返回 = 这份脚本跑完了，别把计数留给下一次。
+      if (toolUseId && context.declaredToolNames !== undefined) {
+        this.innerCallCounts.delete(toolUseId);
       }
     }
     return result;
@@ -761,6 +941,18 @@ class ToolManager {
    * File a tool that could not run at all. The result is marked so `execute`
    * does not also file it as a reported failure.
    */
+  /**
+   * 这份脚本里的下一次调用是第几跳。
+   *
+   * 外层脚本返回时由 `execute` 清掉这个 id：一次脚本执行一份计数，下一份
+   * 从 0 重新开始。
+   */
+  private nextInnerCallIndex(toolUseId: string): number {
+    const used = this.innerCallCounts.get(toolUseId) ?? 0;
+    this.innerCallCounts.set(toolUseId, used + 1);
+    return used;
+  }
+
   private reportCrash(
     name: string,
     error: unknown,
@@ -824,7 +1016,11 @@ class ToolManager {
       toolName: name,
       pooled,
     });
-    return { success: false, content: message, error: message };
+    // 模型调了一个这次请求没声明的名字：问题在入参，不在环境。
+    return asFailure(
+      { success: false, content: message, error: message },
+      "tool_expected_error",
+    );
   }
 
   /**
@@ -1005,7 +1201,10 @@ class ToolManager {
           // A hook block is a refusal, not a tool failure: keep its wording in
           // the result so a flat call shows the model what a nested one sees.
           if (error instanceof HookBlockedToolError) {
-            return { success: false, content: message, error: message };
+            return asFailure(
+              { success: false, content: message, error: message },
+              "tool_expected_error",
+            );
           }
           const failure: ToolResult = {
             success: false,
@@ -1025,11 +1224,15 @@ class ToolManager {
       });
       if (mcpDecision?.deny !== undefined) {
         logger?.debug("Tool call denied by plugin mod", { toolName: name });
-        return {
-          success: false,
-          content: mcpDecision.deny,
-          error: mcpDecision.deny,
-        };
+        // 插件拦下的一次调用，与 hook 拦下同类：都不是工具自己失败。
+        return asFailure(
+          {
+            success: false,
+            content: mcpDecision.deny,
+            error: mcpDecision.deny,
+          },
+          "tool_expected_error",
+        );
       }
       if (mcpDecision && "result" in mcpDecision) {
         return toToolResult(mcpDecision.result);
@@ -1061,7 +1264,10 @@ class ToolManager {
               toolName: name,
             },
           );
-          return { success: false, content: invalid, error: invalid };
+          return asFailure(
+            { success: false, content: invalid, error: invalid },
+            "tool_malformed_command",
+          );
         }
       }
 
@@ -1109,11 +1315,14 @@ class ToolManager {
         const blocked = await checkPreToolUse();
         if (blocked) {
           blockedByPreToolUse = true;
-          return {
-            success: false,
-            content: blocked,
-            error: blocked,
-          };
+          return asFailure(
+            {
+              success: false,
+              content: blocked,
+              error: blocked,
+            },
+            "tool_expected_error",
+          );
         }
         return runTool();
       };
@@ -1129,11 +1338,14 @@ class ToolManager {
       });
       if (modDecision?.deny !== undefined) {
         logger?.debug("Tool call denied by plugin mod", { toolName: name });
-        return {
-          success: false,
-          content: modDecision.deny,
-          error: modDecision.deny,
-        };
+        return asFailure(
+          {
+            success: false,
+            content: modDecision.deny,
+            error: modDecision.deny,
+          },
+          "tool_expected_error",
+        );
       }
       // `{ result }`：可能是 `next()` 真跑出来的，也可能是 mod 自己造的那份
       // （CC 同口径）。有了结果就不再执行第二遍。
@@ -1159,7 +1371,10 @@ class ToolManager {
             const message = `${name} 的调用被拒绝：${
               permission.message ?? "没有给出原因"
             }`;
-            return { success: false, content: message, error: message };
+            return asFailure(
+              { success: false, content: message, error: message },
+              "tool_expected_error",
+            );
           }
         }
         // 插件自己注册的工具没有宿主侧执行体，结果只能由它给 —— 但 `settings.json`
@@ -1173,11 +1388,14 @@ class ToolManager {
           enhancedContext,
         );
         if (blockedByHook) {
-          return {
-            success: false,
-            content: blockedByHook,
-            error: blockedByHook,
-          };
+          return asFailure(
+            {
+              success: false,
+              content: blockedByHook,
+              error: blockedByHook,
+            },
+            "tool_expected_error",
+          );
         }
         // 拿到 `{ result }` 就直接交回模型：这条路上没有宿主侧执行体，结果只能
         // 由插件给。
@@ -1218,7 +1436,10 @@ class ToolManager {
       if (result === undefined) {
         const blocked = await checkPreToolUse();
         if (blocked) {
-          return { success: false, content: blocked, error: blocked };
+          return asFailure(
+            { success: false, content: blocked, error: blocked },
+            "tool_expected_error",
+          );
         }
       }
       const outcome = result ?? (await runTool());

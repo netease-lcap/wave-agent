@@ -105,6 +105,7 @@ export type OTelEventName =
   | "user_prompt"
   | "tool_decision"
   | "tool_error"
+  | "tool_result"
   | "compaction"
   | "error"
   | "system_prompt"

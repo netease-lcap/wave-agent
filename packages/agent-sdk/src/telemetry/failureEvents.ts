@@ -71,7 +71,7 @@ export function resetFailureEventState(): void {
   toolFailuresPerSession.clear();
 }
 
-function clip(text: string): string {
+export function clip(text: string): string {
   return text.length <= MESSAGE_LIMIT
     ? text
     : `${text.slice(0, MESSAGE_LIMIT)}…`;
@@ -99,7 +99,7 @@ function messageOf(error: unknown): string {
   return typeof error === "string" ? error : String(error);
 }
 
-function errorTypeOf(error: unknown): string {
+export function errorTypeOf(error: unknown): string {
   return error instanceof Error ? error.constructor.name : "Unknown";
 }
 

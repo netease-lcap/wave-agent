@@ -149,6 +149,7 @@ function build(options: HarnessOptions = {}) {
   container.register("PermissionManager", {
     isToolDenied: (name: string) => denied.has(name),
     getCurrentEffectiveMode: (mode: string | undefined) => mode || "default",
+    takePermissionDecision: () => undefined,
   } as unknown as Record<string, unknown>);
 
   const toolManager = new ToolManager({ container, tools: options.tools });
