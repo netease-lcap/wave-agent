@@ -83,6 +83,62 @@ function useLiveElapsedSeconds(
 }
 
 /**
+ * 进行态文案的最小时长（spec ui/focus-view.md 场景 3）。
+ *
+ * 与参考实现同一条判据：Claude 桌面端 18.35363.2.0 的组行状态走
+ * `bL(当前步 ?? "settled", 650, { restKey: "settled", fallHoldMs: 650 })`
+ * （ion-dist.asar 内 `assets/v1/c1c1ec7b9-DXukr_oT.js`，常量在同包
+ * `assets/v1/cb6930dae-Bjzlel4h.js`；6.28899.6 对应 `cac57de41.pretty.js:52205`
+ * 的 `QV(p, 650, m, g)`）。工具执行得快的时候卡头文案会「闪一下又回去」
+ * （2026-12-13 报障），这条给它一个下限。
+ */
+const LIVE_LABEL_MIN_DWELL_MS = 650;
+
+/**
+ * 进行态卡头文案：回落到兜底（「正在思考」）前至少挂 650ms，进入新的进行态立即跟。
+ *
+ * 只有「往回落到兜底」这一侧要等 —— 工具一开始跑就显示它的名字，两个工具之间
+ * 直接从前一个名字跳到后一个，都不延迟（与参考实现的 `isAdvance` 同向；那边另有
+ * `isRetreat` 按步序列判回退，这边没有步序列这个维度 —— 卡头只有「当前在跑的那
+ * 一个」—— 活跃态之间的切换一律按前进处理）。切结算态不走这条：卡片身份变了，
+ * 那一帧立即换。
+ */
+function useMinDwellLabel(target: string, live: boolean, atRest: boolean) {
+  const [shown, setShown] = useState(target);
+  /** `shown` 变成当前值的时刻：最小时长从它算起（挂载那一帧就算起点）。 */
+  const shownAtRef = useRef(Date.now());
+  const [lastLive, setLastLive] = useState(live);
+  // 入参变了就在渲染期把状态调回来（React 官方「adjusting state when a prop
+  // changes」那条路，库内同款见 SessionRailCard 的 useRailExpansion）：不塞进
+  // effect —— effect 里同步 setState 会多跑一轮渲染，lint 的
+  // `react(set-state-in-effect)` 也挡。
+  if (lastLive !== live) {
+    setLastLive(live);
+    setShown(target);
+    shownAtRef.current = Date.now();
+  }
+  // 进入新的进行态（目标不是兜底文案）立即跟上，不等最小时长。
+  if (live && !atRest && target !== shown) {
+    setShown(target);
+    shownAtRef.current = Date.now();
+  }
+  useEffect(() => {
+    if (!live || !atRest || target === shown) return;
+    // 已经挂够就立刻提交；没挂够就等剩下的那一段。
+    const remaining = Math.max(
+      0,
+      LIVE_LABEL_MIN_DWELL_MS - (Date.now() - shownAtRef.current),
+    );
+    const timer = setTimeout(() => {
+      shownAtRef.current = Date.now();
+      setShown(target);
+    }, remaining);
+    return () => clearTimeout(timer);
+  }, [target, shown, live, atRest]);
+  return live ? shown : target;
+}
+
+/**
  * Focus 视图里「一段过程」折叠成的那一行。
  *
  * 只有卡头。展开后这段过程由虚拟列表各自成行（`FocusMessageItem.foldKey`），
@@ -101,7 +157,14 @@ export const FocusFoldRow: React.FC<FocusFoldRowProps> = ({
     item.live ? item.liveStartedAt : undefined,
   );
   const meta = item.live ? liveMeta(elapsedSeconds) : foldMeta(item);
-  const label = foldLabel(item);
+  // 回落到兜底那一侧要挂满最低时长：几十毫秒就执行完的工具不会让卡头闪一下
+  // （spec ui/focus-view.md 场景 3）。
+  const targetLabel = foldLabel(item);
+  const label = useMinDwellLabel(
+    targetLabel,
+    item.live,
+    !item.compacting && item.runningToolLabel === undefined,
+  );
 
   // 卡头文案在轮内会换（「正在思考」↔「Bash pnpm test」），一换宽度就跳一格，
   // 右边那一段（秒数、折叠箭头）跟着瞬移。2026-12-04 用户点名「左边的文字数量

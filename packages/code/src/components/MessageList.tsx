@@ -7,6 +7,7 @@ import { MessageBlockItem } from "./MessageBlockItem.js";
 import { GlimmerText } from "./GlimmerText.js";
 import { Markdown } from "./Markdown.js";
 import type { FocusProjection, FocusRow } from "../utils/focusProjection.js";
+import { useMinDwellText } from "../hooks/useMinDwellText.js";
 
 const MAX_MESSAGES_COLLAPSED = 30;
 const MAX_MESSAGES_EXPANDED = 10;
@@ -110,6 +111,13 @@ export const MessageList = React.memo(
     // re-layout at the wider width — leaving a block of blank rows between
     // the last message and the input box on session restore.
     const { columns } = useTerminalSize();
+    // 回落到兜底那句要挂满最低时长：几十毫秒就执行完的工具不会让这条文案闪一下
+    // （spec ui/focus-view.md 场景 5）。判据用 projection 的结构（有没有在跑的
+    // 工具），不比渲染出来的字符串。
+    const liveActivity = useMinDwellText(
+      focusProjection?.live.activity,
+      focusProjection?.live.runningTool === undefined,
+    );
 
     const welcomeMessage = (
       <Box flexDirection="column" paddingTop={1}>
@@ -365,14 +373,14 @@ export const MessageList = React.memo(
             live line animates — the settled summary row is history and cannot
             be repainted, and the webview's folded card header follows the same
             rule (its sweep renders only while `.focus-fold.is-live`). */}
-        {focusProjection?.live.activity && (
+        {liveActivity && (
           <Box paddingTop={1}>
             <Text color="gray">{"● "}</Text>
             {/* 扫光只挂在这条进行态文案上（spec ui/focus-view.md 场景 11）：行首
                 那个 `● ` 不参与，结算后的摘要行根本不渲染这个组件 —— 它已经进
                 历史（`<Static>`），历史不能就地重绘。 */}
             <GlimmerText
-              text={focusProjection.live.activity}
+              text={liveActivity}
               reducedMotion={prefersReducedMotion}
             />
           </Box>
