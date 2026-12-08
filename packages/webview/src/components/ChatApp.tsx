@@ -2374,12 +2374,15 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     }
   }, [state.messages]);
 
-  // 「对话框占着键」：输入框还挂着（只是被盖住 / `display: none`），此刻既填不进
-  // 草稿、也摆不上建议。`$.prompt.fill` 与 `prompt.suggest` 两处共用同一份判据，
-  // 免得两条通道对「界面现在能不能接」给出不同答案。
+  // 「对话框占着键」：这几类弹层此刻压在输入区上（回滚 / 清空 / 换模型 / 插件
+  // 变更 / 草稿丢弃 / 选目录），用户填进去看不见，所以 `$.prompt.fill` 与
+  // `prompt.suggest` 按「接不了」作答 —— 两处共用同一份判据，免得两条通道对
+  // 「界面现在能不能接」给出不同答案。
+  // 确认卡不在名单里：它已经挪进消息流（spec ui/confirm-ui.md「确认卡长在消息流
+  // 里」），确认期间输入框照常挂着、照常能打能发，把它算成「占着键」只会对着一个
+  // 明明能用的输入框回 `{ filled: false }`。
   const composerBlockedByDialog = () =>
     sessionFolderMissing ||
-    state.pendingConfirmations.length > 0 ||
     pendingRewindId !== null ||
     pendingClearConfirm ||
     pendingModelSwitch !== null ||
@@ -3018,9 +3021,10 @@ export const ChatApp: React.FC<ChatAppProps> = ({
         if (!forThisPane(message)) break;
         const payload = (message as { payload?: ModPromptFillRequest }).payload;
         if (!payload?.requestId) break;
-        // 审批卡片 / 各种确认框出现时输入框还挂着（只是被 `display: none`），
-        // 此刻填进去用户看不见 —— 按「填不上」作答，与 Claude Code 的
-        // 「对话框占着键时 `{ filled: false }`」同一口径。
+        // 有弹层压在输入区上时（回滚 / 清空 / 换模型 / 插件变更 / 草稿丢弃 /
+        // 选目录）此刻填进去用户看不见 —— 按「填不上」作答，与 Claude Code 的
+        // 「对话框占着键时 `{ filled: false }`」同一口径。确认卡不在此列：它在
+        // 消息流里，输入框全程可用。
         const filled =
           !composerBlockedByDialog() &&
           (messageInputRef.current?.fillDraft({
@@ -3498,15 +3502,9 @@ export const ChatApp: React.FC<ChatAppProps> = ({
             warning: message.warning,
           },
         });
-        // Scroll to bottom when confirmation is shown
-        setTimeout(() => {
-          if (
-            messageListRef.current &&
-            typeof messageListRef.current.scrollToBottom === "function"
-          ) {
-            messageListRef.current.scrollToBottom("smooth");
-          }
-        }, 0);
+        // 卡片是否要跟到视口里不在这里决定：它是消息流的最后一行，MessageList
+        // 按「读者钉着底部没有」自己判（spec 场景 4「已上翻时一动不动」）。这里
+        // 无条件滚会把正在读历史的用户拽回尾部。
         break;
       case "hideConfirmation":
         // 这条审批已经被**别处**答完了（手机上那一页 / 另一个宿主窗口），
@@ -3829,13 +3827,13 @@ export const ChatApp: React.FC<ChatAppProps> = ({
         break;
       case "focusInput":
         if (!forThisPane(message)) break;
-        // When a confirm/rewind dialog is open in this pane, focus its
-        // primary action instead of the message input. The input is hidden
-        // (display:none) during a tool-permission confirmation, so focusing it
-        // silently no-ops; a rewind modal also covers it. Landing focus on
-        // the dialog lets the user act on it immediately (Enter to confirm,
-        // Esc to cancel) right after the pane switch. Falls back to the
-        // message input when no dialog is open.
+        // When the rewind modal is open in this pane, focus its primary action
+        // instead of the message input: the modal covers the input, and landing
+        // focus on the dialog lets the user act on it immediately (Enter to
+        // confirm, Esc to cancel) right after the pane switch. The confirmation
+        // card is not in this set — it lives in the message flow and never
+        // hides the composer (spec ui/confirm-ui.md「确认卡长在消息流里」).
+        // Falls back to the message input when no dialog is open.
         {
           const root = chatContainerRef.current ?? document;
           const rewindBtn = root.querySelector<HTMLElement>(
@@ -7673,6 +7671,23 @@ export const ChatApp: React.FC<ChatAppProps> = ({
           }
           // 插件贴在工具块下面的一行（`$.ui.notice`，spec「工具行下面的一行」）。
           modNotices={modNotices}
+          // 待确认卡是消息流的最后一行（spec ui/confirm-ui.md「确认卡长在消息流
+          // 里」）。渲染权在列表那边，这里只把卡片节点与它的 id 递过去 —— id 换了
+          // 列表才知道要跟到新卡。
+          confirmationRow={
+            state.pendingConfirmations.length > 0 ? (
+              <ConfirmationDialog
+                key={state.pendingConfirmations[0].confirmationId}
+                data-confirmation-id={
+                  state.pendingConfirmations[0].confirmationId
+                }
+                confirmation={state.pendingConfirmations[0]}
+                onConfirm={handleConfirmation}
+                onReject={handleRejection}
+              />
+            ) : undefined
+          }
+          pendingConfirmationId={state.pendingConfirmations[0]?.confirmationId}
         />
       )}
 
@@ -7694,9 +7709,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
       {/* 扫光加载动画期间（初始状态尚未就绪且无消息）不展示输入区域，
           只让 LoadingLogo 单独占据主体；就绪后由欢迎页/消息列表带出输入框。 */}
       {showWelcomeReady || !showWelcome ? (
-        <div
-          className={`input-area-container${state.pendingConfirmations.length > 0 ? " input-area-container--confirm" : ""}`}
-        >
+        <div className="input-area-container">
           {showFolderRecovery ? (
             /* 目录缺失：composer 整块不挂载（连 `/` 面板、附件、模型选择的入口
                一起消失），换恢复提示。占的是同一个流内槽位，消息列表高度与滚动
@@ -7718,12 +7731,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
             />
           ) : (
             <>
-              <div
-                style={{
-                  display:
-                    state.pendingConfirmations.length === 0 ? "block" : "none",
-                }}
-              >
+              <div>
                 <TaskList
                   // 按会话 id 重挂载：切换会话时重置“观察过未完成任务”的跟踪，
                   // 使全部已完成的新会话立即隐藏，而不是沿用上一会话的 5 秒宽限
@@ -7748,12 +7756,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
                 />
               </div>
 
-              <div
-                style={{
-                  display:
-                    state.pendingConfirmations.length === 0 ? "block" : "none",
-                }}
-              >
+              <div>
                 {/* 输入框上沿那一块（spec「状态带、状态行与提示」）：桌面端是带 →
                 状态行 → 提示行，后两样跟 Claude Code 一样叠在输入卡上沿（提示在
                 状态下面、左对齐）；IDE 聊天面板把窄面板、带、状态行、提示行与
@@ -7771,6 +7774,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
                   ref={messageInputRef}
                   onSendMessage={handleSendMessage}
                   isStreaming={state.isStreaming}
+                  hasPendingConfirmation={state.pendingConfirmations.length > 0}
                   onAbortMessage={handleAbortMessage}
                   onSubmitQueuedEdit={handleSubmitQueuedEdit}
                   editingQueuedId={state.editingQueuedId}
@@ -7906,18 +7910,6 @@ export const ChatApp: React.FC<ChatAppProps> = ({
                   />
                 )}
               </div>
-
-              {state.pendingConfirmations.length > 0 && (
-                <ConfirmationDialog
-                  key={state.pendingConfirmations[0].confirmationId}
-                  data-confirmation-id={
-                    state.pendingConfirmations[0].confirmationId
-                  }
-                  confirmation={state.pendingConfirmations[0]}
-                  onConfirm={handleConfirmation}
-                  onReject={handleRejection}
-                />
-              )}
             </>
           )}
         </div>

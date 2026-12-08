@@ -122,6 +122,12 @@ export interface UseVirtualRowsOptions {
    * 会打断惯性、且读回值是陈旧的，用户看到的就是「滑着滑着定位突变」。
    */
   canvasRef?: React.MutableRefObject<HTMLDivElement | null>;
+  /**
+   * 排在虚拟行之后、**不属于账本**的尾部内容（目前是待确认卡）。给出它，内容底
+   * 就按它的真实底边算：卡片进流之后它就是流尾那一行，而账本算出的内容底到不了
+   * 它（只算到最后一行），贴底会正好差出一张卡的高度。
+   */
+  tailExtraRef?: React.RefObject<HTMLElement | null>;
 }
 
 export interface VirtualRows {
@@ -136,6 +142,13 @@ export interface VirtualRows {
   totalSize: number;
   measureRow: (node: HTMLDivElement | null) => void;
   scrollToEnd: (behavior?: ScrollBehavior) => void;
+  /**
+   * 按真实布局把落点补上（只在钉着底、且不在手势里时才写）。与行量测回调里
+   * 那一次是同一个手法，给**不属于账本**的尾部内容用：待确认卡长高时账本不会
+   * 变，没人替它重算落点，贴着的底就停在旧位置（新长出来的意见框落在视口外）。
+   * CC 的转录区同样在内容尺寸变化时 resnap（totalSize 一变就调）。
+   */
+  resnap: () => void;
   scrollToIndex: (
     index: number,
     align?: "start" | "center" | "end",
@@ -169,6 +182,7 @@ export function useVirtualRows(options: UseVirtualRowsOptions): VirtualRows {
     originOffsetPx = 0,
     bottomOffsetPx = 0,
     canvasRef,
+    tailExtraRef,
   } = options;
 
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -449,8 +463,26 @@ export function useVirtualRows(options: UseVirtualRowsOptions): VirtualRows {
       tailKey === undefined ? undefined : nodesRef.current.get(tailKey);
     if (!tailNode) return fromMetrics;
     const rowsBottom = tailNode.offsetTop + tailNode.offsetHeight;
+    // 排在 spacer 之后、不属于账本的尾部内容（待确认卡）：账本只算到最后一行，
+    // 卡长在它下面，不把这一截补上，贴底正好差一张卡的高度。按卡自己的真实底边
+    // 算（不累加 offsetHeight：卡与 spacer 之间若将来有间距，累加就漏掉）。
+    // 它量出来的是容器坐标系里的位置，末行的 offsetTop 是画布坐标系里的，两套
+    // 不混用——有卡就直接以卡为准，卡本来就是流尾那一行。
+    const tailExtra = tailExtraRef?.current;
+    if (tailExtra) {
+      const rect = container.getBoundingClientRect();
+      const extraBottom =
+        tailExtra.getBoundingClientRect().bottom -
+        rect.top -
+        container.clientTop +
+        container.scrollTop;
+      return Math.max(
+        0,
+        Math.min(fromMetrics, extraBottom + bottomOffsetPx - viewport),
+      );
+    }
     return Math.min(fromMetrics, rowsBottom + bottomOffsetPx - viewport);
-  }, [bottomOffsetPx, originOffsetPx]);
+  }, [bottomOffsetPx, originOffsetPx, tailExtraRef]);
 
   const pinToTrueBottom = useCallback(() => {
     writeScroll(contentBottom(), "auto");
@@ -923,6 +955,7 @@ export function useVirtualRows(options: UseVirtualRowsOptions): VirtualRows {
     totalSize: metrics.total,
     measureRow,
     scrollToEnd,
+    resnap: settleFromLayout,
     scrollToIndex,
     indexAtOffset,
     rowStart,

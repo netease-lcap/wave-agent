@@ -162,6 +162,31 @@ export function renderChatApp(vscode?: VsCodeApi) {
 }
 
 /**
+ * 在一轮对话里渲染：先落一条用户消息，让消息列表在场，再断言。
+ *
+ * 待确认卡住在消息流的**最后一行**（spec ui/confirm-ui.md「确认卡长在消息流
+ * 里」），而新对话页（尚无任何可见消息）整块换成欢迎页、根本不渲染 MessageList
+ * —— 先 `renderChatApp()` 再发 `showConfirmation` 会得到「卡无处可挂」。真实
+ * 链路上不会这样：有确认就意味着有一轮在跑，那一轮的用户消息已经在列表里了。
+ */
+export function renderChatAppInTurn(vscode?: VsCodeApi) {
+  const result = renderChatApp(vscode);
+  act(() => {
+    sendCommand("updateMessages", {
+      messages: [
+        {
+          id: "seed-user",
+          role: "user",
+          timestamp: "2025-01-01T00:00:00.000Z",
+          blocks: [{ type: "text", content: "帮我跑一下测试" }],
+        },
+      ],
+    });
+  });
+  return result;
+}
+
+/**
  * Give the message list a real, scrollable viewport.
  *
  * `.messages-container` gets its height from the chat layout around it, and

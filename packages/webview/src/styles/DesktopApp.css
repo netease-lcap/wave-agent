@@ -2565,6 +2565,5 @@ body.is-panel-resizing webview {
   font-size: 12px;
 }
 
-/* 确认卡的收缩链（输入区可缩 → 卡片可缩 → 弹窗主体内部滚）已移到
-   ChatApp.css 的 .input-area-container--confirm，四端同一套；这里不再留
-   桌面专属副本。 */
+/* 确认卡住消息流里（spec ui/confirm-ui.md），不再是输入区的子节点，也不再有
+   「输入区可缩 → 卡片可缩 → 主体内部滚」那条收缩链；这里不留任何副本。 */

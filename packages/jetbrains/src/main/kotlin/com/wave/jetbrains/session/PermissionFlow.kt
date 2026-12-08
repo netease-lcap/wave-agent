@@ -102,9 +102,25 @@ object PermissionFlow {
      */
     suspend fun resolveElsewhere(session: WaveSession, requestId: String) {
         if (requestId.isEmpty()) return
-        val ids = session.pendingConfirmations
-            .filterValues { it.requestId == requestId }
-            .keys.toList()
+        dropPending(
+            session,
+            session.pendingConfirmations
+                .filterValues { it.requestId == requestId }
+                .keys.toList(),
+        )
+    }
+
+    /**
+     * 中断本轮：挂在它身上的待确认也一起作废（spec ui/confirm-ui.md 边界「中断本轮
+     * 之后那张卡会残留吗」）。卡片现在是消息流里的一行，不撤就是一张「本轮已经结束、
+     * 卡还在等」的僵尸卡。收尾与 [resolveElsewhere] 一致，只差没有答复要发。
+     */
+    suspend fun dropAllPending(session: WaveSession) {
+        dropPending(session, session.pendingConfirmations.keys.toList())
+    }
+
+    /** 撤掉这几张卡：删记录、deferred 用 null 了结、让 webview 收卡（**不**回包）。 */
+    private fun dropPending(session: WaveSession, ids: List<String>) {
         for (id in ids) {
             val pending = session.pendingConfirmations.remove(id) ?: continue
             pending.deferred.complete(null)

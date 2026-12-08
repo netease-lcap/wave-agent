@@ -181,7 +181,7 @@ test.describe("AskUserQuestion long question", () => {
     }
   });
 
-  test("a tiny viewport degrades to body scrolling, never an overlapping or empty options area", async ({
+  test("a tiny viewport puts the overflow on the message list, never an overlapping or empty options area", async ({
     webviewPage,
   }) => {
     await webviewPage.setViewportSize({ width: 400, height: 300 });
@@ -197,14 +197,19 @@ test.describe("AskUserQuestion long question", () => {
     const m = await measure(webviewPage);
     // 不重叠：选项区仍在题干下方
     expect(m.list!.top).toBeGreaterThanOrEqual(m.chip!.bottom);
-    // 选项区保底一行，且是真的可滚（不是零高度）
+    // 选项区拿到自己需要的高度、不被压扁（不是零高度、也不自建滚动条：
+    // 卡片进消息流之后「放不下」由列表承担，卡内各区不再互相截高）。
     expect(m.list!.clientHeight).toBeGreaterThanOrEqual(OPTION_MIN_HEIGHT);
-    expect(m.list!.scrollHeight).toBeGreaterThan(m.list!.clientHeight);
-    // 放不下的高度由弹窗主体承担
-    expect(m.body!.scrollHeight).toBeGreaterThan(m.body!.clientHeight);
+    expect(m.list!.scrollHeight).toBe(m.list!.clientHeight);
+    // 放不下的高度由消息列表承担。
+    const container = await webviewPage.evaluate(() => {
+      const el = document.getElementById("messagesContainer") as HTMLElement;
+      return { clientHeight: el.clientHeight, scrollHeight: el.scrollHeight };
+    });
+    expect(container.scrollHeight).toBeGreaterThan(container.clientHeight);
   });
 
-  test("scrolling one area does not move the other", async ({
+  test("scrolling the question does not move the message list, and the reverse", async ({
     webviewPage,
   }) => {
     await webviewPage.setViewportSize({ width: 900, height: 520 });
@@ -216,14 +221,16 @@ test.describe("AskUserQuestion long question", () => {
       toolInput: { questions: longQuestions },
     });
     await webviewPage.waitForSelector(".confirmation-dialog");
+    await webviewPage.waitForTimeout(150);
 
-    // 滚题干 → 选项区滚动位置不动
+    // 卡内只剩题干这一个自建滚动区（选项区不再截高，放不下由列表滚）：滚题干
+    // 时消息列表的滚动位置必须一动不动。
     const afterChipScroll = await webviewPage.evaluate(() => {
       const chip = document.querySelector(
         ".question-header-chip",
       ) as HTMLElement;
-      const list = document.querySelector(".options-list") as HTMLElement;
-      list.scrollTop = 40;
+      const list = document.getElementById("messagesContainer") as HTMLElement;
+      list.scrollTop = Math.max(0, list.scrollHeight - list.clientHeight - 120);
       const before = list.scrollTop;
       chip.scrollTop = 60;
       chip.dispatchEvent(new Event("scroll"));
@@ -237,23 +244,27 @@ test.describe("AskUserQuestion long question", () => {
     expect(afterChipScroll.listBefore).toBeGreaterThan(0);
     expect(afterChipScroll.listScrollTop).toBe(afterChipScroll.listBefore);
 
-    // 滚选项区 → 题干滚动位置不动
+    // 反过来滚消息列表 → 题干滚动位置不动。
     const afterListScroll = await webviewPage.evaluate(() => {
       const chip = document.querySelector(
         ".question-header-chip",
       ) as HTMLElement;
-      const list = document.querySelector(".options-list") as HTMLElement;
+      const list = document.getElementById("messagesContainer") as HTMLElement;
       chip.scrollTop = 60;
       const chipBefore = chip.scrollTop;
-      list.scrollTop = 80;
+      const listBefore = list.scrollTop;
+      list.scrollTop = Math.max(0, listBefore - 80);
       list.dispatchEvent(new Event("scroll"));
       return {
         chipScrollTop: chip.scrollTop,
         chipBefore,
         listScrollTop: list.scrollTop,
+        listBefore,
       };
     });
-    expect(afterListScroll.listScrollTop).toBeGreaterThan(0);
+    expect(afterListScroll.listScrollTop).toBeLessThan(
+      afterListScroll.listBefore,
+    );
     expect(afterListScroll.chipScrollTop).toBe(afterListScroll.chipBefore);
   });
 

@@ -18,6 +18,34 @@ export interface WebpScreenshotOptions {
 }
 
 /**
+ * 截图前的稳定化：确认卡刚挂进消息流时，列表还在平滑跟底（spec ui/confirm-ui.md
+ * 的跟随判据是 `scrollToEnd("smooth")`），这段时间里截到的是滚到一半的那一帧 ——
+ * 卡片上半可见、按钮还在列表折叠线下方（实测 960×640 的代码修改确认：卡底 583、
+ * 列表可视底 498，落定后 gap 归零、按钮才全部进画面）。
+ *
+ * 判据用结构事实（列表已到底 且 卡底进了列表可视区），不看文案也不看值；没有确认
+ * 卡 / 没有消息流的页面立刻返回。**超时也算过** —— demo 是用来看的，不该因为等待
+ * 失败而变红。
+ */
+async function settleFlowBeforeShot(page: Page): Promise<void> {
+  await page
+    .waitForFunction(
+      () => {
+        const card = document.querySelector(".confirmation-dialog");
+        if (!card) return true;
+        const el = document.getElementById("messagesContainer");
+        if (!el) return true;
+        const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
+        const cardBottom = card.getBoundingClientRect().bottom;
+        return gap <= 2 && cardBottom <= el.getBoundingClientRect().bottom + 1;
+      },
+      undefined,
+      { timeout: 2000 },
+    )
+    .catch(() => {});
+}
+
+/**
  * Viewport-level WebP screenshot (equivalent to `page.screenshot({ path })`
  * without `fullPage`). Relative paths resolve against process.cwd() exactly
  * like Playwright's own `path` option.
@@ -27,6 +55,7 @@ export async function screenshotWebp(
   filePath: string,
   options: WebpScreenshotOptions = {},
 ): Promise<void> {
+  await settleFlowBeforeShot(page);
   const cdp = await page.context().newCDPSession(page);
   const shot = await cdp.send("Page.captureScreenshot", {
     format: "webp",

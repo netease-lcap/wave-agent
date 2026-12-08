@@ -5,6 +5,7 @@ import React, {
   useState,
   useCallback,
 } from "react";
+import { createPortal } from "react-dom";
 import {
   ASK_USER_QUESTION_TOOL_NAME,
   ENTER_PLAN_MODE_TOOL_NAME,
@@ -16,9 +17,12 @@ import {
 import {
   CloseIcon,
   ConversationCloseIcon,
+  PermCaretIcon,
   QueueChevronIcon,
 } from "./HeaderIcons";
 import { isDesktopHost } from "../utils/platform";
+import { useClickOutside } from "../utils/useClickOutside";
+import { useAnchorRect, useAnchoredMenuStyle } from "../utils/anchoredMenu";
 import type {
   ConfirmationDialogProps,
   ConfirmationDecision,
@@ -69,6 +73,19 @@ const PLAN_ALLOWED_TAGS = [
 // start 是有序列表的起始编号（marked 对 start !== 1 的列表输出 <ol start="10">）：
 // 不放行时 DOMPurify 会静默剥掉，接着 9 往下写的 10. 显示成 1.。
 const PLAN_ALLOWED_ATTR = ["href", "title", "align", "start"];
+
+/**
+ * 「更多允许选项」菜单的宽度（px）。它会比 ▾ 那颗按钮宽得多——选项是整句文案，
+ * 塞不进按钮宽度；右边缘仍与 ▾（= 主按钮右缘）对齐。宽度由锚定 hook 写成内联
+ * 样式，CSS 那边不再写 min-width（两处各写一份迟早对不上）。
+ */
+const MORE_MENU_WIDTH = 220;
+
+/**
+ * 还没量到 ▾ 的矩形时用的占位（首帧 / 无布局环境如 jsdom）。与仓里其余锚定菜单
+ * 同一个做法：照常渲染，量到真实位置后锚定 hook 立刻重算。
+ */
+const EMPTY_ANCHOR_RECT = { top: 0, bottom: 0, left: 0, right: 0 };
 
 /**
  * Render model-authored markdown to sanitised HTML. Used for the plan body and
@@ -122,19 +139,6 @@ const previewPanelLines = (
       (o) => optionPreview(o).replace(/\n+$/, "").split("\n").length + 1,
     ),
   );
-
-// Selector for the dialog's focusable elements. Used by the modal focus trap:
-// Tab/Shift+Tab cycle within the dialog so focus never leaks into the message
-// list behind it. Elements with an explicit tabIndex="-1" (the hidden radio /
-// checkbox inputs inside option labels) are excluded, as are disabled buttons.
-const DIALOG_FOCUSABLE_SELECTOR =
-  'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
-
-function getDialogFocusables(dialog: HTMLElement): HTMLElement[] {
-  return Array.from(
-    dialog.querySelectorAll<HTMLElement>(DIALOG_FOCUSABLE_SELECTOR),
-  ).filter((el) => el.tabIndex !== -1);
-}
 
 /** Last path segment of a directory path (handles both `/` and `\` separators). */
 function lastPathSegment(dirPath: string): string {
@@ -290,9 +294,57 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
   const [previewFocusIndex, setPreviewFocusIndex] = useState(0);
   // 预览态下「其他」被一行备注取代，按题干存（与 otherInputs 同构，切题不丢）。
   const [notesInputs, setNotesInputs] = useState<Record<string, string>>({});
-  const [feedback, setFeedback] = useState("");
-  const [showFeedbackInput, setShowFeedbackInput] = useState(false);
-  const [isComposing, setIsComposing] = useState(false);
+
+  // 「更多允许选项」下拉（spec「确认操作面板按钮布局」场景 1/4/5）：允许侧的变体档位
+  // 全收进主按钮右侧那颗 ▾，操作条只留一颗最常用的「批准并继续」——与 CC 桌面端审批
+  // 卡（`Allow once` + `More allow options` ▾ + `Deny`）同形。
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  // 容器管「点外面」的豁免，菜单自己那份 ref 交给锚定 hook（它要量高度、还要让
+  // 键盘漫游查菜单项）。
+  const moreContainerRef = useRef<HTMLDivElement | null>(null);
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
+  const moreToggleRef = useRef<HTMLButtonElement | null>(null);
+
+  // 菜单是浮层，**不能被消息列表那个滚动容器裁掉**（spec「确认操作面板按钮布局」
+  // 场景 7）：卡片是流尾最后一行，贴底时它下表距容器下沿只有一圈内衬（10px），
+  // 绝对定位在卡里的菜单展开后几乎全部落在可视区外。改走全仓那套锚定机制
+  // （侧栏会话菜单 / 设置页选择器 / 创作集都是用这一份）：fixed 定位逃出裁切，
+  // 下方放不下就整个翻到 ▾ 上方，上下都放不下才收到可用高度并由菜单内部滚动。
+  // 与 CC 桌面端审批卡的 More allow options 同一个形态（它的下拉也是带
+  // side/align/collisionPadding 的锚定浮层，而不是卡内绝对定位）。
+  const moreAnchorRect = useAnchorRect(moreToggleRef, moreMenuOpen);
+  const { style: moreMenuStyle, attachRef: moreMenuAttachRef } =
+    useAnchoredMenuStyle(
+      moreMenuRef,
+      moreAnchorRect ?? EMPTY_ANCHOR_RECT,
+      MORE_MENU_WIDTH,
+    );
+
+  // 计划卡的否决侧有两条路（spec「计划模式审批」场景 4-9）：`[拒绝]` 点下即中止，
+  // `[修改…]` 则点开一格意见输入（操作条换成 `[返回] [修改]`），提交时把意见随
+  // deny 交回模型、让它留在计划模式里照着改——与 CC 计划卡的 `Reject` /
+  // `Revise…`（`What should change?` → `Back` / `Revise`）同形。
+  // 工具卡的否决没有这条路。
+  const isPlanApproval = confirmation.toolName === EXIT_PLAN_MODE_TOOL_NAME;
+  const [reviseOpen, setReviseOpen] = useState(false);
+  const [reviseText, setReviseText] = useState("");
+  const reviseInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const reviseToggleRef = useRef<HTMLButtonElement | null>(null);
+  // 退回第一步之后要把焦点还回「修改…」——那颗键此刻还没渲染出来（它和意见框
+  // 分属两个分支），所以不能在 handler 里同步 focus，得等这一帧渲完。
+  const restoreReviseFocusRef = useRef(false);
+
+  // 展开就把光标放进意见框：用户刚点了「修改…」，下一步本来就只剩打字。
+  useLayoutEffect(() => {
+    if (reviseOpen) {
+      reviseInputRef.current?.focus({ preventScroll: true });
+      return;
+    }
+    if (restoreReviseFocusRef.current) {
+      restoreReviseFocusRef.current = false;
+      reviseToggleRef.current?.focus({ preventScroll: true });
+    }
+  }, [reviseOpen]);
 
   // ---- Modal focus management ----
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -375,33 +427,32 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
   );
 
   const restoreFocus = useCallback(() => {
-    // 关闭的这一刻输入区还是隐藏的（有待确认弹窗时整块 `display:none`，见
-    // ChatApp 的 `input-area-container`），此刻 `focus()` 会被浏览器直接忽略
-    // ——真机上焦点就停在 <body> 上再也回不来。等 React 把弹窗摘掉、输入区
-    // 重新可见之后再还焦点（spec「确认弹窗焦点圈」场景 4）。
+    // 等到 React 把卡片摘掉之后再还焦点：`restoreFocus` 是在 onConfirm/onReject
+    // **之前**调的，同步执行会撞上「卡片还在、焦点一动又被拉回卡里」。
+    // `preventScroll` 是必须的：卡片在消息流里，不带它的 `focus()` 会把列表
+    // 滚一段去「让焦点元素可见」（spec「确认卡的焦点与快捷键」场景 9）。
     requestAnimationFrame(() => {
-      // 队列里紧接着又来了一个确认：焦点归新弹窗管，不去抢。
+      // 队列里紧接着又来了一个确认：焦点归新卡管，不去抢。
       if (dialogRef.current) return;
       const prev = previousFocusRef.current;
       if (prev && document.contains(prev)) {
-        prev.focus();
+        prev.focus({ preventScroll: true });
         return;
       }
       document
         .querySelector<HTMLElement>(
           '[data-testid="message-input"], .message-input textarea',
         )
-        ?.focus();
+        ?.focus({ preventScroll: true });
     });
   }, []);
 
   // On mount / when a new confirmation replaces the current one: remember the
   // previously focused element so it can be restored on dismiss. Focus is
-  // deliberately NOT moved into the dialog — it may pop up while the user is
+  // deliberately NOT moved into the card — it may pop up while the user is
   // typing (same pane, a sibling pane, or another window) and must not
-  // interrupt (spec「确认弹窗焦点圈」场景 1：焦点保持原位). Keyboard users
-  // reach it with Tab — the focus trap pulls the first Tab into the dialog —
-  // or with a click.
+  // interrupt (spec「确认卡的焦点与快捷键」场景 1：焦点保持原位). 卡片在消息流里、
+  // 不是模态对话框：键盘用户用 Tab 正常走到它，或直接点。
   useEffect(() => {
     previousFocusRef.current =
       document.activeElement instanceof HTMLElement
@@ -426,6 +477,32 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
     confirmation.confirmationId,
     confirmation.toolName,
   ]);
+
+  // 计划卡第一步的「修改…」：只展开意见输入，不作任何答复（场景 5）。
+  const openRevise = useCallback(() => {
+    setReviseOpen(true);
+  }, []);
+
+  // 第二步的「返回」/ Esc：退回第一步，卡片仍是待确认（场景 8）。
+  const closeRevise = useCallback(() => {
+    setReviseOpen(false);
+    setReviseText("");
+    // 与「更多允许选项」菜单收起同一条：焦点回到打开它的那颗键（上面那个
+    // effect 在渲染后补上，那颗键这会儿才长回来）。
+    restoreReviseFocusRef.current = true;
+  }, []);
+
+  // 第二步的「修改」：把意见随 deny 交回模型，模型留在计划模式照着重写（场景 7）。
+  // 空意见没有可提交的东西——那颗键此时本来就是禁用态（场景 6），这里再兜一次。
+  const submitRevise = useCallback(() => {
+    const text = reviseText.trim();
+    if (!text) return;
+    restoreFocus();
+    onConfirm(confirmation.confirmationId, {
+      behavior: "deny",
+      message: text,
+    });
+  }, [reviseText, restoreFocus, onConfirm, confirmation.confirmationId]);
 
   const handleOptionChange = useCallback(
     (
@@ -507,12 +584,14 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
             focusIndex === q.options.length ? "other" : focusIndex
           }"]`,
         )
-        ?.focus();
+        // `preventScroll`：卡片住在消息流里，浏览器为「让焦点元素可见」会把
+        // 整份列表滚一段 —— 卡内的焦点移动不该动列表（spec 场景 9）。
+        ?.focus({ preventScroll: true });
       return;
     }
 
     if (isOtherChecked && !wasOtherSelectedRef.current) {
-      otherInputRef.current?.focus();
+      otherInputRef.current?.focus({ preventScroll: true });
     }
     wasOtherSelectedRef.current = isOtherChecked;
   }, [
@@ -523,17 +602,42 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
     getDefaultOptionFocus,
   ]);
 
-  const handleCompositionStart = useCallback(() => {
-    setIsComposing(true);
-  }, []);
+  // 卡内按键（spec「确认卡的焦点与快捷键」场景 4/6）：Esc 与 ← / → 只在**焦点
+  // 落在卡内**时生效。以前挂在 window 上，是因为卡是独占视口的模态对话框；卡进
+  // 消息流后输入框一直可用，window 级监听会把「用户在输入框里按 Esc 中断本轮」
+  // 也判成拒绝这次工具调用。改成 React 的 onKeyDown 挂在卡根节点上：键从卡内
+  // 冒泡上来才算；Tab 不再被拦，Tab 正常走进走出卡片（非模态）。
+  const handleDialogKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLDivElement>) => {
+      // 输入法组字中按 Esc 是「取消这次组字」，不是「拒绝这次调用」：整支键处理
+      // 直接放行给 IME，既不 preventDefault 也不算答复。判据与 CC 桌面端同一份
+      // （`isComposing || keyCode === 229`，它 4 处 Esc 处理都这么判）。
+      const native = e.nativeEvent;
+      if (
+        e.key === "Escape" &&
+        (native.isComposing || native.keyCode === 229)
+      ) {
+        return;
+      }
 
-  const handleCompositionEnd = useCallback(() => {
-    setIsComposing(false);
-  }, []);
+      // 菜单开着时 Esc 只收菜单、不构成拒绝（spec「确认操作面板按钮布局」场景 5）：
+      // 菜单项自己也会吃掉 Esc（handleMoreMenuKeyDown），这里兜住焦点落在菜单容器
+      // 或 ▾ 上的那一支。
+      if (e.key === "Escape" && moreMenuOpen) {
+        e.preventDefault();
+        setMoreMenuOpen(false);
+        moreToggleRef.current?.focus();
+        return;
+      }
 
-  useEffect(() => {
-    // Add keyboard listener for confirmation dialog
-    const handleKeyDown = (e: KeyboardEvent) => {
+      // 计划卡的意见输入开着时 Esc 只退回第一步（spec「计划模式审批」场景 8），
+      // 与菜单同一条口径：收起不构成任何答复。
+      if (e.key === "Escape" && reviseOpen) {
+        e.preventDefault();
+        closeRevise();
+        return;
+      }
+
       if (e.key === "Escape") {
         handleReject();
         return;
@@ -564,37 +668,16 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
           }
         }
       }
-
-      // Modal focus trap: Tab/Shift+Tab cycle within the dialog so focus never
-      // leaks into the message list / input behind it. When focus is somehow
-      // outside the dialog (e.g. a queued confirmation replaced the current
-      // one), the next Tab pulls it back in.
-      if (e.key === "Tab") {
-        const dialog = dialogRef.current;
-        if (dialog) {
-          const focusables = getDialogFocusables(dialog);
-          if (focusables.length > 0) {
-            const active = document.activeElement;
-            const first = focusables[0];
-            const last = focusables[focusables.length - 1];
-            if (e.shiftKey) {
-              if (active === first || !dialog.contains(active)) {
-                e.preventDefault();
-                last.focus();
-              }
-            } else if (active === last || !dialog.contains(active)) {
-              e.preventDefault();
-              first.focus();
-            }
-          }
-        }
-        return;
-      }
-    };
-
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [handleReject, confirmation.toolName, confirmation.toolInput]);
+    },
+    [
+      handleReject,
+      confirmation.toolName,
+      confirmation.toolInput,
+      moreMenuOpen,
+      reviseOpen,
+      closeRevise,
+    ],
+  );
 
   const handleConfirm = useCallback(() => {
     restoreFocus();
@@ -608,31 +691,17 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
       isShellToolName(confirmation.toolName) ||
       [EDIT_TOOL_NAME, WRITE_TOOL_NAME].includes(confirmation.toolName)
     ) {
-      if (showFeedbackInput) {
-        onConfirm(confirmation.confirmationId, {
-          behavior: "deny",
-          message: feedback,
-        });
-      } else {
-        onConfirm(confirmation.confirmationId, {
-          behavior: "allow",
-          newPermissionMode:
-            confirmation.toolName === EXIT_PLAN_MODE_TOOL_NAME
-              ? "default"
-              : undefined,
-        });
-      }
+      onConfirm(confirmation.confirmationId, {
+        behavior: "allow",
+        newPermissionMode:
+          confirmation.toolName === EXIT_PLAN_MODE_TOOL_NAME
+            ? "default"
+            : undefined,
+      });
     } else if (confirmation.toolName.startsWith("mcp__")) {
-      if (showFeedbackInput) {
-        onConfirm(confirmation.confirmationId, {
-          behavior: "deny",
-          message: feedback,
-        });
-      } else {
-        onConfirm(confirmation.confirmationId, {
-          behavior: "allow",
-        });
-      }
+      onConfirm(confirmation.confirmationId, {
+        behavior: "allow",
+      });
     } else if (confirmation.toolName === ASK_USER_QUESTION_TOOL_NAME) {
       // Combine selected options and "Other" inputs
       const finalAnswers: Record<string, string | string[]> = { ...answers };
@@ -707,8 +776,6 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
   }, [
     confirmation,
     onConfirm,
-    showFeedbackInput,
-    feedback,
     answers,
     otherInputs,
     otherSelected,
@@ -920,9 +987,7 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
                       // 未答的题整条省略），但不改变选中状态（不把 Enter 当作
                       // 选中键）。
                       e.preventDefault();
-                      if (!isConfirmDisabled()) {
-                        handleConfirm();
-                      }
+                      handleConfirm();
                     } else if (e.key === " ") {
                       e.preventDefault();
                       handleOptionChange(
@@ -998,9 +1063,7 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
                           // Enter 与「提交回答」等价（与普通选项一致，未答完也
                           // 提交），不负责选中「其他」。
                           e.preventDefault();
-                          if (!isConfirmDisabled()) {
-                            handleConfirm();
-                          }
+                          handleConfirm();
                         } else if (e.key === " ") {
                           e.preventDefault();
                           if (q.multiSelect) {
@@ -1079,8 +1142,6 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
                                 }
                               }
                             }}
-                            onCompositionStart={handleCompositionStart}
-                            onCompositionEnd={handleCompositionEnd}
                           />
                         </div>
                       ) : (
@@ -1206,7 +1267,6 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
           type="button"
           className="confirmation-btn confirmation-btn-apply"
           onClick={handleConfirm}
-          disabled={isConfirmDisabled()}
         >
           <span className="btn-text">
             提交回答
@@ -1265,25 +1325,121 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
     return questions.filter((_, i) => !isQuestionAnswered(i)).length;
   }, [confirmation, isQuestionAnswered]);
 
-  const isConfirmDisabled = useCallback(() => {
-    // 提问卡不再因未答而禁用提交：未答只给「还有 N 题未答」提示，提交时把
-    // 未答的题整条省略（ask-user-tool.md「多问题循环轮播」场景 7 / 8，与 CLI
-    // 「未答不阻塞回车提交」同一语义）。
-    if (confirmation.toolName === ASK_USER_QUESTION_TOOL_NAME) return false;
-    const isPlanModeTool =
-      confirmation.toolName === EXIT_PLAN_MODE_TOOL_NAME ||
-      confirmation.toolName === ENTER_PLAN_MODE_TOOL_NAME;
-    if (
-      (isPlanModeTool ||
-        isShellToolName(confirmation.toolName) ||
-        [EDIT_TOOL_NAME, WRITE_TOOL_NAME].includes(confirmation.toolName) ||
-        confirmation.toolName.startsWith("mcp__")) &&
-      showFeedbackInput
-    ) {
-      return !feedback.trim();
-    }
-    return false;
-  }, [confirmation, showFeedbackInput, feedback]);
+  /**
+   * 收起菜单。
+   *
+   * 点菜单外收起时**焦点会掉到 `body`**：菜单项是此刻唯一有焦点的那颗元素，用户
+   * 点卡片空白 / 消息正文这类不可聚焦的地方时，浏览器把焦点交还给 body，于是
+   * 「焦点在卡内按 Esc = 拒绝」跟着失联（spec「确认操作面板按钮布局」场景 5 要求
+   * 焦点留在卡内）。关完这一帧再看一眼：掉到 body 就还给 ▾；用户点到输入框或别的
+   * 按钮时焦点有主，一律不动它（那一下点击自己的焦点意图要留住）。
+   */
+  const closeMoreMenu = useCallback(() => {
+    setMoreMenuOpen(false);
+    requestAnimationFrame(() => {
+      const active = document.activeElement;
+      if (!active || active === document.body) {
+        moreToggleRef.current?.focus({ preventScroll: true });
+      }
+    });
+  }, []);
+
+  // 点菜单以外的任何地方只收起菜单、不算拒绝（场景 5）：豁免节点是整个
+  // `.confirmation-more`（▾ 自己也在里面，再点一次由 onClick 的 toggle 收起）
+  // **与菜单本身** —— 菜单 portal 到了 body，不再是那个容器的子节点。
+  useClickOutside({
+    refs: [moreContainerRef, moreMenuRef],
+    onClickOutside: closeMoreMenu,
+    enabled: moreMenuOpen,
+  });
+
+  // 菜单打开即把焦点送到第一项，键盘用户不必先 Tab 一轮（场景 2）。
+  // `preventScroll`：菜单是 fixed 的，浏览器为「把焦点带进视口」去滚祖先容器的
+  // 那一下只会把消息列表从贴底位置顶开。
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    const first =
+      moreMenuRef.current?.querySelector<HTMLElement>('[role="menuitem"]');
+    first?.focus({ preventScroll: true });
+  }, [moreMenuOpen]);
+
+  // 菜单内按键：↑/↓ 在菜单项之间走，Esc 收起菜单并回到 ▾，Tab 收起菜单（再按一次
+  // 离开卡片，场景 2）。Esc 必须在这里吃掉——卡根节点的 onKeyDown 会把 Esc 判成拒绝。
+  const handleMoreMenuKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLButtonElement>, currentKey: string) => {
+      if (e.key === "Escape" || e.key === "Tab") {
+        e.preventDefault();
+        e.stopPropagation();
+        setMoreMenuOpen(false);
+        moreToggleRef.current?.focus();
+        return;
+      }
+      if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+      e.preventDefault();
+      e.stopPropagation();
+      const items =
+        moreMenuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]');
+      if (!items || items.length === 0) return;
+      const index = Array.from(items).findIndex(
+        (el) => el.dataset.moreKey === currentKey,
+      );
+      const step = e.key === "ArrowDown" ? 1 : -1;
+      const next = (index + step + items.length) % items.length;
+      items[next]?.focus();
+    },
+    [],
+  );
+
+  // 放宽档（场景 4）：顺序与旧操作条一致——跳过权限确认 → 允许本会话编辑某目录 →
+  // 「是，且不再询问…」→「批准并自动接受后续修改」。每条 onSelect 就是原来那颗按钮
+  // 的 handler，语义没变，只是入口挪进了菜单；一条都没有时整颗 ▾ 不渲染。
+  const allowVariants: Array<{
+    key: string;
+    label: string;
+    onSelect: () => void;
+  }> = [];
+  if (
+    confirmation.toolName === EXIT_PLAN_MODE_TOOL_NAME ||
+    (isShellToolName(confirmation.toolName) &&
+      confirmation.permissionMode !== "plan")
+  ) {
+    allowVariants.push({
+      key: "bypass",
+      label: "是，并跳过权限确认",
+      onSelect: handleBypassConfirm,
+    });
+  }
+  if (
+    [EDIT_TOOL_NAME, WRITE_TOOL_NAME].includes(confirmation.toolName) &&
+    !!confirmation.outsideSafeZoneDirectory
+  ) {
+    allowVariants.push({
+      key: "add-dir",
+      label: `是，且允许本会话编辑 ${lastPathSegment(
+        confirmation.outsideSafeZoneDirectory,
+      )}/`,
+      onSelect: handleAddDirConfirm,
+    });
+  }
+  if (
+    confirmation.toolName !== ASK_USER_QUESTION_TOOL_NAME &&
+    confirmation.toolName !== EXIT_PLAN_MODE_TOOL_NAME &&
+    confirmation.toolName !== ENTER_PLAN_MODE_TOOL_NAME &&
+    !confirmation.hidePersistentOption
+  ) {
+    allowVariants.push({
+      key: "auto",
+      label: getAutoOptionText(),
+      onSelect: handleAutoConfirm,
+    });
+  }
+  if (confirmation.toolName === EXIT_PLAN_MODE_TOOL_NAME) {
+    allowVariants.push({
+      key: "auto-accept",
+      label: "批准并自动接受后续修改",
+      onSelect: handleAutoConfirm,
+    });
+  }
 
   return (
     <div
@@ -1292,16 +1448,11 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
         optionsCollapsed ? " is-options-collapsed" : ""
       }`}
       tabIndex={-1}
+      onKeyDown={handleDialogKeyDown}
     >
-      {/* is-ask-user：问句卡不限高（高度跟内容走），其余确认类型保留
-          min(70vh, 560px) 封顶 —— 见 ConfirmationDialog.css。 */}
-      <div
-        className={`confirmation-dialog-inner${
-          confirmation.toolName === ASK_USER_QUESTION_TOOL_NAME
-            ? " is-ask-user"
-            : ""
-        }`}
-      >
+      {/* 卡片高度跟内容走，不再封顶（spec「卡片整体跟内容、卡内各区自滚」）；
+          超高由消息列表那根滚动条带走，卡内的差异区/命令区/计划区各自限高自滚。 */}
+      <div className="confirmation-dialog-inner">
         <div className="confirmation-body">
           <div className="confirmation-header">
             <div className="confirmation-header-top">
@@ -1358,76 +1509,94 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
 
         {renderQuestionNavigation()}
 
+        {/* 计划卡第二步的修改意见（spec「计划模式审批」场景 5/7）：操作条上方一行，
+            随内容长高、到顶自滚。Enter 提交（输入法组字中不算）、Shift+Enter 换行。 */}
+        {reviseOpen && (
+          <div className="confirmation-revise">
+            <textarea
+              ref={reviseInputRef}
+              className="other-text-input confirmation-revise-textarea"
+              placeholder="要怎么改？（发给模型）"
+              aria-label="修改意见"
+              rows={1}
+              value={reviseText}
+              onChange={(e) => setReviseText(e.target.value)}
+              onKeyDown={(e) => {
+                if (
+                  e.key === "Enter" &&
+                  !e.shiftKey &&
+                  !e.nativeEvent.isComposing
+                ) {
+                  e.preventDefault();
+                  submitRevise();
+                }
+              }}
+            />
+          </div>
+        )}
+
         {confirmation.toolName !== ASK_USER_QUESTION_TOOL_NAME && (
           <div className="confirmation-actions">
-            {!showFeedbackInput ? (
+            {reviseOpen ? (
               <>
-                {(confirmation.toolName === EXIT_PLAN_MODE_TOOL_NAME ||
-                  isShellToolName(confirmation.toolName) ||
-                  [EDIT_TOOL_NAME, WRITE_TOOL_NAME].includes(
-                    confirmation.toolName,
-                  ) ||
-                  confirmation.toolName.startsWith("mcp__")) && (
+                {/* 第二步换成 `[返回] [修改]`：批准与拒绝暂时收起，免得「一边写修改
+                    意见、一边还能顺手批准」（场景 5）。意见为空时「修改」禁用——
+                    没有意见就没有可提交的东西（与 CC 的 `Revise` 同一条，场景 6）。 */}
+                <button
+                  type="button"
+                  className="confirmation-btn confirmation-btn-secondary"
+                  data-testid="confirmation-revise-back"
+                  onClick={closeRevise}
+                >
+                  <span className="btn-text">返回</span>
+                </button>
+                <button
+                  type="button"
+                  className="confirmation-btn confirmation-btn-reject"
+                  data-testid="confirmation-revise-submit"
+                  disabled={!reviseText.trim()}
+                  onClick={submitRevise}
+                >
+                  <span className="btn-text">修改</span>
+                </button>
+              </>
+            ) : (
+              <>
+                {/* 否决做成操作条里一颗显式的「拒绝」。以前它是右上角那颗「关闭」：
+                    卡从独占视口的浮层变成消息流里的一行之后，同一颗图标读起来是
+                    「删掉这条消息」，而 CC 桌面端的审批卡本来就是操作条里的 Deny
+                    （右上角没有叉）。Esc（焦点在卡内）仍等价。
+                    EnterPlanMode 有自己的语义化否决（「不，现在开始实现」），不重复给。 */}
+                {confirmation.toolName !== ENTER_PLAN_MODE_TOOL_NAME && (
                   <button
-                    className="confirmation-btn confirmation-btn-feedback"
-                    onClick={() => setShowFeedbackInput(true)}
+                    type="button"
+                    className="confirmation-btn confirmation-btn-reject"
+                    data-testid="confirmation-dismiss"
+                    onClick={handleReject}
                   >
-                    <span className="btn-text">提供反馈</span>
+                    <span className="btn-text">拒绝</span>
                   </button>
                 )}
 
-                {(confirmation.toolName === EXIT_PLAN_MODE_TOOL_NAME ||
-                  (isShellToolName(confirmation.toolName) &&
-                    confirmation.permissionMode !== "plan")) && (
+                {/* 计划卡在否决与批准之间多一颗「修改…」（spec「计划模式审批」
+                  场景 4）：否决侧的两条路——直接否掉，或说清楚要改什么。省略号
+                  表示点开还有下一步（CC 计划卡同款 `Revise…`）。 */}
+                {isPlanApproval && (
                   <button
-                    className="confirmation-btn confirmation-btn-auto"
-                    onClick={handleBypassConfirm}
+                    ref={reviseToggleRef}
+                    type="button"
+                    className="confirmation-btn confirmation-btn-secondary"
+                    data-testid="confirmation-revise-toggle"
+                    onClick={openRevise}
                   >
-                    <span className="btn-text">是，并跳过权限确认</span>
-                  </button>
-                )}
-
-                {[EDIT_TOOL_NAME, WRITE_TOOL_NAME].includes(
-                  confirmation.toolName,
-                ) &&
-                  !!confirmation.outsideSafeZoneDirectory && (
-                    <button
-                      className="confirmation-btn confirmation-btn-auto"
-                      onClick={handleAddDirConfirm}
-                    >
-                      <span className="btn-text">
-                        {`是，且允许本会话编辑 ${lastPathSegment(
-                          confirmation.outsideSafeZoneDirectory,
-                        )}/`}
-                      </span>
-                    </button>
-                  )}
-
-                {confirmation.toolName !== ASK_USER_QUESTION_TOOL_NAME &&
-                  confirmation.toolName !== EXIT_PLAN_MODE_TOOL_NAME &&
-                  confirmation.toolName !== ENTER_PLAN_MODE_TOOL_NAME &&
-                  !showFeedbackInput &&
-                  !confirmation.hidePersistentOption && (
-                    <button
-                      className="confirmation-btn confirmation-btn-auto"
-                      onClick={handleAutoConfirm}
-                    >
-                      <span className="btn-text">{getAutoOptionText()}</span>
-                    </button>
-                  )}
-
-                {confirmation.toolName === EXIT_PLAN_MODE_TOOL_NAME && (
-                  <button
-                    className="confirmation-btn confirmation-btn-auto"
-                    onClick={handleAutoConfirm}
-                  >
-                    <span className="btn-text">批准并自动接受后续修改</span>
+                    <span className="btn-text">修改…</span>
                   </button>
                 )}
 
                 {confirmation.toolName === ENTER_PLAN_MODE_TOOL_NAME && (
                   <button
                     className="confirmation-btn confirmation-btn-reject"
+                    data-testid="confirmation-dismiss"
                     onClick={handleReject}
                   >
                     <span className="btn-text">不，现在开始实现</span>
@@ -1437,7 +1606,6 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
                 <button
                   className="confirmation-btn confirmation-btn-apply"
                   onClick={handleConfirm}
-                  disabled={isConfirmDisabled()}
                 >
                   <span className="btn-text">
                     {confirmation.toolName === EXIT_PLAN_MODE_TOOL_NAME ||
@@ -1451,46 +1619,75 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
                       : "是"}
                   </span>
                 </button>
+                {/* 「放宽」档全收进主按钮右侧这颗 ▾（spec「确认操作面板按钮布局」
+                    场景 1/4）：允许侧只留一颗最常用的「一次批准」，其余变体（跳过
+                    权限确认 / 允许本会话编辑某目录 / 不再询问 / 自动接受后续修改）
+                    挂在菜单里，与 CC 桌面端审批卡的 Allow once + More allow
+                    options ▾ 同形；没有任何放宽档时整颗不渲染（场景 4）。
+                    菜单是浮层（锚定在 ▾ 上、右边缘对齐主按钮，下方放不下就翻到
+                    上方），操作条因此永远一行、窄卡不再折行（场景 9）。 */}
+                {allowVariants.length > 0 && (
+                  <div className="confirmation-more" ref={moreContainerRef}>
+                    <button
+                      ref={moreToggleRef}
+                      type="button"
+                      className="confirmation-more-btn"
+                      data-testid="confirmation-more-toggle"
+                      aria-haspopup="menu"
+                      aria-expanded={moreMenuOpen}
+                      aria-label="更多允许选项"
+                      title="更多允许选项"
+                      onClick={() => setMoreMenuOpen((open) => !open)}
+                    >
+                      <PermCaretIcon className="confirmation-more-caret" />
+                    </button>
+                    {/* 菜单挂到 body（portal），不留在卡片里。卡片自己是个 stacking
+                        context（`.confirmation-dialog` 带 `container-type`），留在这里
+                        就只跟卡内元素比层级，而排在消息列之后的输入区后画 —— 实测菜单
+                        下半截被输入框盖住（图钉时 ▾ 就贴着列表底）。挪出来之后位置不变
+                        （本来就是 fixed 视口坐标），只是不再受卡片这一层的约束。 */}
+                    {moreMenuOpen &&
+                      createPortal(
+                        <div
+                          ref={moreMenuAttachRef}
+                          className="confirmation-more-menu"
+                          style={moreMenuStyle}
+                          role="menu"
+                          aria-label="更多允许选项"
+                        >
+                          {allowVariants.map((option) => (
+                            <button
+                              key={option.key}
+                              type="button"
+                              role="menuitem"
+                              data-more-key={option.key}
+                              className="confirmation-more-item"
+                              onClick={() => {
+                                setMoreMenuOpen(false);
+                                option.onSelect();
+                              }}
+                              onKeyDown={(e) =>
+                                handleMoreMenuKeyDown(e, option.key)
+                              }
+                            >
+                              {option.label}
+                            </button>
+                          ))}
+                        </div>,
+                        document.body,
+                      )}
+                  </div>
+                )}
               </>
-            ) : (
-              <div className="feedback-flow">
-                <input
-                  type="text"
-                  className="feedback-textarea"
-                  placeholder="输入您的反馈或修改建议..."
-                  value={feedback}
-                  onChange={(e) => setFeedback(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !isComposing) {
-                      handleConfirm();
-                    }
-                  }}
-                  onCompositionStart={handleCompositionStart}
-                  onCompositionEnd={handleCompositionEnd}
-                  autoFocus
-                />
-                <div className="feedback-actions">
-                  <button
-                    className="confirmation-btn confirmation-btn-reject"
-                    onClick={() => setShowFeedbackInput(false)}
-                  >
-                    取消
-                  </button>
-                  <button
-                    className="confirmation-btn confirmation-btn-apply"
-                    onClick={handleConfirm}
-                    disabled={!feedback.trim()}
-                  >
-                    发送反馈
-                  </button>
-                </div>
-              </div>
             )}
           </div>
         )}
 
-        <div className="confirmation-header-actions">
-          {confirmation.toolName === ASK_USER_QUESTION_TOOL_NAME && (
+        {/* 头部按钮组只剩提问卡在用：它没有操作条，右上角这颗关闭是那类卡唯一的
+            退出路径（远控页 spec 场景 27 就是按这两枚图标量手指热区的）。审批卡
+            的否决已经挪进操作条的「拒绝」，头部不再有叉。 */}
+        {confirmation.toolName === ASK_USER_QUESTION_TOOL_NAME && (
+          <div className="confirmation-header-actions">
             <button
               type="button"
               className="confirmation-collapse-btn"
@@ -1506,24 +1703,25 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
                 }`}
               />
             </button>
-          )}
-          <button
-            type="button"
-            className="confirmation-close-btn"
-            onClick={handleReject}
-            aria-label="关闭"
-            title="关闭"
-          >
-            {/* 桌面端与 pane 头部关闭同一官方矢量（用户 0916：「toast 关闭 /
+            <button
+              type="button"
+              className="confirmation-close-btn"
+              data-testid="confirmation-dismiss"
+              onClick={handleReject}
+              aria-label="关闭"
+              title="关闭"
+            >
+              {/* 桌面端与 pane 头部关闭同一官方矢量（用户 0916：「toast 关闭 /
                 确认弹层关闭应该是和 pane 头部关闭用同一个图标」）；插件端
                 保持原 CloseIcon 不变 */}
-            {isDesktopHost() ? (
-              <ConversationCloseIcon className="confirmation-close-btn-icon" />
-            ) : (
-              <CloseIcon className="confirmation-close-btn-icon" />
-            )}
-          </button>
-        </div>
+              {isDesktopHost() ? (
+                <ConversationCloseIcon className="confirmation-close-btn-icon" />
+              ) : (
+                <CloseIcon className="confirmation-close-btn-icon" />
+              )}
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

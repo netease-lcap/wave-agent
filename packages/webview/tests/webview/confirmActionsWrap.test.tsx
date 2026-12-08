@@ -1,9 +1,9 @@
 /**
- * 确认操作栏的窄宽行为（confirm-ui.md button-layout 故事场景 8）：放不下的按钮
- * 必须折到右对齐的第二行、且标签完整可读；文字省略号只留作单颗按钮时的兜底。
- * 宽的整行与窄的折行两种形态都钉住（bash 栏是 4 颗按钮，最宽的一档）。
+ * 确认操作栏的宽度行为（spec ui/confirm-ui.md「确认操作面板按钮布局」场景 1 / 9）：
+ * 允许侧收成「主按钮 + ▾」一个单元之后，操作条在宽档与窄档（460）都只有一行、右
+ * 对齐、标签完整可读 —— 折行只留作极端窄的兜底，不再是 bash 卡的常态。
  *
- * 迁移自 `e2e/confirm-actions-wrap.e2e.ts`：折行是布局算出来的，本套件跑在真
+ * 迁移自 `e2e/confirm-actions-wrap.e2e.ts`：布局是算出来的，本套件跑在真
  * Chromium 里，窗口宽度用 `page.viewport` 直接给。
  */
 
@@ -17,6 +17,7 @@ interface BtnBox {
   left: number;
   right: number;
   top: number;
+  center: number;
   height: number;
   clipped: boolean;
 }
@@ -36,9 +37,27 @@ function openBashConfirmation(first: boolean) {
     sessions: [],
     permissionMode: "default",
   });
+  // 待确认卡住在消息流的最后一行（spec ui/confirm-ui.md），所以列表里得先有
+  // 一条消息 —— 空列表走的是欢迎页，没有 MessageList，卡片无处可挂。
+  sendCommand("updateMessages", {
+    messages: [
+      {
+        id: "msg_wrap_user",
+        role: "user",
+        timestamp: "2025-07-09T10:29:00.000Z",
+        blocks: [{ type: "text", content: "跑一下测试" }],
+      },
+    ],
+  });
   if (first) {
     sendCommand("updateMessages", {
       messages: [
+        {
+          id: "msg_wrap_user",
+          role: "user",
+          timestamp: "2025-07-09T10:29:00.000Z",
+          blocks: [{ type: "text", content: "跑一下测试" }],
+        },
         {
           id: "msg_wrap_bash",
           role: "assistant",
@@ -66,89 +85,61 @@ function openBashConfirmation(first: boolean) {
   });
 }
 
+/** 操作条上的全部按键：三颗 .confirmation-btn + 主按钮右侧的 ▾。 */
 function measureBar(): BtnBox[] {
   const bar = document.querySelector(".confirmation-actions");
   if (!bar) throw new Error("action bar not found");
-  return Array.from(bar.querySelectorAll(".confirmation-btn")).map((button) => {
+  return Array.from(
+    bar.querySelectorAll(".confirmation-btn, .confirmation-more-btn"),
+  ).map((button) => {
     const rect = button.getBoundingClientRect();
     const span = button.querySelector(".btn-text");
     return {
-      label: span?.textContent ?? "",
+      label: span?.textContent ?? "更多允许选项",
       left: rect.left,
       right: rect.right,
       top: rect.top,
+      center: rect.top + rect.height / 2,
       height: rect.height,
       clipped: span ? span.scrollWidth > span.clientWidth + 1 : false,
     };
   });
 }
 
-describe("确认操作栏折行", () => {
-  it("宽对话框把四颗按钮排在一行，标签完整", async () => {
-    await page.viewport(700, 800);
+function expectSingleRightAlignedRow(boxes: BtnBox[]) {
+  // 操作条永远单行（spec 场景 9）：按中线分组。
+  const centers = boxes.map((box) => Math.round(box.center));
+  expect(Math.max(...centers) - Math.min(...centers)).toBeLessThanOrEqual(2);
+  // 右对齐：最右那颗就是右边缘（▾ 收尾，主按钮的右下角让给它）。
+  const maxRight = Math.max(...boxes.map((box) => box.right));
+  expect(Math.abs(boxes[boxes.length - 1]!.right - maxRight)).toBeLessThan(2);
+  // 标签完整可读（不被省略号截断）。
+  for (const box of boxes) expect(box.clipped, box.label).toBe(false);
+}
+
+describe("确认操作栏宽度行为", () => {
+  it("宽对话框下是单行：拒绝 / 批准并继续 / ▾", async () => {
+    await page.viewport(1000, 800);
     openBashConfirmation(true);
     const boxes = measureBar();
-    expect(boxes).toHaveLength(4);
-    // One visual row: tops differ only by the shorter feedback button's
-    // align-items:center midline offset (~4px), not a full line height.
-    const tall = boxes.filter((box) => box.height >= 32).map((box) => box.top);
-    expect(Math.max(...tall) - Math.min(...tall)).toBeLessThan(2);
-    for (const box of boxes) expect(box.clipped, box.label).toBe(false);
+    expect(boxes.map((box) => box.label)).toEqual([
+      "拒绝",
+      "批准并继续",
+      "更多允许选项",
+    ]);
+    expectSingleRightAlignedRow(boxes);
+    // 放宽档全在 ▾ 的菜单里，操作条上没有第二类「是…」按钮。
+    expect(
+      document.querySelectorAll(".confirmation-actions .confirmation-btn-auto")
+        .length,
+    ).toBe(0);
   });
 
-  it("窄宽度把按钮折成右对齐的几行，而不是截断文字", async () => {
+  it("窄宽度（460）下也不折行、不截断", async () => {
     await page.viewport(460, 700);
     openBashConfirmation(false);
     const boxes = measureBar();
-    expect(boxes).toHaveLength(4);
-
-    // Wrapped onto more than one line.
-    const rowTops = [...new Set(boxes.map((box) => Math.round(box.top)))];
-    expect(rowTops.length).toBeGreaterThan(1);
-
-    // The primary button is last in the DOM/visual order ([提供反馈] [自动类]
-    // [批准并继续] — primary last, aligned with Claude's confirm UIs; the
-    // 第 30 轮 ghost-to-bottom reorder served the vertical layout and was
-    // reverted when the bar went horizontal again), so on a narrow bar it
-    // wraps onto the bottom line and stays pinned right.
-    const maxTop = Math.max(...boxes.map((box) => box.top));
-    const bottomRow = boxes.filter(
-      (box) => Math.round(box.top) === Math.round(maxTop),
-    );
-    const primary = bottomRow.find((box) => box.label === "批准并继续");
-    expect(primary).toBeDefined();
-    const bottomMaxRight = Math.max(...bottomRow.map((box) => box.right));
-    expect(Math.abs(primary!.right - bottomMaxRight)).toBeLessThan(2);
-
-    // Every occupied row ends flush with the same right edge (right-aligned).
-    // Row identity comes from the 32px buttons only — the shorter 提供反馈
-    // button shares a row's vertical middle (align-items:center) but its top
-    // differs, so grouping on raw tops would invent an extra phantom row.
-    const rowKeyOf = (box: BtnBox) => {
-      if (box.height >= 32) return Math.round(box.top);
-      const mid = box.top + box.height / 2;
-      const tall = boxes.filter((candidate) => candidate.height >= 32);
-      const nearest = tall.reduce((a, candidate) =>
-        Math.abs(candidate.top + candidate.height / 2 - mid) <
-        Math.abs(a.top + a.height / 2 - mid)
-          ? candidate
-          : a,
-      );
-      // Reuse that row's exact key (its rounded top).
-      return Math.round(nearest.top);
-    };
-    const byRow = new Map<number, BtnBox[]>();
-    for (const box of boxes) {
-      const key = rowKeyOf(box);
-      byRow.set(key, [...(byRow.get(key) ?? []), box]);
-    }
-    const rights = [...byRow.values()].map((row) =>
-      Math.max(...row.map((box) => box.right)),
-    );
-    for (const right of rights.slice(1))
-      expect(Math.abs(right - rights[0])).toBeLessThan(2);
-
-    // All labels fully readable even while wrapped.
-    for (const box of boxes) expect(box.clipped, box.label).toBe(false);
+    expect(boxes).toHaveLength(3);
+    expectSingleRightAlignedRow(boxes);
   });
 });

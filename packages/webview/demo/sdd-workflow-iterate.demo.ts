@@ -147,7 +147,9 @@ test.describe("SDD Workflow Iterate Screenshots", () => {
       specDialog,
       "../../docs/public/screenshots/spec-sdd-iterate-confirm.webp",
     );
-    await webviewPage.keyboard.press("Escape");
+    // 关闭确认卡走真实用户动作：卡片在消息流里、不再独占焦点（spec ui/confirm-ui.md），
+    // Esc 只在焦点落在卡内时才生效，从别处按是没有反应的。
+    await webviewPage.locator('[data-testid="confirmation-dismiss"]').click();
     await specDialog.waitFor({ state: "detached" });
   });
 });

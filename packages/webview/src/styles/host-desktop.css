@@ -1751,10 +1751,20 @@
    顶角圆角改由首行数据单元格承担，否则表格上边是直角、下边是 12px 圆角。
    选择器用 `table > tbody:first-child` 精确限定「没有 thead 的表格」—— 有表头时
    thead 占着 first-child，这两条不命中，不影响既有外观。 */
-[data-host="desktop"] .markdown-content table > tbody:first-child > tr:first-child > td:first-child {
+[data-host="desktop"]
+  .markdown-content
+  table
+  > tbody:first-child
+  > tr:first-child
+  > td:first-child {
   border-top-left-radius: 12px;
 }
-[data-host="desktop"] .markdown-content table > tbody:first-child > tr:first-child > td:last-child {
+[data-host="desktop"]
+  .markdown-content
+  table
+  > tbody:first-child
+  > tr:first-child
+  > td:last-child {
   border-top-right-radius: 12px;
 }
 [data-host="desktop"] .markdown-content tbody tr:last-child td:first-child {
@@ -2028,7 +2038,6 @@
   margin-top: 0;
   margin-bottom: 0;
 }
-
 
 /* 账户区分隔线：Figma Sidebar 底部分隔 #EBEEF5（codechat --cc-border-lighter），
    base 用 panel-border #e4e7ed 偏深；深色保持中性 */
@@ -3593,7 +3602,9 @@
   line-height: 20px;
   color: var(--cc-text-placeholder);
 }
-[data-host="desktop"][data-theme="dark"] .history-search-item .history-item-time {
+[data-host="desktop"][data-theme="dark"]
+  .history-search-item
+  .history-item-time {
   color: #727577;
 }
 
@@ -3625,7 +3636,8 @@
   background-color: rgba(255, 255, 255, 0.08);
   color: var(--cc-text-primary);
 }
-[data-host="desktop"][data-theme="dark"] .history-search-item.selected:not(:hover) {
+[data-host="desktop"][data-theme="dark"]
+  .history-search-item.selected:not(:hover) {
   background-color: rgba(255, 255, 255, 0.12);
   color: var(--cc-text-primary);
 }
@@ -3637,8 +3649,12 @@
   color: var(--cc-text-placeholder);
   opacity: 1;
 }
-[data-host="desktop"][data-theme="dark"] .history-search-item:hover .history-item-time,
-[data-host="desktop"][data-theme="dark"] .history-search-item.selected .history-item-time {
+[data-host="desktop"][data-theme="dark"]
+  .history-search-item:hover
+  .history-item-time,
+[data-host="desktop"][data-theme="dark"]
+  .history-search-item.selected
+  .history-item-time {
   color: #727577;
 }
 
@@ -3646,21 +3662,20 @@
 
 /* 卡片：codechat approval-dialog —— padding 16 / 边框 --cc-border-light #e4e7ed /
    radius 12 / 阴影 --cc-shadow-approval 0 18px 48px rgb(31 35 41 / 18%)；
-   宽度上限 768（codechat 弹窗 = min(--cc-conversation-max-width 768, 面板-48)）；
+   宽度跟消息列走、不再单独封顶（codechat 那条 768 现在与列内容宽相等，留着
+   只会在更宽的窗口里让卡面比消息窄 12px，见 ConfirmationDialog.css 同名注释）；
    深色沿用第十三轮面板族 #27292B + 12% 白边框 + 40% 柔影。 */
 [data-host="desktop"][data-theme="light"] .confirmation-dialog-inner {
   background-color: #ffffff;
   border-color: #e4e7ed;
   box-shadow: 0 18px 48px rgb(31 35 41 / 18%);
   padding: 16px;
-  max-width: 768px;
 }
 [data-host="desktop"][data-theme="dark"] .confirmation-dialog-inner {
   background-color: var(--cc-bg-overlay);
   border-color: rgba(255, 255, 255, 0.12);
   box-shadow: 0 18px 48px rgb(0 0 0 / 40%);
   padding: 16px;
-  max-width: 768px;
 }
 
 /* 标题：codechat approval-header h2 16px（--cc-font-size-lg）/ lh 32 */
@@ -3691,22 +3706,49 @@
   border-radius: 6px;
 }
 
-/* ── 第二十二轮：确认弹窗对齐 codechat approval-dialog（用户反馈：多了灰色背景/按钮布局/关闭按钮错位/间距） ── */
-
-/* ① 弹窗外围灰色背景：input-area-container 桌面统一 padding 16 在弹窗模式下
-   透出容器底（dark #191A1B 环境灰围住卡片）→ 弹窗容器 padding 归零，卡片贴满，
-   外围灰缝消失（codechat approval-layer 无背景、弹窗悬浮于对话区）。 */
-[data-host="desktop"] .input-area-container--confirm {
-  padding: 0;
+/* 「更多允许选项」下拉键（spec ui/confirm-ui.md 场景 1/4）：与主按钮同填充、同
+   6px 圆角，左两角切平贴在主按钮右缘；菜单走桌面的 popover 皮肤（同 Tooltip
+   那套 token：白/深灰底 + 描边 + --cc-shadow-popover）。 */
+[data-host="desktop"] .confirmation-more-btn {
+  border-radius: 0 6px 6px 0;
 }
+[data-host="desktop"]
+  .confirmation-actions:has(.confirmation-more)
+  .confirmation-btn-apply {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+[data-host="desktop"] .confirmation-more-btn:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1px
+    var(--cc-border-focus, var(--vscode-focusBorder, #005fb8));
+}
+[data-host="desktop"] .confirmation-more-menu {
+  border-radius: 8px;
+  border-color: var(--cc-border-light, #e4e7ed);
+  background-color: var(--vscode-menu-background, #ffffff);
+  box-shadow: var(--cc-shadow-popover, 0 8px 24px rgb(0 0 0 / 16%));
+}
+[data-host="desktop"] .confirmation-more-item {
+  font-weight: 400;
+}
+[data-host="desktop"] .confirmation-more-item:hover {
+  background-color: rgb(0 0 0 / 5%);
+}
+[data-host="desktop"][data-theme="dark"] .confirmation-more-item:hover {
+  background-color: rgb(255 255 255 / 8%);
+}
+
+/* ── 第二十二轮：确认弹窗对齐 codechat approval-dialog（用户反馈：多了灰色背景/按钮布局/关闭按钮错位/间距） ── */
 
 /* ② 按钮布局：按钮保持水平并排（用户拍板：工具确认弹窗按钮维持既有水平对齐，
    不随 codechat approval-dialog 改竖排全宽——2026-09-02 反馈）；其余视觉按
    codechat 节奏：margin-top 16、按钮 min-height 32 / pad 0 12 / 字重 500 /
-   r6、secondary/primary/ghost 三态配色（见下）。DOM 顺序即视觉顺序（水平
-   从左到右）：提供反馈(ghost) → 自动类(secondary) → 批准并继续(primary)
-   最右（对齐 Claude 确认 UI primary-last，spec confirm-ui.md 场景 1；
-   第 30 轮为竖排布局把提供反馈移到末尾的 DOM 位移已随水平布局恢复撤销）。 */
+   r6、secondary/primary 两态配色（见下）。DOM 顺序即视觉顺序（水平从左
+   到右）：拒绝(secondary) → 批准并继续(primary) + 其右侧的 ▾ 下拉
+   （对齐 Claude 确认 UI primary-last，spec confirm-ui.md 场景 1）。计划卡的
+   第一步多一颗 `[修改…](secondary)`（夹在拒绝与批准之间），第二步换成
+   `[返回](secondary) [修改](reject)`，同一条「次 → 主」。 */
 [data-host="desktop"] .confirmation-actions {
   gap: 8px;
   margin-top: 16px;
@@ -3717,28 +3759,22 @@
   font-weight: 500;
   justify-content: center;
 }
-/* secondary 档（是，并跳过权限确认 / 自动接受）：设计师 0922 点名两颗「是…」按钮
-   「这里两个是的按钮也一样改」→ 追问后裁定「按『上一个 / 下一个』那套再改」：
-   正常态去底色 + 1px 边框线（--cc-border-light）+ 字色 1 级（--vscode-foreground），
-   hover 与尺寸 / 圆角 / 字重不变 —— 与提问弹窗 .confirmation-btn-secondary、
-   设置页弹窗 .settings-row-btn 同一套口径（codechat 次级按钮 = 透明底 + 描边）。
-   .confirmation-btn-reject（「不，现在开始实现」/「取消」）本轮未点名，维持原填充档。 */
-[data-host="desktop"][data-theme="light"] .confirmation-btn-auto {
-  background-color: transparent;
-  border-color: var(--cc-border-light, #e4e7ed);
-  color: var(--vscode-foreground);
+/* 窄卡收口（同 ConfirmationDialog.css 的同名 @container）：计划卡那 4 颗在
+   328px 宽的卡里差 2px 就会折行，▾ 一掉下去就不像是「主按钮 + 下拉」了。
+   348 = 380 − 32：容器查询量 content box，卡面那圈横向内衬已归零（见
+   ConfirmationDialog.css），触发点因此不变。 */
+@container (max-width: 348px) {
+  [data-host="desktop"] .confirmation-actions .confirmation-btn {
+    min-width: 0;
+    padding-left: 10px;
+    padding-right: 10px;
+  }
 }
-[data-host="desktop"][data-theme="light"] .confirmation-btn-auto:hover {
-  background-color: #eef0f3;
-}
-[data-host="desktop"][data-theme="dark"] .confirmation-btn-auto {
-  background-color: transparent;
-  border-color: var(--cc-border-light, #34393c);
-  color: var(--vscode-foreground);
-}
-[data-host="desktop"][data-theme="dark"] .confirmation-btn-auto:hover {
-  background-color: rgb(255 255 255 / 8%);
-}
+/* 「是，并跳过权限确认 / 是，且不再询问… / 是，且允许本会话编辑 X/ / 批准并自动接受
+   后续修改」这几档现在收在主按钮右侧的「更多允许选项」菜单里（spec ui/confirm-ui.md
+   「确认操作面板按钮布局」场景 1/4），卡面操作条上不再有 .confirmation-btn-auto 这一
+   档：设计师 0922 点名的那两颗「是…」按钮连同这条口径一起随菜单消失，菜单项按
+   popover 常规处理（见本文件 .confirmation-more-item）。 */
 /* secondary 填充档（本轮未点名，留给 .confirmation-btn-reject）：--cc-fill #f0f2f5 底 +
    --cc-border-lighter #ebeef5 边 + --cc-text-primary 字（codechat approval-secondary） */
 [data-host="desktop"][data-theme="light"] .confirmation-btn-reject {
@@ -3768,22 +3804,18 @@
 [data-host="desktop"] .confirmation-btn:focus {
   outline: none;
 }
-[data-host="desktop"] .confirmation-btn-auto:focus-visible,
 [data-host="desktop"] .confirmation-btn-reject:focus-visible,
 [data-host="desktop"] .confirmation-btn-secondary:focus-visible {
   outline: none;
   border-color: var(--cc-border-focus, var(--vscode-focusBorder, #005fb8));
 }
-[data-host="desktop"] .confirmation-btn-apply:focus-visible,
-[data-host="desktop"] .confirmation-btn-feedback:focus-visible {
+[data-host="desktop"] .confirmation-btn-apply:focus-visible {
   outline: 2px solid var(--cc-border-focus, var(--vscode-focusBorder, #005fb8));
   outline-offset: 2px;
 }
 
-/* 同族（设计师 0917「同类的也一并修改」）：问题卡片的选项卡 / 「其他」输入框 /
-   反馈输入框三处基础样式同为 `:focus` + 紧贴自身 1px 描边的环
-   （option-item:215 与 other-text-input:328 用 offset -1，feedback-textarea:406 是
-   outline + border-color 双保险 ≈ 2px 粗）。按桌面既有的「两种语言」分派：
+/* 同族（设计师 0917「同类的也一并修改」）：问题卡片的选项卡 / 「其他」输入框两处
+   基础样式同为 `:focus` + 紧贴自身 1px 描边的环（offset -1）。按桌面既有的「两种语言」分派：
    输入类（光标在里面，鼠标点也算）→ 聚焦即焦点色落自身描边；按钮/卡片类 → 只给键盘，
    鼠标点击不亮。 */
 [data-host="desktop"] .option-item:focus {
@@ -3816,34 +3848,6 @@
   outline: 2px solid
     var(--cc-action-primary, var(--vscode-focusBorder, #1f2329));
   outline-offset: -2px;
-}
-
-/* 「其他」输入框 2026-11-16 起改走表单字段族（`--cc-field-*`，见下方
-   `other-text-input` 那节），焦点色不再是这里的 `--cc-border-focus`；
-   反馈输入框未点名，保持原档。 */
-[data-host="desktop"] .feedback-textarea:focus {
-  outline: none;
-  border-color: var(--cc-border-focus, var(--vscode-focusBorder, #005fb8));
-}
-
-/* ghost（提供反馈）：透明底 + --cc-text-regular #565A60（codechat approval-ghost） */
-[data-host="desktop"][data-theme="light"] .confirmation-btn-feedback {
-  background-color: transparent;
-  border-color: transparent;
-  color: #565a60;
-}
-[data-host="desktop"][data-theme="light"] .confirmation-btn-feedback:hover {
-  background-color: #eef0f3;
-  color: #565a60;
-}
-[data-host="desktop"][data-theme="dark"] .confirmation-btn-feedback {
-  background-color: transparent;
-  border-color: transparent;
-  color: #9a9ea5;
-}
-[data-host="desktop"][data-theme="dark"] .confirmation-btn-feedback:hover {
-  background-color: rgb(255 255 255 / 8%);
-  color: #9a9ea5;
 }
 
 /* 问题卡片「上一个 / 下一个」：透明底 + 1px 边框线 + 1 级字色（设计师 0922 两轮评论）。
@@ -5777,13 +5781,10 @@
     .settings-row-btn,
     .settings-modal-seg-item,
     .settings-save-btn,
-    /* 确认弹窗（她点名 `button.confirmation-btn.confirmation-btn-auto`「是，并跳过权限
-       确认」：「这里两个是的按钮也一样改」）—— 本弹窗里两颗「是…」同属这一类：
-       「是，并跳过权限确认」/「是，且不再询问：npm」，另有 Edit 越界的
-       「是，且允许本会话编辑 X/」与 ExitPlanMode 的「批准并自动接受后续修改」。
-       本弹窗其余按钮（-apply / -reject / -secondary / -feedback）未点名，暂维持
-       UA 字体，见残留清单。 */
-    .confirmation-btn-auto,
+    /* 确认弹窗「更多允许选项」菜单里的选项（原 .confirmation-btn-auto 那一档，现收在
+       主按钮右侧的 ▾ 里）：`<button>` 同样不继承页面字体，跟上面几个弹层一样点名。 */
+    .confirmation-more-item,
+    .confirmation-more-btn,
     /* 预览面板地址栏输入框（0922 评论：`input.preview-pane-address`
        「预览这里输入连接后，激活文字会抖一下，希望不要抖」）—— 输入框不继承页面
        字体族，与显示态的 `span.preview-pane-url` 同串 URL 墨迹宽不一致，回车提交
@@ -8444,8 +8445,10 @@
   border-color: transparent;
   opacity: 1;
 }
-[data-host="desktop"][data-theme="dark"] .file-pane-edit-action--primary:disabled,
-[data-host="desktop"][data-theme="dark"] .file-pane-edit-action--primary:disabled:hover {
+[data-host="desktop"][data-theme="dark"]
+  .file-pane-edit-action--primary:disabled,
+[data-host="desktop"][data-theme="dark"]
+  .file-pane-edit-action--primary:disabled:hover {
   background: rgb(255 255 255 / 8%);
   color: rgb(255 255 255 / 45%);
 }

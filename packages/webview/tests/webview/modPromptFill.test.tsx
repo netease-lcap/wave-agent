@@ -119,7 +119,7 @@ describe("desktop mod $.prompt.fill", () => {
     ]);
   });
 
-  it("审批卡片占着键时不填，答 filled: false（场景 5）", () => {
+  it("审批卡在流里时输入框照常可用，照常填得进去（场景 5）", () => {
     const { vscode } = renderDesktop();
     sendCommand("showConfirmation", {
       confirmationId: "conf_1",
@@ -130,13 +130,14 @@ describe("desktop mod $.prompt.fill", () => {
 
     sendHostMessage(fillMessage());
 
-    // 输入框此刻被 dialog 盖着，填进去用户也看不见 —— 按填不上作答。
-    expect(input().textContent).toBe("");
+    // 确认卡长在消息流里、不压输入区（spec ui/confirm-ui.md「确认卡长在消息流
+    // 里」），所以这里与没有确认时完全一样：草稿进框、不进 sendMessage。
+    expect(input()).toHaveTextContent("先跑一遍测试");
     expect(vscode.postMessage).not.toHaveBeenCalledWith(
       expect.objectContaining({ command: "sendMessage" }),
     );
     expect(fillReplies(vscode)).toEqual([
-      { command: "modPromptFillResult", requestId: "fill-1", filled: false },
+      { command: "modPromptFillResult", requestId: "fill-1", filled: true },
     ]);
   });
 

@@ -705,8 +705,7 @@ export interface MessageListProps {
    * `.jump-to-bottom-anchor`。那颗按钮属于「输入框上方」这一层，不参与消息流的
    * 布局 —— 住在滚动内容里时它的位置会随内容高度走（聚焦视图收起一轮折叠卡就
    * 压到折叠卡上）。portal 到锚点后，CSS 用 `bottom: 100%` 贴在它上沿。
-   * 不挂 `.input-area-container` 内部：那个容器在确认卡模式下带
-   * `overflow: hidden`，会把这一层裁掉。缺席 = 不渲染（锚点还没挂载）。
+   * 缺席 = 不渲染（锚点还没挂载）。
    */
   jumpToBottomHost?: HTMLElement | null;
   queuedMessages?: QueuedMessage[];
@@ -808,6 +807,20 @@ export interface MessageListProps {
    * ecosystem/plugin-mods.md「工具行下面的一行」）。缺席 = 没有插件在贴。
    */
   modNotices?: Record<string, string>;
+  /**
+   * 待确认卡（spec ui/confirm-ui.md「确认卡长在消息流里」）：作为消息流的
+   * **最后一行**渲染在虚拟行之后，随列表一起滚。缺席 = 没有待确认。
+   *
+   * 它不走虚拟行那一套（不做行测量、不进 focusItems、不进大纲与折叠分组）：
+   * 它永远在最后一行且只有一张，直接挂在列里的流内节点上就够，也省掉「可变高
+   * 的自滚区被测量」这类麻烦。
+   */
+  confirmationRow?: React.ReactNode;
+  /**
+   * 当前这张卡的 id：换了 id（队列里前一条答完、下一条接上来）列表要跟着滚到
+   * 新卡；同一 id 的重渲染不动滚动位置（spec 场景 4）。
+   */
+  pendingConfirmationId?: string;
 }
 
 export interface MessageProps {
@@ -892,6 +905,13 @@ export interface MessageInputProps {
     images?: Array<{ data: string; mediaType: string }>,
   ) => void;
   isStreaming: boolean;
+  /**
+   * 有一张待确认卡正挂在消息流里（spec ui/confirm-ui.md「确认卡长在消息流里」
+   * 场景 3）。待确认期间本轮仍在跑（`isStreaming` 为真），但输入框是常驻可用的，
+   * 右边那颗键要是「停止」就变成「打好的字没地方发」；这时显示「发送」，中止本轮
+   * 交给卡内「拒绝」与输入框 Esc。
+   */
+  hasPendingConfirmation?: boolean;
   onAbortMessage: () => void;
   onSubmitQueuedEdit?: (
     id: string,

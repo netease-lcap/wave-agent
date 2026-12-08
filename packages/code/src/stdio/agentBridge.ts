@@ -25,6 +25,7 @@ import {
   type SerializableWorkflowRun,
   type Message,
   type PermissionDecision,
+  OPERATION_CANCELLED_BY_USER,
   type PermissionMode,
   type ToolPermissionContext,
   type McpServerStatus,
@@ -2610,6 +2611,28 @@ export class AgentBridge {
     sessionId?: string,
   ): Promise<null> {
     const entry = this.requireSession(sessionId);
+    // 中断 = 这一轮作废，挂在它身上的待审批也一起作废（spec ui/confirm-ui.md
+    // 边界「中断本轮之后那张卡会残留吗」）。卡片现在各家都画在消息流里，不收就是
+    // 一张「本轮已经结束、卡还在等」的僵尸卡；手机那页尤其明显 —— 它的卡靠
+    // 「重读待审批」收，而这张表是它读的真相，不在这里删表里就一直留着一条没人
+    // 会再答的请求。广播 `permissionResolved` 与「别处答完」同一条路径（撤卡
+    // 幂等，本端自己已经撤过的客户端不会多出任何可见变化）。
+    //
+    // promise 也必须答掉：`toolManager.execute` 正 await 它，不 resolve 的话这次
+    // 工具调用永远停在「跑着」，而回合的收尾（上下文落盘、turn 结束、队列续跑）
+    // 全排在那个 await 之后 —— 中断看着生效了，会话却卡在半轮里。答案按「用户中止」
+    // 给（`deny` + 那句取消文案），与点掉卡片同一语义，遥测照旧记成 user_abort。
+    // 待审批记录的 `sessionId` 就是 `ctx.registeredSessionId`（= `agent.sessionId`），
+    // 而 `sessions` 也按它做键 —— 走到这里的 `sessionId` 正是这个键。
+    for (const [requestId, pending] of [...this.pendingPermissions]) {
+      if (pending.sessionId !== sessionId) continue;
+      this.pendingPermissions.delete(requestId);
+      pending.resolve({
+        behavior: "deny",
+        message: OPERATION_CANCELLED_BY_USER,
+      });
+      this.emit("permissionResolved", { requestId }, sessionId);
+    }
     entry.agent.abortMessage(params);
     return null;
   }
