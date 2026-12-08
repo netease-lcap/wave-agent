@@ -189,7 +189,7 @@ export interface WaveConfiguration {
    * Whether the seven core tools (`Read` / `Glob` / `Grep` / `Bash` /
    * `PowerShell` / `Write` / `Edit`) are pooled into the REPL as well, instead of
    * being declared directly. Unset follows the code default constant
-   * (REPL_CORE_TOOLS_DEFAULT_ENABLED = off), and it has no effect while
+   * (REPL_CORE_TOOLS_DEFAULT_ENABLED = on), and it has no effect while
    * `enableRepl` is off — the master switch decides whether a pool exists at all.
    */
   enableReplCoreTools?: boolean;
@@ -325,7 +325,7 @@ export interface UserPreferenceSettings {
   /**
    * 是否把七个核心工具（`Read` / `Glob` / `Grep` / `Bash` / `PowerShell` /
    * `Write` / `Edit`）收进 REPL（settings.json 顶层 `enableReplCoreTools`，
-   * 缺省为**关**）。总开关 `enableRepl` 不进设置页——它默认开、回退只走服务端
+   * 缺省为**开**）。总开关 `enableRepl` 不进设置页——它默认开、回退只走服务端
    * 下发或手改配置，所以这一行不因 `enableRepl: false` 置灰（spec
    * core/repl-tool.md 边界说明「设置页只露二级开关」）。
    */

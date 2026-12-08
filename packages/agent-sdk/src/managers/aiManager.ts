@@ -68,6 +68,7 @@ import { readFile } from "node:fs/promises";
 import * as path from "node:path";
 import {
   EDIT_TOOL_NAME,
+  REPL_TOOL_NAME,
   TASK_UPDATE_TOOL_NAME,
   WRITE_TOOL_NAME,
 } from "../constants/tools.js";
@@ -84,7 +85,11 @@ import {
   parseTokenBudgetTarget,
 } from "./turnBudgetLedger.js";
 import type { ToolManager } from "./toolManager.js";
-import type { ToolContext, ReadFileState } from "../tools/types.js";
+import type {
+  ToolCallGate,
+  ToolContext,
+  ReadFileState,
+} from "../tools/types.js";
 import type { MessageManager } from "./messageManager.js";
 import type { BackgroundTaskManager } from "./backgroundTaskManager.js";
 import {
@@ -2063,6 +2068,21 @@ export class AIManager {
     // this loop appends itself.
     const forkApiType = resolveApiType(modelConfig.capabilities);
 
+    // One gate for the whole fork: the loop judges each top-level call with it,
+    // and `executeForkTool` hands it to the calls a script makes, so the rule a
+    // fork runs under does not depend on how deep the call sits.
+    const gate: ToolCallGate | undefined = options.canUseTool
+      ? (name, args) =>
+          options.canUseTool!(name, args)
+            ? { allow: true }
+            : {
+                allow: false,
+                message:
+                  options.deniedToolMessage ??
+                  "Tool use is not allowed in this context",
+              }
+      : undefined;
+
     let totalUsage: ForkLoopResult["usage"];
     let content: string | undefined;
 
@@ -2141,7 +2161,7 @@ export class AIManager {
           const name = toolCall.function?.name || "";
           const args = this.parseForkToolArgs(toolCall.function?.arguments);
           let toolContent: string;
-          if (options.canUseTool && options.canUseTool(name, args)) {
+          if (gate && gate(name, args).allow) {
             toolContent = await this.executeForkTool(
               name,
               args,
@@ -2149,6 +2169,7 @@ export class AIManager {
               sessionId,
               abortSignal,
               forkReadFileState,
+              gate,
             );
           } else {
             toolContent =
@@ -2276,6 +2297,11 @@ export class AIManager {
    * conditional-rule triggering), no messageId (no file-history snapshots),
    * and no background task manager (commands run in the foreground). Only
    * gate-approved tool names reach this path.
+   *
+   * `gate` rides along so the calls a script makes from here are judged one by
+   * one: approving `REPL` approves a script, and the script can reach the whole
+   * pool (`ToolManager.executeTool` runs the gate for every call it re-enters
+   * on).
    */
   private async executeForkTool(
     name: string,
@@ -2284,6 +2310,7 @@ export class AIManager {
     sessionId: string | undefined,
     abortSignal: AbortSignal | undefined,
     readFileState: ToolContext["readFileState"],
+    gate?: ToolCallGate,
   ): Promise<string> {
     const plugin = this.toolManager.getTools().find((t) => t.name === name);
     if (!plugin) {
@@ -2298,6 +2325,7 @@ export class AIManager {
       readFileState,
       onShortResultUpdate: () => {},
       onCwdChange: () => {},
+      ...(gate ? { toolCallGate: gate } : {}),
     };
     try {
       const result = await plugin.execute(args, context);
@@ -4480,7 +4508,12 @@ ${question}`;
       // Plan panel refresh (spec: 计划文件更新后刷新计划面板): a successful
       // Write/Edit of the plan file broadcasts the new content so hosts can
       // update an already-open plan panel without waiting for ExitPlanMode.
-      await this.notifyPlanFileUpdate(toolName, toolArgs, toolResult.success);
+      await this.notifyPlanFileUpdate(
+        toolName,
+        toolArgs,
+        toolResult.success,
+        toolResult.data,
+      );
       return {
         ok: toolResult.success,
         toolInput: toolArgs,
@@ -4528,23 +4561,29 @@ ${question}`;
    * "the write that was allowed" and "the write that refreshes the panel" stay
    * the same set. The path is only set while plan mode is active, so post-exit
    * writes can't reach the panels.
+   *
+   * The write may arrive as a top-level `Write`/`Edit` or, with core tools pooled
+   * behind `REPL`, as a `REPL` call whose script wrote the plan file — see
+   * `planFileWriteTargets`.
    */
   private async notifyPlanFileUpdate(
     toolName: string,
     toolArgs: Record<string, unknown>,
     success: boolean,
+    data?: unknown,
   ): Promise<void> {
     if (!success) return;
-    if (toolName !== WRITE_TOOL_NAME && toolName !== EDIT_TOOL_NAME) return;
-
-    const targetPath = toolArgs.file_path;
-    if (typeof targetPath !== "string" || targetPath.trim() === "") return;
 
     const planFilePath = this.container
       .get<PermissionManager>("PermissionManager")
       ?.getPlanFilePath();
     if (!planFilePath) return;
-    if (path.resolve(targetPath) !== path.resolve(planFilePath)) return;
+
+    const resolvedPlanPath = path.resolve(planFilePath);
+    const wrotePlanFile = planFileWriteTargets(toolName, toolArgs, data).some(
+      (target) => path.resolve(target) === resolvedPlanPath,
+    );
+    if (!wrotePlanFile) return;
 
     try {
       const content = await readFile(planFilePath, "utf8");
@@ -4556,4 +4595,46 @@ ${question}`;
       );
     }
   }
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * The file paths a finished tool call wrote through.
+ *
+ * A top-level `Write`/`Edit` reports its target on the parameters. With core
+ * tools pooled behind `REPL` (`enableReplCoreTools`) the same write runs inside a
+ * script, so the top-level name is `REPL` and the paths live in its structured
+ * result — the `fileOps` the transcript, the file panel and the produced-files
+ * card read (`tools/resultData/repl.ts`).
+ *
+ * Claude Code needs no such branch in its plan-file check: its code mode keeps
+ * `Write`/`Edit` as flat tools and lists both among the REPL primitives
+ * (`0511-10642B-yWa.js:416-417`: `Read`, `Glob`, `Grep`, `Bash`,
+ * `PowerShell`, `NotebookEdit` + `Write`, `Edit`), so a plan write always
+ * arrives under its own name. Ours is pooled, hence this adapter.
+ */
+function planFileWriteTargets(
+  toolName: string,
+  toolArgs: Record<string, unknown>,
+  data: unknown,
+): string[] {
+  if (toolName === WRITE_TOOL_NAME || toolName === EDIT_TOOL_NAME) {
+    const targetPath = toolArgs.file_path;
+    return typeof targetPath === "string" && targetPath.trim() !== ""
+      ? [targetPath]
+      : [];
+  }
+  if (toolName !== REPL_TOOL_NAME) return [];
+  const fileOps = isRecord(data) ? data.fileOps : undefined;
+  if (!Array.isArray(fileOps)) return [];
+  const targets: string[] = [];
+  for (const op of fileOps) {
+    if (!isRecord(op) || op.kind !== "write") continue;
+    const opPath = op.path;
+    if (typeof opPath === "string" && opPath.trim() !== "")
+      targets.push(opPath);
+  }
+  return targets;
 }

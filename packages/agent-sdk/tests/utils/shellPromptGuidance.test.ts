@@ -10,7 +10,16 @@
 import { describe, expect, it } from "vitest";
 import { subagents } from "../../src/builtin/subagents.js";
 import {
+  GREP_TOOL_NAME,
+  POWERSHELL_TOOL_NAME,
+  READ_TOOL_NAME,
+  REPL_TOOL_NAME,
+} from "../../src/constants/tools.js";
+import { toolExpression } from "../../src/repl/catalog.js";
+import {
   renderShellGuidance,
+  READ_GUIDE_TOKEN,
+  READ_INLINE_TOKEN,
   SHELL_RESTRICTIONS_TOKEN,
   SHELL_SEARCH_BULLETS_TOKEN,
   SHELL_SEARCH_INLINE_TOKEN,
@@ -18,6 +27,11 @@ import {
 
 const explore = subagents["subagents/explore.md"];
 const plan = subagents["subagents/plan.md"];
+const generalPurpose = subagents["subagents/general-purpose.md"];
+const vision = subagents["subagents/vision.md"];
+
+/** The character a script call is written with, so the expectations do not escape it. */
+const BT = "`";
 
 describe("renderShellGuidance", () => {
   it("renders an empty placeholder set as a no-op", () => {
@@ -43,6 +57,60 @@ describe("renderShellGuidance", () => {
     );
 
     expect(rendered).toBe("using Glob / Grep and Read to look around");
+  });
+});
+
+describe("Explore / general-purpose prompt, with the core tools pooled", () => {
+  /** `await tools.Grep({...})` — the call form the pooled session accepts. */
+  const scriptCall = (name: string, args: string) =>
+    `${BT}await ${toolExpression(name)}(${args})${BT}`;
+
+  it("names the script form instead of a flat tool the session would refuse", () => {
+    const rendered = renderShellGuidance(explore, "bash", true);
+
+    expect(rendered).toContain(
+      `- Once you know the file, read it with ${scriptCall(READ_TOOL_NAME, "{ file_path }")} rather than paging through search hits`,
+    );
+    expect(rendered).toContain(scriptCall(GREP_TOOL_NAME, "{ pattern, path }"));
+    // Both flat forms are calls this session would refuse.
+    expect(rendered).not.toContain(
+      "- Use Read when you know the specific file path you need to read",
+    );
+    expect(rendered).not.toContain("- Use `find` in Bash for file-name");
+  });
+
+  it("still names the shell, in the form a script can run it", () => {
+    expect(renderShellGuidance(explore, "powershell", true)).toContain(
+      scriptCall(POWERSHELL_TOOL_NAME, '{ command: "..." }'),
+    );
+  });
+
+  it("renders the inline read fragment of general-purpose / vision as a script call", () => {
+    for (const text of [generalPurpose, vision]) {
+      expect(renderShellGuidance(text, "bash", true)).toContain(
+        `${scriptCall(READ_TOOL_NAME, "{ file_path }")} in the ${REPL_TOOL_NAME} script`,
+      );
+      // Unpooled sessions still name the flat tool.
+      expect(renderShellGuidance(text, "bash")).toContain(READ_TOOL_NAME);
+    }
+  });
+
+  it("leaves no placeholder behind in either mode", () => {
+    for (const kind of ["bash", "powershell", "none"] as const) {
+      for (const pooled of [false, true]) {
+        for (const text of [explore, plan, generalPurpose, vision]) {
+          expect(renderShellGuidance(text, kind, pooled)).not.toMatch(
+            /\{\{WAVE_/,
+          );
+        }
+      }
+    }
+  });
+
+  it("keeps the new read tokens in the builtin content", () => {
+    expect(explore).toContain(READ_GUIDE_TOKEN);
+    expect(generalPurpose).toContain(READ_INLINE_TOKEN);
+    expect(vision).toContain(READ_INLINE_TOKEN);
   });
 });
 

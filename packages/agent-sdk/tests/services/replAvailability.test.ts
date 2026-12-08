@@ -37,8 +37,8 @@ describe("replAvailability", () => {
     expect(REPL_DEFAULT_ENABLED).toBe(true);
   });
 
-  it("should default the core-tool switch to off", () => {
-    expect(REPL_CORE_TOOLS_DEFAULT_ENABLED).toBe(false);
+  it("should default the core-tool switch to on", () => {
+    expect(REPL_CORE_TOOLS_DEFAULT_ENABLED).toBe(true);
   });
 
   it("should follow the code default when no workdir is given", () => {
@@ -119,15 +119,15 @@ describe("replAvailability", () => {
   });
 
   describe("isReplCoreToolsEnabled", () => {
-    it("should default to off", () => {
+    it("should default to on", () => {
       local(null);
-      expect(isReplCoreToolsEnabled(WORKDIR)).toBe(false);
-      expect(isReplCoreToolsEnabled(undefined)).toBe(false);
+      expect(isReplCoreToolsEnabled(WORKDIR)).toBe(true);
+      expect(isReplCoreToolsEnabled(undefined)).toBe(true);
     });
 
     it("should follow settings.json", () => {
-      local({ enableReplCoreTools: true });
-      expect(isReplCoreToolsEnabled(WORKDIR)).toBe(true);
+      local({ enableReplCoreTools: false });
+      expect(isReplCoreToolsEnabled(WORKDIR)).toBe(false);
     });
 
     it("should prefer remote managed settings over local settings", () => {
