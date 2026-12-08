@@ -80,23 +80,29 @@ export type FocusRow =
  */
 export interface FocusLive {
   /**
-   * What the turn is doing right now: `Running Bash…` while a call is in
-   * flight, `Thinking…` otherwise (model reasoning, between two calls, nothing
-   * sent yet in this turn, an automatic compaction in between).
+   * What the open segment is about: the last call in it that has actually
+   * started executing (`Bash`), `Thinking` otherwise (model reasoning, the
+   * parameters of a call still streaming in, nothing sent yet in this turn, an
+   * automatic compaction in between).
+   *
+   * It names the last call, not the one running right now: once a call is done
+   * the line keeps saying it, and only the next call — or a paragraph that
+   * lands, which closes the segment — changes it (spec ui/focus-view.md 场景 2,
+   * 2026-12-15). Same judgement as the webview's folded card header.
    *
    * Always set while the round is live. It is a row of its own at the bottom of
-   * the message list (`● Running Bash…`, same `● ` marker and same gray as the
-   * summary line it settles into) — not the `✻` state row below the list,
-   * whose label is the constant `Working` and never changes with this.
+   * the message list (`● Bash`, same `● ` marker and same gray as the summary
+   * line it settles into) — not the `✻` state row below the list, whose label
+   * is the constant `Working` and never changes with this.
    */
   activity?: string;
   /**
-   * The tool that is still running, when the turn is inside a call; absent when
-   * the wording is the resting one (`Thinking…`). The renderer needs the
-   * distinction to hold the resting label for a minimum dwell (spec
+   * The last call that started executing in the open segment; absent while the
+   * segment has none (the wording is the resting `Thinking`). The renderer
+   * needs the distinction to hold the resting label for a minimum dwell (spec
    * ui/focus-view.md 场景 5) without comparing rendered strings.
    */
-  runningTool?: string;
+  lastTool?: string;
 }
 
 export interface FocusProjection {
@@ -306,9 +312,17 @@ const projectRound = (
   let segmentToolCalls = 0;
   let segmentFailures = 0;
   let segmentHasReasoning = false;
-  let liveTool: string | undefined;
+  /**
+   * The last call of the open segment that has started executing: the live line
+   * names it, and keeps naming it after it is done. Reset when the segment
+   * closes — those calls are in the segment's summary by then, and the segment
+   * after the paragraph starts from its own emptiness, like every webview card
+   * has its own header.
+   */
+  let lastTool: string | undefined;
 
   const closeSegment = () => {
+    lastTool = undefined;
     if (segment.length === 0) return;
     // The first block of the segment keys the row, so appending more process
     // blocks afterwards can never mint a second row for the same segment.
@@ -346,12 +360,21 @@ const projectRound = (
         } else if (block.type === "reasoning" && block.content.trim() !== "") {
           segmentHasReasoning = true;
         }
-        // Only a call that is still running changes what the turn is doing;
-        // once it is done the turn is back to thinking until the next call.
-        liveTool =
-          pending && block.type === "tool" && block.name
-            ? block.name
-            : undefined;
+        // The line names the last call that has actually started executing. A
+        // call whose parameters are still streaming has nothing to name yet:
+        // naming it here would change the label twice per call — bare name
+        // first, name plus params once the call runs — which is the width jump
+        // the webview's card header was reported for (2026-12-15, same
+        // judgement here). A call that is done keeps the label: no falling back
+        // to `Thinking` between two calls.
+        if (
+          block.type === "tool" &&
+          block.name &&
+          block.stage !== "start" &&
+          block.stage !== "streaming"
+        ) {
+          lastTool = block.name;
+        }
         return;
       }
 
@@ -373,9 +396,11 @@ const projectRound = (
           // tool block is (`!cmd` runs for as long as it runs). Nothing about
           // it can be printed yet — it has no output, and `<Static>` cannot
           // correct a row — so it waits, and the live line reports what the
-          // user's own command is doing instead of "Thinking…".
+          // user's own command is doing instead of "Thinking".
           if (pending) {
-            if (block.type === "tool" && block.name) liveTool = block.name;
+            // A `!cmd` in flight is the last call that started executing here,
+            // and the line names it instead of "Thinking".
+            if (block.type === "tool" && block.name) lastTool = block.name;
             return;
           }
           rows.push({
@@ -434,8 +459,8 @@ const projectRound = (
     live: {
       // A running round always has an activity: the line must never go blank
       // between two calls, only change what it says.
-      activity: liveTool ? `Running ${liveTool}…` : "Thinking…",
-      runningTool: liveTool,
+      activity: lastTool ?? "Thinking",
+      lastTool,
     },
   };
 };
@@ -450,7 +475,7 @@ const projectRound = (
  *   final; a settled round's rows never change, and a running round only adds
  *   at the end — that is what lets `<Static>` keep its frozen prefix.
  * - `live` is the activity line of the round that is still running
- *   (`Running Bash…` / `Thinking…`). Empty once that round settles; the body
+ *   (`Bash` / `Thinking`). Empty once that round settles; the body
  *   stays off screen until each text block ends.
  */
 export const projectFocusView = ({

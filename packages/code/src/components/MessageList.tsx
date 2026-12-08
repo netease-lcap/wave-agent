@@ -44,8 +44,8 @@ export interface MessageListProps {
  * The thinking fallback is a noun ("Thought process", the webview's
  * 「思考过程」), not the participle "Thinking": this line is printed when the
  * segment has *settled*, so present tense reads as if the model were still
- * reasoning. The participle belongs to the live line only (the focus view's
- * `Running Bash…` / `Thinking` row below).
+ * reasoning. The call name belongs to the live line only (the focus view's
+ * `Bash` / `Thinking` row below).
  */
 const foldLabel = (row: FocusRow & { kind: "fold" }): string => {
   const base =
@@ -111,12 +111,12 @@ export const MessageList = React.memo(
     // re-layout at the wider width — leaving a block of blank rows between
     // the last message and the input box on session restore.
     const { columns } = useTerminalSize();
-    // 回落到兜底那句要挂满最低时长：几十毫秒就执行完的工具不会让这条文案闪一下
-    // （spec ui/focus-view.md 场景 5）。判据用 projection 的结构（有没有在跑的
-    // 工具），不比渲染出来的字符串。
+    // 回落到兜底那句要挂满最低时长：这一段刚打印完，用户不该看到这条文案闪一下
+    // （spec ui/focus-view.md 场景 5）。判据用 projection 的结构（这一段里有没有
+    // 已经开始执行的工具），不比渲染出来的字符串。
     const liveActivity = useMinDwellText(
       focusProjection?.live.activity,
-      focusProjection?.live.runningTool === undefined,
+      focusProjection?.live.lastTool === undefined,
     );
 
     const welcomeMessage = (
@@ -356,12 +356,13 @@ export const MessageList = React.memo(
           )
         )}
 
-        {/* Focus view's whole dynamic zone: the one line saying what this round
-            is doing (`Running Bash…` / `Thinking`). It changes with every tool
-            call, so it must stay out of `<Static>` — printing it as history
-            would freeze the first label on screen forever. No `✻` here: that
-            belongs to `LoadingIndicator`'s row below, which keeps the token
-            count and the abort hint still.
+        {/* Focus view's whole dynamic zone: the one line saying what this
+            segment is about (`Bash` / `Thinking` — the last call that started
+            executing in it, kept after the call is done). It changes with every
+            tool call, so it must stay out of `<Static>` — printing it as
+            history would freeze the first label on screen forever. No `✻`
+            here: that belongs to `LoadingIndicator`'s row below, which keeps
+            the token count and the abort hint still.
             The `● ` lead is the settled row's own marker (`● 1 tool call`, see
             the "fold" case above) and the tool blocks' own mark: same glyph,
             same two columns, so the line does not jump sideways when it settles.

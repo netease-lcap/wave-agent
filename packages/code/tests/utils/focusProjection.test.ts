@@ -163,10 +163,10 @@ describe("projectFocusView", () => {
     });
 
     // A row printed now would freeze with no output and no way to correct it,
-    // so only the echoed command is on screen; the activity line carries the
-    // rest instead of falling back to "Thinking…".
+    // so only the echoed command is on screen; the activity line names it
+    // instead of falling back to "Thinking".
     expect(kinds(rows)).toEqual(["question"]);
-    expect(live).toEqual({ activity: "Running Bash…", runningTool: "Bash" });
+    expect(live).toEqual({ activity: "Bash", lastTool: "Bash" });
   });
 
   it("prints no fold line for a round that called no tools and thought nothing", () => {
@@ -254,7 +254,7 @@ describe("projectFocusView", () => {
     // Printing it now would freeze a row the upload has not earned yet; until
     // it lands it is process, and the open segment is what the live zone shows.
     expect(kinds(rows)).toEqual(["question"]);
-    expect(live.activity).toBe("Running SendUserFile…");
+    expect(live.activity).toBe("SendUserFile");
   });
 
   it("folds a compaction block without counting it as a call", () => {
@@ -443,13 +443,10 @@ describe("projectFocusView", () => {
     // all this round has printed so far, and the paragraph that is still being
     // written is not on screen at all (only the state line is).
     expect(kinds(whileRunning.rows)).toEqual(["question"]);
-    // `runningTool` rides along so the renderer can hold the resting label for
+    // `lastTool` rides along so the renderer can hold the resting label for
     // a minimum dwell without comparing rendered strings (spec ui/focus-view.md
     // 场景 5).
-    expect(whileRunning.live).toEqual({
-      activity: "Running Bash…",
-      runningTool: "Bash",
-    });
+    expect(whileRunning.live).toEqual({ activity: "Bash", lastTool: "Bash" });
 
     const settled = projectFocusView({
       messages: [
@@ -477,7 +474,7 @@ describe("projectFocusView", () => {
     // live row never goes blank: it names the activity, while the state row
     // below keeps "tokens | Esc to abort" still.
     expect(kinds(rows)).toEqual(["question"]);
-    expect(live).toEqual({ activity: "Thinking…" });
+    expect(live).toEqual({ activity: "Thinking" });
   });
 
   it("prints a segment's summary only once the paragraph behind it lands", () => {
@@ -502,7 +499,9 @@ describe("projectFocusView", () => {
     // live activity line below.
     expect(kinds(whileWriting.rows)).toEqual(["question", "text"]);
     expect(foldCalls(whileWriting.rows)).toEqual([]);
-    expect(whileWriting.live).toEqual({ activity: "Thinking…" });
+    // The segment is still open, so the line still names its last call — the
+    // paragraph that lands below is what takes it away, not the call ending.
+    expect(whileWriting.live).toEqual({ activity: "Read", lastTool: "Read" });
 
     // The pass in which the paragraph lands prints both, summary first.
     const landed = projectFocusView({
@@ -511,7 +510,8 @@ describe("projectFocusView", () => {
     });
     expect(kinds(landed.rows)).toEqual(["question", "text", "fold", "text"]);
     expect(foldCalls(landed.rows)).toEqual([1]);
-    expect(landed.live).toEqual({ activity: "Thinking…" });
+    // That paragraph closes the segment, so the line starts over empty.
+    expect(landed.live).toEqual({ activity: "Thinking" });
   });
 
   it("leaves the trailing segment of a running round open", () => {
@@ -525,7 +525,62 @@ describe("projectFocusView", () => {
 
     // The count would still grow, and a printed count cannot be rewritten.
     expect(kinds(rows)).toEqual(["question"]);
-    expect(live.activity).toBe("Running Read…");
+    expect(live.activity).toBe("Read");
+  });
+
+  it("names a call only once it runs, and keeps naming it after", () => {
+    // Parameters still streaming: the call has not started, so there is
+    // nothing to name — naming it here would change the label twice per call
+    // (bare name first, name once it runs), the width jump the webview's card
+    // header was reported for (2026-12-15).
+    const starting = projectFocusView({
+      messages: [
+        prompt("跑"),
+        assistant("a1", [tool("Bash", { stage: "start" })]),
+      ],
+      isStreaming: true,
+    });
+    expect(starting.live).toEqual({ activity: "Thinking" });
+
+    const streaming = projectFocusView({
+      messages: [
+        prompt("跑"),
+        assistant("a1", [tool("Bash", { stage: "streaming" })]),
+      ],
+      isStreaming: true,
+    });
+    expect(streaming.live).toEqual({ activity: "Thinking" });
+
+    // Executing: named once, with nothing left to add.
+    const executing = projectFocusView({
+      messages: [
+        prompt("跑"),
+        assistant("a1", [tool("Bash", { stage: "running" })]),
+      ],
+      isStreaming: true,
+    });
+    expect(executing.live).toEqual({ activity: "Bash", lastTool: "Bash" });
+
+    // Done, and the model reasons again: the line keeps the call instead of
+    // falling back — the next call, or the paragraph that closes the segment,
+    // is what changes it.
+    const done = projectFocusView({
+      messages: [
+        prompt("跑"),
+        assistant("a1", [tool("Bash"), reasoning("琢磨中", "streaming")]),
+      ],
+      isStreaming: true,
+    });
+    expect(done.live).toEqual({ activity: "Bash", lastTool: "Bash" });
+
+    const next = projectFocusView({
+      messages: [
+        prompt("跑"),
+        assistant("a1", [tool("Bash"), tool("Read", { stage: "running" })]),
+      ],
+      isStreaming: true,
+    });
+    expect(next.live).toEqual({ activity: "Read", lastTool: "Read" });
   });
 
   it("keeps the settled rows as the prefix of the next projection", () => {
@@ -553,7 +608,7 @@ describe("projectFocusView", () => {
     expect(kinds(later.rows.slice(first.rows.length))).toEqual(["question"]);
     // The paragraph in flight is not projected anywhere until it ends; the line
     // only says what the turn is doing.
-    expect(later.live).toEqual({ activity: "Thinking…" });
+    expect(later.live).toEqual({ activity: "Thinking" });
   });
 
   it("anchors each round's rows on that round's last message", () => {

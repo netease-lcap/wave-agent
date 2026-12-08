@@ -28,7 +28,7 @@ describe("LoadingIndicator", () => {
     const { lastFrame } = render(<LoadingIndicator isLoading />);
     const frame = lastFrame() ?? "";
     // A constant label, never the activity word: what the turn is doing is the
-    // message list's own row (`Running Bash…` / `Thinking`), and a label that
+    // message list's own row (`Bash` / `Thinking`), and a label that
     // changed with it shoved the count and the hint around.
     expect(frame).toMatch(/^\S Working \| Esc to abort$/u);
     expect(frame).not.toContain("Thinking");

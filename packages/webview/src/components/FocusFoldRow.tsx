@@ -95,13 +95,15 @@ function useLiveElapsedSeconds(
 const LIVE_LABEL_MIN_DWELL_MS = 650;
 
 /**
- * 进行态卡头文案：回落到兜底（「正在思考」）前至少挂 650ms，进入新的进行态立即跟。
+ * 进行态卡头文案：换成兜底（「正在思考」/「正在压缩」）前至少挂 650ms，进入新的
+ * 进行态立即跟。
  *
- * 只有「往回落到兜底」这一侧要等 —— 工具一开始跑就显示它的名字，两个工具之间
- * 直接从前一个名字跳到后一个，都不延迟（与参考实现的 `isAdvance` 同向；那边另有
- * `isRetreat` 按步序列判回退，这边没有步序列这个维度 —— 卡头只有「当前在跑的那
- * 一个」—— 活跃态之间的切换一律按前进处理）。切结算态不走这条：卡片身份变了，
- * 那一帧立即换。
+ * 只有「换成兜底」这一侧要等 —— 工具一开始跑就显示它的名字，两个工具之间直接从前
+ * 一个名字跳到后一个，都不延迟（与参考实现的 `isAdvance` 同向；那边另有
+ * `isRetreat` 按步序列判回退，这边没有步序列这个维度 —— 卡头只有「最后一个开始
+ * 执行的工具」）。工具摘要一旦出现就不再回落（2026-12-15 拍板），所以这条兜底路径
+ * 实际只剩「这张卡还没有工具」那一段（压缩开始 / 结束会在这两句之间切）。切结算态
+ * 不走这条：卡片身份变了，那一帧立即换。
  */
 function useMinDwellLabel(target: string, live: boolean, atRest: boolean) {
   const [shown, setShown] = useState(target);
@@ -157,16 +159,17 @@ export const FocusFoldRow: React.FC<FocusFoldRowProps> = ({
     item.live ? item.liveStartedAt : undefined,
   );
   const meta = item.live ? liveMeta(elapsedSeconds) : foldMeta(item);
-  // 回落到兜底那一侧要挂满最低时长：几十毫秒就执行完的工具不会让卡头闪一下
-  // （spec ui/focus-view.md 场景 3）。
+  // 只剩兜底文案（「正在思考」/「正在压缩」）要挂满最低时长：工具摘要一旦出现就
+  // 不回落，工具跑多久都不影响卡头（spec ui/focus-view.md 场景 3）。
   const targetLabel = foldLabel(item);
   const label = useMinDwellLabel(
     targetLabel,
     item.live,
-    !item.compacting && item.runningToolLabel === undefined,
+    item.lastToolLabel === undefined,
   );
 
-  // 卡头文案在轮内会换（「正在思考」↔「Bash pnpm test」），一换宽度就跳一格，
+  // 卡头文案在轮内会换（兜底「正在思考」→ 某个工具的摘要，或换到下一个工具的
+  // 摘要），一换宽度就跳一格，
   // 右边那一段（秒数、折叠箭头）跟着瞬移。2026-12-04 用户点名「左边的文字数量
   // 变化时计时会左右移动，能搞个过渡动画吗」。这里只给文案的宽度补过渡：宽度
   // 自己从旧值插值到新值，右侧沿用原来的 flex 排布自然跟着滑过去 —— 不去动它们
@@ -266,7 +269,8 @@ export const FocusFoldRow: React.FC<FocusFoldRowProps> = ({
             排在文案之后，与 CC 桌面端一致：它的折叠箭头是内容之后的一个
             独立 shrink-0 小按钮（desktop 6.28899.6 ion-dist.asar
             assets/v1/shared-9-BGHwpAny.js 的 mF / gF），不做行尾对齐。所以
-            文案在轮内换（正在思考 ↔ 工具名 + 参数）时箭头会跟着挪一点 ——
+            文案在轮内换（兜底 → 工具摘要、或换到下一个工具的摘要）时箭头会跟着
+            挪一点 ——
             与 CC 同样接受这点，不为它另加钉死规则。挪动不是瞬移：上面那段给
             文案宽度的过渡把行尾这两段一起带着平移过去。 */}
         <QueueChevronIcon
