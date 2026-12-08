@@ -292,4 +292,33 @@ export interface ToolContext {
    * it unset is what keeps that note off when the feature is disabled.
    */
   autoMemoryDir?: string;
+  /**
+   * Per-call gate for a background fork (auto-memory extraction, compaction).
+   *
+   * A fork has nobody to ask, so its authorization is a list of allowed tools
+   * rather than the permission manager: `executeTool` runs this gate before the
+   * tool, and a call it refuses comes back as a tool result carrying `message`
+   * (never a prompt, never a throw). Set on the fork's own context *and*
+   * carried into the calls a script makes from it, which is where the real
+   * damage would otherwise happen — one `REPL` call is one gate approval, and
+   * the script inside it can reach the whole pool (`replRuntime` derives every
+   * call's context from the one it was given).
+   *
+   * Claude Code states the same rule inside the fork's permission layer: the
+   * memory-extraction gate allows `REPL`/`Poll` outright and judges everything
+   * else by name and path (`1341-36229B-HPr.js:365`).
+   */
+  toolCallGate?: ToolCallGate;
 }
+
+/** What a {@link ToolContext.toolCallGate} decides for one call. */
+export type ToolCallGate = (
+  name: string,
+  args: Record<string, unknown>,
+) =>
+  | { allow: true }
+  | {
+      allow: false;
+      /** Handed to the model as the tool result — it must say what *is* allowed. */
+      message: string;
+    };

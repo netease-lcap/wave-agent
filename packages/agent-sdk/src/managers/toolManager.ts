@@ -844,8 +844,30 @@ class ToolManager {
     const undeclared = this.undeclaredToolResult(name, context);
     if (undeclared) return undeclared;
 
-    const permissionManager =
-      this.container.get<PermissionManager>("PermissionManager");
+    // A gated context is a background fork (`ToolContext.toolCallGate`): the gate
+    // *is* its authorization, so it runs before the tool and the host's permission
+    // layer is not wired in below — a fork has nobody to ask, and asking would put
+    // a prompt behind a call the user never made. Same shape as the fork's own
+    // direct calls (`AIManager.executeForkTool` hands the tool a stripped context);
+    // this branch exists because a script's second hop re-enters here
+    // (`replRuntime.callBuiltInTool` → `execute`) and would otherwise pick the
+    // session's real permission manager back up.
+    const gate = context.toolCallGate;
+    if (gate) {
+      const verdict = gate(name, args);
+      if (!verdict.allow) {
+        logger?.debug("Tool call denied by the fork gate", { toolName: name });
+        return {
+          success: false,
+          content: verdict.message,
+          error: verdict.message,
+        };
+      }
+    }
+
+    const permissionManager = gate
+      ? undefined
+      : this.container.get<PermissionManager>("PermissionManager");
     const permissionMode = this.container.has("PermissionMode")
       ? this.container.get<PermissionMode>("PermissionMode")
       : undefined;
@@ -856,9 +878,10 @@ class ToolManager {
       : permissionMode || "default";
 
     // Enhance context with permission-related fields
-    const canUseToolCallback = this.container.has("CanUseToolCallback")
-      ? this.container.get<PermissionCallback>("CanUseToolCallback")
-      : undefined;
+    const canUseToolCallback =
+      gate || !this.container.has("CanUseToolCallback")
+        ? undefined
+        : this.container.get<PermissionCallback>("CanUseToolCallback");
 
     const enhancedContext: ToolContext = {
       ...context,

@@ -8,6 +8,8 @@ import { logger } from "../utils/globalLogger.js";
 import { isPathInside } from "../utils/pathSafety.js";
 import { formatMemoryManifest, scanMemoryFiles } from "../utils/memoryIndex.js";
 import { buildAutoMemoryExtractionPrompt } from "../prompts/autoMemoryExtraction.js";
+import { POLL_TOOL_NAME, REPL_TOOL_NAME } from "../constants/tools.js";
+import { isReplCoreToolsEnabled } from "./replAvailability.js";
 import {
   READ_ONLY_COMMANDS,
   splitBashCommand,
@@ -33,7 +35,9 @@ export const AUTO_MEMORY_DRAIN_TIMEOUT_MS = 60_000;
 const DENIED_TOOL_MESSAGE =
   "This tool call was denied during auto-memory extraction. Available tools: " +
   "Read, Grep, Glob, read-only Bash commands, and Write/Edit inside the " +
-  "memory directory only.";
+  "memory directory only. When the core tools are pooled, call them from a " +
+  `REPL script instead (\`await tools.Write({ file_path, content })\`): the ` +
+  "script is judged call by call, so the same rules apply inside it.";
 
 /**
  * Service responsible for managing the auto-memory background agent lifecycle.
@@ -226,6 +230,12 @@ export class AutoMemoryService {
     const prompt = buildAutoMemoryExtractionPrompt(
       newMessageCount,
       existingMemoriesManifest,
+      {
+        // The fork declares what the main request declares, so the prompt has to
+        // describe the same surface the model will find there — a flat "use the
+        // Write tool" is a false instruction once the seven core tools are pooled.
+        pooledCoreTools: isReplCoreToolsEnabled(workdir),
+      },
     );
 
     await this.aiManager.runAutoMemoryFork(
@@ -248,6 +258,16 @@ export class AutoMemoryService {
    * only for read-only commands (aligned with the permission manager's
    * read-only bash classification). Everything else — Bash rm, MCP tools,
    * Agent, out-of-dir writes — is denied.
+   *
+   * `REPL` and `Poll` are allowed outright: they are the carriers, not
+   * the operations. With core tools pooled (`enableReplCoreTools`) the fork's
+   * declared tools *are* `REPL` plus the non-core ones, so refusing it would leave
+   * the fork with nothing to run — the failure this gate exists to prevent.
+   * The rules above then apply to each call the script makes
+   * (`ToolContext.toolCallGate` is carried into them). Claude Code states the
+   * same rule the same way: its memory-extraction gate returns allow for the
+   * REPL (and poll) tool before judging anything by name or path
+   * (`1341-36229B-HPr.js:365`).
    */
   private isAllowedForkTool(
     name: string,
@@ -255,6 +275,10 @@ export class AutoMemoryService {
     memoryDir: string,
     workdir: string,
   ): boolean {
+    if (name === REPL_TOOL_NAME || name === POLL_TOOL_NAME) {
+      return true;
+    }
+
     if (name === "Read" || name === "Grep" || name === "Glob") {
       return true;
     }

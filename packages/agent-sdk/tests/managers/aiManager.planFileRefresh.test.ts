@@ -193,6 +193,50 @@ describe("AIManager plan file refresh", () => {
     expect(onPlanFileUpdated).toHaveBeenCalledWith("# Plan v2");
   });
 
+  it("emits when a REPL script writes the plan file through tools.Write", async () => {
+    // Pooled core tools: the top-level block is REPL, so the write exists only
+    // in the script's fileOps — the plan panel refresh has to read them.
+    vi.mocked(mockToolManager.execute).mockResolvedValue({
+      success: true,
+      content: "ok",
+      data: {
+        ok: true,
+        stdout: [],
+        fileOps: [
+          {
+            kind: "write",
+            path: PLAN_PATH,
+            tool: "Write",
+            additions: 2,
+            deletions: 0,
+          },
+        ],
+      },
+    } as never);
+    respondWithToolCall("REPL", { code: "await tools.Write({ ... })" });
+
+    await aiManager.sendAIMessage();
+
+    expect(onPlanFileUpdated).toHaveBeenCalledTimes(1);
+    expect(onPlanFileUpdated).toHaveBeenCalledWith("# Plan v2");
+  });
+
+  it("stays silent when the REPL script only reads the plan file", async () => {
+    vi.mocked(mockToolManager.execute).mockResolvedValue({
+      success: true,
+      content: "ok",
+      data: {
+        ok: true,
+        stdout: [],
+        fileOps: [{ kind: "read", path: PLAN_PATH, tool: "Read" }],
+      },
+    } as never);
+    respondWithToolCall("REPL", { code: "await tools.Read({ ... })" });
+
+    await aiManager.sendAIMessage();
+
+    expect(onPlanFileUpdated).not.toHaveBeenCalled();
+  });
   it("stays silent when Write targets another file", async () => {
     respondWithToolCall("Write", {
       file_path: "/home/user/project/src/index.ts",
