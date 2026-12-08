@@ -4,6 +4,7 @@ import React from "react";
 import { DesktopApp } from "../../src/components/DesktopApp";
 import {
   ChatApp,
+  PANEL_MAX_FILE_TABS,
   PANEL_MAX_TABS,
   prunePanelGroupCache,
 } from "../../src/components/ChatApp";
@@ -577,7 +578,7 @@ describe("ChatApp desktop panel framework", () => {
     }
   });
 
-  it("caps the slot at 9 tabs and refuses the 10th with a hint (spec 场景 15)", () => {
+  it("caps the non-file tier at 9 tabs and refuses the 10th with a hint (spec 场景 16)", () => {
     window.waveHostType = "desktop";
     const { vscode } = renderDesktop({ workdir: "/work/a" });
     const tabCount = () => document.querySelectorAll("[data-panel-tab]").length;
@@ -602,9 +603,109 @@ describe("ChatApp desktop panel framework", () => {
     expect(vscode.postMessage).toHaveBeenCalledWith(
       expect.objectContaining({
         command: "desktopShowHint",
-        text: expect.stringContaining(`${PANEL_MAX_TABS} 个面板标签`),
+        text: expect.stringContaining(`已达上限（${PANEL_MAX_TABS} 个）`),
       }),
     );
+  });
+
+  it("caps the file tier at 8 tabs and evicts the oldest one silently (spec 场景 15)", () => {
+    window.waveHostType = "desktop";
+    const rectSpy = vi
+      .spyOn(Element.prototype, "getBoundingClientRect")
+      .mockReturnValue({ width: 1000, right: 1000 } as DOMRect);
+    try {
+      const { vscode } = renderDesktop({ workdir: "/work/a" });
+      const readMessage = (path: string) =>
+        MockDataGenerator.createAssistantMessageWithTool(
+          "Reading a file.",
+          READ_TOOL_NAME,
+          JSON.stringify({ file_path: path }),
+          "done",
+        );
+      const paths = Array.from(
+        { length: PANEL_MAX_FILE_TABS + 1 },
+        (_, i) => `/work/a/src/file${i}.ts`,
+      );
+      sendCommand("updateMessages", {
+        messages: paths.map((path) => readMessage(path)),
+      });
+      expect(document.querySelectorAll(".write-tool-path")).toHaveLength(
+        paths.length,
+      );
+      for (let i = 0; i < paths.length; i++) {
+        fireEvent.click(
+          document.querySelectorAll(".write-tool-path")[i] as HTMLElement,
+        );
+      }
+
+      // 文件这一档上限 8：第 9 个打开时最早的 file0 被淘汰，其余按打开时序留原位。
+      expect(fileTabs()).toHaveLength(PANEL_MAX_FILE_TABS);
+      expect(fileTabs().map((tab) => tab.getAttribute("title"))).toEqual(
+        Array.from(
+          { length: PANEL_MAX_FILE_TABS },
+          (_, i) => `src/file${i + 1}.ts`,
+        ),
+      );
+      expect(activeFileTab()).toHaveAttribute("title", "src/file8.ts");
+      // 淘汰是静默的：不像非文件档那样给「请先关闭一个」的提示。
+      expect(vscode.postMessage).not.toHaveBeenCalledWith(
+        expect.objectContaining({ command: "desktopShowHint" }),
+      );
+    } finally {
+      rectSpy.mockRestore();
+    }
+  });
+
+  it("never evicts the active file tab when the tier is full (spec 场景 15)", () => {
+    window.waveHostType = "desktop";
+    const rectSpy = vi
+      .spyOn(Element.prototype, "getBoundingClientRect")
+      .mockReturnValue({ width: 1000, right: 1000 } as DOMRect);
+    try {
+      renderDesktop({ workdir: "/work/a" });
+      const readMessage = (path: string) =>
+        MockDataGenerator.createAssistantMessageWithTool(
+          "Reading a file.",
+          READ_TOOL_NAME,
+          JSON.stringify({ file_path: path }),
+          "done",
+        );
+      const paths = Array.from(
+        { length: PANEL_MAX_FILE_TABS + 1 },
+        (_, i) => `/work/a/src/keep${i}.ts`,
+      );
+      sendCommand("updateMessages", {
+        messages: paths.map((path) => readMessage(path)),
+      });
+      for (let i = 0; i < PANEL_MAX_FILE_TABS; i++) {
+        fireEvent.click(
+          document.querySelectorAll(".write-tool-path")[i] as HTMLElement,
+        );
+      }
+      // 点回第一个文件（激活已有的 tab，不新增），它就成了最老的**激活** tab。
+      fireEvent.click(
+        document.querySelectorAll(".write-tool-path")[0] as HTMLElement,
+      );
+      // 再打开第 9 个：最老但受保护的不淘汰，淘汰次老的 keep1。
+      fireEvent.click(
+        document.querySelectorAll(".write-tool-path")[
+          PANEL_MAX_FILE_TABS
+        ] as HTMLElement,
+      );
+
+      expect(fileTabs()).toHaveLength(PANEL_MAX_FILE_TABS);
+      expect(fileTabs().map((tab) => tab.getAttribute("title"))).toEqual([
+        "src/keep0.ts",
+        ...Array.from(
+          { length: PANEL_MAX_FILE_TABS - 2 },
+          (_, i) => `src/keep${i + 2}.ts`,
+        ),
+        "src/keep8.ts",
+      ]);
+      expect(activeFileTab()).toHaveAttribute("title", "src/keep8.ts");
+    } finally {
+      rectSpy.mockRestore();
+    }
   });
 
   it("two panels fit as tabs in one slot with a shared width (no eviction)", () => {
