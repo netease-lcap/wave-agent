@@ -1,5 +1,6 @@
 import { test, expect } from "./utils/webviewTestHarness.js";
 import { MessageInjector } from "./utils/messageInjector.js";
+import { initFocus, liveTurn } from "./utils/focusFoldFixtures.js";
 import type { Message } from "wave-agent-sdk";
 
 /**
@@ -20,45 +21,33 @@ function timestampAgo(ms: number): string {
   return new Date(Date.now() - ms).toISOString();
 }
 
+/** 这一轮的时间戳现算：用例跑多久都不会把「35 秒前」拖成几分钟。 */
+const turnStartedAt = () => ({
+  startedAt: timestampAgo(TURN_STARTED_AGO_MS),
+  userStartedAt: timestampAgo(TURN_STARTED_AGO_MS + 5_000),
+  userText: "帮我看下这个文件",
+});
+
+const bashCall = (toolStage: "running" | "end") =>
+  ({
+    type: "tool",
+    stage: toolStage,
+    name: "Bash",
+    parameters: JSON.stringify({ command: "sleep 100" }),
+  }) as unknown as Message["blocks"][number];
+
 function buildLiveTurn(
   toolStage: "running" | "end",
   leadIn = "先看看",
 ): Message[] {
-  return [
-    {
-      id: "u0",
-      role: "user",
-      timestamp: timestampAgo(TURN_STARTED_AGO_MS + 5_000),
-      blocks: [{ type: "text", content: "帮我看下这个文件" }],
-    },
-    {
-      id: "a0",
-      role: "assistant",
-      timestamp: timestampAgo(TURN_STARTED_AGO_MS),
-      blocks: [
-        { type: "text", content: leadIn },
-        {
-          type: "tool",
-          stage: toolStage,
-          name: "Bash",
-          parameters: JSON.stringify({ command: "sleep 100" }),
-        },
-      ],
-    },
-  ] as unknown as Message[];
+  return liveTurn([bashCall(toolStage)], { ...turnStartedAt(), leadIn });
 }
 
-async function initFocus(injector: MessageInjector, isStreaming: boolean) {
-  await injector.simulateExtensionMessage("setInitialState", {
-    isAuthenticated: true,
-    messages: [],
-    isStreaming: false,
-    sessions: [],
-    permissionMode: "default",
-    viewMode: "focus",
+async function openLiveTurn(injector: MessageInjector, isStreaming: boolean) {
+  await initFocus(injector, [bashCall("running")], {
+    ...turnStartedAt(),
+    streaming: isStreaming,
   });
-  await injector.updateMessages(buildLiveTurn("running"));
-  if (isStreaming) await injector.startStreaming();
 }
 
 function elapsedSeconds(text: string | null): number | null {
@@ -71,7 +60,7 @@ test.describe("focus fold card shows the live turn's elapsed time", () => {
     webviewPage,
   }) => {
     const injector = new MessageInjector(webviewPage);
-    await initFocus(injector, true);
+    await openLiveTurn(injector, true);
 
     const head = webviewPage.getByTestId("focus-fold-head").first();
     await expect(head).toContainText("Bash");
@@ -100,7 +89,7 @@ test.describe("focus fold card shows the live turn's elapsed time", () => {
     webviewPage,
   }) => {
     const injector = new MessageInjector(webviewPage);
-    await initFocus(injector, true);
+    await openLiveTurn(injector, true);
 
     // 主 agent 收尾时后台任务完成的通知把它唤醒。宿主 `isStreaming` 全程是 true
     // （轮末注入重启发生在同一次循环里），界面没有边沿可看 —— 段起点是 SDK 打在
@@ -145,7 +134,7 @@ test.describe("focus fold card shows the live turn's elapsed time", () => {
     webviewPage,
   }) => {
     const injector = new MessageInjector(webviewPage);
-    await initFocus(injector, true);
+    await openLiveTurn(injector, true);
     await expect(
       webviewPage.getByTestId("focus-fold-head").first(),
     ).toContainText(/\d+s/);

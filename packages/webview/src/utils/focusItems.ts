@@ -3,8 +3,9 @@ import {
   REPORT_FINDINGS_TOOL_NAME,
   SEND_USER_FILE_TOOL_NAME,
 } from "wave-agent-sdk/constants";
-import type { Message, MessageBlock } from "../types";
+import type { Message, MessageBlock, ToolBlock } from "../types";
 import { readDeliveredFiles } from "./deliveredFiles";
+import { executedToolHead } from "./toolCallLabel";
 
 /**
  * Focus 视图的布局项。
@@ -63,8 +64,11 @@ export interface FocusFoldItem {
    */
   compacting?: boolean;
   /**
-   * 这张卡里**最后一个已经开始执行的调用**的摘要：工具名 + 它的 `compactParams`，
-   * 如 `Bash pnpm test`（spec ui/focus-view.md 场景 3）。
+   * 这张卡里**最后一个已经开始执行的调用**的摘要（spec ui/focus-view.md 场景 3）：
+   * 这次调用给了 `description` 时只写参数摘要（`compactParams`，为空时用那段
+   * description，如 `跑折叠卡 e2e`），其余情况是工具名 + 它的 `compactParams`
+   * （如 `Bash pnpm test`）。判据看的是「进入过执行阶段」（`running` 或 `end`，
+   * 2026-12-08 口径顺延）：同一次调用跑完之后这一条不变。
    *
    * 「已经开始执行」＝块进入过 `running`（或已经 `end`）：参数还在流式写的那几秒
    * （`start` / `streaming`）不算 —— 先只写工具名、参数到了再补上，会让同一次
@@ -379,10 +383,12 @@ function endsWithErrorNotice(message: Message): boolean {
 }
 
 /**
- * 这张卡里最后一个**已经开始执行**的调用，它的摘要：工具名 + 它的 `compactParams`。
+ * 这张卡里最后一个**已经开始执行**的调用，它的摘要。
  *
- * 卡头进行态整段就用它（spec ui/focus-view.md 场景 3）—— 工具名与参数只隔一个
- * 空格、编码成一个字符串，所以卡头是同一个文本节点、同字号同色。
+ * 卡头进行态整段就用它（spec ui/focus-view.md 场景 3）：进入过执行阶段的调用
+ * （`running` 或 `end`）给了 `description` 就只写那段人话描述，没有才是「工具名 +
+ * 参数摘要」—— 两种情况都编码成**一个字符串**（同一个文本节点、同字号同色），
+ * 卡头这里不分两段渲染。
  *
  * 只认进入过执行阶段的块（`running` / `end`）：`start` 与 `streaming` 是参数还在
  * 传的那几秒，摘要还凑不出来 —— 先写工具名、等参数到了再补上，同一次调用就在卡头
@@ -394,7 +400,7 @@ function endsWithErrorNotice(message: Message): boolean {
  * 都保持这一条不变（2026-12-15 拍板），不回落「正在思考」。
  */
 function lastStartedToolLabel(message: Message): string | undefined {
-  let label: string | undefined;
+  let last: ToolBlock | undefined;
   for (const block of message.blocks ?? []) {
     if (block.type !== "tool") continue;
     if (block.stage === "start" || block.stage === "streaming") continue;
@@ -404,11 +410,28 @@ function lastStartedToolLabel(message: Message): string | undefined {
     // 非 `Poll` 的调用上；一次都没有时退到兜底那句（spec ui/focus-view.md 场景 3，
     // 2026-12-15 拍板）。
     if (block.name === POLL_TOOL_NAME) continue;
-    label = block.compactParams
-      ? block.name + " " + block.compactParams
-      : block.name;
+    // 只记下标：`parameters` 是模型的原始参数串，解析它比拼字符串贵，一条消息里
+    // 被后面那次调用顶掉的块不必解析。
+    last = block;
   }
-  return label;
+  if (!last) return undefined;
+  // **进入过执行阶段就换口径**（2026-12-08 用户定案，同日口径顺延到 `end`）：
+  // 这次调用给了 `description` 时卡头**只**写参数摘要 —— 「Bash / PowerShell /
+  // Task / Repl / 任务管理」这些工具名一个字都不出现，也不拼成「Bash · 描述」
+  // 那种形式。跑之中（`running`）与跑完之后（`end`）都是这一段，所以卡头文案
+  // （以及宽度）在这一步不发生任何变化。
+  //
+  // 摘要优先用 `compactParams`：shell 工具的 formatter 本来就把它算成 description
+  // （`bashTool` / `powershellTool` / `replTool`），看不出差别；`Agent` 的
+  // formatter 会加一个 agent 类型前缀（`Explore: …`），那也是它的参数摘要，照留。
+  // 这份「优先 `compactParams`、空则用 description」的兜底写在
+  // `toolCallLabel` 的 `executedToolHead` 里，工具行卡头用的是同一份。
+  //
+  // 一行到不了的地方是**结算态**：这一轮结束后卡头换成活动量（「N 次工具调用」），
+  // 那一条由 `foldLabel` 的另一支给，跟这条判据无关、一个字都没动。
+  const described = executedToolHead(last);
+  if (described) return described;
+  return last.compactParams ? last.name + " " + last.compactParams : last.name;
 }
 
 /**
@@ -543,10 +566,11 @@ function foldKeyOf(segments: Segment[]): string {
  */
 export function foldLabel(item: FocusFoldItem): string {
   if (item.live) {
-    // 「这一卡里做过什么」：最后一个工具的名字 + 它自己的参数摘要，一整段字符串
-    // （卡头一个文本节点，两者同字号同色）。工具跑完、模型接着推理都**保持**这一
-    // 条不变（2026-12-15 拍板），所以一张卡里的同一个工具只占一次文案、宽度只跳
-    // 一次；下个工具开始执行时直接换成它的摘要。
+    // 「这一卡里做过什么」：最后一次调用自己的说法 —— 给了 `description` 就是那段
+    // 人话描述，没有才是「工具名 + 参数摘要」—— 一整段字符串（卡头一个文本节点，
+    // 不分两段上色）。同一判据覆盖 `running` 与 `end`（2026-12-08 口径顺延），
+    // 所以工具跑完、模型接着推理都**保持**这一条不变（2026-12-15 拍板）—— 一张卡里的
+    // 同一个工具只占一次文案、宽度只跳一次；下个工具开始执行时直接换成它的摘要。
     //
     // 卡里还没有任何工具开始执行时才退回兜底：压缩进行中先报「正在压缩」（卡头要
     // 说的不是「模型在想什么」而是「它此刻在干什么」），否则报「正在思考」。

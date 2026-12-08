@@ -11,6 +11,7 @@
 //   （`components/FilePane.tsx`），这里抽出来给两处共用。
 
 import type { Message, MessageBlock } from "wave-agent-sdk/types";
+import { executedToolDescription } from "./toolCallLabel";
 
 export interface TranscriptFindOptions {
   caseSensitive: boolean;
@@ -97,9 +98,21 @@ const toolTexts = (
   block: Extract<MessageBlock, { type: "tool" }>,
 ): string[] => {
   const texts: string[] = [];
-  if (block.name) texts.push(block.name);
+  // 这次调用给了 `description`、且它的工具在「描述顶掉工具名」的允许集里时，
+  // 工具行卡头与折叠卡卡头都只写那段描述、工具名一个字都不出现
+  // （`utils/toolCallLabel` 的 `DESCRIPTION_AS_HEAD_TOOLS`，2026-12-08 定案）。名字
+  // 这时既不在行上也不在卡头上，再算进可见文本就会报出一个点不亮的命中。
+  // 反向同理：集外的工具（MCP / 插件工具）屏幕上仍然只有工具名，它参数里那段
+  // `description` 一个字都不显示 —— 判据返回 `undefined`，它就不进可搜文本，
+  // 否则会出现「搜得到却点不亮」。
+  const described = executedToolDescription(block);
+  if (block.name && !described) texts.push(block.name);
   const summary = block.compactParams || block.parameters;
   if (summary) texts.push(summary);
+  // 摘要为空时卡头摆的就是归一成一行的那段描述（换行压成空格），而 `parameters`
+  // 里是字面的 `\n`：不把它也算成可搜文本，「屏幕上有、数据里没有」的这串字会
+  // 只有高亮、没有命中数。摘要非空时它已经在上面的 `summary` 里，不重复加。
+  if (described && described !== block.compactParams) texts.push(described);
   const result = block.result || block.shortResult;
   // 命令输出保留 ANSI 转义（spec core/bash-tools.md）：屏幕上的文本是剥掉序列
   // 之后的样子，拿带 `\x1b[…m` 的原文去匹配会让用户搜不到眼前看得见的字符。
