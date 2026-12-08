@@ -21,9 +21,9 @@ import "../../styles/sessionRailCards/environment.css";
  * WSL」同款。
  *
  * 工作树**不占一行**（2026-12-13 起，此前是独立的第四行）：CC 的分支行就是把
- * 「哪个分支」与「在不在工作树里」说在同一行 —— 分支名 + 行尾一枚灰字「工作树」。
+ * 「哪个分支」与「在不在工作树里」说在同一行 —— 分支名 + 行尾一枚灰字 `Worktree`。
  * 完整路径只挂 title（悬停可读、不常驻占宽）：分支名那格挂完整分支名（中间省略
- * 后要能核全名），「工作树」三个字挂工作树路径。另起一行的版本会让
+ * 后要能核全名），那枚标注挂着工作树路径。另起一行的版本会让
  * 280 宽里出现两条目录行，而它们答的是同一个问题（这个会话在哪儿跑）。
  *
  * 文件夹行照 CC 写两段：目录名（主文案色）+ 父路径（灰字，前面一个「·」）。
@@ -55,7 +55,7 @@ export interface EnvironmentCardProps extends SessionRailCardSlots {
   hostLabel?: string;
   /**
    * 工作树的绝对路径（本地会话被 EnterWorktree 换过工作根、还没换回来时才有）。
-   * 给了就在分支行尾多一枚「工作树」标注，路径本身只进 title —— 不再单独占一行。
+   * 给了就在分支行尾多一枚 `Worktree` 标注，路径本身只进 title —— 不再单独占一行。
    * 远端会话的工作树在远端，不在这张卡的口径里。
    */
   worktree?: string;
@@ -88,11 +88,13 @@ function middleEllipsis(name: string, head = 13, tail = 10): string {
   return name.slice(0, head) + "..." + name.slice(-tail);
 }
 
-/** home 前缀：`/Users/<u>`、`/home/<u>`、`/root`、`C:\Users\<u>` 都缩成 `~`。
- * 照 CC 那两条（卷 A `c8782095c`:51831 `Fl` / `c432d56b4`:28603 `Ie`）合一 —— 都是
- * 纯字符串替换，路径本身带着 home，不需要宿主再下发一个 home 目录。 */
-const HOME_PREFIX =
-  /^(?:\/(?:Users|home)\/[^/\\]+|\/root|[A-Za-z]:\\Users\\[^\\/]+)(?=$|[\\/])/i;
+/** home 前缀：`/Users/<u>`、`/home/<u>`、`/root` 缩成 `~`。
+ *
+ * Windows 的 `C:\Users\<u>` **不缩**：反斜杠配波浪线的 `~\github` 没人这么写。
+ * 2026-12-14 重抓的 CC 前端（build `495794f80c`）里，环境卡的父路径就是原样绝对路径
+ * （`C:\Us…github`，只做宽度省略），全库只剩 import 来源卡那一处带 Windows 分支的
+ * `~` 缩写，跟这张卡无关。纯字符串替换，路径本身带着 home，不需要宿主再下发 home 目录。 */
+const HOME_PREFIX = /^(?:\/(?:Users|home)\/[^/\\]+|\/root)(?=$|[\\/])/i;
 
 /**
  * 把父路径拆成「前缀」与「最后一级」：省略只发生在前缀里，最后一级永远完整。
@@ -241,13 +243,13 @@ export const EnvironmentCard: React.FC<EnvironmentCardProps> = ({
           </span>
           {hasWorktree && (
             // 标注自己带工作树路径：分支名那格的 title 是完整分支名（中间省略后
-            // 要能悬停看全名），工作树路径没地方可挂，就挂在这三个字上。
+            // 要能悬停看全名），工作树路径没地方可挂，就挂在这枚标注上。
             <span
               className="session-rail-row-secondary"
               title={worktreePath}
               data-testid="environment-worktree-badge"
             >
-              工作树
+              Worktree
             </span>
           )}
         </div>

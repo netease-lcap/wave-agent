@@ -550,7 +550,7 @@ describe("对话信息栏 · 工作树会话的环境卡", () => {
     expect(screen.queryByTestId("environment-row-worktree")).toBeNull();
     expect(primaryOf("environment-row-branch")).toBe("feat-rail");
     expect(screen.getByTestId("environment-worktree-badge").textContent).toBe(
-      "工作树",
+      "Worktree",
     );
   });
 });
