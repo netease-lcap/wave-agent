@@ -1115,6 +1115,52 @@ export class StdioAgent {
     return result.success;
   }
 
+  /**
+   * Finish an MCP authorization with a pasted callback URL / code (see
+   * `Agent.completeMcpAuthorization`).
+   */
+  async completeMcpAuthorization(
+    serverName: string,
+    value: string,
+  ): Promise<{ ok: boolean; error?: string }> {
+    return (await this.client.request(
+      "completeMcpAuthorization",
+      { serverName, value },
+      this.sessionId,
+    )) as { ok: boolean; error?: string };
+  }
+
+  /** Re-authenticate an MCP server (drop the refused token, then dial). */
+  async reauthorizeMcpServer(serverName: string): Promise<boolean> {
+    const result = (await this.client.request(
+      "reauthorizeMcpServer",
+      { serverName },
+      this.sessionId,
+    )) as { success: boolean };
+    return result.success;
+  }
+
+  /** Clear this machine's authentication for one MCP server. */
+  async clearMcpAuthorization(serverName: string): Promise<{
+    ok: boolean;
+    revoked: boolean;
+    kept: number;
+    note?: string;
+    error?: string;
+  }> {
+    return (await this.client.request(
+      "clearMcpAuthorization",
+      { serverName },
+      this.sessionId,
+    )) as {
+      ok: boolean;
+      revoked: boolean;
+      kept: number;
+      note?: string;
+      error?: string;
+    };
+  }
+
   async getMcpConfigPaths(): Promise<{
     userPath: string | null;
     projectPath: string | null;

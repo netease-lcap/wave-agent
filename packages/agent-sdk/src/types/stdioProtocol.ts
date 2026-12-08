@@ -88,6 +88,13 @@ export type RequestMethod =
   | "connectMcpServer"
   | "disconnectMcpServer"
   | "removeMcpServer"
+  // 远程 MCP 服务器的授权交互（spec ecosystem/mcp.md「远程 MCP 服务器的 OAuth
+  // 授权」）：粘贴回调完成登录、丢掉被拒的令牌后重新授权、清除本机凭据（有撤销
+  // 端点时一并 RFC 7009 撤销）。三条都是「这台会话自己的授权状态」，所以要带
+  // sessionId 落到发起授权的那个 agent 上。
+  | "completeMcpAuthorization"
+  | "reauthorizeMcpServer"
+  | "clearMcpAuthorization"
   | "getMcpConfigPaths"
   | "getSlashCommands"
   | "getSubagentConfigurations"

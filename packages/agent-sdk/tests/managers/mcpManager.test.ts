@@ -43,6 +43,28 @@ vi.mock("@modelcontextprotocol/sdk/client/stdio.js");
 vi.mock("@modelcontextprotocol/sdk/client/sse.js");
 vi.mock("@modelcontextprotocol/sdk/client/streamableHttp.js");
 vi.mock("fs");
+// The dial gives every http/sse server an OAuth provider, and the real one opens
+// a loopback listener — a socket in a unit suite. `undefined` means "no listener
+// available", which is the option shape these tests already assert on exactly;
+// the authorization paths themselves are covered by
+// `tests/managers/mcpManager.authRequired.test.ts` and the mcpOAuth suites.
+vi.mock("../../src/utils/mcpOAuth/index.js", () => ({
+  McpOAuthService: vi.fn(function () {
+    return {
+      prepare: vi.fn(async () => undefined),
+      authState: vi.fn(() => ({ pending: false })),
+      close: vi.fn(async () => {}),
+      logout: vi.fn(async () => {}),
+      completeWithPastedValue: vi.fn(async () => ({ ok: false })),
+      clearPending: vi.fn(),
+    };
+  }),
+  mcpOAuthStorePath: () => "/fake/mcp-oauth.json",
+  // The two status strings the manager writes when a dial is refused; this suite
+  // only needs them to exist (the copy has its own suite).
+  MCP_OAUTH_AUTH_REQUIRED_TEXT: "需要授权",
+  MCP_OAUTH_CALLBACK_UNAVAILABLE_TEXT: "本机无法启动 OAuth 回调端口",
+}));
 
 describe("McpManager", () => {
   let mcpManager: McpManager;

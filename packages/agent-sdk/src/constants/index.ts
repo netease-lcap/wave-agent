@@ -10,6 +10,7 @@
 export * from "./deliverableFiles.js";
 export * from "./images.js";
 export * from "./memory.js";
+export * from "./mcpAuth.js";
 export * from "./messages.js";
 export * from "./messageWindow.js";
 export * from "./plugins.js";

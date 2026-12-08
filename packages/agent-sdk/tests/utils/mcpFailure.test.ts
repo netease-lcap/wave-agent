@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { UnauthorizedError } from "@modelcontextprotocol/sdk/client/auth.js";
 import { homedir } from "os";
 import { join, resolve } from "path";
 import {
@@ -37,9 +38,14 @@ describe("classifyMcpFailure", () => {
     expect(
       classifyMcpFailure(new Error("Error POSTing to endpoint (HTTP 401): no")),
     ).toBe("auth");
-    const unauthorized = new Error("Failed to authorize");
-    unauthorized.name = "UnauthorizedError";
-    expect(classifyMcpFailure(unauthorized)).toBe("auth");
+    // The SDK's own class, as thrown by the streamable transport's 401 path.
+    // It carries neither `name` nor `code`, so only the class identity (or
+    // `instanceof`) can recognise it — a hand-built error with `name` set would
+    // pass this test while the real dial fell through to `other`.
+    expect(classifyMcpFailure(new UnauthorizedError())).toBe("auth");
+    expect(
+      classifyMcpFailure(new UnauthorizedError("Failed to authorize")),
+    ).toBe("auth");
   });
 
   it("buckets an existing SDK timer as timeout", () => {
@@ -85,6 +91,16 @@ describe("classifyMcpFailure", () => {
         "list_tools",
       ),
     ).toBe("list_tools");
+  });
+
+  it("still says auth when the refusal arrives during `listTools()`", () => {
+    // Answering the stage first (as this did) hid every structured reason behind
+    // it: a 401 while listing tools was reported as "list_tools", so the panel
+    // could not tell an account that needs a login from a server that broke while
+    // listing its tools (spec ecosystem/mcp.md 场景 18).
+    expect(
+      classifyMcpFailure(errorWithCode("unauthorized", 401), "list_tools"),
+    ).toBe("auth");
   });
 
   it("buckets a channel closed before the handshake as closed", () => {

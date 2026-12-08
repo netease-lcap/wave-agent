@@ -34,6 +34,12 @@ import {
   saveCachedTools,
 } from "../utils/mcpToolsCache.js";
 import { truncateMcpInstructions } from "../utils/mcpInstructions.js";
+import {
+  McpOAuthService,
+  MCP_OAUTH_AUTH_REQUIRED_TEXT,
+  MCP_OAUTH_CALLBACK_UNAVAILABLE_TEXT,
+} from "../utils/mcpOAuth/index.js";
+import type { McpOAuthClearResult } from "../utils/mcpOAuth/index.js";
 import type { ConfigurationService } from "../services/configurationService.js";
 import type {
   Logger,
@@ -393,6 +399,13 @@ export class McpManager {
   private autoDialPassActive: boolean = false;
   /** Set by `cleanup()`: a destroyed manager never spawns another process. */
   private destroyed: boolean = false;
+  /**
+   * OAuth for remote servers (spec ecosystem/mcp.md「远程 MCP 服务器的 OAuth
+   * 授权」). One per manager: the pending authorization and the loopback listener
+   * belong to the process that owns the transports, and the callback has to land
+   * where the dial that asked for it lives.
+   */
+  private readonly oauth: McpOAuthService;
 
   constructor(
     private container: Container,
@@ -400,6 +413,13 @@ export class McpManager {
   ) {
     this.callbacks = options.callbacks || {};
     this.mcpServers = options.mcpServers;
+    this.oauth = new McpOAuthService({
+      logger,
+      // Tokens are in: dial again without waiting for the user to click anything.
+      onAuthorized: (serverName) => this.retryAfterAuthorization(serverName),
+      onAuthorizationFailed: (serverName, error) =>
+        this.markAuthorizationFailed(serverName, error),
+    });
   }
 
   /**
@@ -1021,6 +1041,196 @@ export class McpManager {
     return this.servers.get(name);
   }
 
+  // ========== OAuth (remote servers) ==========
+
+  /** The endpoint a server's credentials belong to (config, then declaration). */
+  private oauthEndpointOf(name: string): string | undefined {
+    const server = this.servers.get(name);
+    return server?.config.url ?? server?.originalUrl;
+  }
+
+  /**
+   * Finish an authorization with what the user pasted (the browser's address bar,
+   * or just the code).
+   *
+   * The paste path is not a fallback for exotic machines: it is the only way a
+   * login survives a browser that cannot reach this process's loopback port (a
+   * remote session, a browser on another machine, a corporate proxy that drops
+   * the redirect). Every host therefore needs it reachable from the panel it
+   * shows the 「去授权」 button in — otherwise that button is the end of the road
+   * for exactly the users who cannot open the URL where the port is listening.
+   */
+  async completeAuthorization(
+    name: string,
+    value: string,
+  ): Promise<{ ok: boolean; error?: string }> {
+    if (this.destroyed) return { ok: false, error: "会话已结束" };
+    if (!this.servers.has(name)) {
+      return { ok: false, error: `找不到 MCP 服务器 ${name}` };
+    }
+    const outcome = await this.oauth.completeWithPastedValue(name, value);
+    if (outcome.ok) {
+      // `onAuthorized` already re-dials; this only makes sure the panel leaves
+      // the "waiting" state even if that dial takes a moment.
+      this.updateServerStatus(name, { auth: undefined });
+    }
+    return outcome;
+  }
+
+  /**
+   * Re-authenticate (「重新授权」): forget the tokens that are being refused, then
+   * dial again so a fresh authorization URL comes out.
+   *
+   * Redialing alone is not enough and this is the whole point of the method: with
+   * a token still on disk the SDK refreshes it (or accepts it unchanged) and
+   * answers "authorized" without a browser, so the server answers 401 again and
+   * the panel is back where it started — the dead end where a failed login could
+   * only be escaped by deleting the server (spec ecosystem/mcp.md 场景 26).
+   */
+  async reauthorizeServer(name: string): Promise<boolean> {
+    if (this.destroyed || !this.servers.has(name)) return false;
+    const endpoint = this.oauthEndpointOf(name);
+    try {
+      await this.oauth.forgetTokens(name, endpoint);
+    } catch (error) {
+      // A read-only HOME (or a full disk) must not turn "try to log in again"
+      // into a different failure: the dial below still runs, and if the SDK ends
+      // up reusing the token the server refuses, the panel says so with the
+      // server's own reason.
+      logger?.warn(
+        `MCP server ${name}: could not drop the stored token before re-authorizing:`,
+        error,
+      );
+    }
+    // Any older URL for this server is dead the moment a new flow starts.
+    this.oauth.clearPending(name);
+    const outcome = await this.connectServer(name, true);
+    // `ok` is false when the dial ends in "needs authorization" — which is the
+    // success of this operation, not a failure: a URL is now waiting for the
+    // user. Report what actually happened so the caller does not paint it red.
+    return outcome.ok || this.oauth.authState(name).pending;
+  }
+
+  /**
+   * Clear this machine's authentication for one server (「清除授权」).
+   *
+   * Revokes on the authorization server when it allows it (RFC 7009), deletes the
+   * local credentials either way, and **says which of the two happened** — the
+   * caller must not print 「已撤销」 for a machine that only forgot the token.
+   */
+  async clearAuthorization(name: string): Promise<McpOAuthClearResult> {
+    if (this.destroyed) {
+      return { ok: false, revoked: false, kept: 0, error: "会话已结束" };
+    }
+    const server = this.servers.get(name);
+    const endpoint = this.oauthEndpointOf(name);
+    const result = await this.oauth.clear(name, endpoint, server?.config.oauth);
+    if (server?.status === "connected") {
+      // The open connection is authenticated with the token that was just
+      // revoked or deleted. Keeping it would leave the panel saying 「已连接」
+      // next to 「已清除授权」 — and the tools would keep working on a credential
+      // the user believes they just removed.
+      await this.disconnectServer(name).catch(() => {
+        /* best-effort: the credentials are gone either way */
+      });
+      this.updateServerStatus(name, { auth: undefined, error: undefined });
+    } else if (!result.kept) {
+      // Nothing is pending any more, and the previous "需要授权 / 授权失败" text
+      // describes a flow whose credential no longer exists.
+      this.updateServerStatus(name, { auth: undefined });
+    }
+    return result;
+  }
+
+  /**
+   * Dial again as soon as an authorization completes, without the user having to
+   * press "connect" (spec ecosystem/mcp.md 场景 26).
+   *
+   * The backoff is reset first: the previous failure was "we have no grant", which
+   * is no longer true, so a 10-minute cooldown would be nonsense here.
+   */
+  private retryAfterAuthorization(name: string): void {
+    if (this.destroyed) return;
+    if (!this.servers.has(name)) return;
+    if (this.userDisconnected.has(name)) {
+      // They disconnected on purpose; authorizing does not undo that.
+      return;
+    }
+    this.reconnectAttempts.delete(name);
+    this.reconnectEligibleAt.delete(name);
+
+    // A dial that is already in flight owns this server (`scheduleDial` marks it
+    // before the batch gate admits it). Scheduling a second one here would put two
+    // transports against one server, so hand the redial to the dial that is
+    // already running and decide again once it is done: it may well connect with
+    // the credential this flow just stored, and if it does not, the attempt it
+    // owed is made below.
+    const inFlight = this.dialCompletions.get(name);
+    if (inFlight) {
+      void inFlight.then(() => {
+        if (this.destroyed || this.connections.has(name)) return;
+        this.retryAfterAuthorization(name);
+      });
+      return;
+    }
+
+    // A mid-session 401 does not close the transport — the SDK throws
+    // `UnauthorizedError` and leaves the connection object in place — and
+    // `connectServer()` answers "already connected" whenever one exists. Without
+    // dropping it first the redial below is a no-op: the server stays in
+    // `reconnecting` forever, its tools stay in the announcement, and every call
+    // answers "not found on any connected MCP server" — the user authorized
+    // successfully and the server is still dead (spec ecosystem/mcp.md 场景 13).
+    const stale = this.connections.get(name);
+    if (stale) {
+      // Drop it from the map first so the transport's own `onclose` sees a stale
+      // generation and stays quiet (same order as `recycleConnectionWhenIdle`).
+      this.connections.delete(name);
+      void this.closeConnection(name, stale).catch((error) => {
+        logger?.debug(
+          `MCP server ${name}: error closing the stale connection before re-dial:`,
+          error,
+        );
+      });
+    }
+
+    this.updateServerStatus(name, { status: "reconnecting", auth: undefined });
+    // Through `scheduleDial`, not `connectServer`: it marks the server as
+    // "being dialed", which is what keeps a 401-triggered redial, a recovery
+    // dial and a user-initiated connect from racing each other into three
+    // connections (the `pendingDials` guard the raw call bypassed).
+    void this.runDialBatch([
+      this.scheduleDial(name, "lazy", { background: true }),
+    ]).catch((error) => {
+      logger?.warn(
+        `MCP server ${name} re-dial after authorization failed:`,
+        error,
+      );
+    });
+  }
+
+  /**
+   * The login we handed out ended badly (rejected on the server, the code could
+   * not be exchanged, it timed out). Move the badge from "waiting for you" to
+   * "that attempt failed": an old URL that will never work again must not keep
+   * being offered as the way forward.
+   */
+  private markAuthorizationFailed(name: string, error: string): void {
+    if (this.destroyed || !this.servers.has(name)) return;
+    // A failure notice belongs to the flow that produced it. A server that is
+    // connected right now has working credentials — this is an older flow that
+    // was superseded (another session completed the login, or the flow timed
+    // out after a `wave mcp login` in another process already set the tokens).
+    // Painting it as "your login failed" would send the user to a browser for a
+    // server that needs nothing.
+    if (this.servers.get(name)?.status === "connected") return;
+    this.updateServerStatus(name, {
+      status: "error",
+      error,
+      auth: { state: "failed", error },
+    });
+  }
+
   /**
    * The usage notes each usable server described about itself (`initialize`'s
    * `instructions`), for the announcement appended to the conversation.
@@ -1239,8 +1449,42 @@ export class McpManager {
       await fs.writeFile(configPath, JSON.stringify(rawConfig, null, 2));
     }
 
+    // The endpoint has to be read *before* the server is dropped from memory.
+    const endpoint = this.oauthEndpointOf(name);
+    const client = this.servers.get(name)?.config.oauth;
+
     // Drop from memory (disconnects if connected)
     this.removeServer(name);
+
+    // And forget the credentials, **after** the config change succeeded: a server
+    // removed from the panel is gone for good, so leaving its grant behind means
+    // the next server that happens to reuse the name inherits a token that is not
+    // its own — and the user has no UI left to clear it with, because the row
+    // they would have clicked was the one they just deleted.
+    //
+    // Best-effort on purpose: the config is already written, and failing the
+    // removal now would tell the user "could not delete" about a server that is
+    // in fact deleted. The failure is logged, and `wave mcp logout` remains for
+    // the same server name.
+    if (endpoint) {
+      try {
+        const cleared = await this.oauth.clear(name, endpoint, client);
+        if (!cleared.ok) {
+          logger?.warn(
+            `MCP server ${name} was removed but its OAuth credentials could not be cleared: ${cleared.error}`,
+          );
+        } else if (cleared.kept > 0) {
+          logger?.warn(
+            `MCP server ${name} was removed; ${cleared.kept} OAuth credential entr(ies) could not be attributed to it and were kept`,
+          );
+        }
+      } catch (error) {
+        logger?.warn(
+          `MCP server ${name} was removed but clearing its OAuth credentials failed:`,
+          error,
+        );
+      }
+    }
     return true;
   }
 
@@ -1351,8 +1595,19 @@ export class McpManager {
         logger?.debug(
           `Connecting to MCP server ${name} using Streamable HTTP at ${server.rawConfig?.url ?? url.href}`,
         );
+        // Present even when the user has no credentials yet: that is exactly
+        // how a 401 turns into an authorization URL instead of a dead end. Absent
+        // only when the loopback listener could not be opened; the key is left
+        // out entirely then rather than set to `undefined`, so callers (and
+        // tests) comparing the option object see the same shape as before OAuth.
+        const authProvider = await this.oauth.prepare(
+          name,
+          url.href,
+          server.config.oauth,
+        );
         transport = new StreamableHTTPClientTransport(url, {
           requestInit: { headers },
+          ...(authProvider ? { authProvider } : {}),
         });
         client = createClient();
         await client.connect(transport);
@@ -1379,8 +1634,14 @@ export class McpManager {
         logger?.debug(
           `Connecting to MCP server ${name} using SSE at ${server.rawConfig?.url ?? url.href}`,
         );
+        const authProvider = await this.oauth.prepare(
+          name,
+          url.href,
+          server.config.oauth,
+        );
         transport = new SSEClientTransport(url, {
           requestInit: { headers },
+          ...(authProvider ? { authProvider } : {}),
         });
         client = createClient();
         await client.connect(transport);
@@ -1590,7 +1851,10 @@ export class McpManager {
           client: connectedClient,
           transport: connectedTransport,
         });
-        this.updateServerStatus(name, { status: "disconnected" });
+        this.updateServerStatus(name, {
+          status: "disconnected",
+          auth: undefined,
+        });
         // The connection itself succeeded — only its owner was gone. Reporting
         // this as "failed to connect" would be the opposite of what happened
         // (and would pollute the failure rate with a shutdown race), so it
@@ -1604,6 +1868,12 @@ export class McpManager {
       this.reconnectAttempts.delete(name);
       this.reconnectEligibleAt.delete(name);
 
+      // The credentials work, so an authorization this process still thinks is
+      // pending was completed elsewhere (`wave mcp login` in another process) or
+      // is obsolete. Keeping it would let a later, unrelated tool error be
+      // rewritten as "needs authorization" on a healthy server.
+      this.oauth.clearPending(name);
+
       // Update status
       this.updateServerStatus(name, {
         status: "connected",
@@ -1613,6 +1883,11 @@ export class McpManager {
         instructions,
         lastConnected: Date.now(),
         error: undefined,
+        // Whatever the previous attempt said about authorization is history: a
+        // server that is connected right now has usable credentials, and leaving
+        // the badge behind would offer a login for a token that just worked
+        // (a login completed in another process lands exactly here).
+        auth: undefined,
       });
       // Refresh the display snapshot the panel falls back to while this server
       // is not connected (spec ecosystem/mcp.md 场景 16).
@@ -1624,6 +1899,36 @@ export class McpManager {
       // sanitized summary built by `reportConnectionFailure`.
       logger?.error(`Failed to connect to MCP server ${name}:`, error);
       const reason = classifyMcpFailure(error, stage);
+      // "We need a login" and "the login we sent is no good" arrive as the same
+      // status code and are completely different situations: the first one has an
+      // action attached (open the URL), the second does not. A pending
+      // authorization is the only trustworthy signal, because the SDK swallows
+      // its own reason when it answers `UnauthorizedError`.
+      const authState = this.oauth.authState(name);
+      // Only a credential refusal counts. `list_tools` used to be in here as a
+      // proxy for "the SDK hid the reason", but `classifyMcpFailure` now reads
+      // the error before falling back to the stage, so a server that failed
+      // while listing its tools no longer masquerades as "needs a login".
+      const authReason = reason === "auth";
+      const needsAuthorization = authState.pending && authReason;
+      // The third possibility: the server wants a login and this machine cannot
+      // run one. Not folded into `auth` — the server answered correctly — and not
+      // into `auth_required` — there is no URL to offer, so "open the page" would
+      // be advice that cannot work (spec ecosystem/mcp.md 场景 18).
+      const authorizationUnavailable =
+        !needsAuthorization && authState.unavailable === true && authReason;
+      const failureReason: McpFailureReason = needsAuthorization
+        ? "auth_required"
+        : authorizationUnavailable
+          ? "auth_unavailable"
+          : reason;
+      if (needsAuthorization) {
+        // Deliberately no URL: it carries the one-time `state` and the PKCE
+        // `code_challenge`, and this log file is a plain append that users and
+        // support bundles hand around. The URL travels to the user through the
+        // status object, which is where it is meant to be clicked.
+        logger?.info(`MCP server ${name} needs authorization`);
+      }
       // The process may already be spawned (a handshake or `listTools()` that
       // threw after `connect()`), and nothing else will ever reference it —
       // tear it down here rather than leaking a tree per failed dial.
@@ -1638,9 +1943,30 @@ export class McpManager {
       // updateServerStatus will trigger the callback
       this.updateServerStatus(name, {
         status: "error",
-        error: error instanceof Error ? error.message : String(error),
+        error: needsAuthorization
+          ? MCP_OAUTH_AUTH_REQUIRED_TEXT
+          : authorizationUnavailable
+            ? (authState.error ?? MCP_OAUTH_CALLBACK_UNAVAILABLE_TEXT)
+            : error instanceof Error
+              ? error.message
+              : String(error),
+        auth: needsAuthorization
+          ? { state: "required", url: authState.url }
+          : authorizationUnavailable
+            ? {
+                state: "unavailable",
+                error: authState.error ?? MCP_OAUTH_CALLBACK_UNAVAILABLE_TEXT,
+              }
+            : reason === "auth"
+              ? {
+                  state: "failed",
+                  error:
+                    authState.error ??
+                    "服务器拒绝了凭据；如果它需要 OAuth，请重新发起授权",
+                }
+              : undefined,
       });
-      return { ok: false, kind: "failed", reason, error };
+      return { ok: false, kind: "failed", reason: failureReason, error };
     }
   }
 
@@ -1695,6 +2021,10 @@ export class McpManager {
       tools: [],
       toolCount: 0,
       instructions: undefined,
+      // Same reason as `error: undefined` in the dial paths: the badge describes
+      // why the *last* attempt failed, and a server that is gone is not offering
+      // a login. Leaving it behind offers「去授权」for a server nobody is dialing.
+      auth: undefined,
     });
   }
 
@@ -1962,6 +2292,7 @@ export class McpManager {
           toolCount: 0,
           instructions: undefined,
           error: undefined,
+          auth: undefined,
         });
       }
       return false;
@@ -1991,6 +2322,7 @@ export class McpManager {
         toolCount: 0,
         instructions: undefined,
         error: undefined,
+        auth: undefined,
       });
 
       return true;
@@ -2008,6 +2340,9 @@ export class McpManager {
         toolCount: 0,
         instructions: undefined,
         error: error instanceof Error ? error.message : String(error),
+        // A failed teardown is not an authorization problem, and the badge from
+        // the previous attempt dies with the connection.
+        auth: undefined,
       });
       return false;
     } finally {
@@ -2101,7 +2436,7 @@ export class McpManager {
         const connection = this.connections.get(targetServerName);
         if (connection) {
           try {
-            const result = await this.executeToolOnConnection(
+            const result = await this.callToolWithAuthRecovery(
               connection,
               actualToolName,
               args,
@@ -2166,6 +2501,99 @@ export class McpManager {
     }
 
     throw new Error(`Tool ${toolName} not found on any connected MCP server`);
+  }
+
+  /**
+   * One tool call on a live connection, with a mid-session credential failure
+   * turned into the actionable "needs authorization" state.
+   *
+   * The transport runs `auth()` inside the failed request — that is where a
+   * refresh would have happened — so a refusal at this point means "there is no
+   * usable grant and the browser has to be involved". Letting that surface as a
+   * bare "Unauthorized" would leave a server that looks connected and offers no
+   * way out (spec ecosystem/mcp.md 场景 13).
+   */
+  private async callToolWithAuthRecovery(
+    connection: McpConnection,
+    toolName: string,
+    args: Record<string, unknown>,
+    serverName: string,
+    signal?: AbortSignal,
+  ): Promise<McpToolCallResult> {
+    try {
+      return await this.executeToolOnConnection(
+        connection,
+        toolName,
+        args,
+        serverName,
+        signal,
+      );
+    } catch (error) {
+      // Only a refusal can be about credentials. Without this gate *any* tool
+      // failure — a bad argument, a 500 from the tool, an aborted call — would
+      // be rewritten as "needs authorization" while a flow happened to be
+      // pending for this server, hiding the real error from the model.
+      const refusal = classifyMcpFailure(error) === "auth";
+      if (refusal && this.surfaceAuthRequired(serverName)) {
+        throw new Error(
+          `服务器 ${serverName} 需要授权：请在设置面板点击「去授权」完成登录后重试`,
+        );
+      }
+      if (refusal && this.surfaceAuthUnavailable(serverName)) {
+        // Saying "re-authorize" alone would send the user to a page that cannot
+        // exist on this machine; the next step has to name the machine.
+        throw new Error(
+          `服务器 ${serverName} 需要重新授权，但这台机器无法启动 OAuth 回调端口（端口被占用或被安全策略禁止监听），登录完成不了——不是服务器的问题：可以在 MCP 配置里用 oauth.callbackPort 指定可监听的端口，或改用静态 Authorization 头 / 预签发令牌，重新连接后重试`,
+        );
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Did that failure leave an authorization waiting for the user? If so, say so
+   * in the status — the URL is already recorded by the time the request failed,
+   * so there is nothing to start here, only something to report.
+   */
+  private surfaceAuthRequired(name: string): boolean {
+    if (this.destroyed) return false;
+    const authState = this.oauth.authState(name);
+    if (!authState.pending) return false;
+    const message = MCP_OAUTH_AUTH_REQUIRED_TEXT;
+    this.updateServerStatus(name, {
+      status: "error",
+      error: message,
+      auth: { state: "required", url: authState.url },
+    });
+    // No URL in the log (see `connectServer`): the status object is the one
+    // carrier of the authorization URL.
+    logger?.info(`MCP server ${name} needs authorization`);
+    return true;
+  }
+
+  /**
+   * Did that failure leave a server that needs a login this machine cannot run?
+   *
+   * Reached when the dial went out without an OAuth provider because no callback
+   * port would open: the request is refused 401 mid-session, and the only honest
+   * state is "authorization is impossible here". Reporting it as `required` would
+   * offer a 「去授权」 that fails the same way; reporting it as `failed` would blame
+   * the server (spec ecosystem/mcp.md 场景 18).
+   */
+  private surfaceAuthUnavailable(name: string): boolean {
+    if (this.destroyed) return false;
+    const authState = this.oauth.authState(name);
+    if (authState.pending || !authState.unavailable) return false;
+    const message = authState.error ?? MCP_OAUTH_CALLBACK_UNAVAILABLE_TEXT;
+    this.updateServerStatus(name, {
+      status: "error",
+      error: message,
+      auth: { state: "unavailable", error: message },
+    });
+    logger?.info(
+      `MCP server ${name} needs authorization but this machine cannot open the OAuth callback port`,
+    );
+    return true;
   }
 
   private async executeToolOnConnection(
@@ -2257,8 +2685,18 @@ export class McpManager {
         serverName,
       };
     } catch (error) {
-      throw new Error(
-        `Tool execution failed: ${error instanceof Error ? error.message : String(error)}`,
+      // The original stays reachable as `cause`: the sentence below is for the
+      // model, but a 401 keeps its `code` / `UnauthorizedError` identity so the
+      // caller can still tell a refusal from a tool that merely failed
+      // (`classifyMcpFailure` walks the chain).
+      // `Object.assign` rather than `new Error(msg, { cause })`: this package's
+      // Error type predates the options bag, so the constructor form does not
+      // type-check (the property is what `classifyMcpFailure` walks).
+      throw Object.assign(
+        new Error(
+          `Tool execution failed: ${error instanceof Error ? error.message : String(error)}`,
+        ),
+        { cause: error },
       );
     } finally {
       this.endCall(serverName);
@@ -2299,6 +2737,9 @@ export class McpManager {
     }
     this.callDrainWaiters.clear();
     this.callsInProgress.clear();
+    // The authorization listener belongs to this session: leaving it open would
+    // keep accepting callbacks for a manager that can no longer complete them.
+    await this.oauth.close().catch(() => {});
   }
 
   // ========== Tools Registry Methods ==========
