@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
-  renderChatApp,
+  renderChatAppInTurn,
   waitFor,
   act,
   sendCommand,
@@ -15,7 +15,7 @@ describe("AskUserQuestion Newline Support", () => {
   });
 
   it("should support newlines in question and answer", async () => {
-    renderChatApp();
+    renderChatAppInTurn();
 
     const mockMessage: Message = {
       id: "msg_ask_1",
@@ -56,7 +56,7 @@ describe("AskUserQuestion Newline Support", () => {
   });
 
   it("should support automatic wrapping for long text", async () => {
-    renderChatApp();
+    renderChatAppInTurn();
 
     const longText =
       "This is a very long text that should wrap automatically because of pre-wrap setting. ".repeat(
@@ -98,7 +98,7 @@ describe("AskUserQuestion Newline Support", () => {
   // 「整个对象只有一个键」——否则整份载荷会被当成答案表，题面变成 "answers"
   // / "annotations"、答案是一整坨 JSON。
   it("renders answers with annotations as Q&A pairs, not as JSON", async () => {
-    renderChatApp();
+    renderChatAppInTurn();
 
     const notes = "先按 B 做，回头再补 A";
     const mockMessage: Message = {
@@ -146,7 +146,7 @@ describe("AskUserQuestion Newline Support", () => {
 
   // 旧宿主 / CLI 只发裸的答案表（没有 `answers` 包一层），得继续按问答对渲染。
   it("still accepts a bare answers map from older hosts", async () => {
-    renderChatApp();
+    renderChatAppInTurn();
 
     const mockMessage: Message = {
       id: "msg_ask_4",
@@ -218,7 +218,9 @@ describe("AskUserQuestion notes-only answer and partial submit", () => {
     });
   };
 
-  const sentPayload = (vscode: ReturnType<typeof renderChatApp>["vscode"]) => {
+  const sentPayload = (
+    vscode: ReturnType<typeof renderChatAppInTurn>["vscode"],
+  ) => {
     const response = vscode.postMessage.mock.calls
       .map((c) => c[0])
       .find((m) => m.command === "confirmationResponse");
@@ -230,7 +232,7 @@ describe("AskUserQuestion notes-only answer and partial submit", () => {
   };
 
   it("counts a preview note as the answer when no option is selected", async () => {
-    const { vscode } = renderChatApp();
+    const { vscode } = renderChatAppInTurn();
     showAskUser([
       {
         question: "选哪个版式？",
@@ -262,7 +264,7 @@ describe("AskUserQuestion notes-only answer and partial submit", () => {
   });
 
   it("submits with unanswered questions and says how many are left", async () => {
-    const { vscode } = renderChatApp();
+    const { vscode } = renderChatAppInTurn();
     showAskUser([
       { question: "选哪个版式？", options: [{ label: "方案 A" }] },
       { question: "选哪个范围？", options: [{ label: "大" }, { label: "小" }] },
@@ -289,7 +291,7 @@ describe("AskUserQuestion notes-only answer and partial submit", () => {
   });
 
   it("hides the hint once every question is answered", async () => {
-    renderChatApp();
+    renderChatAppInTurn();
     showAskUser([
       { question: "第一题", options: [{ label: "A" }] },
       { question: "第二题", options: [{ label: "B" }] },
@@ -326,7 +328,7 @@ describe("AskUserQuestion notes-only answer and partial submit", () => {
   });
 
   it("omits a question whose Other was selected but left empty", async () => {
-    const { vscode } = renderChatApp();
+    const { vscode } = renderChatAppInTurn();
     showAskUser([
       { question: "选哪个范围？", options: [{ label: "大" }, { label: "小" }] },
     ]);

@@ -212,7 +212,7 @@
 }
 
 /* 次级按钮（取消）：桌面端口径 = 「透明底 + 1px 描边」，与 0922 裁定的
-   `.confirmation-btn-auto`、设置页弹窗 `.settings-row-btn` 完全同族
+   `.confirmation-btn-secondary`、设置页弹窗 `.settings-row-btn` 完全同族
    （浅 border-light #e4e7ed / 深 #34393c，hover 浅 #eef0f3 / 深 8% 白，
    字色 1 级）——即 normal 态没有背景色，hover 才出面。
    设计师 2026-10-14：「取消按钮应该再参考下其他的按钮，normal 状态没有背景色」。 */
@@ -227,7 +227,8 @@
 [data-host="desktop"][data-theme="dark"] .confirm-dialog-btn-cancel {
   border-color: var(--cc-border-light, #34393c);
 }
-[data-host="desktop"][data-theme="dark"] .confirm-dialog-btn-cancel:not(:disabled):hover {
+[data-host="desktop"][data-theme="dark"]
+  .confirm-dialog-btn-cancel:not(:disabled):hover {
   background-color: rgb(255 255 255 / 8%);
 }
 
@@ -253,11 +254,13 @@
   background-color: var(--cc-color-danger-soft);
   color: var(--cc-color-danger);
 }
-[data-host="desktop"] .confirm-dialog-btn-confirm.is-destructive:not(:disabled):hover {
+[data-host="desktop"]
+  .confirm-dialog-btn-confirm.is-destructive:not(:disabled):hover {
   background-color: var(--cc-color-danger-soft);
   color: var(--cc-color-danger-hover, #b91c1c);
 }
-[data-host="desktop"] .confirm-dialog-btn-confirm.is-destructive:not(:disabled):active {
+[data-host="desktop"]
+  .confirm-dialog-btn-confirm.is-destructive:not(:disabled):active {
   background-color: var(--cc-color-danger-soft);
   color: var(--cc-color-danger-active, #991b1b);
 }

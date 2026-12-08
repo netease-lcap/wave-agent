@@ -152,7 +152,13 @@ class MessageHandler(
                     IdeService.showError(project, "插件重载失败: ${e.message}")
                 }
             }
-            "abortMessage" -> session.agent?.abortMessage()
+            // 中断 = 这一轮作废，挂在它身上的待确认也一起作废（spec
+            // ui/confirm-ui.md 边界「中断本轮之后那张卡会残留吗」）：卡片现在是
+            // 消息流里的一行，不撤就是一张「本轮已经结束、卡还在等」的僵尸卡。
+            "abortMessage" -> {
+                PermissionFlow.dropAllPending(session)
+                session.agent?.abortMessage()
+            }
             // /remote-control 弹窗（手机接管本机会话）。问的是**本会话自己的**
             // `wave --stdio` 子进程 —— 会话在哪个进程里，就由哪个进程去连 relay，
             // 宿主只把子进程给的快照转发回弹窗。

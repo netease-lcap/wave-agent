@@ -1381,6 +1381,43 @@ test("abortMessage forwards the queue options a host sends", async () => {
   });
 });
 
+// 中断 = 这一轮作废，挂在它身上的待审批也一起作废（spec ui/confirm-ui.md 边界
+// 「中断本轮之后那张卡会残留吗」）。只从表里删是不够的：`toolManager.execute`
+// 正 await 那个 promise，没人答就等于这次工具调用永远停在「跑着」，而回合的
+// 收尾（上下文落盘、turn 结束、队列续跑）全排在它后面。答案按「用户中止」给
+// （deny + 那句取消文案），与点掉卡片同一语义。
+test("abortMessage answers the turn's pending permission", async () => {
+  const { bridge, notifications } = createBridge();
+  const mockAgent = createMockAgent();
+  vi.mocked(Agent.create).mockResolvedValue(mockAgent);
+
+  const result = await bridge.handleRequest("initialize", {});
+  const sessionId = (result as { sessionId: string }).sessionId;
+  const canUseTool = vi.mocked(Agent.create).mock.calls[0][0].canUseTool!;
+  const permissionPromise = canUseTool({
+    toolName: "Bash",
+    permissionMode: "default",
+    toolInput: { command: "pnpm install" },
+  });
+
+  await vi.waitFor(() => {
+    expect(notifications.some((n) => n.method === "permissionRequest")).toBe(
+      true,
+    );
+  });
+
+  await bridge.handleRequest("abortMessage", {}, sessionId);
+
+  await expect(permissionPromise).resolves.toEqual({
+    behavior: "deny",
+    message: "Operation cancelled by user",
+  });
+  // 撤卡走的是「别处答完」那条广播，远控页 / 桌面端据此把卡收掉。
+  expect(
+    notifications.filter((n) => n.method === "permissionResolved"),
+  ).toHaveLength(1);
+});
+
 test("clearMessages calls agent.clearMessages", async () => {
   const { bridge } = createBridge();
   const mockAgent = createMockAgent();

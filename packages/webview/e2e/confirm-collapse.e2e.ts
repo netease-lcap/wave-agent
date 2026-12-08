@@ -9,12 +9,13 @@ const WORKDIR = "/Users/dev/projects/wave-agent";
  * AskUserQuestion 选项区折叠（ask-user-tool.md「提问弹窗选项区可折叠」）。
  *
  * 折叠的视觉结果只能在真实浏览器里量：选项区被 display:none 收掉之后，
- * 弹窗整体变矮、被它挤住的消息列表拿回高度。jsdom 不解析外部样式表，
- * 单元测试只能断状态类/aria/DOM 归属与 Tab 序列，几何断言落在这里。
+ * 弹窗整体变矮。jsdom 不解析外部样式表，单元测试只能断状态类/aria/DOM 归属与
+ * Tab 序列，几何断言落在这里。
  *
  * 视口取「笔记本小屏」形态（900×520）：问句卡不封顶、高度跟内容走，这一档里
- * 四个选项的卡片比面板可用高度还高，消息列表被挤到 0 —— 也就是用户报的
- * 「确认弹窗几乎占满屏幕、消息列表看不见」的真实场景。
+ * 几道题的卡片高过面板一屏，得在列表里滚着读；折叠之后那一截就省掉了。
+ * 卡片住在消息流里（spec ui/confirm-ui.md「确认卡长在消息流里」），所以省下的是
+ * **列表内容**的高度，列表自身高度不变。
  */
 const SHORT_VIEWPORT = { width: 900, height: 520 };
 
@@ -131,7 +132,7 @@ async function openDesktopWithMessages(page: import("@playwright/test").Page) {
 }
 
 test.describe("AskUserQuestion options collapse", () => {
-  test("folding the options shrinks the dialog and grows the message list", async ({
+  test("folding the options shrinks the card and frees the list's content height", async ({
     webviewPage,
   }) => {
     const injector = await openDesktopWithMessages(webviewPage);
@@ -151,12 +152,15 @@ test.describe("AskUserQuestion options collapse", () => {
           document.querySelector(".desktop-chat-main") as HTMLElement
         ).getBoundingClientRect().height,
     );
-    // 前提：展开态卡片跟内容长高、顶到面板可用高度（问句卡不再有
-    // min(70vh, 560px) 封顶），消息列表因此被挤到几乎看不见 —— 否则这不是用户
-    // 报的那个场景，折叠也没什么可省的。
+    // 前提：展开态卡片跟内容长高、高过面板一屏（问句卡不再有
+    // min(70vh, 560px) 封顶），列表内容跟着超出视口 —— 否则折叠没什么可省的。
     expect(expanded.dialogInner).toBeGreaterThan(pane * 0.8);
     expect(expanded.optionsVisible).toBe(true);
-    expect(expanded.messages).toBeLessThan(pane * 0.1);
+    const expandedOverflow = await webviewPage.evaluate(() => {
+      const el = document.getElementById("messagesContainer") as HTMLElement;
+      return el.scrollHeight - el.clientHeight;
+    });
+    expect(expandedOverflow).toBeGreaterThan(pane * 0.3);
 
     // 关闭键的设计师对齐口径（host-desktop.css「关闭按钮对齐」top 22 / right 16）
     // 现在落在按钮组上：关闭键是组内最后一项，右缘 = 组右缘，折叠键只在它左侧
@@ -185,16 +189,6 @@ test.describe("AskUserQuestion options collapse", () => {
     expect(Math.abs(header.closeRight)).toBeLessThan(1);
     expect(header.closeSize).toEqual([20, 20]);
 
-    // 收起前先给选项列表一个真实滚动位置（jsdom 侧只能存值，这里是真的滚）。
-    // 读回来的是**夹住之后**的值：列表只剩一屏多一点点时 max scrollTop 可能
-    // 到不了 60，断言还原的是「折叠前那个位置」，不是写进去的那个数。
-    const listScrollTop = await webviewPage.evaluate(() => {
-      const list = document.querySelector(".options-list") as HTMLElement;
-      list.scrollTop = 60;
-      return list.scrollTop;
-    });
-    expect(listScrollTop).toBeGreaterThan(0);
-
     await webviewPage.getByTestId("confirmation-collapse-toggle").click();
     // 折叠是同步的（React 状态 + CSS），但高度收缩带 8px transition 之外的
     // 布局稳定期，等一帧再量。
@@ -213,12 +207,16 @@ test.describe("AskUserQuestion options collapse", () => {
     expect(collapsed.progressVisible).toBe(true);
     expect(collapsed.navVisible).toBe(true);
 
-    // 弹窗变矮、消息列表拿回高度，两边大致等量（消息列与确认区是同一列的
-    // flex 兄弟，确认区缩多少消息列就长多少）。
+    // 弹窗变矮；列表自身高度一动不动（卡是流里的一行），省下的那一截体现在
+    // 列表内容的溢出量上。
     const shrunk = expanded.dialogInner - collapsed.dialogInner;
-    const regained = collapsed.messages - expanded.messages;
     expect(shrunk).toBeGreaterThan(80);
-    expect(Math.abs(regained - shrunk)).toBeLessThan(12);
+    expect(Math.abs(collapsed.messages - expanded.messages)).toBeLessThan(2);
+    const collapsedOverflow = await webviewPage.evaluate(() => {
+      const el = document.getElementById("messagesContainer") as HTMLElement;
+      return el.scrollHeight - el.clientHeight;
+    });
+    expect(expandedOverflow - collapsedOverflow).toBeGreaterThan(80);
 
     // 展开回去：几何还原，选项区回来了，滚动位置也回来了。
     await webviewPage.getByTestId("confirmation-collapse-toggle").click();
@@ -231,12 +229,14 @@ test.describe("AskUserQuestion options collapse", () => {
     expect(reopened.optionsVisible).toBe(true);
     expect(reopened.dialogInner).toBeGreaterThan(pane * 0.8);
     expect(Math.abs(reopened.messages - expanded.messages)).toBeLessThan(2);
+    // 选项区不自建滚动条：卡片跟内容长高，放不下由消息列表滚（卡进流之后
+    // 就没有「卡内可视高度」这个概念了）。
     expect(
-      await webviewPage.evaluate(
-        () =>
-          (document.querySelector(".options-list") as HTMLElement).scrollTop,
-      ),
-    ).toBe(listScrollTop);
+      await webviewPage.evaluate(() => {
+        const el = document.querySelector(".options-list") as HTMLElement;
+        return el.scrollHeight - el.clientHeight;
+      }),
+    ).toBe(0);
   });
 
   test("answer draft (selection, Other text, current question) survives a fold", async ({
@@ -302,11 +302,12 @@ test.describe("AskUserQuestion options collapse", () => {
     await webviewPage.waitForSelector(".confirmation-dialog");
 
     // 折叠只挂在 AskUserQuestion 上：Bash/diff 这类弹窗收起来就是把批准依据
-    // 藏掉（盲批），语义上不该有；关闭键照旧。
+    // 藏掉（盲批），语义上不该有；头部也没有叉（否决在操作条里）。
     await expect(
       webviewPage.getByTestId("confirmation-collapse-toggle"),
     ).toHaveCount(0);
-    await expect(webviewPage.locator(".confirmation-close-btn")).toBeVisible();
+    await expect(webviewPage.locator(".confirmation-close-btn")).toHaveCount(0);
+    await expect(webviewPage.getByTestId("confirmation-dismiss")).toBeVisible();
     await expect(webviewPage.locator(".confirmation-dialog")).not.toHaveClass(
       /is-options-collapsed/,
     );

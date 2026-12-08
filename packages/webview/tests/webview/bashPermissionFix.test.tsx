@@ -1,12 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
-  renderChatApp,
+  renderChatAppInTurn,
   waitFor,
   fireEvent,
   act,
   sendCommand,
 } from "./test-utils";
 import { BASH_TOOL_NAME } from "wave-agent-sdk/constants";
+import { MockDataGenerator } from "../fixtures/mockData";
 
 describe("Bash Permission Fix", () => {
   beforeEach(() => {
@@ -14,12 +15,15 @@ describe("Bash Permission Fix", () => {
   });
 
   it("should send correct permission rule without double asterisk", async () => {
-    const { vscode } = renderChatApp();
+    // 卡住在消息流里（流尾），空转录只有欢迎页、没有列表可挂。
+    const { vscode } = renderChatAppInTurn();
 
     // Set initial state
     act(() => {
       sendCommand("setInitialState", {
-        messages: [],
+        messages: [
+          MockDataGenerator.createUserMessage("跑一下测试", "seed-user"),
+        ],
         isStreaming: false,
         sessions: [],
         permissionMode: "default",
@@ -47,10 +51,17 @@ describe("Bash Permission Fix", () => {
       ).toBeInTheDocument();
     });
 
-    // Click "Yes, and don't ask again" button (matched by label text; the
-    // bash action bar also contains the bypass button with the same class)
+    // 放宽档（「是，且不再询问：<前缀>」）收在主按钮右侧的「更多允许选项」菜单里
+    // （spec「确认操作面板按钮布局」场景 4），先点开 ▾ 才拿得到这一项。
+    await act(async () => {
+      fireEvent.click(
+        document.querySelector(
+          '[data-testid="confirmation-more-toggle"]',
+        ) as HTMLElement,
+      );
+    });
     const autoButton = Array.from(
-      document.querySelectorAll<HTMLButtonElement>(".confirmation-btn-auto"),
+      document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
     ).find((b) => b.textContent?.includes(`不再询问：${suggestedPrefix}`))!;
     expect(autoButton).toBeInTheDocument();
     expect(autoButton).toHaveTextContent(`不再询问：${suggestedPrefix}`);

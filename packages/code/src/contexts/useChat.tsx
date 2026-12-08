@@ -2110,7 +2110,19 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({
     pending: remotePending,
     availableTools: getAvailableTools,
     sendMessage: (text) => sendMessage(text),
-    abort: () => agentRef.current?.abortMessage(),
+    abort: () => {
+      // 中断 = 这一轮作废，挂在它身上的待审批一起作废（spec ui/confirm-ui.md
+      // 边界「中断本轮之后那张卡会残留吗」）：手机那页的卡陈列的就是这份表，
+      // 不在这里收掉，本轮结束之后它仍挂在手机上 —— 点它只会答一条已经没人
+      // 等的请求。按「用户中止」结算，与终端里按 Esc 落到同一条答复。
+      for (const entry of [...remotePendingRef.current.values()]) {
+        entry.settle({
+          behavior: "deny",
+          message: OPERATION_CANCELLED_BY_USER,
+        });
+      }
+      agentRef.current?.abortMessage();
+    },
     setPermissionMode,
     respondPermission,
     // 远控页挂上来的事实只影响「本轮给模型声明哪些工具」（spec

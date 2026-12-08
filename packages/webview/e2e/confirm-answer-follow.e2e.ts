@@ -5,11 +5,11 @@ import { ASK_USER_QUESTION_TOOL_NAME, BASH_TOOL_NAME } from "wave-agent-sdk";
 import type { Message } from "wave-agent-sdk";
 
 /**
- * 在确认弹窗里作答即恢复钉底跟随（spec ui/message-rendering-system.md 场景 6）。
+ * 在确认卡里作答即恢复钉底跟随（spec ui/message-rendering-system.md 场景 6）。
  *
- * 只有真实浏览器能测：弹窗是内联在输入区位置的（不是覆盖层），它一出现就把消息
- * 列表挤矮，提交作答时弹窗摘掉、列表又把高度拿回来——滚动落点必须按「换高之后」
- * 的量算，否则会短掉弹窗那一截。jsdom 没有布局，单测把容器高度钉死了，量不到这
+ * 只有真实浏览器能测：卡片是消息流的最后一行（spec ui/confirm-ui.md「确认卡长在
+ * 消息流里」），它出现/消失改变的是**列表内容高度**而不是列表自身的高度——滚动
+ * 落点得按内容换过之后的量算。jsdom 没有布局，单测把容器高度钉死了，量不到这
  * 一段（`tests/webview/autoScrollFollow.test.tsx` 只覆盖判据本身）。
  */
 
@@ -124,11 +124,12 @@ test.describe("answering a confirmation dialog re-arms bottom follow", () => {
     await webviewPage.locator('[data-option-index="0"]').first().click();
     await webviewPage.getByRole("button", { name: /提交回答/ }).click();
 
-    // 弹窗摘掉、输入区回来，列表拿回高度之后必须落在真实底部。
+    // 卡摘掉之后必须落在真实底部。
     await waitForBottom(webviewPage);
     const landed = await geometry(webviewPage);
     expect(landed.hasDialog).toBe(false);
-    expect(landed.clientHeight).toBeGreaterThan(parked.clientHeight);
+    // 列表高度不再变（卡在流里，不挤列表），变的是被滚走的那段内容。
+    expect(Math.abs(landed.clientHeight - parked.clientHeight)).toBeLessThan(2);
     expect(landed.jumpVisible).toBe(false);
 
     // 而且真的重新钉上了：这一轮后续的内容继续把视口带到底部。
@@ -157,7 +158,7 @@ test.describe("answering a confirmation dialog re-arms bottom follow", () => {
     await webviewPage.waitForSelector(".confirmation-dialog");
     await wheelUpAwayFromBottom(webviewPage);
 
-    await webviewPage.locator(".confirmation-close-btn").click();
+    await webviewPage.locator('[data-testid="confirmation-dismiss"]').click();
 
     await waitForBottom(webviewPage);
     const landed = await geometry(webviewPage);

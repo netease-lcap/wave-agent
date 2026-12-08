@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
-  renderChatApp,
+  renderChatAppInTurn,
   screen,
   fireEvent,
   act,
@@ -22,8 +22,16 @@ describe("Confirmation Dialog", () => {
     vi.clearAllMocks();
   });
 
+  // 「更多允许选项」下拉（spec ui/confirm-ui.md「确认操作面板按钮布局」场景 4）：
+  // 放宽档（跳过权限确认 / 允许本会话编辑某目录 / 不再询问 / 自动接受后续修改）只在
+  // 菜单展开时才挂进 DOM，所以断言它们之前先点开 ▾；没有放宽档的卡不渲染这颗键。
+  const openMoreMenu = () => {
+    const toggle = screen.getByTestId("confirmation-more-toggle");
+    fireEvent.click(toggle);
+  };
+
   it("should show compact confirmation dialog for ExitPlanMode without inline plan preview", async () => {
-    renderChatApp();
+    renderChatAppInTurn();
 
     const planContent = "## Test Plan\n- Step 1\n- Step 2";
 
@@ -50,14 +58,15 @@ describe("Confirmation Dialog", () => {
     // Verify buttons
     const applyBtn = document.querySelector(".confirmation-btn-apply");
     expect(applyBtn).toHaveTextContent("批准并继续");
-    const autoButtons = document.querySelectorAll(".confirmation-btn-auto");
-    expect(Array.from(autoButtons).map((b) => b.textContent)).toContain(
-      "批准并自动接受后续修改",
-    );
+    // 放宽档在「更多允许选项」菜单里（spec「确认操作面板按钮布局」场景 4）
+    openMoreMenu();
+    expect(
+      screen.getByRole("menuitem", { name: "批准并自动接受后续修改" }),
+    ).toBeInTheDocument();
   });
 
   it("should show confirmation dialog for code modification tools", async () => {
-    renderChatApp();
+    renderChatAppInTurn();
 
     // Simulate a confirmation request for Edit tool
     await act(async () => {
@@ -84,18 +93,19 @@ describe("Confirmation Dialog", () => {
     // Verify buttons are present
     const applyBtn = document.querySelector(".confirmation-btn-apply");
     expect(applyBtn).toHaveTextContent("批准并继续");
-    const feedbackBtn = document.querySelector(".confirmation-btn-feedback");
-    expect(feedbackBtn).toHaveTextContent("提供反馈");
-    // reject button is only shown for EnterPlanMode and feedback cancel — not for Edit tool initially
-    const rejectBtns = document.querySelectorAll(".confirmation-btn-reject");
-    expect(rejectBtns.length).toBe(0);
+    // 否决是操作条最左那颗「拒绝」；审批卡不再有右上角关闭键（卡长在消息流里，
+    // 那颗叉读起来是「删除这条消息」，CC 桌面端审批卡同样是操作条里的 Deny）。
+    const rejectBtn = document.querySelector(".confirmation-btn-reject");
+    expect(rejectBtn).toHaveTextContent("拒绝");
+    expect(document.querySelector(".confirmation-close-btn")).toBeNull();
 
-    // Verify input is hidden when confirmation is showing (display:none, not removed from DOM)
-    expect(screen.queryByTestId("message-input")).not.toBeVisible();
+    // 卡片在流里、输入框常驻可用（spec ui/confirm-ui.md「确认卡长在消息流里」
+    // 场景 3）：确认期间还能继续打字、继续排队。
+    expect(screen.queryByTestId("message-input")).toBeVisible();
   });
 
   it("should show confirmation dialog for command execution tools", async () => {
-    renderChatApp();
+    renderChatAppInTurn();
 
     // Simulate a confirmation request for Bash tool
     await act(async () => {
@@ -113,9 +123,9 @@ describe("Confirmation Dialog", () => {
   });
 
   it("keeps focus where it was when the dialog opens (no focus steal)", async () => {
-    renderChatApp();
+    renderChatAppInTurn();
 
-    // renderChatApp() focuses the message input on mount; record it as the
+    // renderChatAppInTurn() focuses the message input on mount; record it as the
     // pre-dialog focus. (Don't compare against body — the input, not body, is
     // the active element before the dialog opens.)
     const initialFocus = document.activeElement;
@@ -134,25 +144,27 @@ describe("Confirmation Dialog", () => {
     // up, in this pane or a sibling one.
     expect(document.activeElement).toBe(initialFocus);
 
-    // The primary action is last in the Tab cycle within the action bar:
-    // DOM order matches the visual left-to-right order ([提供反馈] [自动类]
-    // [主按钮] — primary last, aligned with Claude's confirm UIs; the 第 30 轮
-    // ghost-to-bottom reorder served the vertical layout and was reverted when
-    // the bar went horizontal again), so Tab reaches the primary button last.
+    // DOM order matches the visual left-to-right order: [拒绝] [批准并继续] [▾]
+    // （spec「确认操作面板按钮布局」场景 1/2）。允许侧的其余档位收在 ▾ 的菜单
+    // 里，所以这一行只有这三颗；安全侧的否决最先可达、批准类收尾，与 CC
+    // 桌面端审批卡（Deny / Allow once + More allow options ▾）同序。
     const actionBar = document.querySelector(".confirmation-actions")!;
     const buttons = Array.from(
       actionBar.querySelectorAll<HTMLButtonElement>("button:not([disabled])"),
     );
-    const feedback = buttons[0]!;
-    expect(feedback).toHaveClass("confirmation-btn-feedback");
-    expect(feedback).toHaveTextContent("提供反馈");
-    const primary = buttons[buttons.length - 1]!;
+    expect(buttons[0]).toHaveClass("confirmation-btn-reject");
+    expect(buttons[0]).toHaveTextContent("拒绝");
+    const primary = buttons[1]!;
     expect(primary).toHaveClass("confirmation-btn-apply");
     expect(primary).toHaveTextContent("批准并继续");
+    const moreToggle = buttons[2]!;
+    expect(moreToggle).toHaveAttribute("aria-haspopup", "menu");
+    expect(moreToggle).toHaveAttribute("aria-label", "更多允许选项");
+    expect(buttons).toHaveLength(3);
   });
 
   it("should send approval response when clicking apply button", async () => {
-    const { vscode } = renderChatApp();
+    const { vscode } = renderChatAppInTurn();
     vscode.postMessage.mockClear();
 
     // Simulate confirmation request
@@ -198,7 +210,7 @@ describe("Confirmation Dialog", () => {
   });
 
   it("should send rejection response when pressing Escape", async () => {
-    const { vscode } = renderChatApp();
+    const { vscode } = renderChatAppInTurn();
     vscode.postMessage.mockClear();
 
     // Simulate confirmation request
@@ -211,9 +223,13 @@ describe("Confirmation Dialog", () => {
       });
     });
 
-    // Press Escape to reject
+    // 焦点在卡片上按 Esc = 拒绝（spec「确认卡的焦点与快捷键」场景 4）。
+    // 卡片是非模态的，键从卡内冒泡才算 —— 焦点在输入框里按 Esc 是中断本轮，
+    // 那条由输入框自己处理（见 askUserQuestion 的「输入框 Esc」用例）。
     await act(async () => {
-      fireEvent.keyDown(window, { key: "Escape" });
+      fireEvent.keyDown(document.querySelector(".confirmation-dialog")!, {
+        key: "Escape",
+      });
     });
 
     // Verify confirmation dialog is hidden
@@ -234,8 +250,8 @@ describe("Confirmation Dialog", () => {
     });
   });
 
-  it("should send rejection response when clicking the close button", async () => {
-    const { vscode } = renderChatApp();
+  it("should send rejection response when clicking the reject button", async () => {
+    const { vscode } = renderChatAppInTurn();
     vscode.postMessage.mockClear();
 
     await act(async () => {
@@ -248,7 +264,9 @@ describe("Confirmation Dialog", () => {
     });
 
     await act(async () => {
-      fireEvent.click(document.querySelector(".confirmation-close-btn")!);
+      fireEvent.click(
+        document.querySelector('[data-testid="confirmation-dismiss"]')!,
+      );
     });
 
     expect(
@@ -265,7 +283,7 @@ describe("Confirmation Dialog", () => {
   });
 
   it("should handle multiple confirmation requests sequentially", async () => {
-    const { vscode } = renderChatApp();
+    const { vscode } = renderChatAppInTurn();
     vscode.postMessage.mockClear();
 
     // First confirmation request
@@ -340,7 +358,7 @@ describe("Confirmation Dialog", () => {
   });
 
   it("should handle multiple simultaneous confirmation requests in a queue", async () => {
-    const { vscode } = renderChatApp();
+    const { vscode } = renderChatAppInTurn();
     vscode.postMessage.mockClear();
 
     // Send first confirmation request
@@ -424,7 +442,7 @@ describe("Confirmation Dialog", () => {
   });
 
   it("should handle confirmation for different tool types correctly", async () => {
-    renderChatApp();
+    renderChatAppInTurn();
 
     const toolTests = [
       { toolName: EDIT_TOOL_NAME, expectedType: "代码修改待确认" },
@@ -461,8 +479,8 @@ describe("Confirmation Dialog", () => {
     }
   });
 
-  it("should prevent user interaction with input while confirmation is shown", async () => {
-    renderChatApp();
+  it("keeps the input usable while the confirmation is shown", async () => {
+    renderChatAppInTurn();
 
     // Verify input is initially visible
     expect(screen.getByTestId("message-input")).toBeVisible();
@@ -477,8 +495,9 @@ describe("Confirmation Dialog", () => {
       });
     });
 
-    // Verify input is hidden (display:none wrapper, not removed from DOM)
-    expect(screen.queryByTestId("message-input")).not.toBeVisible();
+    // 输入框照常可见可用（spec「确认卡长在消息流里」场景 3）：卡片进流之后它
+    // 不再被顶替，发出去的消息进排队。
+    expect(screen.queryByTestId("message-input")).toBeVisible();
 
     // Verify confirmation dialog is visible
     expect(document.querySelector(".confirmation-dialog")).toBeInTheDocument();
@@ -498,7 +517,7 @@ describe("Confirmation Dialog", () => {
   });
 
   it("should show auto-confirm button for MCP tools with correct text", async () => {
-    const { vscode } = renderChatApp();
+    const { vscode } = renderChatAppInTurn();
 
     // Simulate confirmation request for MCP tool
     await act(async () => {
@@ -518,15 +537,14 @@ describe("Confirmation Dialog", () => {
       "批准并继续",
     );
 
-    // Verify auto button is visible with correct text
-    const autoBtn = document.querySelector(".confirmation-btn-auto");
-    expect(autoBtn).toBeInTheDocument();
-    expect(autoBtn).toHaveTextContent("是，且不再询问：mcp__fetch__web_fetch");
-
-    // Verify feedback button is visible
+    // 放宽档收在「更多允许选项」菜单里：收起时不在 DOM，点开 ▾ 才是菜单项
     expect(
-      document.querySelector(".confirmation-btn-feedback"),
-    ).toHaveTextContent("提供反馈");
+      screen.queryByText("是，且不再询问：mcp__fetch__web_fetch"),
+    ).not.toBeInTheDocument();
+    openMoreMenu();
+    const autoBtn = screen.getByRole("menuitem", {
+      name: "是，且不再询问：mcp__fetch__web_fetch",
+    });
 
     // Click auto-confirm and verify decision
     vscode.postMessage.mockClear();
@@ -548,7 +566,7 @@ describe("Confirmation Dialog", () => {
   });
 
   it("should send allow decision for MCP tools when clicking apply", async () => {
-    const { vscode } = renderChatApp();
+    const { vscode } = renderChatAppInTurn();
     vscode.postMessage.mockClear();
 
     // Simulate confirmation request for MCP tool
@@ -581,7 +599,7 @@ describe("Confirmation Dialog", () => {
   });
 
   it("should show file path for write and edit tool confirmations", async () => {
-    renderChatApp();
+    renderChatAppInTurn();
 
     // Test Write tool
     await act(async () => {
@@ -631,7 +649,7 @@ describe("Confirmation Dialog", () => {
   });
 
   it("should show the real diff when a Write overwrites an existing file", async () => {
-    renderChatApp();
+    renderChatAppInTurn();
 
     await act(async () => {
       sendCommand("showConfirmation", {
@@ -656,7 +674,7 @@ describe("Confirmation Dialog", () => {
   });
 
   it("should fall back to an all-added diff when a Write has no oldContent", async () => {
-    renderChatApp();
+    renderChatAppInTurn();
 
     await act(async () => {
       sendCommand("showConfirmation", {
@@ -679,7 +697,7 @@ describe("Confirmation Dialog", () => {
   });
 
   it("should show bypass button for Bash tool and send bypassPermissions decision", async () => {
-    const { vscode } = renderChatApp();
+    const { vscode } = renderChatAppInTurn();
     vscode.postMessage.mockClear();
 
     await act(async () => {
@@ -691,7 +709,10 @@ describe("Confirmation Dialog", () => {
       });
     });
 
-    const bypassBtn = screen.getByText("是，并跳过权限确认").closest("button");
+    openMoreMenu();
+    const bypassBtn = screen.queryByRole("menuitem", {
+      name: "是，并跳过权限确认",
+    });
     expect(bypassBtn).toBeInTheDocument();
 
     await act(async () => {
@@ -716,7 +737,7 @@ describe("Confirmation Dialog", () => {
   });
 
   it("should show bypass button for ExitPlanMode and send bypassPermissions decision", async () => {
-    const { vscode } = renderChatApp();
+    const { vscode } = renderChatAppInTurn();
     vscode.postMessage.mockClear();
 
     await act(async () => {
@@ -728,7 +749,10 @@ describe("Confirmation Dialog", () => {
       });
     });
 
-    const bypassBtn = screen.getByText("是，并跳过权限确认").closest("button");
+    openMoreMenu();
+    const bypassBtn = screen.queryByRole("menuitem", {
+      name: "是，并跳过权限确认",
+    });
     expect(bypassBtn).toBeInTheDocument();
 
     await act(async () => {
@@ -756,7 +780,7 @@ describe("Confirmation Dialog", () => {
   // 是 `PowerShell(...)`——`Bash(Get-ChildItem*)` 在 PS 会话里永远不匹配，等于
   // 让用户点了个不生效的「不再询问」。
   it("suggests a PowerShell(...) rule for a PowerShell confirmation", async () => {
-    const { vscode } = renderChatApp();
+    const { vscode } = renderChatAppInTurn();
     vscode.postMessage.mockClear();
 
     await act(async () => {
@@ -774,8 +798,9 @@ describe("Confirmation Dialog", () => {
       "Get-ChildItem -Recurse -Filter *.ts",
     );
 
+    openMoreMenu();
     const autoButton = Array.from(
-      document.querySelectorAll<HTMLButtonElement>(".confirmation-btn-auto"),
+      document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
     ).find((b) => b.textContent?.includes("不再询问：Get-ChildItem"))!;
     expect(autoButton).toBeInTheDocument();
 
@@ -793,7 +818,7 @@ describe("Confirmation Dialog", () => {
   });
 
   it("should show bypass button even when persistent option is hidden", async () => {
-    renderChatApp();
+    renderChatAppInTurn();
 
     await act(async () => {
       sendCommand("showConfirmation", {
@@ -809,11 +834,14 @@ describe("Confirmation Dialog", () => {
     expect(
       screen.queryByText("是，且在此工作目录下不再询问此命令"),
     ).not.toBeInTheDocument();
-    expect(screen.getByText("是，并跳过权限确认")).toBeInTheDocument();
+    openMoreMenu();
+    expect(
+      screen.getByRole("menuitem", { name: "是，并跳过权限确认" }),
+    ).toBeInTheDocument();
   });
 
   it("should not show bypass button for non-Bash tools", async () => {
-    renderChatApp();
+    renderChatAppInTurn();
 
     await act(async () => {
       sendCommand("showConfirmation", {
@@ -833,7 +861,7 @@ describe("Confirmation Dialog", () => {
   });
 
   it("should offer adding an out-of-Safe-Zone directory to the session Safe Zone", async () => {
-    const { vscode } = renderChatApp();
+    const { vscode } = renderChatAppInTurn();
     vscode.postMessage.mockClear();
 
     await act(async () => {
@@ -854,9 +882,10 @@ describe("Confirmation Dialog", () => {
     // The auto-accept button is hidden out-of-zone, but the add-directory option
     // names the target's last path segment.
     expect(screen.queryByText("是，且自动接受修改")).not.toBeInTheDocument();
-    const addDirBtn = screen
-      .getByText("是，且允许本会话编辑 project/")
-      .closest("button");
+    openMoreMenu();
+    const addDirBtn = screen.getByRole("menuitem", {
+      name: "是，且允许本会话编辑 project/",
+    });
 
     await act(async () => {
       fireEvent.click(addDirBtn as HTMLElement);
@@ -879,7 +908,7 @@ describe("Confirmation Dialog", () => {
   });
 
   it("should not offer the add-directory option when the target is inside the Safe Zone", async () => {
-    renderChatApp();
+    renderChatAppInTurn();
 
     await act(async () => {
       sendCommand("showConfirmation", {
@@ -898,7 +927,7 @@ describe("Confirmation Dialog", () => {
   });
 
   it("should not offer the add-directory option for Bash even if the host sends it", async () => {
-    renderChatApp();
+    renderChatAppInTurn();
 
     await act(async () => {
       sendCommand("showConfirmation", {
@@ -915,7 +944,7 @@ describe("Confirmation Dialog", () => {
   });
 
   it("should not show bypass button for Bash tool in plan mode", async () => {
-    renderChatApp();
+    renderChatAppInTurn();
 
     await act(async () => {
       sendCommand("showConfirmation", {
@@ -932,7 +961,7 @@ describe("Confirmation Dialog", () => {
   });
 
   it("should still show bypass button for ExitPlanMode in plan mode", async () => {
-    renderChatApp();
+    renderChatAppInTurn();
 
     await act(async () => {
       sendCommand("showConfirmation", {
@@ -945,7 +974,10 @@ describe("Confirmation Dialog", () => {
     });
 
     expect(document.querySelector(".confirmation-dialog")).toBeInTheDocument();
-    expect(screen.getByText("是，并跳过权限确认")).toBeInTheDocument();
+    openMoreMenu();
+    expect(
+      screen.getByRole("menuitem", { name: "是，并跳过权限确认" }),
+    ).toBeInTheDocument();
   });
 });
 
@@ -981,7 +1013,7 @@ describe("AskUserQuestion Other input", () => {
     });
 
   it("should not show the other textarea until Other is selected", async () => {
-    renderChatApp();
+    renderChatAppInTurn();
     showAskUser(singleQuestion);
     await waitForDialog();
 
@@ -1009,7 +1041,7 @@ describe("AskUserQuestion Other input", () => {
   });
 
   it("shows a grey 输入自定义回答... hint before Other is selected, replaced by the textarea after", async () => {
-    renderChatApp();
+    renderChatAppInTurn();
     showAskUser(singleQuestion);
     await waitForDialog();
 
@@ -1034,7 +1066,7 @@ describe("AskUserQuestion Other input", () => {
   });
 
   it("multi-select: shows the hint before checking Other and replaces it after", async () => {
-    renderChatApp();
+    renderChatAppInTurn();
     showAskUser([
       {
         question: "多选：选择语言？",
@@ -1062,7 +1094,7 @@ describe("AskUserQuestion Other input", () => {
   });
 
   it("should submit the typed custom answer for single-select", async () => {
-    const { vscode } = renderChatApp();
+    const { vscode } = renderChatAppInTurn();
     showAskUser(singleQuestion);
     await waitForDialog();
 
@@ -1093,7 +1125,7 @@ describe("AskUserQuestion Other input", () => {
   });
 
   it("should keep typed content when switching away from Other and back", async () => {
-    renderChatApp();
+    renderChatAppInTurn();
     showAskUser(singleQuestion);
     await waitForDialog();
 
@@ -1142,7 +1174,7 @@ describe("AskUserQuestion Other input", () => {
   });
 
   it("should not let focusing elements change the selected answer", async () => {
-    renderChatApp();
+    renderChatAppInTurn();
     showAskUser(singleQuestion);
     await waitForDialog();
 
@@ -1175,7 +1207,7 @@ describe("AskUserQuestion Other input", () => {
   });
 
   it("multi-select: shows textarea on checking Other and keeps content", async () => {
-    renderChatApp();
+    renderChatAppInTurn();
     showAskUser([
       {
         question: "多选：哪些模块？",
@@ -1230,7 +1262,7 @@ describe("AskUserQuestion Other input", () => {
   });
 
   it("multi-select: does not submit the other text when Other is unchecked", async () => {
-    const { vscode } = renderChatApp();
+    const { vscode } = renderChatAppInTurn();
     showAskUser([
       {
         question: "多选：哪些模块？",
@@ -1287,7 +1319,7 @@ describe("AskUserQuestion Other input", () => {
   });
 
   it("multi-select: submits both options and the custom answer", async () => {
-    const { vscode } = renderChatApp();
+    const { vscode } = renderChatAppInTurn();
     showAskUser([
       {
         question: "多选：哪些模块？",
@@ -1331,7 +1363,7 @@ describe("AskUserQuestion Other input", () => {
   });
 
   it("multi-question: answering q1 enables 下一个 without other input interference", async () => {
-    renderChatApp();
+    renderChatAppInTurn();
     showAskUser([
       ...singleQuestion,
       {
@@ -1371,7 +1403,7 @@ describe("AskUserQuestion Other input", () => {
   });
 
   it("carousel navigation: fixed 上一个/下一个/提交回答, questions wrap around", async () => {
-    const { vscode } = renderChatApp();
+    const { vscode } = renderChatAppInTurn();
     showAskUser([
       ...singleQuestion,
       {
@@ -1483,8 +1515,13 @@ describe("AskUserQuestion Other input", () => {
     });
 
     // Arrow keys cycle the carousel too (← back to the last question, → back).
+    // 卡进消息流后 ← / → 只在焦点落卡内时生效（非模态：输入框里按箭头是移光标，
+    // 不能把题目翻过去），所以这些按键派发到卡片根节点，而不是 window。
+    const dialogEl = document.querySelector<HTMLElement>(
+      ".confirmation-dialog",
+    )!;
     act(() => {
-      fireEvent.keyDown(window, { key: "ArrowLeft" });
+      fireEvent.keyDown(dialogEl, { key: "ArrowLeft" });
     });
     await waitFor(() => {
       expect(document.querySelector(".question-header-chip")).toHaveTextContent(
@@ -1492,7 +1529,7 @@ describe("AskUserQuestion Other input", () => {
       );
     });
     act(() => {
-      fireEvent.keyDown(window, { key: "ArrowRight" });
+      fireEvent.keyDown(dialogEl, { key: "ArrowRight" });
     });
     await waitFor(() => {
       expect(document.querySelector(".question-header-chip")).toHaveTextContent(
@@ -1584,7 +1621,7 @@ describe("AskUserQuestion Other input", () => {
   });
 
   it("carousel: Enter inside the Other textarea submits even with questions left unanswered", async () => {
-    const { vscode } = renderChatApp();
+    const { vscode } = renderChatAppInTurn();
     showAskUser([
       ...singleQuestion,
       {
@@ -1659,7 +1696,7 @@ describe("AskUserQuestion Other input", () => {
   });
 
   it("should focus the other textarea when Other is selected (mouse or Space)", async () => {
-    renderChatApp();
+    renderChatAppInTurn();
     showAskUser(singleQuestion);
     await waitForDialog();
 
@@ -1701,7 +1738,7 @@ describe("AskUserQuestion Other input", () => {
   });
 
   it("multi-select: checking Other focuses the textarea", async () => {
-    renderChatApp();
+    renderChatAppInTurn();
     showAskUser([
       {
         question: "多选：选择语言？",
@@ -1723,7 +1760,7 @@ describe("AskUserQuestion Other input", () => {
   });
 
   it("should not steal focus when switching to a question that already has Other selected", async () => {
-    renderChatApp();
+    renderChatAppInTurn();
     showAskUser([
       ...singleQuestion,
       {
@@ -1811,7 +1848,7 @@ describe("AskUserQuestion Other input", () => {
       Array.from(document.querySelectorAll<HTMLElement>(".option-item"));
 
     it("opens without taking focus; every option is a Tab stop", async () => {
-      renderChatApp();
+      renderChatAppInTurn();
       // Opening the dialog deliberately does NOT put focus inside it (spec
       // 「确认弹窗焦点圈」场景 1)：the user may be typing when it pops up and
       // reaches the options with Tab or a click. Where focus lands instead is
@@ -1835,7 +1872,7 @@ describe("AskUserQuestion Other input", () => {
     });
 
     it("Arrow keys do not move focus between options; Tab does", async () => {
-      renderChatApp();
+      renderChatAppInTurn();
       showAskUser(twoOptionQuestion);
       await waitFor(() => {
         expect(
@@ -1876,7 +1913,7 @@ describe("AskUserQuestion Other input", () => {
     });
 
     it("Space selects the focused option; selection survives focus moves", async () => {
-      renderChatApp();
+      renderChatAppInTurn();
       showAskUser(twoOptionQuestion);
       await waitFor(() => {
         expect(
@@ -1909,7 +1946,7 @@ describe("AskUserQuestion Other input", () => {
     });
 
     it("Enter on an option submits even while unanswered (no select)", async () => {
-      const { vscode } = renderChatApp();
+      const { vscode } = renderChatAppInTurn();
       showAskUser(twoOptionQuestion);
       await waitFor(() => {
         expect(
@@ -1938,7 +1975,7 @@ describe("AskUserQuestion Other input", () => {
     });
 
     it("Enter on an option submits once the single question is answered (does not change selection)", async () => {
-      const { vscode } = renderChatApp();
+      const { vscode } = renderChatAppInTurn();
       showAskUser(twoOptionQuestion);
       await waitFor(() => {
         expect(
@@ -1975,7 +2012,7 @@ describe("AskUserQuestion Other input", () => {
     });
 
     it("multi-question: Enter on an option submits the answered questions and omits the rest", async () => {
-      const { vscode } = renderChatApp();
+      const { vscode } = renderChatAppInTurn();
       showAskUser([
         {
           question: "Q1",
@@ -2023,8 +2060,8 @@ describe("AskUserQuestion Other input", () => {
       expect("Q2" in message).toBe(false);
     });
 
-    it("Tab cycles inside the dialog (modal trap): last element wraps to first", async () => {
-      renderChatApp();
+    it("keeps the card tab order but does not trap Tab (non-modal)", async () => {
+      renderChatAppInTurn();
       showAskUser(twoOptionQuestion);
       await waitFor(() => {
         expect(
@@ -2044,27 +2081,26 @@ describe("AskUserQuestion Other input", () => {
       const last = enabled[enabled.length - 1];
       expect(enabled.length).toBe(6);
 
-      // Tab from the last wraps to the first.
+      // 卡住在消息流里、输入框一直可用 ⇒ 非模态：Tab 在两端都不再被拦，
+      // 焦点照浏览器的顺序走出卡片进下一块（输入框）。`fireEvent` 返回 false
+      // 表示默认行为被 `preventDefault()` 吃掉，所以这里断言没被拦。
       last.focus();
+      let notPrevented = true;
       act(() => {
-        fireEvent.keyDown(window, { key: "Tab" });
+        notPrevented = fireEvent.keyDown(last, { key: "Tab" });
       });
-      expect(document.activeElement).toBe(first);
-      // Shift+Tab from the first wraps to the last.
+      expect(notPrevented).toBe(true);
+      expect(document.activeElement).toBe(last);
       first.focus();
       act(() => {
-        fireEvent.keyDown(window, { key: "Tab", shiftKey: true });
+        notPrevented = fireEvent.keyDown(first, { key: "Tab", shiftKey: true });
       });
-      expect(document.activeElement).toBe(last);
-      // Wrapping again keeps focus inside the dialog.
-      act(() => {
-        fireEvent.keyDown(window, { key: "Tab" });
-      });
-      expect(dialog.contains(document.activeElement)).toBe(true);
+      expect(notPrevented).toBe(true);
+      expect(document.activeElement).toBe(first);
     });
 
     it("returns focus to the pre-dialog element on dismiss", async () => {
-      renderChatApp();
+      renderChatAppInTurn();
       const input = document.querySelector<HTMLElement>(
         '[data-testid="message-input"]',
       )!;
@@ -2091,7 +2127,7 @@ describe("AskUserQuestion Other input", () => {
     });
 
     it("switching to the next question moves focus to its option group (never drops to body)", async () => {
-      renderChatApp();
+      renderChatAppInTurn();
       showAskUser([
         {
           question: "Q1",
@@ -2138,7 +2174,7 @@ describe("AskUserQuestion Other input", () => {
     });
 
     it("Arrow keys inside the Other textarea edit text, not roving navigation", async () => {
-      renderChatApp();
+      renderChatAppInTurn();
       showAskUser(twoOptionQuestion);
       await waitFor(() => {
         expect(
@@ -2231,7 +2267,7 @@ describe("AskUserQuestion 选项区折叠", () => {
   // 回归，交给 e2e/confirm-collapse.e2e.ts；这里锁的是更稳的那套契约：状态类 +
   // aria + DOM 归属 + 交互后果。
   it("folds the option area, keeping the question chip, progress bar and nav bar", async () => {
-    renderChatApp();
+    renderChatAppInTurn();
     showAskUser(questions);
     await waitForDialog();
 
@@ -2269,7 +2305,7 @@ describe("AskUserQuestion 选项区折叠", () => {
     // 高度在挂载前就由样式表给（组件挂载后立刻读/写滚动位置）。
     const restore = pinScrollBoxHeight(".options-list", 100);
     try {
-      renderChatApp();
+      renderChatAppInTurn();
       // Q2 多给几项，选项列表才能长出 100px 的视口。
       showAskUser([
         questions[0],
@@ -2343,8 +2379,8 @@ describe("AskUserQuestion 选项区折叠", () => {
     }
   });
 
-  it("drops the folded options from the Tab cycle (wrap goes close → submit)", async () => {
-    renderChatApp();
+  it("drops the folded options from the Tab cycle", async () => {
+    renderChatAppInTurn();
     showAskUser([questions[0]]);
     await waitForDialog();
 
@@ -2352,28 +2388,27 @@ describe("AskUserQuestion 选项区折叠", () => {
       fireEvent.click(toggle());
     });
 
-    // 选项标签降为 tabIndex=-1 —— display:none 之外的第二道保险：焦点圈的
-    // first/last 按 tabIndex 过滤，否则回绕会把焦点丢给隐藏元素。
+    // 选项标签降为 tabIndex=-1 —— display:none 之外的第二道保险：折叠后它们
+    // 既不占位也不在 Tab 顺序里（卡不再自建焦点圈，顺序就是浏览器的顺序）。
     for (const el of document.querySelectorAll(".option-item")) {
       expect((el as HTMLElement).tabIndex).toBe(-1);
     }
 
+    // 折叠也不改变非模态语义：关闭键上按 Tab 照样不被拦。
     const close = document.querySelector<HTMLElement>(
       ".confirmation-close-btn",
     )!;
     close.focus();
+    let notPrevented = true;
     act(() => {
-      fireEvent.keyDown(window, { key: "Tab" });
+      notPrevented = fireEvent.keyDown(close, { key: "Tab" });
     });
-    // 回绕到第一个可聚焦元素：主按钮现在恒可点，折叠后它排在导航栏最前
-    // （单题时导航栏只有它），所以不再是折叠键。
-    expect(document.activeElement).toBe(
-      document.querySelector(".question-navigation .confirmation-btn-apply"),
-    );
+    expect(notPrevented).toBe(true);
+    expect(document.activeElement).toBe(close);
   });
 
   it("renders the collapse toggle only for AskUserQuestion", async () => {
-    renderChatApp();
+    renderChatAppInTurn();
     await act(async () => {
       sendCommand("showConfirmation", {
         confirmationId: "bash-collapse",
@@ -2384,14 +2419,15 @@ describe("AskUserQuestion 选项区折叠", () => {
     });
     await waitForDialog();
     expect(screen.queryByTestId("confirmation-collapse-toggle")).toBeNull();
-    // 关闭键仍在（头部按钮组对其它确认类型照旧）。
-    expect(
-      document.querySelector(".confirmation-close-btn"),
-    ).toBeInTheDocument();
+    // 审批卡头部不再有叉：否决是操作条最左那颗「拒绝」。
+    expect(document.querySelector(".confirmation-close-btn")).toBeNull();
+    expect(screen.getByTestId("confirmation-dismiss")).toHaveTextContent(
+      "拒绝",
+    );
   });
 
   it("resets a folded dialog back to expanded when the next queued confirmation shows", async () => {
-    renderChatApp();
+    renderChatAppInTurn();
     showAskUser([questions[0]], "ask-collapse-1");
     await waitForDialog();
 
@@ -2455,7 +2491,7 @@ describe("hideConfirmation", () => {
   }
 
   it("drops only that card, and the next queued one takes its place", async () => {
-    renderChatApp();
+    renderChatAppInTurn();
     await showBash("conf-a", "ls");
     await showBash("conf-b", "pwd");
 
@@ -2481,7 +2517,7 @@ describe("hideConfirmation", () => {
   });
 
   it("ignores an id that is not in the queue (self-answered card)", async () => {
-    renderChatApp();
+    renderChatAppInTurn();
     await showBash("conf-a", "ls");
 
     // 本端自己点的批准/拒绝已经摘过这张卡，通知随后才到 —— 幂等、不误伤。
@@ -2530,7 +2566,7 @@ describe("AskUserQuestion option preview", () => {
     });
 
   it("renders a preview panel and drops the Other row", async () => {
-    renderChatApp();
+    renderChatAppInTurn();
     showAskUser(previewQuestion);
     await waitForDialog();
 
@@ -2548,7 +2584,7 @@ describe("AskUserQuestion option preview", () => {
   });
 
   it("follows focus and hover, not selection", async () => {
-    renderChatApp();
+    renderChatAppInTurn();
     showAskUser(previewQuestion);
     await waitForDialog();
 
@@ -2585,7 +2621,7 @@ describe("AskUserQuestion option preview", () => {
   });
 
   it("shows a placeholder when the focused option has no preview text", async () => {
-    renderChatApp();
+    renderChatAppInTurn();
     showAskUser([
       {
         question: "选哪个版式？",
@@ -2608,7 +2644,7 @@ describe("AskUserQuestion option preview", () => {
   });
 
   it("sends the selected preview and the notes back as annotations", async () => {
-    const { vscode } = renderChatApp();
+    const { vscode } = renderChatAppInTurn();
     showAskUser(previewQuestion);
     await waitForDialog();
 
@@ -2645,7 +2681,7 @@ describe("AskUserQuestion option preview", () => {
   });
 
   it("stays a plain list when the question is multi-select", async () => {
-    renderChatApp();
+    renderChatAppInTurn();
     showAskUser([
       {
         question: "选哪些模块？",
@@ -2665,7 +2701,7 @@ describe("AskUserQuestion option preview", () => {
   });
 
   it("stays a plain list when every preview is blank", async () => {
-    renderChatApp();
+    renderChatAppInTurn();
     showAskUser([
       {
         question: "选哪个？",
@@ -2681,7 +2717,7 @@ describe("AskUserQuestion option preview", () => {
   });
 
   it("decides preview per question instead of per prompt", async () => {
-    renderChatApp();
+    renderChatAppInTurn();
     showAskUser([
       {
         question: "选哪个版式？",

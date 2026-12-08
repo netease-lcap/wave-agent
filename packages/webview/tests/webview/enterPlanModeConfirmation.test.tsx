@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { renderChatApp, fireEvent, act, sendCommand } from "./test-utils";
+import { renderChatAppInTurn, fireEvent, act, sendCommand } from "./test-utils";
 import { ENTER_PLAN_MODE_TOOL_NAME } from "wave-agent-sdk/constants";
 
 describe("EnterPlanMode Confirmation Dialog", () => {
@@ -8,7 +8,7 @@ describe("EnterPlanMode Confirmation Dialog", () => {
   });
 
   it("should show EnterPlanMode confirmation with correct buttons", async () => {
-    renderChatApp();
+    renderChatAppInTurn();
 
     await act(async () => {
       sendCommand("showConfirmation", {
@@ -37,7 +37,7 @@ describe("EnterPlanMode Confirmation Dialog", () => {
   });
 
   it('should NOT show "批准并自动接受后续修改" button for EnterPlanMode', async () => {
-    renderChatApp();
+    renderChatAppInTurn();
 
     await act(async () => {
       sendCommand("showConfirmation", {
@@ -49,33 +49,15 @@ describe("EnterPlanMode Confirmation Dialog", () => {
       });
     });
 
-    // Verify auto-confirm button does NOT exist
+    // EnterPlanMode 没有任何「放宽」档 ⇒ 连「更多允许选项」下拉键都不渲染
+    // （spec「确认操作面板按钮布局」场景 4）。
     expect(
-      document.querySelector(".confirmation-btn-auto"),
-    ).not.toBeInTheDocument();
-  });
-
-  it('should NOT show "提供反馈" button for EnterPlanMode', async () => {
-    renderChatApp();
-
-    await act(async () => {
-      sendCommand("showConfirmation", {
-        confirmationId: "test_enter_plan_mode",
-        toolName: ENTER_PLAN_MODE_TOOL_NAME,
-        confirmationType: "计划待确认",
-        toolInput: {},
-        hidePersistentOption: true,
-      });
-    });
-
-    // Verify feedback button does NOT exist
-    expect(
-      document.querySelector(".confirmation-btn-feedback"),
+      document.querySelector('[data-testid="confirmation-more-toggle"]'),
     ).not.toBeInTheDocument();
   });
 
   it("should send plan mode permission on approve", async () => {
-    const { vscode } = renderChatApp();
+    const { vscode } = renderChatAppInTurn();
     vscode.postMessage.mockClear();
 
     await act(async () => {
@@ -115,7 +97,7 @@ describe("EnterPlanMode Confirmation Dialog", () => {
   });
 
   it("should send deny message with correct text on reject button click", async () => {
-    const { vscode } = renderChatApp();
+    const { vscode } = renderChatAppInTurn();
     vscode.postMessage.mockClear();
 
     await act(async () => {
@@ -155,7 +137,7 @@ describe("EnterPlanMode Confirmation Dialog", () => {
   });
 
   it("should send deny message on Escape key", async () => {
-    const { vscode } = renderChatApp();
+    const { vscode } = renderChatAppInTurn();
     vscode.postMessage.mockClear();
 
     await act(async () => {
@@ -197,7 +179,7 @@ describe("EnterPlanMode Confirmation Dialog", () => {
   });
 
   it("should NOT show plan content preview for EnterPlanMode", async () => {
-    renderChatApp();
+    renderChatAppInTurn();
 
     await act(async () => {
       sendCommand("showConfirmation", {

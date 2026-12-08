@@ -322,6 +322,7 @@ export const MessageInput = forwardRef<
   const {
     onSendMessage,
     isStreaming,
+    hasPendingConfirmation,
     onAbortMessage,
     onSubmitQueuedEdit,
     editingQueuedId,
@@ -2946,7 +2947,10 @@ export const MessageInput = forwardRef<
               }
             />
 
-            {isStreaming ? (
+            {/* 待确认期间本轮还在跑，但这时右键必须是「发送」：输入框是常驻可用的，
+                打好的字要能一键发出去（进排队）。中止本轮交给卡内「拒绝」与输入框
+                Esc（spec ui/confirm-ui.md「确认卡长在消息流里」场景 3）。 */}
+            {isStreaming && !hasPendingConfirmation ? (
               <Tooltip text="停止" position="top">
                 <button
                   className="abort-button ai-abort-btn"

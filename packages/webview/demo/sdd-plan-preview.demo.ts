@@ -198,7 +198,9 @@ test.describe("SDD Plan Preview Tab Screenshot", () => {
 
     // 对话 webview 中的紧凑确认框（批准交互）由 sdd-workflow.demo.ts 的
     // spec-sdd-plan-approve.webp 覆盖，这里仅验证后关闭。
-    await webviewPage.keyboard.press("Escape");
+    // 关闭确认卡走真实用户动作：卡片在消息流里、不再独占焦点（spec ui/confirm-ui.md），
+    // Esc 只在焦点落在卡内时才生效，从别处按是没有反应的。
+    await webviewPage.locator('[data-testid="confirmation-dismiss"]').click();
     await planDialog.waitFor({ state: "detached" });
   });
 });

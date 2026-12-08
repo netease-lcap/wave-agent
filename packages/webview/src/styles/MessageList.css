@@ -219,6 +219,19 @@
   pointer-events: auto;
 }
 
+/* 待确认卡：消息流的最后一行（spec ui/confirm-ui.md「确认卡长在消息流里」）。
+   它刻意不进 virtual-canvas —— 永远只有一张、永远在末尾，做成普通流内节点后随
+   列表滚、自己长高也不动行高账本。宽度与虚拟行同一套：列内容宽（= 行那对
+   `left/right: 10px` 相对 padding box 的内缩），卡片自己在 inner 里居中限宽。
+   `pointer-events: auto` 是补齐父级那一层 `none`（canvas 才禁止命中，这里是
+   兄弟节点，写上只是防将来有人给列加 `pointer-events: none`）。 */
+.confirmation-row {
+  width: 100%;
+  box-sizing: border-box;
+  flex-shrink: 0;
+  pointer-events: auto;
+}
+
 /* 转录被截断时列表顶端那一行说明（「更早的消息无法显示」）。它是一行普通正文行
    （跟在虚拟列表里一起滚），不是浮层 —— 浮层会盖住第一条消息，而这里要说的正是
    「上面没有更多了」。 */

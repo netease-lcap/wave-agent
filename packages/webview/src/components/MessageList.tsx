@@ -182,6 +182,8 @@ export const MessageList = forwardRef<
     hasLater,
     onReturnToLatest,
     modNotices,
+    confirmationRow,
+    pendingConfirmationId,
   },
   ref,
 ) {
@@ -619,6 +621,13 @@ export const MessageList = forwardRef<
   /** 行的定位容器，手势期的视觉补偿写在这上面（见 useVirtualRows）。 */
   const canvasRef = useRef<HTMLDivElement | null>(null);
 
+  /**
+   * 待确认卡那一段 DOM 的引用。卡排在虚拟 spacer 之后、不在账本里，交给内核当
+   * 尾部内容去算内容底（见 useVirtualRows 的 `tailExtraRef`）——否则贴底会正好
+   * 差出一张卡的高度。
+   */
+  const confirmationRowRef = useRef<HTMLDivElement | null>(null);
+
   // 虚拟化内核（自研，见 `src/virtual/`）。它自己管滚动分类、钉底状态与锚点补偿；
   // 这里只管「什么时候该钉/松手」和行内渲染。
   const list = useVirtualRows({
@@ -636,6 +645,7 @@ export const MessageList = forwardRef<
     // 列的 padding 是均匀的 10px：底部那一圈也要算进内容底，否则贴底永远少滚 10px。
     bottomOffsetPx: COLUMN_PADDING_PX,
     canvasRef,
+    tailExtraRef: confirmationRowRef,
   });
   const {
     containerRef,
@@ -643,6 +653,7 @@ export const MessageList = forwardRef<
     totalSize,
     measureRow,
     scrollToEnd,
+    resnap,
     scrollToIndex,
     indexAtOffset,
     rowStart,
@@ -1335,6 +1346,36 @@ export const MessageList = forwardRef<
   );
 
   /**
+   * 待确认卡入流时跟到它（spec ui/confirm-ui.md「确认卡长在消息流里」场景 4）：
+   * 新的一张卡——第一次出现，或队列里前一条答完、下一条接上来——在读者钉着底部
+   * 时把视口带过去；读者已经上翻在别处就一动不动，审批请求不该把人从正在读的
+   * 上下文里拽走。判据仍然只有 followToBottom 里那一个：钉着没有。
+   */
+  const prevConfirmationIdRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const id = pendingConfirmationId;
+    const isNew = !!id && id !== prevConfirmationIdRef.current;
+    prevConfirmationIdRef.current = id;
+    if (isNew) followToBottom("smooth");
+  }, [pendingConfirmationId, followToBottom]);
+
+  /**
+   * 卡片**自己长高**时贴底得跟上（spec ui/confirm-ui.md「确认卡长在消息流里」
+   * 场景 6）：点「修改…」展开意见框、切题、展开差异区都不改上面那几个跟随信号，
+   * 而行量测那套 ResizeObserver 只盯着账本里的虚拟行 —— 卡不在账本里，谁也不会
+   * 替它重算落点。结果是新长出来的那一截（意见框、`[返回] [修改]`）落在视口下沿
+   * 外，用户点完什么也看不见。观察卡本身，尺寸一变就按真实布局补一次落点；
+   * 判据与 followToBottom 同一个：钉着底才动，读者已经上翻就一动不动。
+   */
+  useEffect(() => {
+    const node = confirmationRowRef.current;
+    if (!node || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => resnap());
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [pendingConfirmationId, resnap]);
+
+  /**
    * 「回到最新」入口的显示判据：视口底到内容末尾的距离。取 200px 与参考物
    * （Claude 桌面端的 jump-to-latest）同档——比「已离开底部」的个位数阈值宽得多，
    * 因为这里问的不是「要不要继续跟随」，而是「读者离末尾是不是已经远到需要一个
@@ -1415,7 +1456,7 @@ export const MessageList = forwardRef<
       scrollToMessage(id);
     },
     /**
-     * 用户在确认弹窗里作答（提交回答 / 批准 / 拒绝 / 提供反馈）：视口回到底部并
+     * 用户在确认弹窗里作答（提交回答 / 批准 / 拒绝）：视口回到底部并
      * 重新钉上。作答与「自己发新消息」同属用户主动把对话推下去，所以它不受上滚
      * 的阅读位置锁约束（spec ui/message-rendering-system.md 场景 6）——否则答案
      * 落进下方工具块、用户在屏幕上看不到就等于白答。
@@ -1869,6 +1910,23 @@ export const MessageList = forwardRef<
                 );
               })}
             </div>
+            {/* 待确认卡：消息流的最后一行（spec ui/confirm-ui.md「确认卡长在
+                消息流里」）。刻意不进虚拟行那一套 —— 永远只有一张、永远在末尾，
+                做成普通流内节点后它随列表一起滚、自己长高也不动行高账本；同理也
+                不进 focusItems（大纲、折叠分组、粘性条都不该收它）。它排在
+                spacer 之后，所以落点正好在所有虚拟行下方。 */}
+            {/* 窗口停在历史页时不渲染（spec 场景 5）：卡片属于**流尾**，而这一页
+                的末尾是历史中间某个位置 —— 挂在这里会读成「这张卡发生在这些旧消息
+                之后」。回到流尾（「回到最新」重新取尾页）它就回来。 */}
+            {confirmationRow && !hasLater && (
+              <div
+                ref={confirmationRowRef}
+                className="confirmation-row"
+                data-testid="confirmation-row"
+              >
+                {confirmationRow}
+              </div>
+            )}
           </>
         </div>
         {/* 「回到最新」入口（spec: 离开底部时的「回到最新」入口）。它不属于消息

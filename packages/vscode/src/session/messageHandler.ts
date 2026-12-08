@@ -2342,6 +2342,19 @@ export class MessageHandler {
     windowId?: string,
   ) {
     const session = this.context.getChatSession(viewType || "tab", windowId);
+    // 中断 = 这一轮作废，挂在它身上的待确认也一起作废（spec ui/confirm-ui.md
+    // 边界「中断本轮之后那张卡会残留吗」）：卡片现在是消息流里的一行，不撤就是
+    // 一张「本轮已经结束、卡还在等」的僵尸卡。收尾与「别处已答完」同款：删记录、
+    // 用 undefined 了结 promise（本端不再回包）、让 webview 收卡。
+    for (const [confirmationId, pending] of session.pendingConfirmations) {
+      session.pendingConfirmations.delete(confirmationId);
+      pending.resolve(undefined);
+      this.context.postMessage(
+        { command: "hideConfirmation", confirmationId },
+        viewType,
+        windowId,
+      );
+    }
     await session.abortMessage();
   }
 

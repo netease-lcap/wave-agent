@@ -1095,7 +1095,10 @@ describe("session-level panel groups", () => {
     // The pane-scoped ChatApp mounts on desktopPanes; initialize it so the
     // input area renders (pane-scoped instances only accept paneId-tagged
     // messages).
-    sendCommand("setInitialState", { messages: [], paneId: "pane-1" });
+    sendCommand("setInitialState", {
+      messages: [MockDataGenerator.createUserMessage("出个方案", "seed-user")],
+      paneId: "pane-1",
+    });
   };
   const pushTree = (ids: string[]) =>
     sendHostMessage(
@@ -2566,7 +2569,10 @@ describe("desktop plan panel", () => {
         focusedPaneId: "pane-1",
       }),
     );
-    sendCommand("setInitialState", { messages: [], paneId: "pane-1" });
+    sendCommand("setInitialState", {
+      messages: [MockDataGenerator.createUserMessage("出个方案", "seed-user")],
+      paneId: "pane-1",
+    });
     sendCommand("setInitialState", {
       messages: [],
       paneId: "pane-1",
@@ -2596,6 +2602,10 @@ describe("desktop plan panel", () => {
   it("keeps the plan after approval until the user closes the panel", () => {
     window.waveHostType = "desktop";
     renderDesktop({ workdir: "/work/a" });
+    // 卡住在消息流尾部：空转录只有欢迎页，没有列表可挂。
+    sendCommand("updateMessages", {
+      messages: [MockDataGenerator.createUserMessage("出个方案", "seed-user")],
+    });
 
     sendCommand("showConfirmation", {
       confirmationId: "conf_plan_1",
@@ -2674,7 +2684,10 @@ describe("desktop plan panel", () => {
     // The pane-scoped ChatApp mounts on desktopPanes; initialize it (pane-
     // tagged snapshot) so the input area — and the confirmation dialogs that
     // render inside it — appear instead of the sweep loading animation.
-    sendCommand("setInitialState", { messages: [], paneId: "pane-1" });
+    sendCommand("setInitialState", {
+      messages: [MockDataGenerator.createUserMessage("出个方案", "seed-user")],
+      paneId: "pane-1",
+    });
 
     const ask = (
       toolName: string,
@@ -2759,7 +2772,12 @@ describe("desktop plan panel", () => {
           focusedPaneId: "pane-1",
         }),
       );
-      sendCommand("setInitialState", { messages: [], paneId: "pane-1" });
+      sendCommand("setInitialState", {
+        messages: [
+          MockDataGenerator.createUserMessage("出个方案", "seed-user"),
+        ],
+        paneId: "pane-1",
+      });
     };
     // pane-1 shows s1, then the user switches it to s2 — s1 keeps streaming in
     // the background and exits plan mode there (host stores the confirmation,
@@ -2847,7 +2865,12 @@ describe("desktop plan panel", () => {
           focusedPaneId: "pane-1",
         }),
       );
-      sendCommand("setInitialState", { messages: [], paneId: "pane-1" });
+      sendCommand("setInitialState", {
+        messages: [
+          MockDataGenerator.createUserMessage("出个方案", "seed-user"),
+        ],
+        paneId: "pane-1",
+      });
     };
     bind("s1");
     // Foreground s2 exits plan mode: its group gets a plan tab (cached), so at
