@@ -47,6 +47,13 @@ afterEach(() => {
   resetPanelState();
 });
 
+/** 这一端发出去几笔构成请求 —— 「会不会重复发」只能靠条数回答。 */
+function breakdownCount(vscode: { postMessage: unknown }) {
+  return sentCommands(vscode).filter(
+    (message) => message.command === "getContextBreakdown",
+  ).length;
+}
+
 /** 打开一个空的文件面板：面板槽随之展开并占宽。 */
 async function openFilePanel() {
   fireEvent.click(screen.getByTestId("panel-toggle-btn"));
@@ -169,8 +176,9 @@ describe("对话信息栏 · 桌面端落位", () => {
     expect(window.localStorage.getItem("wave.chat.sessionRailShown")).toBe("0");
 
     // 手动收起改的是偏好：面板关掉也不会自己弹回来（场景 5）
-    // 关掉最后一个标签 —— 面板槽才会真的消失。只点面板那颗开关是「折叠」：标签
-    // 还留着，面板仍按自己的宽度占位，剩余行宽一点没变。
+    // 关掉最后一个标签 —— 面板槽才会整块卸载。只点面板那颗开关是「折叠」：标签
+    // 还留着，槽位仍以 display:none 挂载保活，一点宽度都不占（rail 的判据只看
+    // `panelExpanded`，不看还剩几个 tab —— 见 ChatApp 的 sessionRailPanelOpen）。
     fireEvent.click(
       document.querySelector('[data-testid^="panel-tab-close-"]') as Element,
     );
@@ -1134,13 +1142,6 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
     ).toHaveLength(4);
   });
 
-  /** 这一端发出去几笔构成请求 —— 「会不会重复发」只能靠条数回答。 */
-  function breakdownCount(vscode: { postMessage: unknown }) {
-    return sentCommands(vscode).filter(
-      (message) => message.command === "getContextBreakdown",
-    ).length;
-  }
-
   /** 把手上这一笔构成请求答掉（不答就一直算「在飞」，见下面那条用例）。 */
   function answerBreakdown(vscode: { postMessage: unknown }) {
     const request = lastSent(vscode, "getContextBreakdown");
@@ -1264,8 +1265,9 @@ describe("对话信息栏 · 面板占宽到剩余不足 900 时整列让位", (
       Math.round(panel.getBoundingClientRect().width),
     ).toBeGreaterThanOrEqual(202);
 
-    // 关掉最后一个标签 —— 面板槽才会真的消失。只点面板那颗开关是「折叠」：标签
-    // 还留着，面板仍按自己的宽度占位，剩余行宽一点没变。
+    // 关掉最后一个标签 —— 面板槽才会整块卸载。只点面板那颗开关是「折叠」：标签
+    // 还留着，槽位仍以 display:none 挂载保活，一点宽度都不占（rail 的判据只看
+    // `panelExpanded`，不看还剩几个 tab —— 见 ChatApp 的 sessionRailPanelOpen）。
     fireEvent.click(
       document.querySelector('[data-testid^="panel-tab-close-"]') as Element,
     );
@@ -1275,5 +1277,228 @@ describe("对话信息栏 · 面板占宽到剩余不足 900 时整列让位", (
     expect(Math.round(rail.getBoundingClientRect().width)).toBe(
       SESSION_RAIL_WIDTH,
     );
+  });
+});
+
+/**
+ * 折叠面板 ≠ 关掉 tab（回归：同事反馈「这都全屏了，还是打不开信息栏」）。
+ *
+ * 折叠态槽位仍挂载（保活 preview guest / 终端 PTY），但 `display:none`、占宽 0。
+ * rail 的判据只看 `panelExpanded`；早先它抄了槽位的**渲染条件**
+ * （`panelExpanded || tabs.length > 0`），于是「展开过预览又折叠」的会话把面板的
+ * 记忆宽度照样从行宽里扣掉：1920 最大化下行宽 1659 扣 995 只剩 664，判成放不下，
+ * 屏幕上那 995 却一分没占 —— 列在该出的窗口里恒不出现，顶栏 ⓘ 一直说「窗口放不下，
+ * 拉宽后显示」，要一直拉到行宽 1895（窗口约 2156）它才回来。
+ */
+describe("对话信息栏 · 折叠面板但保留 tab 时列照常显示", () => {
+  it("折叠后槽位占宽归零、列回到行右缘；再展开又让位", async () => {
+    // 1920 是钉住这条回归的形状：行宽 1659，自动 40/60 分栏的面板 995。
+    await page.viewport(1920, 900);
+    renderDesktopApp();
+    bootDesktopInSession({});
+    act(() => sendCommand("contextUsage", { percent: 42 }));
+    await twoFrames();
+    const row = document.querySelector(".chat-container") as Element;
+    const rowWidth = Math.round(row.getBoundingClientRect().width);
+
+    await openFilePanel();
+    const panelWidth = Math.round(
+      (document.querySelector(PANEL) as Element).getBoundingClientRect().width,
+    );
+    // 面板真占宽时剩余不到 900 → 让位（这一半行为不能被改坏）
+    expect(rowWidth - panelWidth).toBeLessThan(900);
+    expect(document.querySelector(RAIL)).toBeNull();
+
+    // 折叠：槽位仍在 DOM（保活）但 display:none、占宽 0，tab 还留着
+    fireEvent.click(screen.getByTestId("panel-toggle-btn"));
+    await twoFrames();
+    const slot = document.querySelector(PANEL) as HTMLElement;
+    expect(slot).toBeTruthy();
+    expect(getComputedStyle(slot).display).toBe("none");
+    expect(Math.round(slot.getBoundingClientRect().width)).toBe(0);
+    expect(
+      document.querySelectorAll('[data-testid^="panel-tab-close-"]').length,
+    ).toBe(1);
+
+    // 行宽 ≥ 640 就够了（与那 995 的记忆宽度无关）：列必须回来
+    expect(rowWidth).toBeGreaterThanOrEqual(640);
+    const rail = document.querySelector(RAIL) as Element | null;
+    expect(rail).toBeTruthy();
+    const railRect = (rail as Element).getBoundingClientRect();
+    expect(Math.round(railRect.width)).toBe(SESSION_RAIL_WIDTH);
+    expect(
+      Math.abs(railRect.right - row.getBoundingClientRect().right),
+    ).toBeLessThanOrEqual(1);
+    // 顶栏那颗 ⓘ 也不再自称「窗口放不下」（悬停到真显示出来的那个气泡）
+    expect(await railToggleTooltip()).toBe("隐藏对话信息栏");
+
+    // 再展开：面板重新占宽，列照旧让位（剩余仍不到 900）
+    fireEvent.click(screen.getByTestId("panel-toggle-btn"));
+    await twoFrames();
+    const reopened = Math.round(
+      (document.querySelector(PANEL) as Element).getBoundingClientRect().width,
+    );
+    expect(reopened).toBeGreaterThan(0);
+    expect(rowWidth - reopened).toBeLessThan(900);
+    expect(document.querySelector(RAIL)).toBeNull();
+  });
+
+  it("行宽不足 640 时折叠也仍让位（阈值没被放宽）", async () => {
+    // 860 的窗口：侧栏 261 之后行宽 599 —— 离 640 有 41 的余量（阈值真被放宽也会红，
+    // 不会因为差 1px 那种巧合而蒙对），同时还在「面板开得起来」的范围里：行宽 −
+    // 面板最小 202 ≥ 正文最小 360，即 ≥ 562（窗口 823 以下点面板只会弹「空间不足」）。
+    await page.viewport(860, 900);
+    renderDesktopApp();
+    bootDesktopInSession({});
+    act(() => sendCommand("contextUsage", { percent: 42 }));
+    await twoFrames();
+    const rowWidth = Math.round(
+      (
+        document.querySelector(".chat-container") as Element
+      ).getBoundingClientRect().width,
+    );
+    // 先钉住这一屏真落在 640 以下，否则下面「没有了」是白拿的
+    expect(rowWidth).toBeLessThan(640);
+    expect(rowWidth).toBeGreaterThanOrEqual(562);
+    // 面板关着、没有 tab：让位只能是 640 这条阈值做的
+    expect(document.querySelector(PANEL)).toBeNull();
+    expect(document.querySelector(RAIL)).toBeNull();
+
+    // 真开一个 tab 再折叠：折叠态不占宽，但行宽本身就不够，列仍不该出现 ——
+    // 「折叠后判据按关着算」这条修法不能顺手把 640 这条阈值也放宽了。
+    await openFilePanel();
+    expect(
+      Math.round(
+        (document.querySelector(PANEL) as Element).getBoundingClientRect()
+          .width,
+      ),
+    ).toBeGreaterThan(0);
+    expect(document.querySelector(RAIL)).toBeNull();
+
+    fireEvent.click(screen.getByTestId("panel-toggle-btn"));
+    await twoFrames();
+    const slot = document.querySelector(PANEL) as HTMLElement;
+    expect(slot).toBeTruthy();
+    expect(getComputedStyle(slot).display).toBe("none");
+    expect(document.querySelector(RAIL)).toBeNull();
+  });
+});
+/**
+ * 顶栏那颗 ⓘ 的 tooltip 文案：悬停之后读**真显示出来**的那个气泡。
+ *
+ * 气泡是常驻 DOM 的（隐藏态只靠 `opacity/visibility`），只读 `role="tooltip"` 的文本
+ * 等于连「悬停会不会弹」一起放掉 —— 显示逻辑坏了也照样绿。
+ */
+async function railToggleTooltip() {
+  const button = screen.getByTestId("rail-toggle-btn");
+  await act(async () => {
+    fireEvent.mouseEnter(button.closest(".tooltip-container") as HTMLElement);
+  });
+  await waitFor(() => {
+    expect(document.querySelector(".tooltip-box.visible")).not.toBeNull();
+  });
+  return document.querySelector(".tooltip-box.visible")!.textContent;
+}
+
+/**
+ * 预览全屏里的 ⓘ 说明（回归：tooltip 与屏幕相反）。
+ *
+ * 全屏收起这一列与行宽无关（`showSessionRail` 里的 `!previewFullscreen`），但
+ * 「窗口放不下」那一档只看几何。2600 的窗口上列本来是与面板并存的：点全屏后
+ * 列没了，tooltip 却说「隐藏对话信息栏」——照它点下去只是把偏好关掉，退出全屏
+ * 也回不来。所以全屏要自成一档，且排在「窗口放不下」之前（spec 场景 7）。
+ */
+describe("对话信息栏 · 预览全屏里的 ⓘ 说明", () => {
+  it("全屏说「预览全屏中」，退出全屏列回来、文案也回到「隐藏」", async () => {
+    // 2600 的窗口：行宽 2339，自动 40/60 分栏的面板约 1403，剩 ≈ 936 ≥ 900 ——
+    // 几何上这一列与面板并存，全屏里它不在屏只能是全屏那道闸做的。
+    await page.viewport(2600, 900);
+    renderDesktopApp();
+    bootDesktopInSession({});
+    act(() => sendCommand("contextUsage", { percent: 42 }));
+    await twoFrames();
+
+    await openFilePanel();
+    const row = document.querySelector(".chat-container") as Element;
+    const rowWidth = Math.round(row.getBoundingClientRect().width);
+    const panelWidth = Math.round(
+      (document.querySelector(PANEL) as Element).getBoundingClientRect().width,
+    );
+    // 先钉住这一屏真落在「放得下」里，否则下面测不到全屏那一档的优先级
+    expect(rowWidth - panelWidth).toBeGreaterThanOrEqual(900);
+    expect(document.querySelector(RAIL)).toBeTruthy();
+    expect(await railToggleTooltip()).toBe("隐藏对话信息栏");
+
+    fireEvent.click(screen.getByTestId("panel-fullscreen"));
+    await twoFrames();
+    expect(document.querySelector(RAIL)).toBeNull();
+    // 行宽一分没变，「窗口放不下」在这里是假话：必须说全屏这一档
+    expect(await railToggleTooltip()).toBe("全屏中，退出全屏后显示");
+
+    // 退出全屏：列自己回来（偏好没被动过），文案也回到「隐藏」
+    fireEvent.click(screen.getByTestId("panel-fullscreen"));
+    await twoFrames();
+    expect(document.querySelector(RAIL)).toBeTruthy();
+    expect(await railToggleTooltip()).toBe("隐藏对话信息栏");
+  });
+
+  it("行宽也不够时仍说「窗口放不下」：退出全屏同样回不来", async () => {
+    // 1920 + 自动 40/60 分栏：行宽 1659、面板 995，剩 664 &lt; 900 —— 列本来就已让位。
+    // 全屏这一档不能抢在几何前面说话：退出全屏并不改善行宽，「退出全屏后显示」在
+    // 这里兑现不了，用户照着做只会看到屏幕没变（spec 场景 6/7，两档互斥）。
+    await page.viewport(1920, 900);
+    renderDesktopApp();
+    bootDesktopInSession({});
+    act(() => sendCommand("contextUsage", { percent: 42 }));
+    await twoFrames();
+
+    await openFilePanel();
+    const rowWidth = Math.round(
+      (
+        document.querySelector(".chat-container") as Element
+      ).getBoundingClientRect().width,
+    );
+    const panelWidth = Math.round(
+      (document.querySelector(PANEL) as Element).getBoundingClientRect().width,
+    );
+    expect(rowWidth - panelWidth).toBeLessThan(900);
+    expect(document.querySelector(RAIL)).toBeNull();
+    expect(await railToggleTooltip()).toBe("窗口放不下，拉宽后显示");
+
+    // 进全屏：全屏与几何同时成立，说明仍指向几何（能兑现的那条）
+    fireEvent.click(screen.getByTestId("panel-fullscreen"));
+    await twoFrames();
+    expect(document.querySelector(RAIL)).toBeNull();
+    expect(await railToggleTooltip()).toBe("窗口放不下，拉宽后显示");
+
+    // 退出全屏：几何没变，列当然也不回来，说明不该改口
+    fireEvent.click(screen.getByTestId("panel-fullscreen"));
+    await twoFrames();
+    expect(document.querySelector(RAIL)).toBeNull();
+    expect(await railToggleTooltip()).toBe("窗口放不下，拉宽后显示");
+  });
+
+  it("全屏里不为列取数，退出全屏回来时重新取一次", async () => {
+    // 取数闸与渲染闸同源：列不在屏上就没理由问宿主要构成（全屏这一档与行宽无关）。
+    // 反过来，退出全屏＝这条会话重新进屏，那份报告要再取一次。
+    await page.viewport(2600, 900);
+    const { vscode } = renderDesktopApp();
+    bootDesktopInSession({});
+    act(() => sendCommand("contextUsage", { percent: 42 }));
+    await twoFrames();
+    await openFilePanel();
+    expect(document.querySelector(RAIL)).toBeTruthy();
+    const before = breakdownCount(vscode);
+    expect(before).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByTestId("panel-fullscreen"));
+    await twoFrames();
+    expect(document.querySelector(RAIL)).toBeNull();
+    expect(breakdownCount(vscode)).toBe(before);
+
+    fireEvent.click(screen.getByTestId("panel-fullscreen"));
+    await twoFrames();
+    expect(document.querySelector(RAIL)).toBeTruthy();
+    expect(breakdownCount(vscode)).toBe(before + 1);
   });
 });
