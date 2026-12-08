@@ -708,9 +708,10 @@ describe("聚焦视图", () => {
     );
     // 展开着的那三条活动又各自成行（新长出来的一条也进来了）。
     expect(document.querySelectorAll("[data-in-fold]")).toHaveLength(3);
-    // 这一轮还没结束：卡头保持进行态，轮内不出任何计数（避免文案来回抖）。
+    // 这一轮还没结束：卡头保持进行态，说的是**此刻在跑的那次调用**（工具名 +
+    // 参数摘要，见 spec 场景 3）；轮内不出任何计数（避免文案来回抖）。
     const text = screen.getByTestId("focus-fold").textContent ?? "";
-    expect(text).toMatch(/正在(执行|思考)/);
+    expect(text).toContain("Write config.json");
     expect(text).not.toContain("次工具调用");
   });
 

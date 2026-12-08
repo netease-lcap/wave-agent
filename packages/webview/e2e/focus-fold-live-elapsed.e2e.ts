@@ -74,7 +74,7 @@ test.describe("focus fold card shows the live turn's elapsed time", () => {
     await initFocus(injector, true);
 
     const head = webviewPage.getByTestId("focus-fold-head").first();
-    await expect(head).toContainText("正在执行 Bash");
+    await expect(head).toContainText("Bash");
 
     const first = elapsedSeconds(await head.textContent());
     expect(first).not.toBeNull();
@@ -89,27 +89,14 @@ test.describe("focus fold card shows the live turn's elapsed time", () => {
       })
       .toBeGreaterThan(first!);
 
-    // 行尾还有这一轮已流出的 token 估算（spec 场景 3）：正文「先看看」3 个
-    // CJK = 3，工具入参 `{"command":"sleep 100"}` 23 个字符按 2 字符/token
-    // 估 12，合计 15。
-    await expect(head).toContainText("15 tokens");
-
-    // 实时增长：它随这一轮流出的内容往上走，不是一次算死的快照。
-    const tokens = (text: string | null) =>
-      Number(/(\d[\d.,]*[KM]?) tokens/.exec(text ?? "")?.[1] ?? "0");
-    const before = tokens(await head.textContent());
-    await injector.updateMessages(
-      buildLiveTurn("running", "先看看这个文件里都写了什么，再决定要不要改"),
-    );
-    await expect
-      .poll(async () => tokens(await head.textContent()), { timeout: 4000 })
-      .toBeGreaterThan(before);
+    // 行尾只剩时长：token 估算 2026-12-14 撤掉（spec 场景 3）。
+    await expect(head).not.toContainText("tokens");
 
     // 秒数之外仍然不带进行态计数。
     await expect(head).not.toContainText("次工具调用");
   });
 
-  test("woken by a background notification: the two readouts restart", async ({
+  test("woken by a background notification: the elapsed time restarts", async ({
     webviewPage,
   }) => {
     const injector = new MessageInjector(webviewPage);
@@ -146,16 +133,12 @@ test.describe("focus fold card shows the live turn's elapsed time", () => {
     ] as unknown as Message[]);
 
     const head = webviewPage.getByTestId("focus-fold-head").first();
-    await expect(head).toContainText("正在执行 Bash");
+    await expect(head).toContainText("Bash");
 
     // 秒数从唤醒那一刻重新起算（不是 35 秒，也不是等待的那段空档）。
     const restarted = elapsedSeconds(await head.textContent());
     expect(restarted).not.toBeNull();
     expect(restarted!).toBeLessThanOrEqual(4);
-
-    // tokens 只算唤醒之后那一段：工具入参 23 字符按 2 字符/token 估 12。唤醒前的
-    // 正文（20 个 CJK）不再算进来 —— 整轮口径会是 32。
-    await expect(head).toContainText("12 tokens");
   });
 
   test("finished turn: head falls back to the settled counts, no duration", async ({
@@ -172,8 +155,8 @@ test.describe("focus fold card shows the live turn's elapsed time", () => {
     const head = webviewPage.getByTestId("focus-fold-head").first();
     await expect(head).toContainText("1 次工具调用");
     await expect(head).not.toContainText(/\d+s/);
-    // 纯估算只属于进行态：结算后不显示、也不订正成真实用量。
+    // 进行态那条工具摘要随结算一起消失，换成活动量计数。
     await expect(head).not.toContainText("tokens");
-    await expect(head).not.toContainText("正在执行");
+    await expect(head).not.toContainText("Bash");
   });
 });
