@@ -102,7 +102,7 @@ describe("对话信息栏 · 环境卡", () => {
     ]).toEqual([24, 24, 24]);
   });
 
-  it("Windows 路径同样按末段取名字、父路径同样缩成 ~", () => {
+  it("Windows 路径按末段取名字，父路径原样显示、不缩成 ~", () => {
     const workdir = "C:\\Users\\dev\\wave-agent";
     render(<EnvironmentCard workdir={workdir} />);
 
@@ -110,8 +110,8 @@ describe("对话信息栏 · 环境卡", () => {
     expect(
       dirRow.querySelector(".session-rail-env-row-text")?.textContent,
     ).toBe("wave-agent");
-    // 父路径就是 home 本身（C:\Users\dev），整条缩成一个 ~。
-    expect(parentOf()).toBe("· ~");
+    // 父路径是 home 本身（C:\Users\dev），原样显示 —— Windows 上不缩成 ~。
+    expect(parentOf()).toBe("· C:\\Users\\dev");
     expect(primaryOf("environment-row-directory")?.getAttribute("title")).toBe(
       workdir,
     );
@@ -223,7 +223,7 @@ describe("对话信息栏 · 环境卡", () => {
     expect(place()).toBe("本地");
   });
 
-  it("工作树会话不长新行：分支行尾多一枚「工作树」，路径进 title", () => {
+  it("工作树会话不长新行：分支行尾多一枚 Worktree，路径进 title", () => {
     const worktree = "/home/dev/.wave/worktrees/feat-rail";
     render(
       <EnvironmentCard
@@ -245,10 +245,10 @@ describe("对话信息栏 · 环境卡", () => {
     const branchPrimary = primaryOf("environment-row-branch");
     expect(branchPrimary?.textContent).toBe("worktree-feat-rail");
     // 两格的 title 各说各的：分支名那格给完整分支名（省了还能核全名），工作树
-    // 路径挂在「工作树」这三个字上。
+    // 路径挂在那枚标注上。
     expect(branchPrimary?.getAttribute("title")).toBe("worktree-feat-rail");
     const badge = screen.getByTestId("environment-worktree-badge");
-    expect(badge.textContent).toBe("工作树");
+    expect(badge.textContent).toBe("Worktree");
     expect(badge.getAttribute("title")).toBe(worktree);
   });
 
@@ -263,7 +263,7 @@ describe("对话信息栏 · 环境卡", () => {
     // 这一行不消失，也不留一条空行：它照样回答「在哪个工作树里跑」。
     expect(primaryOf("environment-row-branch")?.textContent).toBe("feat-rail");
     expect(screen.getByTestId("environment-worktree-badge").textContent).toBe(
-      "工作树",
+      "Worktree",
     );
   });
 
@@ -277,7 +277,7 @@ describe("对话信息栏 · 环境卡", () => {
     expect(primary?.getAttribute("title")).toBe(branch);
   });
 
-  it("远端会话不出现「工作树」标注：工作树在远端，不在这张卡的口径里", () => {
+  it("远端会话不出现 Worktree 标注：工作树在远端，不在这张卡的口径里", () => {
     render(
       <EnvironmentCard
         workdir="/home/dev/wave-agent"
