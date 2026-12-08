@@ -166,7 +166,7 @@ describe("projectFocusView", () => {
     // so only the echoed command is on screen; the activity line carries the
     // rest instead of falling back to "Thinking…".
     expect(kinds(rows)).toEqual(["question"]);
-    expect(live).toEqual({ activity: "Running Bash…" });
+    expect(live).toEqual({ activity: "Running Bash…", runningTool: "Bash" });
   });
 
   it("prints no fold line for a round that called no tools and thought nothing", () => {
@@ -443,8 +443,12 @@ describe("projectFocusView", () => {
     // all this round has printed so far, and the paragraph that is still being
     // written is not on screen at all (only the state line is).
     expect(kinds(whileRunning.rows)).toEqual(["question"]);
+    // `runningTool` rides along so the renderer can hold the resting label for
+    // a minimum dwell without comparing rendered strings (spec ui/focus-view.md
+    // 场景 5).
     expect(whileRunning.live).toEqual({
       activity: "Running Bash…",
+      runningTool: "Bash",
     });
 
     const settled = projectFocusView({

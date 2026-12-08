@@ -538,7 +538,7 @@ export interface DesktopHostProps {
    */
   onRequestWorktreeChanges: (sessionId: string, requestId: string) => void;
   /**
-   * Open a session in a new pane (Cmd/Ctrl+Click on a sidebar session, or drag
+   * Open a session in a new pane (the row menu's 并排打开, or drag
    * one into the chat area). When the session is already shown, the host
    * focuses that pane instead. `opts` picks the target row / insertion gap /
    * a fresh second row; omitted options mean "append at the right end of the

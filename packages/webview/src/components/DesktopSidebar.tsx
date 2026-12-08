@@ -197,8 +197,6 @@ const SessionItemMenu: React.FC<{
 
 export interface DesktopSidebarProps {
   onNewSession: () => void;
-  /** Cmd/Ctrl+Click on the 新对话 button: start the new session in an additional pane. */
-  onNewSessionInPane: () => void;
   /** 打开搜索面板（spec desktop/desktop-search-palette.md 故事 3 场景 9）：
       「新对话」下方那颗入口和 ⌘K / Ctrl+K 打的是同一个面板。 */
   onOpenSearch: () => void;
@@ -234,7 +232,7 @@ export interface DesktopSidebarProps {
    * 下的会话，也不必再经目录选择。不传则不渲染这颗按钮。
    */
   onNewSessionInWorkdir?: (workdir: string, host: string) => void;
-  /** Cmd/Ctrl+Click: open the session in an additional pane to the right. */
+  /** 行菜单「并排打开」: open the session in an additional pane to the right. */
   onOpenPane: (workdir: string, sessionId: string) => void;
   /** Delete a session from the index (also cleans up worktree if applicable). */
   onDeleteSession: (sessionId: string) => void;
@@ -286,7 +284,6 @@ const isMacPlatform = (): boolean =>
  */
 export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
   onNewSession,
-  onNewSessionInPane,
   onNewSessionInWorkdir,
   onOpenSearch,
   isStreaming,
@@ -418,10 +415,6 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
       window.removeEventListener("resize", sync);
     };
   }, []);
-  // Modifier key label for the side-by-side hints, same platform branch as the
-  // click handlers below (Cmd on macOS / Ctrl elsewhere).
-  const modKeyLabel = isMacPlatform() ? "Cmd" : "Ctrl";
-
   // Loss summary for the open delete dialog. Routing is by requestId (request
   // correlation, DesktopWorkdirSelector precedent): a reply for a superseded or
   // cancelled dialog is dropped instead of describing the wrong session.
@@ -636,7 +629,7 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
           "删除会话" title instead of the drag hint.
         */}
         <Tooltip
-          text={`可拖拽或 ${modKeyLabel}+点击 并排打开`}
+          text="拖拽可并排打开"
           position="right"
           className="desktop-session-item-tooltip"
           anchorRef={getAnchorRef(session.sessionId)}
@@ -646,16 +639,7 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
             className="desktop-session-item-main"
             aria-current={isCurrent || undefined}
             data-session-main=""
-            onClick={(e) => {
-              // Cmd on macOS / Ctrl elsewhere opens the session in a new pane
-              // to the right; a plain click keeps the replace-focused-pane
-              // behavior.
-              if (isMacPlatform() ? e.metaKey : e.ctrlKey) {
-                onOpenPane(group.workdir, session.sessionId);
-              } else {
-                onSelectSession(group.workdir, session.sessionId);
-              }
-            }}
+            onClick={() => onSelectSession(group.workdir, session.sessionId)}
             data-testid={`desktop-session-main-${session.sessionId}`}
           >
             {/*
@@ -868,11 +852,7 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
           每颗自己不带纵向 margin —— 不再靠「谁紧挨着谁」的相邻选择器拼间距。 */}
       <div className="desktop-sidebar-nav">
         <Tooltip
-          text={
-            isMacPlatform()
-              ? "新对话（Cmd+Click 并排打开）"
-              : "新对话（Ctrl+Click 并排打开）"
-          }
+          text={isMacPlatform() ? "新对话（Cmd+N）" : "新对话（Ctrl+N）"}
           position="right"
           className="desktop-sidebar-new-chat-tooltip"
           anchorRef={newChatAnchorRef}
@@ -880,16 +860,7 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
           <button
             ref={newChatAnchorRef}
             className="desktop-sidebar-new-chat"
-            onClick={(e) => {
-              // Cmd on macOS / Ctrl elsewhere opens the new session side-by-side
-              // in a fresh pane; a plain click keeps the replace-focused-pane
-              // behavior (same branching as session items above).
-              if (isMacPlatform() ? e.metaKey : e.ctrlKey) {
-                onNewSessionInPane();
-              } else {
-                onNewSession();
-              }
-            }}
+            onClick={onNewSession}
             // 新对话在会话运行（streaming）期间也可用 — 多会话并行，旧会话在后台继续生成（FR-031）。
             // 初始态（尚无已激活 workdir/会话）同样可用：目录由宿主按「最近打开」或空白态自行决定（spec 场景 20）。
             data-testid="desktop-new-session"

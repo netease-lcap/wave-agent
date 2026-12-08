@@ -90,6 +90,13 @@ export interface FocusLive {
    * whose label is the constant `Working` and never changes with this.
    */
   activity?: string;
+  /**
+   * The tool that is still running, when the turn is inside a call; absent when
+   * the wording is the resting one (`Thinking…`). The renderer needs the
+   * distinction to hold the resting label for a minimum dwell (spec
+   * ui/focus-view.md 场景 5) without comparing rendered strings.
+   */
+  runningTool?: string;
 }
 
 export interface FocusProjection {
@@ -428,6 +435,7 @@ const projectRound = (
       // A running round always has an activity: the line must never go blank
       // between two calls, only change what it says.
       activity: liveTool ? `Running ${liveTool}…` : "Thinking…",
+      runningTool: liveTool,
     },
   };
 };

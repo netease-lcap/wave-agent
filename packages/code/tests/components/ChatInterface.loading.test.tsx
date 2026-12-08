@@ -290,7 +290,7 @@ describe("ChatInterface Loading State", () => {
     expect(output).toMatch(new RegExp(`${MARK} Command is running\\.\\.\\.`));
   });
 
-  it("names the running call in the state line in focus view", () => {
+  it("names the running call in the state line in focus view", async () => {
     const messages = [
       {
         id: "u1",
@@ -357,8 +357,15 @@ describe("ChatInterface Loading State", () => {
       isLoading: true,
     } as unknown as ChatContextType);
     view.rerender(<ChatInterface />);
+    // 回落到兜底那句有最小时长（spec ui/focus-view.md 场景 5）：工具刚结束的那
+    // 一帧仍挂在 `Running Bash…` 上，挂满 650ms 才换成 `Thinking…`。
+    await vi.waitFor(
+      () => {
+        expect(view.lastFrame() ?? "").toContain("● Thinking…");
+      },
+      { timeout: 3000 },
+    );
     const thinking = view.lastFrame() ?? "";
-    expect(thinking).toContain("● Thinking…");
     expect(thinking).not.toMatch(new RegExp(`${MARK} Thinking`));
     expect(thinking).not.toContain("Running");
     expect(thinking).toMatch(

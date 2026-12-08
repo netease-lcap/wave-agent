@@ -55,10 +55,10 @@ async function twoPanes(): Promise<string> {
   });
   await ctx.waitFor("setInitialState");
   // A split only makes sense once the first pane holds a conversation
-  // (`desktopNewSessionInPane` no-ops on an empty session).
+  // (`newSessionInNewPane()` no-ops on an empty session).
   await ctx.turn("pane-1 首条");
 
-  await ctx.host.handleWebviewMessage({ command: "desktopNewSessionInPane" });
+  await ctx.host.newSessionInNewPane();
   const panes = await ctx.waitFor("desktopPanes", {
     predicate: (m) => (m.panes as unknown[]).length === 2,
   });

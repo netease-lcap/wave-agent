@@ -73,7 +73,7 @@ describe("FocusFoldRow", () => {
     // （desktop 6.28899.6 的 shared-9-BGHwpAny.js：mF / gF）。我们照同一侧
     // 摆：卡头的最后一个元素就是那颗图标，文案变宽时它会跟着挪，不为它另加
     // 钉死规则。
-    renderRow(foldItem({ live: true, runningToolName: "WebFetch" }));
+    renderRow(foldItem({ live: true, runningToolLabel: "WebFetch" }));
     const head = screen.getByTestId("focus-fold-head");
 
     expect(head.lastElementChild?.tagName.toLowerCase()).toBe("svg");
@@ -102,14 +102,14 @@ describe("FocusFoldRow", () => {
     // `::after { content: attr(data-label) }` 会在按钮里再生成一份同样的文案，
     // 而伪元素的内容计入 accessible name —— 读屏会把摘要读两遍。换成真实元素
     // 后靠 `aria-hidden` 把它挡在可访问性树外，按钮名仍是那一份文案。
-    renderRow(foldItem({ live: true, runningToolName: "Bash" }));
+    renderRow(foldItem({ live: true, runningToolLabel: "Bash" }));
     const head = screen.getByTestId("focus-fold-head");
-    expect(screen.getByRole("button", { name: "正在执行 Bash" })).toBe(head);
+    expect(screen.getByRole("button", { name: "Bash" })).toBe(head);
 
     const sweep = head.querySelector(".focus-fold-sweep");
     expect(sweep).not.toBeNull();
     expect(sweep?.getAttribute("aria-hidden")).toBe("true");
-    expect(sweep?.textContent).toBe("正在执行 Bash");
+    expect(sweep?.textContent).toBe("Bash");
   });
 
   it("结算后不再有扫光节点（只挂进行态）", () => {
@@ -142,10 +142,10 @@ describe("FocusFoldRow", () => {
     expect(screen.getByTestId("focus-fold").textContent).toContain("2 个失败");
   });
 
-  it("运行中的一轮说「正在执行 X」，行尾不出计数", () => {
-    renderRow(foldItem({ live: true, callCount: 2, runningToolName: "Bash" }));
+  it("运行中的一轮说这次调用的摘要，行尾不出计数", () => {
+    renderRow(foldItem({ live: true, callCount: 2, runningToolLabel: "Bash" }));
     const text = screen.getByTestId("focus-fold").textContent ?? "";
-    expect(text).toContain("正在执行 Bash");
+    expect(text).toContain("Bash");
     expect(text).not.toContain("2 次");
   });
 
@@ -155,7 +155,7 @@ describe("FocusFoldRow", () => {
         live: true,
         callCount: 3,
         errorCount: 2,
-        runningToolName: "Bash",
+        runningToolLabel: "Bash",
       }),
     );
     const text = screen.getByTestId("focus-fold").textContent ?? "";
@@ -184,12 +184,12 @@ describe("FocusFoldRow", () => {
         foldItem({
           live: true,
           liveStartedAt: 4_000,
-          runningToolName: "Bash",
+          runningToolLabel: "Bash",
         }),
       );
 
       const text = () => screen.getByTestId("focus-fold").textContent ?? "";
-      expect(text()).toContain("正在执行 Bash");
+      expect(text()).toContain("Bash");
       expect(text()).toContain("6s");
 
       act(() => {
@@ -225,42 +225,45 @@ describe("FocusFoldRow", () => {
         foldItem({
           live: true,
           liveStartedAt: 4_000,
-          runningToolName: "Bash",
+          runningToolLabel: "Bash",
         }),
       );
 
-      expect(screen.getByRole("button", { name: "正在执行 Bash" })).toBe(
+      expect(screen.getByRole("button", { name: "Bash" })).toBe(
         screen.getByTestId("focus-fold-head"),
       );
     });
 
     it("没有起点时间（缺 timestamp 的老转录）时不显示时长，不写 0s", () => {
-      renderRow(foldItem({ live: true, runningToolName: "Bash" }));
+      renderRow(foldItem({ live: true, runningToolLabel: "Bash" }));
       expect(screen.getByTestId("focus-fold").textContent).not.toMatch(/\d+s/);
     });
 
-    it("进行态行尾同时显示这一轮已流出的 tokens（按量级压缩）", () => {
+    it("进行态行尾只剩运行时长，不再有 tokens", () => {
       vi.useFakeTimers();
       vi.setSystemTime(10_000);
-      renderRow(
-        foldItem({ live: true, liveStartedAt: 4_000, liveTokens: 1234 }),
-      );
-
-      const meta = screen
-        .getByTestId("focus-fold")
-        .querySelector(".focus-fold-meta");
-      expect(meta?.textContent).toBe("6s · 1.2k tokens");
-    });
-
-    it("估算还是 0 时只显示时长，不写 0 tokens", () => {
-      vi.useFakeTimers();
-      vi.setSystemTime(10_000);
-      renderRow(foldItem({ live: true, liveStartedAt: 4_000, liveTokens: 0 }));
+      renderRow(foldItem({ live: true, liveStartedAt: 4_000 }));
 
       const meta = screen
         .getByTestId("focus-fold")
         .querySelector(".focus-fold-meta");
       expect(meta?.textContent).toBe("6s");
+    });
+
+    it("工具名与参数在同一个文本节点里，不拆成两段", () => {
+      // spec ui/focus-view.md 场景 3：进行态卡头是「这次调用自己的摘要」，
+      // 工具名与 compactParams 连成一个字符串 —— 同一段文本、同字号同色，
+      // 不给参数单独包一层再去调字号/颜色。
+      renderRow(foldItem({ live: true, runningToolLabel: "Bash pnpm test" }));
+
+      const label = screen
+        .getByTestId("focus-fold-head")
+        .querySelector(".focus-fold-label");
+      expect(label?.firstChild?.nodeType).toBe(3);
+      // 扫光那一份是 aria-hidden 的视觉替身，所以整段 textContent 会出现两遍；
+      // 这里读的就是那个文本节点本身。
+      expect(label?.firstChild?.textContent).toBe("Bash pnpm test");
+      expect(label?.querySelector(".compact-params")).toBeNull();
     });
 
     it("几千秒按量级换成分钟 / 小时，不写四位数秒", () => {
@@ -318,7 +321,10 @@ describe("FocusFoldRow", () => {
 
       view.rerender(
         <FocusFoldRow
-          item={foldItem({ live: true, runningToolName: "WebFetch" })}
+          item={foldItem({
+            live: true,
+            runningToolLabel: "Bash pnpm test --watch",
+          })}
           expanded={false}
           onToggle={vi.fn()}
         />,
@@ -338,6 +344,147 @@ describe("FocusFoldRow", () => {
         expect(label().style.textOverflow).toBe("");
       });
     });
+  });
+});
+
+describe("FocusFoldRow · 进行态文案的最小时长", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  // 文案本身由 foldLabel 算（这次调用的摘要 /「正在思考」）；这里只盯「什么时候换」。
+  const heads = () => screen.getByTestId("focus-fold").textContent ?? "";
+
+  it("几十毫秒就执行完的工具不会把文案闪回去", () => {
+    vi.useFakeTimers();
+    const live = (overrides: Partial<FocusFoldItem> = {}) => (
+      <FocusFoldRow
+        item={foldItem({ live: true, ...overrides })}
+        expanded={false}
+        onToggle={vi.fn()}
+      />
+    );
+
+    const { rerender } = render(live({ runningToolLabel: "Read" }));
+    expect(heads()).toContain("Read");
+
+    // 工具 40ms 就结束了：目标文案变回「正在思考」，但卡头还挂在工具上。
+    act(() => {
+      vi.advanceTimersByTime(40);
+    });
+    rerender(live({ runningToolLabel: undefined }));
+    expect(heads()).toContain("Read");
+    expect(heads()).not.toContain("正在思考");
+
+    // 还不到 650ms：这时候回落就是「闪一下」（spec ui/focus-view.md 场景 3）。
+    act(() => {
+      vi.advanceTimersByTime(100);
+    });
+    expect(heads()).toContain("Read");
+
+    // 挂满才允许回落。
+    act(() => {
+      vi.advanceTimersByTime(550);
+    });
+    expect(heads()).toContain("正在思考");
+  });
+
+  it("进入新的进行态立即跟：工具一开始跑就显示名字，不等最小时长", () => {
+    const live = (overrides: Partial<FocusFoldItem> = {}) => (
+      <FocusFoldRow
+        item={foldItem({ live: true, ...overrides })}
+        expanded={false}
+        onToggle={vi.fn()}
+      />
+    );
+
+    const { rerender } = render(live());
+    expect(heads()).toContain("正在思考");
+
+    // 不推时间、也不跑任何定时器：这一帧就得换成工具名。
+    rerender(live({ runningToolLabel: "Grep" }));
+    expect(heads()).toContain("Grep");
+  });
+
+  it("连续两个快工具：名字直接跳到后一个，中间不回到「正在思考」", () => {
+    vi.useFakeTimers();
+    const live = (overrides: Partial<FocusFoldItem> = {}) => (
+      <FocusFoldRow
+        item={foldItem({ live: true, ...overrides })}
+        expanded={false}
+        onToggle={vi.fn()}
+      />
+    );
+
+    const { rerender } = render(live({ runningToolLabel: "Read" }));
+    act(() => {
+      vi.advanceTimersByTime(30);
+    });
+    rerender(live({ runningToolLabel: "Grep" }));
+    expect(heads()).toContain("Grep");
+
+    act(() => {
+      vi.advanceTimersByTime(30);
+    });
+    rerender(live({ runningToolLabel: undefined }));
+    // 第二个工具也已经结束，但文案仍挂在它上面，直到挂满 650ms。
+    expect(heads()).toContain("Grep");
+    act(() => {
+      vi.advanceTimersByTime(300);
+    });
+    expect(heads()).toContain("Grep");
+
+    act(() => {
+      vi.advanceTimersByTime(350);
+    });
+    expect(heads()).toContain("正在思考");
+  });
+
+  it("挂满 650ms 之后才结束的工具，回落不再等", () => {
+    vi.useFakeTimers();
+    const live = (overrides: Partial<FocusFoldItem> = {}) => (
+      <FocusFoldRow
+        item={foldItem({ live: true, ...overrides })}
+        expanded={false}
+        onToggle={vi.fn()}
+      />
+    );
+
+    const { rerender } = render(live({ runningToolLabel: "Bash" }));
+    act(() => {
+      vi.advanceTimersByTime(700);
+    });
+    rerender(live({ runningToolLabel: undefined }));
+    // 剩余等待是 0：下一个宏任务就换文案，不必再挂 650ms。
+    act(() => {
+      vi.advanceTimersByTime(0);
+    });
+    expect(heads()).toContain("正在思考");
+  });
+
+  it("切结算态不走最小时长：轮结束那一帧立即出结算文案", () => {
+    vi.useFakeTimers();
+    const live = (overrides: Partial<FocusFoldItem> = {}) => (
+      <FocusFoldRow
+        item={foldItem({ live: true, ...overrides })}
+        expanded={false}
+        onToggle={vi.fn()}
+      />
+    );
+    const settled = (overrides: Partial<FocusFoldItem> = {}) => (
+      <FocusFoldRow
+        item={foldItem({ live: false, ...overrides })}
+        expanded={false}
+        onToggle={vi.fn()}
+      />
+    );
+
+    const { rerender } = render(live({ runningToolLabel: "Bash" }));
+    expect(heads()).toContain("Bash");
+
+    rerender(settled({ callCount: 3 }));
+    expect(heads()).toContain("3 次工具调用");
+    expect(heads()).not.toContain("Bash");
   });
 });
 

@@ -875,7 +875,7 @@ describe("DesktopApp", () => {
     await waitFor(() => {
       const tooltip = document.querySelector(".tooltip-box.visible");
       expect(tooltip).not.toBeNull();
-      expect(tooltip).toHaveTextContent("新对话（Ctrl+Click 并排打开）");
+      expect(tooltip).toHaveTextContent("新对话（Ctrl+N）");
     });
   });
 
@@ -1167,52 +1167,8 @@ describe("DesktopApp", () => {
       await waitFor(() => {
         const tooltip = document.querySelector(".tooltip-box.visible");
         expect(tooltip).not.toBeNull();
-        expect(tooltip).toHaveTextContent("可拖拽或 Ctrl+点击 并排打开");
+        expect(tooltip).toHaveTextContent("拖拽可并排打开");
       });
-    });
-
-    it("shows the Cmd variant of the session hint on macOS", async () => {
-      const originalPlatform = navigator.platform;
-      Object.defineProperty(navigator, "platform", {
-        value: "MacIntel",
-        configurable: true,
-      });
-      try {
-        renderDesktopApp();
-        sendCommand("desktopWorkdirState", {
-          workdir: "/work/a",
-          recentWorkdirs: ["/work/a"],
-        });
-        sendCommand("setInitialState", { messages: [] });
-        sendCommand("desktopSessionTree", {
-          groups: [
-            {
-              host: "local",
-              workdir: "/work/a",
-              sessions: [session("s1", "hello a")],
-            },
-          ],
-        });
-
-        const container = screen
-          .getByTestId("desktop-session-item-s1")
-          .querySelector(".tooltip-container") as HTMLElement;
-
-        await act(async () => {
-          fireEvent.mouseEnter(container);
-        });
-
-        await waitFor(() => {
-          expect(
-            document.querySelector(".tooltip-box.visible"),
-          ).toHaveTextContent("可拖拽或 Cmd+点击 并排打开");
-        });
-      } finally {
-        Object.defineProperty(navigator, "platform", {
-          value: originalPlatform,
-          configurable: true,
-        });
-      }
     });
 
     it("marks the streaming session current and shows the loading ring on it; background running sessions show one too", () => {
@@ -2972,97 +2928,7 @@ describe("DesktopApp", () => {
       );
     });
 
-    it("posts desktopOpenPane on Ctrl+Click of a sidebar session (non-mac platform)", () => {
-      const { vscode } = renderWithPanes(
-        [{ paneId: "pane-0", sessionId: "s1" }],
-        "pane-0",
-      );
-      mockRowWidth(1200);
-      vscode.postMessage.mockClear();
-
-      fireEvent.click(screen.getByTestId("desktop-session-main-s2"), {
-        ctrlKey: true,
-      });
-
-      expect(vscode.postMessage).toHaveBeenCalledWith({
-        command: "desktopOpenPane",
-        workdir: "/work/a",
-        sessionId: "s2",
-      });
-    });
-
-    it("posts desktopOpenPane on Cmd+Click of a sidebar session on macOS", () => {
-      const originalPlatform = navigator.platform;
-      Object.defineProperty(navigator, "platform", {
-        value: "MacIntel",
-        configurable: true,
-      });
-      try {
-        const { vscode } = renderWithPanes(
-          [{ paneId: "pane-0", sessionId: "s1" }],
-          "pane-0",
-        );
-        mockRowWidth(1200);
-        vscode.postMessage.mockClear();
-
-        fireEvent.click(screen.getByTestId("desktop-session-main-s2"), {
-          metaKey: true,
-        });
-
-        expect(vscode.postMessage).toHaveBeenCalledWith({
-          command: "desktopOpenPane",
-          workdir: "/work/a",
-          sessionId: "s2",
-        });
-      } finally {
-        Object.defineProperty(navigator, "platform", {
-          value: originalPlatform,
-          configurable: true,
-        });
-      }
-    });
-
-    it("keeps the plain-click behavior for metaKey on non-mac platforms", () => {
-      const { vscode } = renderWithPanes(
-        [{ paneId: "pane-0", sessionId: "s1" }],
-        "pane-0",
-      );
-      vscode.postMessage.mockClear();
-
-      fireEvent.click(screen.getByTestId("desktop-session-main-s2"), {
-        metaKey: true,
-      });
-
-      expect(vscode.postMessage).toHaveBeenCalledWith({
-        command: "desktopSelectSession",
-        workdir: "/work/a",
-        sessionId: "s2",
-      });
-      expect(vscode.postMessage).not.toHaveBeenCalledWith(
-        expect.objectContaining({ command: "desktopOpenPane" }),
-      );
-    });
-
-    it("still posts desktopOpenPane when Ctrl+Click targets a session already shown (host dedupes)", () => {
-      const { vscode } = renderWithPanes(
-        [{ paneId: "pane-0", sessionId: "s1" }],
-        "pane-0",
-      );
-      mockRowWidth(1200);
-      vscode.postMessage.mockClear();
-
-      fireEvent.click(screen.getByTestId("desktop-session-main-s1"), {
-        ctrlKey: true,
-      });
-
-      expect(vscode.postMessage).toHaveBeenCalledWith({
-        command: "desktopOpenPane",
-        workdir: "/work/a",
-        sessionId: "s1",
-      });
-    });
-
-    it("spills Cmd/Ctrl+Click into a fresh second row when the single row is too narrow for another pane", () => {
+    it("spills a side-by-side open into a fresh second row when the single row is too narrow for another pane", () => {
       const { vscode } = renderWithPanes(
         [{ paneId: "pane-0", sessionId: "s1" }],
         "pane-0",
@@ -3071,9 +2937,8 @@ describe("DesktopApp", () => {
       mockRowsContainerHeight(800);
       vscode.postMessage.mockClear();
 
-      fireEvent.click(screen.getByTestId("desktop-session-main-s2"), {
-        ctrlKey: true,
-      });
+      fireEvent.click(screen.getByTestId("desktop-session-more-s2"));
+      fireEvent.click(screen.getByTestId("desktop-session-menu-split"));
 
       expect(vscode.postMessage).toHaveBeenCalledWith({
         command: "desktopOpenPane",
@@ -3083,7 +2948,7 @@ describe("DesktopApp", () => {
       });
     });
 
-    it("refuses Cmd/Ctrl+Click with a hint when the row is too narrow and the window too short to split", () => {
+    it("refuses a side-by-side open with a hint when the row is too narrow and the window too short to split", () => {
       const { vscode } = renderWithPanes(
         [{ paneId: "pane-0", sessionId: "s1" }],
         "pane-0",
@@ -3092,9 +2957,8 @@ describe("DesktopApp", () => {
       mockRowsContainerHeight(400);
       vscode.postMessage.mockClear();
 
-      fireEvent.click(screen.getByTestId("desktop-session-main-s2"), {
-        ctrlKey: true,
-      });
+      fireEvent.click(screen.getByTestId("desktop-session-more-s2"));
+      fireEvent.click(screen.getByTestId("desktop-session-menu-split"));
 
       expect(vscode.postMessage).not.toHaveBeenCalledWith(
         expect.objectContaining({ command: "desktopOpenPane" }),
@@ -4087,7 +3951,7 @@ describe("DesktopApp", () => {
       );
     });
 
-    it("spills Cmd/Ctrl+Click into the other row when the focused row is full", () => {
+    it("spills a side-by-side open into the other row when the focused row is full", () => {
       const { vscode } = renderWithRows(
         [
           { paneId: "pane-0", sessionId: "s1", row: 0 },
@@ -4115,9 +3979,8 @@ describe("DesktopApp", () => {
       mockRowRect("desktop-pane-row-1", 300, 300);
       vscode.postMessage.mockClear();
 
-      fireEvent.click(screen.getByTestId("desktop-session-main-s3"), {
-        ctrlKey: true,
-      });
+      fireEvent.click(screen.getByTestId("desktop-session-more-s3"));
+      fireEvent.click(screen.getByTestId("desktop-session-menu-split"));
 
       expect(vscode.postMessage).toHaveBeenCalledWith({
         command: "desktopOpenPane",
@@ -4127,7 +3990,7 @@ describe("DesktopApp", () => {
       });
     });
 
-    it("refuses Cmd/Ctrl+Click with a hint when both rows are full", () => {
+    it("refuses a side-by-side open with a hint when both rows are full", () => {
       const { vscode } = renderWithRows(
         [
           { paneId: "pane-0", sessionId: "s1", row: 0 },
@@ -4157,9 +4020,8 @@ describe("DesktopApp", () => {
       ).mockReturnValue(narrow as DOMRect);
       vscode.postMessage.mockClear();
 
-      fireEvent.click(screen.getByTestId("desktop-session-main-s3"), {
-        ctrlKey: true,
-      });
+      fireEvent.click(screen.getByTestId("desktop-session-more-s3"));
+      fireEvent.click(screen.getByTestId("desktop-session-menu-split"));
 
       expect(vscode.postMessage).not.toHaveBeenCalledWith(
         expect.objectContaining({ command: "desktopOpenPane" }),

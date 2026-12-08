@@ -4,7 +4,6 @@ import {
   type FocusFoldEndItem,
   type FocusFoldItem,
 } from "../utils/focusItems";
-import { formatCompactTokens } from "../utils/contextCategories";
 import { QueueChevronIcon } from "./HeaderIcons";
 import "../styles/FocusFoldRow.css";
 
@@ -39,22 +38,15 @@ function formatElapsedSeconds(seconds: number): string {
 }
 
 /**
- * 进行态卡头行尾那一段：`12s · 1.2k tokens`（spec ui/focus-view.md 场景 3）。
+ * 进行态卡头行尾那一段：`12s`（spec ui/focus-view.md 场景 3）。
  *
- * 两半各自可能缺：老转录没有 `timestamp` 时就没有时长、估算还是 0 时不写
- * `0 tokens`。两半都没有就整段不显示（不写 `0s`）。tokens 按量级压缩成
- * `1.2k` —— 它是每秒都在长的读数，卡头那点宽度放不下 `12,345`。
+ * 只剩运行时长 —— token 估算 2026-12-14 撤掉（参考实现那一行也不显示它）。
+ * 老转录没有 `timestamp` 就没有起点，整段不显示（不写 `0s`）。
  */
-function liveMeta(
-  elapsedSeconds: number | undefined,
-  tokens: number | undefined,
-): string | null {
-  const parts: string[] = [];
-  if (elapsedSeconds !== undefined)
-    parts.push(formatElapsedSeconds(elapsedSeconds));
-  if (tokens !== undefined && tokens > 0)
-    parts.push(`${formatCompactTokens(tokens)} tokens`);
-  return parts.length > 0 ? parts.join(" · ") : null;
+function liveMeta(elapsedSeconds: number | undefined): string | null {
+  return elapsedSeconds === undefined
+    ? null
+    : formatElapsedSeconds(elapsedSeconds);
 }
 
 function foldMeta(item: FocusFoldItem): string | null {
@@ -91,6 +83,62 @@ function useLiveElapsedSeconds(
 }
 
 /**
+ * 进行态文案的最小时长（spec ui/focus-view.md 场景 3）。
+ *
+ * 与参考实现同一条判据：Claude 桌面端 18.35363.2.0 的组行状态走
+ * `bL(当前步 ?? "settled", 650, { restKey: "settled", fallHoldMs: 650 })`
+ * （ion-dist.asar 内 `assets/v1/c1c1ec7b9-DXukr_oT.js`，常量在同包
+ * `assets/v1/cb6930dae-Bjzlel4h.js`；6.28899.6 对应 `cac57de41.pretty.js:52205`
+ * 的 `QV(p, 650, m, g)`）。工具执行得快的时候卡头文案会「闪一下又回去」
+ * （2026-12-13 报障），这条给它一个下限。
+ */
+const LIVE_LABEL_MIN_DWELL_MS = 650;
+
+/**
+ * 进行态卡头文案：回落到兜底（「正在思考」）前至少挂 650ms，进入新的进行态立即跟。
+ *
+ * 只有「往回落到兜底」这一侧要等 —— 工具一开始跑就显示它的名字，两个工具之间
+ * 直接从前一个名字跳到后一个，都不延迟（与参考实现的 `isAdvance` 同向；那边另有
+ * `isRetreat` 按步序列判回退，这边没有步序列这个维度 —— 卡头只有「当前在跑的那
+ * 一个」—— 活跃态之间的切换一律按前进处理）。切结算态不走这条：卡片身份变了，
+ * 那一帧立即换。
+ */
+function useMinDwellLabel(target: string, live: boolean, atRest: boolean) {
+  const [shown, setShown] = useState(target);
+  /** `shown` 变成当前值的时刻：最小时长从它算起（挂载那一帧就算起点）。 */
+  const shownAtRef = useRef(Date.now());
+  const [lastLive, setLastLive] = useState(live);
+  // 入参变了就在渲染期把状态调回来（React 官方「adjusting state when a prop
+  // changes」那条路，库内同款见 SessionRailCard 的 useRailExpansion）：不塞进
+  // effect —— effect 里同步 setState 会多跑一轮渲染，lint 的
+  // `react(set-state-in-effect)` 也挡。
+  if (lastLive !== live) {
+    setLastLive(live);
+    setShown(target);
+    shownAtRef.current = Date.now();
+  }
+  // 进入新的进行态（目标不是兜底文案）立即跟上，不等最小时长。
+  if (live && !atRest && target !== shown) {
+    setShown(target);
+    shownAtRef.current = Date.now();
+  }
+  useEffect(() => {
+    if (!live || !atRest || target === shown) return;
+    // 已经挂够就立刻提交；没挂够就等剩下的那一段。
+    const remaining = Math.max(
+      0,
+      LIVE_LABEL_MIN_DWELL_MS - (Date.now() - shownAtRef.current),
+    );
+    const timer = setTimeout(() => {
+      shownAtRef.current = Date.now();
+      setShown(target);
+    }, remaining);
+    return () => clearTimeout(timer);
+  }, [target, shown, live, atRest]);
+  return live ? shown : target;
+}
+
+/**
  * Focus 视图里「一段过程」折叠成的那一行。
  *
  * 只有卡头。展开后这段过程由虚拟列表各自成行（`FocusMessageItem.foldKey`），
@@ -103,17 +151,22 @@ export const FocusFoldRow: React.FC<FocusFoldRowProps> = ({
   expanded,
   onToggle,
 }) => {
-  // 进行态：行尾显示这一轮跑了多久 + 这一轮已流出多少 tokens（spec
-  // ui/focus-view.md 场景 3）；结算态：走计数文案（失败数）。两者不会同时出现。
+  // 进行态：行尾只有这一轮跑了多久（spec ui/focus-view.md 场景 3）；结算态：
+  // 走计数文案（失败数）。两者不会同时出现。
   const elapsedSeconds = useLiveElapsedSeconds(
     item.live ? item.liveStartedAt : undefined,
   );
-  const meta = item.live
-    ? liveMeta(elapsedSeconds, item.liveTokens)
-    : foldMeta(item);
-  const label = foldLabel(item);
+  const meta = item.live ? liveMeta(elapsedSeconds) : foldMeta(item);
+  // 回落到兜底那一侧要挂满最低时长：几十毫秒就执行完的工具不会让卡头闪一下
+  // （spec ui/focus-view.md 场景 3）。
+  const targetLabel = foldLabel(item);
+  const label = useMinDwellLabel(
+    targetLabel,
+    item.live,
+    !item.compacting && item.runningToolLabel === undefined,
+  );
 
-  // 卡头文案在轮内会换（「正在思考」↔「正在执行 Bash」），一换宽度就跳一格，
+  // 卡头文案在轮内会换（「正在思考」↔「Bash pnpm test」），一换宽度就跳一格，
   // 右边那一段（秒数、折叠箭头）跟着瞬移。2026-12-04 用户点名「左边的文字数量
   // 变化时计时会左右移动，能搞个过渡动画吗」。这里只给文案的宽度补过渡：宽度
   // 自己从旧值插值到新值，右侧沿用原来的 flex 排布自然跟着滑过去 —— 不去动它们
@@ -199,7 +252,7 @@ export const FocusFoldRow: React.FC<FocusFoldRowProps> = ({
             </span>
           )}
         </span>
-        {/* 进行态那颗秒数是纯视觉计时（每秒跳），不进按钮的可访问名——
+        {/* 进行态那枚秒数是纯视觉计时（每秒跳），不进按钮的可访问名——
             读屏只读一次摘要文案，不跟着秒数每秒念一遍。 */}
         {meta && (
           <span
@@ -213,7 +266,7 @@ export const FocusFoldRow: React.FC<FocusFoldRowProps> = ({
             排在文案之后，与 CC 桌面端一致：它的折叠箭头是内容之后的一个
             独立 shrink-0 小按钮（desktop 6.28899.6 ion-dist.asar
             assets/v1/shared-9-BGHwpAny.js 的 mF / gF），不做行尾对齐。所以
-            文案在轮内换（正在思考 ↔ 正在执行 Bash）时箭头会跟着挪一点 ——
+            文案在轮内换（正在思考 ↔ 工具名 + 参数）时箭头会跟着挪一点 ——
             与 CC 同样接受这点，不为它另加钉死规则。挪动不是瞬移：上面那段给
             文案宽度的过渡把行尾这两段一起带着平移过去。 */}
         <QueueChevronIcon

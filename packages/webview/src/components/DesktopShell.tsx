@@ -101,7 +101,7 @@ interface DesktopShellProps {
  * here; for each pane it renders one paneId-scoped ChatApp instance, which
  * filters host pushes by paneId and tags outgoing commands with it.
  *
- * The layout itself is host-authoritative: Cmd/Ctrl+Click on a sidebar session
+ * The layout itself is host-authoritative: the sidebar row menu's 并排打开
  * appends a pane to the focused pane's row (`desktopOpenPane`), dragging a
  * sidebar session onto a pane gap inserts there, dragging a pane header
  * reorders within a row or moves across rows (`desktopMovePane`; the header is
@@ -227,14 +227,15 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
     [panes],
   );
 
-  // Cmd/Ctrl+Click on a sidebar session or a sidebar drag-drop — guarded by
+  // 并排打开 on a sidebar session or a sidebar drag-drop — guarded by
   // the same min-size rules the host applies, so the refusal hint shows
   // without a round trip. An already-visible session skips the gates: the
   // host just focuses its pane instead of adding one. A drag drop names its
   // target row and is honored like a pane move (the row scrolls horizontally
-  // below the min width). A click (no explicit target) spills into the other
-  // row when the focused row is full — creating the second row when only one
-  // exists — and refuses only when nothing fits.
+  // below the min width). A call with no explicit target (the row menu's
+  // 并排打开) spills into the other row when the focused row is full —
+  // creating the second row when only one exists — and refuses only when
+  // nothing fits.
   const handleOpenPane = useCallback(
     (workdir: string, sessionId: string, opts?: OpenPaneOptions) => {
       if (!panes.some((p) => p.sessionId === sessionId)) {
@@ -811,13 +812,6 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
           // desktop-file-panel.md「文件面板内编辑与保存」场景 6）。
           closeWholePagesThen(() =>
             withDraftGuard(() => vscode.postMessage({ command: "newSession" })),
-          )
-        }
-        onNewSessionInPane={() =>
-          closeWholePagesThen(() =>
-            withDraftGuard(() =>
-              vscode.postMessage({ command: "desktopNewSessionInPane" }),
-            ),
           )
         }
         // 分组标题行尾的「新建对话」（spec desktop-sessions.md「侧栏分组标题上
