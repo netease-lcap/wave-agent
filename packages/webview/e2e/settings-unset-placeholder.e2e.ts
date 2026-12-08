@@ -53,7 +53,7 @@ test.describe("设置页未设置态与写盘载荷（文件里没有这些键�
     await expect(contextLength).toHaveValue("");
     await expect(contextLength).toHaveAttribute(
       "placeholder",
-      "跟随模型配置（默认 200K）",
+      "跟随模型配置（默认 200k）",
     );
 
     await webviewPage.getByRole("button", { name: "个性化" }).click();
