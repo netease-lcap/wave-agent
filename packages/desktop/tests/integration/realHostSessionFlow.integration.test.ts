@@ -409,7 +409,7 @@ describe("real host · session lifecycle", () => {
     const idA = ctx.paneSessionId() as string;
     expect(JSON.stringify(turnA)).toContain("A 项目消息");
 
-    await ctx.host.handleWebviewMessage({ command: "desktopNewSessionInPane" });
+    await ctx.host.newSessionInNewPane();
     const panes = await ctx.waitFor("desktopPanes", {
       predicate: (m) => (m.panes as unknown[]).length === 2,
     });

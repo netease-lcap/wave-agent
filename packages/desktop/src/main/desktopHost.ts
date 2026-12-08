@@ -1193,7 +1193,7 @@ export class DesktopHost {
     await this.handleNewSession(this.focusedPaneId);
   }
 
-  /** 对话 → 并排新对话 (CmdOrCtrl+Shift+N): new session in a fresh pane, same as Cmd/Ctrl+Click on the sidebar button. */
+  /** 对话 → 并排新对话 (CmdOrCtrl+Shift+N): new session in a fresh pane. */
   async newSessionInNewPane(): Promise<void> {
     await this.handleNewSessionInNewPane();
   }
@@ -3356,7 +3356,7 @@ export class DesktopHost {
   }
 
   /**
-   * Open a session in a new pane (Cmd/Ctrl+Click on a sidebar session, or a
+   * Open a session in a new pane (the session row's 并排打开 menu item, or a
    * sidebar drag-drop). A session already visible in a pane focuses that pane
    * instead of duplicating it. Pane placement/overflow rules live in
    * insertNewPane; a drag drop passes an explicit target row/position and is
@@ -3399,7 +3399,7 @@ export class DesktopHost {
 
   /**
    * Insert a fresh (unbound) pane into the layout and focus it. Shared by
-   * Cmd/Ctrl+Click session open (handleOpenPane) and new-session-in-pane.
+   * the session-open path (handleOpenPane) and new-session-in-pane.
    * `opts.insertionIndex` inserts at a position within the target row;
    * `opts.row` picks the row (default: the focused pane's row); `opts.newRow`
    * ('above'|'below') splits the single row into two and puts the new pane
@@ -6587,10 +6587,6 @@ export class DesktopHost {
         await this.handleNewSession(pid);
         break;
 
-      case "desktopNewSessionInPane":
-        await this.handleNewSessionInNewPane();
-        break;
-
       case "compact":
         try {
           await this.agentForPane(pid)?.compact(
@@ -9324,8 +9320,8 @@ export class DesktopHost {
   }
 
   /**
-   * New session in a fresh pane (Cmd/Ctrl+Click on the sidebar 新对话 button,
-   * or CmdOrCtrl+Shift+N): same workdir rule as 新对话 (most recently used
+   * New session in a fresh pane (对话 → 并排新对话, CmdOrCtrl+Shift+N): same
+   * workdir rule as 新对话 (most recently used
    * real directory), but the session opens side-by-side instead of replacing
    * the focused pane. An already-empty new-session pane is focused instead of
    * duplicated; placement/overflow follows insertNewPane's rules.
