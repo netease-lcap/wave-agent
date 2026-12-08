@@ -55,7 +55,7 @@ test.describe("Desktop 会话重命名截图", () => {
     await row.hover();
     await webviewPage.getByTestId("desktop-session-more-s-rn-2").click();
     await webviewPage.waitForSelector('[data-testid="desktop-session-menu"]');
-    // 行的 hover tooltip（「可拖拽或 Cmd+点击 并排打开」）有 0.1s 淡出，指针移到
+    // 行的 hover tooltip（「拖拽可并排打开」）有 0.1s 淡出，指针移到
     // 「更多」上之后等它消失再截图，否则图上会在对话区留一层半透明的鬼影字。
     await webviewPage.waitForTimeout(200);
     await expect(

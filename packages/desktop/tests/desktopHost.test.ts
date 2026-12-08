@@ -2518,7 +2518,7 @@ describe("agent notifications", () => {
       role: "user",
       blocks: [{ type: "text", content: "后台还在跑" }],
     });
-    await host.handleWebviewMessage({ command: "desktopNewSessionInPane" });
+    await host.newSessionInNewPane();
     const layout = () =>
       sent("desktopPanes").at(-1)!.panes as Array<{ paneId: string }>;
     expect(layout()).toHaveLength(2);
@@ -10173,7 +10173,7 @@ describe("worktree flow", () => {
     });
   });
 
-  it("new session in a new pane (Cmd/Ctrl+Click) after a worktree session spawns at the repo root", async () => {
+  it("new session in a new pane (并排新对话) after a worktree session spawns at the repo root", async () => {
     const { host, sent } = await readyHost();
     h.worktreeResult = worktree;
     h.existingPaths.add(worktree.path);
@@ -10186,7 +10186,7 @@ describe("worktree flow", () => {
     // root, never at the worktree path.
     fireUserMessage(lastAgent());
 
-    await host.handleWebviewMessage({ command: "desktopNewSessionInPane" });
+    await host.newSessionInNewPane();
 
     expect(lastAgent().initialize).toHaveBeenCalledWith(
       expect.objectContaining({ workdir: "/work/a" }),
@@ -10214,9 +10214,7 @@ describe("worktree flow", () => {
     h.initializeGate = new Promise<void>((r) => {
       resolveInit = r;
     });
-    const spawnPromise = host.handleWebviewMessage({
-      command: "desktopNewSessionInPane",
-    });
+    const spawnPromise = host.newSessionInNewPane();
     // Let handleNewSessionInNewPane progress into the awaiting initialize().
     await vi.waitFor(() => {
       expect(
@@ -12232,7 +12230,7 @@ describe("split-view panes (FR-032~036)", () => {
   it("desktopClosePane destroys a message-less agent on the closed pane", async () => {
     const { host, sent } = await readyHost();
     const agent1 = seedActiveSession("sess-1"); // pane-1 keeps a real conversation
-    await host.handleWebviewMessage({ command: "desktopNewSessionInPane" });
+    await host.newSessionInNewPane();
     const layout = panePushes(sent).at(-1)!;
     expect(layout.panes).toHaveLength(2);
     const spawned = lastAgent(); // the fresh empty agent bound to pane-2
@@ -12248,7 +12246,7 @@ describe("split-view panes (FR-032~036)", () => {
     expect(agent1.destroy).not.toHaveBeenCalled();
   });
 
-  it("desktopNewSessionInPane destroys the spawned agent when its pane is closed mid-spawn", async () => {
+  it("newSessionInNewPane destroys the spawned agent when its pane is closed mid-spawn", async () => {
     const { host, sent } = await readyHost();
     seedActiveSession("sess-1");
     let resolveInit!: () => void;
@@ -12256,9 +12254,7 @@ describe("split-view panes (FR-032~036)", () => {
       resolveInit = r;
     });
 
-    const spawnPromise = host.handleWebviewMessage({
-      command: "desktopNewSessionInPane",
-    });
+    const spawnPromise = host.newSessionInNewPane();
     const newPaneId = await vi.waitFor(() => {
       const layout = panePushes(sent).at(-1)!;
       expect(layout.panes).toHaveLength(2);
@@ -13379,7 +13375,7 @@ describe("pane reflow (窗口变窄时分屏让位)", () => {
   });
 });
 
-describe("desktopNewSessionInPane (new session side-by-side)", () => {
+describe("newSessionInNewPane (new session side-by-side)", () => {
   const seedActiveSession = (sessionId: string) =>
     seedConversation(lastAgent(), sessionId);
 
@@ -13403,7 +13399,7 @@ describe("desktopNewSessionInPane (new session side-by-side)", () => {
     const original = seedActiveSession("sess-1");
     const spawned = h.agentInstances.length;
 
-    await host.handleWebviewMessage({ command: "desktopNewSessionInPane" });
+    await host.newSessionInNewPane();
 
     const layout = panePushes(sent).at(-1)!;
     expect(layout.panes).toHaveLength(2);
@@ -13424,7 +13420,7 @@ describe("desktopNewSessionInPane (new session side-by-side)", () => {
     const spawned = h.agentInstances.length;
     const focusBefore = sent("focusInput").length;
 
-    await host.handleWebviewMessage({ command: "desktopNewSessionInPane" });
+    await host.newSessionInNewPane();
 
     expect(h.agentInstances).toHaveLength(spawned);
     expect(panePushes(sent).at(-1)!.panes).toHaveLength(1);
@@ -13439,7 +13435,7 @@ describe("desktopNewSessionInPane (new session side-by-side)", () => {
     store.removeRecentWorkdir({ host: "local", path: "/work/a" });
     const spawned = h.agentInstances.length;
 
-    await host.handleWebviewMessage({ command: "desktopNewSessionInPane" });
+    await host.newSessionInNewPane();
 
     const layout = panePushes(sent).at(-1)!;
     expect(layout.panes).toHaveLength(2);
@@ -13457,7 +13453,7 @@ describe("desktopNewSessionInPane (new session side-by-side)", () => {
     const spawned = h.agentInstances.length;
     const focusBefore = sent("focusInput").length;
 
-    await host.handleWebviewMessage({ command: "desktopNewSessionInPane" });
+    await host.newSessionInNewPane();
 
     // The empty-pane lookup runs before the empty-recents early return, so the
     // entry still lands on the blank pane instead of silently dead-ending.
@@ -13472,7 +13468,7 @@ describe("desktopNewSessionInPane (new session side-by-side)", () => {
     const { host, sent } = await readyHost();
     seedActiveSession("sess-1");
     // First call: pane-1 is busy, so a fresh empty pane-2 appears (focused).
-    await host.handleWebviewMessage({ command: "desktopNewSessionInPane" });
+    await host.newSessionInNewPane();
     const pane1 = panePushes(sent).at(-1)!.panes[0];
     const pane2 = panePushes(sent).at(-1)!.panes[1];
     await host.handleWebviewMessage({
@@ -13481,7 +13477,7 @@ describe("desktopNewSessionInPane (new session side-by-side)", () => {
     });
     const spawned = h.agentInstances.length;
 
-    await host.handleWebviewMessage({ command: "desktopNewSessionInPane" });
+    await host.newSessionInNewPane();
 
     expect(h.agentInstances).toHaveLength(spawned);
     const layout = panePushes(sent).at(-1)!;
@@ -13497,7 +13493,7 @@ describe("desktopNewSessionInPane (new session side-by-side)", () => {
     const { host, sent } = await readyHost(900, 800);
     seedActiveSession("sess-1");
 
-    await host.handleWebviewMessage({ command: "desktopNewSessionInPane" });
+    await host.newSessionInNewPane();
 
     const layout = panePushes(sent).at(-1)!;
     expect(layout.panes).toHaveLength(2);
@@ -13513,7 +13509,7 @@ describe("desktopNewSessionInPane (new session side-by-side)", () => {
     const spawned = h.agentInstances.length;
     const appends = sent("appendMessage").length;
 
-    await host.handleWebviewMessage({ command: "desktopNewSessionInPane" });
+    await host.newSessionInNewPane();
 
     expect(h.agentInstances).toHaveLength(spawned);
     expect(panePushes(sent).at(-1)!.panes).toHaveLength(1);
@@ -13528,7 +13524,7 @@ describe("desktopNewSessionInPane (new session side-by-side)", () => {
     const agent = seedActiveSession("sess-1");
     agent.isStreaming = true;
 
-    await host.handleWebviewMessage({ command: "desktopNewSessionInPane" });
+    await host.newSessionInNewPane();
 
     const layout = panePushes(sent).at(-1)!;
     expect(layout.panes).toHaveLength(2);
@@ -13992,7 +13988,7 @@ describe("input drafts per session (desktop-sessions.md scenario 11/12)", () => 
     });
 
     // A second pane with its own fresh session and draft.
-    await host.handleWebviewMessage({ command: "desktopNewSessionInPane" });
+    await host.newSessionInNewPane();
     await vi.waitFor(() => {
       expect(panePushes(sent).at(-1)?.panes).toHaveLength(2);
       expect(panePushes(sent).at(-1)?.panes[1].sessionId).toBeDefined();
@@ -14032,9 +14028,7 @@ describe("input drafts per session (desktop-sessions.md scenario 11/12)", () => 
     h.initializeGate = new Promise<void>((r) => {
       resolveInit = r;
     });
-    const openPromise = host.handleWebviewMessage({
-      command: "desktopNewSessionInPane",
-    });
+    const openPromise = host.newSessionInNewPane();
     await vi.waitFor(() => {
       expect(h.agentInstances).toHaveLength(before + 1);
     });
@@ -17890,7 +17884,7 @@ describe("getMessageStats（renderer 内存曲线的消息量）", () => {
     const { host, sent } = await readyHost();
     const first = lastAgent();
     seedConversation(first, "sess-a");
-    await host.handleWebviewMessage({ command: "desktopNewSessionInPane" });
+    await host.newSessionInNewPane();
     const second = lastAgent();
     seedConversation(second, "sess-b");
     second.latestTotalTokens = 40000;
