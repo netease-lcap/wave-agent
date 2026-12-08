@@ -2639,6 +2639,53 @@ export class Agent {
   }
 
   /**
+   * Finish an MCP authorization with the value the user pasted (the whole
+   * redirect URL from the browser's address bar, or just the code).
+   *
+   * Exposed to every host because the panel is where the authorization was
+   * started: a browser that cannot reach this machine's loopback port is not an
+   * exotic case (remote session, browser on another computer, a proxy that drops
+   * the redirect), and without this the 「去授权」 button is a dead end for exactly
+   * those users.
+   */
+  public async completeMcpAuthorization(
+    serverName: string,
+    value: string,
+  ): Promise<{ ok: boolean; error?: string }> {
+    return await this.mcpManager.completeAuthorization(serverName, value);
+  }
+
+  /**
+   * Re-authenticate an MCP server: drop the stored token the server is refusing,
+   * then dial so a fresh authorization URL comes out.
+   *
+   * Distinct from `connectMcpServer` on purpose: a redial alone keeps the token
+   * on disk, the SDK refreshes it and answers "authorized" without a browser, and
+   * the user is back at the same 401 with no URL to open.
+   */
+  public async reauthorizeMcpServer(serverName: string): Promise<boolean> {
+    return await this.mcpManager.reauthorizeServer(serverName);
+  }
+
+  /**
+   * Clear this machine's authentication for one MCP server.
+   *
+   * Revokes on the authorization server when it advertises a revocation endpoint
+   * (RFC 7009) and deletes the local credentials either way. `revoked` is what
+   * lets the caller phrase the outcome honestly: only `true` may be reported as
+   * 「已撤销」.
+   */
+  public async clearMcpAuthorization(serverName: string): Promise<{
+    ok: boolean;
+    revoked: boolean;
+    kept: number;
+    note?: string;
+    error?: string;
+  }> {
+    return await this.mcpManager.clearAuthorization(serverName);
+  }
+
+  /**
    * Remove an MCP server from a persisted config file (user ~/.wave/mcp.json
    * or project <workdir>/.mcp.json), then disconnect and drop it from memory.
    */

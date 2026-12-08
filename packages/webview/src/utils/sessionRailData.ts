@@ -72,15 +72,28 @@ export function sessionRailProgress(tasks: Task[]): SessionRailTaskItem[] {
 /** 连接器卡的一行。 */
 export interface SessionRailConnector {
   name: string;
-  status: "connected" | "connecting" | "failed" | "disabled";
+  status: "connected" | "connecting" | "auth" | "failed" | "disabled";
   toolCount?: number;
 }
 
-/** MCP 状态 → 连接器卡的状态档（`reconnecting` 归到「连接中」）。 */
-function connectorStatus(
-  status: McpServerStatus["status"],
+/**
+ * MCP 状态 → 连接器卡的状态档（`reconnecting` 归到「连接中」）。
+ *
+ * 「需要授权」在状态机里是 `error`，但对用户不是失败：服务器好好的，只差在浏览器里
+ * 点一下登录（本机开不出回调端口时也一样，那是环境限制，不是服务器坏了）。落到
+ * 「失败」档会把这两件事都说成故障，用户照着去查服务器只会白费工夫
+ * （spec ecosystem/mcp.md 场景 18/26）。
+ */
+export function connectorStatus(
+  server: McpServerStatus,
 ): SessionRailConnector["status"] {
-  switch (status) {
+  if (
+    server.auth?.state === "required" ||
+    server.auth?.state === "unavailable"
+  ) {
+    return "auth";
+  }
+  switch (server.status) {
     case "connected":
       return "connected";
     case "connecting":
@@ -126,7 +139,7 @@ export function useSessionRailConnectors(
 
   return servers.map((server) => ({
     name: server.name,
-    status: connectorStatus(server.status),
+    status: connectorStatus(server),
     ...(server.toolCount === undefined ? {} : { toolCount: server.toolCount }),
   }));
 }

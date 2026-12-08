@@ -672,6 +672,27 @@ class StdioAgent(
         return result?.jsonObject?.get("success")?.jsonPrimitive?.booleanOrNull ?: false
     }
 
+    /** 粘贴回调完成一次 MCP 授权（spec ecosystem/mcp.md 场景 28）。 */
+    suspend fun completeMcpAuthorization(serverName: String, value: String): JsonObject? {
+        val result = client.request("completeMcpAuthorization", buildJsonObject {
+            put("serverName", serverName)
+            put("value", value)
+        }, sessionId)
+        return result?.jsonObject
+    }
+
+    /** 重新授权：丢掉被服务器拒绝的令牌后重新拨号，取一条新的授权地址。 */
+    suspend fun reauthorizeMcpServer(serverName: String): Boolean {
+        val result = client.request("reauthorizeMcpServer", buildJsonObject { put("serverName", serverName) }, sessionId)
+        return result?.jsonObject?.get("success")?.jsonPrimitive?.booleanOrNull ?: false
+    }
+
+    /** 清除本机保存的 MCP 授权（授权服务器支持时一并撤销）。 */
+    suspend fun clearMcpAuthorization(serverName: String): JsonObject? {
+        val result = client.request("clearMcpAuthorization", buildJsonObject { put("serverName", serverName) }, sessionId)
+        return result?.jsonObject
+    }
+
     suspend fun getMcpConfigPaths(): JsonElement =
         client.request("getMcpConfigPaths", sessionId = sessionId) ?: JsonObject(emptyMap())
 

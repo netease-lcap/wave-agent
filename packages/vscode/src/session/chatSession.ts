@@ -1100,6 +1100,39 @@ export class ChatSession {
     return this.agent.removeMcpServer(scope, serverName);
   }
 
+  /** Finish an MCP authorization with a pasted callback URL / code. */
+  public async completeMcpAuthorization(
+    serverName: string,
+    value: string,
+  ): Promise<{ ok: boolean; error?: string }> {
+    if (!this.agent) {
+      return { ok: false, error: "智能体未初始化" };
+    }
+    return this.agent.completeMcpAuthorization(serverName, value);
+  }
+
+  /** Re-authenticate an MCP server: drop the refused token, then dial again. */
+  public async reauthorizeMcpServer(serverName: string): Promise<boolean> {
+    if (!this.agent) {
+      return false;
+    }
+    return this.agent.reauthorizeMcpServer(serverName);
+  }
+
+  /** Clear this machine's authentication for one MCP server. */
+  public async clearMcpAuthorization(serverName: string): Promise<{
+    ok: boolean;
+    revoked: boolean;
+    kept: number;
+    note?: string;
+    error?: string;
+  }> {
+    if (!this.agent) {
+      return { ok: false, revoked: false, kept: 0, error: "智能体未初始化" };
+    }
+    return this.agent.clearMcpAuthorization(serverName);
+  }
+
   public async getUserMcpConfigPath(): Promise<string | null> {
     if (!this.agent) {
       return null;

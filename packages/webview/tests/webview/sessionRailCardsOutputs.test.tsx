@@ -4,6 +4,7 @@ import { fireEvent, render, screen } from "./test-utils";
 import { OutputsCard } from "../../src/components/sessionRailCards/OutputsCard";
 import { ConnectorsCard } from "../../src/components/sessionRailCards/ConnectorsCard";
 import { collectConversationFiles } from "../../src/utils/conversationFiles";
+import { connectorStatus } from "../../src/utils/sessionRailData";
 import type { Message, ToolBlock } from "../../src/types";
 
 /**
@@ -299,6 +300,35 @@ describe("对话信息栏「产出」卡", () => {
   });
 });
 
+describe("MCP 状态 → 连接器卡状态档", () => {
+  const status = (over: Record<string, unknown>) =>
+    connectorStatus({
+      name: "plane",
+      config: { type: "http", url: "https://mcp.plane.so/http/mcp" },
+      scope: "user",
+      status: "error",
+      ...over,
+    } as Parameters<typeof connectorStatus>[0]);
+
+  it("授权相关的两种状态落到「待授权」，不是「失败」", () => {
+    // 「需要授权」是用户点一下就能好，「本机开不出回调端口」是这台机器的问题：
+    // 两条都不是「服务器坏了」，画成红叉会把用户送去查服务器（spec 场景 18/26）。
+    expect(status({ auth: { state: "required" } })).toBe("auth");
+    expect(status({ auth: { state: "unavailable" } })).toBe("auth");
+  });
+
+  it("其余状态档照旧", () => {
+    expect(status({ status: "connected" })).toBe("connected");
+    expect(status({ status: "reconnecting" })).toBe("connecting");
+    expect(status({ status: "error" })).toBe("failed");
+    // 授权*失败*（被拒 / 换不到 token）仍是失败：它需要用户回去看服务器说什么。
+    expect(status({ status: "error", auth: { state: "failed" } })).toBe(
+      "failed",
+    );
+    expect(status({ status: "disabled" })).toBe("disabled");
+  });
+});
+
 describe("对话信息栏「连接器」卡", () => {
   const SERVERS = [
     { name: "context7", status: "connected" as const, toolCount: 4 },
@@ -332,6 +362,28 @@ describe("对话信息栏「连接器」卡", () => {
     // 颜色来自 connectors.css：var(--vscode-errorForeground, #f14c4c)。
     expect(getComputedStyle(failed).color).toBe("rgb(241, 76, 76)");
     expect(getComputedStyle(connected).color).not.toBe("rgb(241, 76, 76)");
+  });
+
+  it("「待授权」不是失败：状态字与颜色都不同", () => {
+    // 状态机里「需要授权」是 error，但对用户不是故障——服务器好好的，差在浏览器
+    // 里点一下（spec ecosystem/mcp.md 场景 26）。
+    render(
+      <ConnectorsCard
+        servers={[
+          { name: "plane", status: "auth" },
+          { name: "gitlab", status: "failed" },
+        ]}
+      />,
+    );
+
+    expect(screen.getByTestId("connectors-status-0").textContent).toBe(
+      "待授权",
+    );
+    expect(screen.getByTestId("connectors-status-1").textContent).toBe("失败");
+    // 待授权用提示黄（--vscode-charts-yellow，#e6a23c），失败才是 errorForeground。
+    const waiting = getComputedStyle(screen.getByTestId("connectors-status-0"));
+    expect(waiting.color).toBe("rgb(230, 162, 60)");
+    expect(waiting.color).not.toBe("rgb(241, 76, 76)");
   });
 
   it("「连接中」「已停用」各有自己的状态字", () => {

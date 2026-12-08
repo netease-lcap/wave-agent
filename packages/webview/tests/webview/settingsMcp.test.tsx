@@ -10,6 +10,7 @@ import {
   createMockVscode,
 } from "./test-utils";
 import SettingsPage from "../../src/components/SettingsPage";
+import { MCP_OAUTH_WAIT_TIMEOUT_MS } from "../../src/components/SettingsMcpServerRow";
 import type { McpServerStatus } from "wave-agent-sdk/dist/types/index.js";
 
 const userServer: McpServerStatus = {
@@ -296,5 +297,233 @@ describe("SettingsPage MCP 服务选项卡视图（用户/项目/插件 Tab）",
     expect(
       screen.queryByRole("button", { name: "断开" }),
     ).not.toBeInTheDocument();
+  });
+
+  // Needs authorization (spec ecosystem/mcp.md 场景 26): the dial was refused and
+  // the SDK handed out an authorization URL, so the row must offer the one action
+  // that helps and must not describe it as a failure.
+  it("需要授权时显示「去授权」入口并交出授权地址", async () => {
+    const authServer: McpServerStatus = {
+      name: "plane",
+      config: { url: "https://mcp.plane.so/http/mcp" },
+      scope: "user",
+      status: "error",
+      error: "需要授权：打开授权页面完成登录后会自动连接",
+      auth: {
+        state: "required",
+        url: "https://as.example.com/authorize?client_id=wave&state=abc",
+      },
+    };
+    const brokenServer: McpServerStatus = {
+      name: "broken",
+      config: { url: "https://down.example.com/mcp" },
+      scope: "user",
+      status: "error",
+      error: "连接被拒绝",
+    };
+    const { vscode } = renderSettingsPage();
+    sendHostMessage(fixtures.mcpServersResponse([authServer, brokenServer]));
+
+    expect(await screen.findByText("plane")).toBeInTheDocument();
+    // 一句话，四处同一个来源（spec ecosystem/mcp.md 场景 28）：设置页这一行与
+    // CLI 面板、侧栏「待授权」、工具报错说的是同一句。
+    expect(
+      screen.getByText("需要授权：打开授权页面完成登录后会自动连接"),
+    ).toBeInTheDocument();
+    // The error line is replaced, not duplicated in failure red.
+    expect(
+      screen.queryByText("需要授权：打开授权页面完成登录后会自动连接", {
+        selector: ".mcp-server-error",
+      }),
+    ).not.toBeInTheDocument();
+
+    // D6：域名第一次出现必须先问。授权地址来自服务器自己的配置（.mcp.json 可能
+    // 是别人的仓库），不问就打开等于把浏览器标签页交给一个没人挑过的域。
+    const authorize = screen.getByRole("button", { name: "去授权" });
+    await act(async () => {
+      fireEvent.click(authorize);
+    });
+    expect(vscode.postMessage).not.toHaveBeenCalledWith(
+      expect.objectContaining({ command: "openExternal" }),
+    );
+    expect(
+      screen.getByText("打开 as.example.com 完成 plane 的授权？"),
+    ).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "打开授权页面" }));
+    });
+    expect(vscode.postMessage).toHaveBeenCalledWith({
+      command: "openExternal",
+      url: "https://as.example.com/authorize?client_id=wave&state=abc",
+    });
+    // 同一域名再点一次不再问：确认过的域记在这条会话里。
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "去授权" }));
+    });
+    expect(
+      screen.queryByText("打开 as.example.com 完成 plane 的授权？"),
+    ).not.toBeInTheDocument();
+
+    // A failure without an authorization URL keeps the plain error rendering and
+    // offers no "authorize" entry.
+    expect(screen.getByText("连接被拒绝")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "去授权" })).toHaveLength(1);
+  });
+
+  // 「本机开不出回调端口」不是服务器故障，也不是点一下就能好（spec ecosystem/mcp.md
+  // 场景 18）：中性行说明下一步，且不给一个点了会以同样方式失败的「去授权」。
+  it("本机无法完成授权时用中性行说明下一步，不给「去授权」", async () => {
+    const unavailable =
+      "本机无法启动 OAuth 回调端口（端口被占用，或被安全策略禁止监听），这台机器完成不了登录——不是服务器的问题。可以在 MCP 配置里用 oauth.callbackPort 指定一个可监听的端口，或改用静态 Authorization 头 / 预签发令牌。";
+    const blockedServer: McpServerStatus = {
+      name: "plane-blocked",
+      config: { type: "http", url: "https://mcp.plane.so/http/mcp" },
+      scope: "user",
+      status: "error",
+      error: unavailable,
+      auth: { state: "unavailable", error: unavailable },
+    };
+    renderSettingsPage();
+    sendHostMessage(fixtures.mcpServersResponse([blockedServer]));
+
+    const line = await screen.findByText(/本机无法启动 OAuth 回调端口/);
+    // 中性那一档（与「需要授权」同一行样式），不是红色错误行。
+    expect(line.closest(".mcp-server-auth")).not.toBeNull();
+    expect(line.closest(".mcp-server-error")).toBeNull();
+    // 状态点也跟着换档：服务器没坏，是这台机器开不出回调端口，红色 ✗ 会把它
+    // 说成故障（.mcp-status-auth 是「等一等 / 需要你」的提示色）。
+    const icon = screen.getByTitle("本机无法完成授权");
+    expect(icon.className).toContain("mcp-status-auth");
+    expect(icon.className).not.toContain("mcp-status-error");
+    expect(
+      screen.queryByRole("button", { name: /去授权/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  // 授权交互的其余几条（spec ecosystem/mcp.md 场景 28）：重新授权解死锁、粘贴
+  // 回调、清除授权、5 分钟转粘贴 —— 与 Claude Code 桌面端对齐的那一段。
+  describe("授权交互", () => {
+    const failedServer: McpServerStatus = {
+      name: "plane",
+      config: { url: "https://mcp.plane.so/http/mcp" },
+      scope: "user",
+      status: "error",
+      auth: { state: "failed", error: "授权服务器拒绝了这次登录" },
+    };
+
+    it("授权失败时展开粘贴框，并给「重新授权」", async () => {
+      const { vscode } = renderSettingsPage();
+      sendHostMessage(fixtures.mcpServersResponse([failedServer]));
+
+      expect(await screen.findByText("plane")).toBeInTheDocument();
+      // 失败原因与粘贴框一起出现：唯一还能救回这次登录的就是浏览器手里那个 code。
+      expect(
+        screen.getByText("授权失败：授权服务器拒绝了这次登录"),
+      ).toBeInTheDocument();
+      expect(screen.getByLabelText("粘贴授权回调地址")).toBeInTheDocument();
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "重新授权" }));
+      });
+      expect(vscode.postMessage).toHaveBeenCalledWith({
+        command: "mcpReauthorize",
+        serverName: "plane",
+      });
+    });
+
+    it("粘贴回调地址交给宿主完成授权，非法值就地报错", async () => {
+      const { vscode } = renderSettingsPage();
+      sendHostMessage(fixtures.mcpServersResponse([failedServer]));
+
+      const input = await screen.findByLabelText("粘贴授权回调地址");
+      await act(async () => {
+        fireEvent.change(input, { target: { value: "随便写点什么" } });
+        fireEvent.click(screen.getByRole("button", { name: "完成授权" }));
+      });
+      // 失败态把这条校验理由接在「授权失败：」后面，所以按片段匹配。
+      expect(screen.getByText(/这看起来不是一个地址/)).toBeInTheDocument();
+      expect(vscode.postMessage).not.toHaveBeenCalledWith(
+        expect.objectContaining({ command: "mcpCompleteAuth" }),
+      );
+
+      const callback = "http://127.0.0.1:45123/callback?code=xyz789&state=abc";
+      await act(async () => {
+        fireEvent.change(input, { target: { value: callback } });
+        fireEvent.click(screen.getByRole("button", { name: "完成授权" }));
+      });
+      expect(vscode.postMessage).toHaveBeenCalledWith({
+        command: "mcpCompleteAuth",
+        serverName: "plane",
+        value: callback,
+      });
+    });
+
+    it("清除授权先确认，再交给宿主撤销并删除", async () => {
+      const connected: McpServerStatus = {
+        ...failedServer,
+        status: "connected",
+        toolCount: 4,
+        auth: undefined,
+      };
+      const { vscode } = renderSettingsPage();
+      sendHostMessage(fixtures.mcpServersResponse([connected]));
+
+      await act(async () => {
+        fireEvent.click(
+          await screen.findByRole("button", { name: "清除授权" }),
+        );
+      });
+      expect(
+        screen.getByText("清除 MCP 服务「plane」的授权"),
+      ).toBeInTheDocument();
+      expect(vscode.postMessage).not.toHaveBeenCalledWith(
+        expect.objectContaining({ command: "mcpClearAuth" }),
+      );
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "确认清除" }));
+      });
+      expect(vscode.postMessage).toHaveBeenCalledWith({
+        command: "mcpClearAuth",
+        serverName: "plane",
+      });
+    });
+
+    it("等待超时后转成粘贴回调", async () => {
+      vi.useFakeTimers();
+      try {
+        const pending: McpServerStatus = {
+          ...failedServer,
+          auth: {
+            state: "required",
+            url: "https://as.example.com/authorize?client_id=wave&state=abc",
+          },
+        };
+        renderSettingsPage();
+        sendHostMessage(fixtures.mcpServersResponse([pending]));
+
+        await act(async () => {
+          fireEvent.click(screen.getByRole("button", { name: "去授权" }));
+        });
+        // D6 的确认框另有用例覆盖，这里只把它点过去。
+        await act(async () => {
+          fireEvent.click(screen.getByRole("button", { name: "打开授权页面" }));
+        });
+        expect(
+          screen.getByText("已打开浏览器，等待授权完成…"),
+        ).toBeInTheDocument();
+
+        await act(async () => {
+          vi.advanceTimersByTime(MCP_OAUTH_WAIT_TIMEOUT_MS + 1000);
+        });
+        // 与 CC 桌面端同一句：请把浏览器最后停在的那条地址贴回来。
+        expect(
+          screen.getByText(/浏览器没有把 plane 的授权结果送回来/),
+        ).toBeInTheDocument();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 });

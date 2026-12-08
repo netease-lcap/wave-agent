@@ -7421,6 +7421,109 @@ export class DesktopHost {
         break;
       }
 
+      // 授权交互（spec ecosystem/mcp.md「远程 MCP 服务器的 OAuth 授权」场景
+      // 28）：粘贴回调 / 重新授权 / 清除授权。三条都落在该 pane 自己的 agent 上
+      // ——回调端口属于它，另起一个 McpOAuthService 会拿不到任何待完成的授权。
+      case "mcpCompleteAuth": {
+        const authAgent = this.agentForPane(pid);
+        if (!authAgent) {
+          this.showToast({
+            type: "error",
+            message: "完成授权失败: 智能体未初始化",
+          });
+          break;
+        }
+        try {
+          const result = await authAgent.completeMcpAuthorization(
+            msg.serverName as string,
+            msg.value as string,
+          );
+          if (!result.ok && result.error) {
+            this.showToast({
+              type: "error",
+              message: `授权未完成：${result.error}`,
+            });
+          }
+          const servers = await authAgent.getMcpServers();
+          this.postMessage({
+            command: "mcpServersResponse",
+            paneId: pid,
+            servers,
+          });
+        } catch (error) {
+          this.showToast({
+            type: "error",
+            message: `完成授权失败: ${error}`,
+          });
+        }
+        break;
+      }
+
+      case "mcpReauthorize": {
+        const reauthAgent = this.agentForPane(pid);
+        if (!reauthAgent) {
+          this.showToast({
+            type: "error",
+            message: "重新授权失败: 智能体未初始化",
+          });
+          break;
+        }
+        try {
+          await reauthAgent.reauthorizeMcpServer(msg.serverName as string);
+          const servers = await reauthAgent.getMcpServers();
+          this.postMessage({
+            command: "mcpServersResponse",
+            paneId: pid,
+            servers,
+          });
+        } catch (error) {
+          this.showToast({
+            type: "error",
+            message: `重新授权失败: ${error}`,
+          });
+        }
+        break;
+      }
+
+      case "mcpClearAuth": {
+        const clearAgent = this.agentForPane(pid);
+        if (!clearAgent) {
+          this.showToast({
+            type: "error",
+            message: "清除授权失败: 智能体未初始化",
+          });
+          break;
+        }
+        try {
+          const result = await clearAgent.clearMcpAuthorization(
+            msg.serverName as string,
+          );
+          // 只有授权服务器确认过的撤销才能说「已撤销」；否则这是一句本机事实
+          // （见 McpManager.clearAuthorization 与 RFC 7009）。
+          this.showToast({
+            type: result.ok ? "success" : "error",
+            message: !result.ok
+              ? `清除授权失败：${result.error ?? "未知错误"}`
+              : result.revoked
+                ? `已清除 MCP 服务器「${msg.serverName}」的授权，并在授权服务器上撤销了它`
+                : (result.note ??
+                  `已清除 MCP 服务器「${msg.serverName}」在本机的授权凭据`),
+          });
+          const servers = await clearAgent.getMcpServers();
+          this.postMessage({
+            command: "mcpServersResponse",
+            paneId: pid,
+            servers,
+          });
+        } catch (error) {
+          this.showToast({
+            type: "error",
+            message: `清除授权失败: ${error}`,
+          });
+        }
+        break;
+      }
+
       case "removeMcpServer": {
         const removeAgent = this.agentForPane(pid);
         if (!removeAgent) {

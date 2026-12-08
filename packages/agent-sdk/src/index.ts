@@ -53,6 +53,19 @@ export * from "./core/plugin.js";
 export * from "./managers/cronManager.js";
 export * from "./managers/messageQueue.js";
 
+// MCP OAuth（远程 MCP 服务器的授权）：`wave mcp login/logout` 在 Agent 之外
+// 也要能跑，所以服务本身单独导出，不藏在 mcpManager 里。
+export { McpOAuthService, mcpOAuthStorePath } from "./utils/mcpOAuth/index.js";
+// `McpManager` 本身只经容器取用；这个纯函数（配置里 `${VAR}` 的展开）却必须
+// 对 `wave mcp login` 可见：凭据按「名字 + 解析后的 URL」归档，CLI 与会话若
+// 各算一份，同一台服务器会存出两条互不可见的凭据。
+export { resolveMcpServerConfig } from "./managers/mcpManager.js";
+export type {
+  McpOAuthAuthState,
+  McpOAuthClearResult,
+  McpOAuthLoginResult,
+} from "./utils/mcpOAuth/index.js";
+
 // Export all utilities
 export * from "./utils/bashParser.js";
 export * from "./utils/convertMessagesForAPI.js";

@@ -329,7 +329,7 @@ order: 30
 **属性面**：
 
 - `error.category` 闭集扩三档：`persist`、`mcp`、`tool`（其余取值不变）。
-- MCP 连接失败额外带 `mcp_failure_reason`（闭集，与 `error.category` 同级同口径）与 `mcp_phase`（`initialize` / `lazy` / `config`）。`mcp_failure_reason` 取值为 `spawn`（可执行文件起不来：ENOENT / EACCES）、`timeout`（已有的计时器超时，不是我们新加的连接超时）、`auth`（401 / 403）、`protocol`（协议版本不兼容、初始化回执非法、JSON-RPC 错误）、`closed`（握手完成前通道就被关闭——最常见的是服务器进程拉起后立刻退出：参数错、缺环境变量、启动即崩）、`config`（配置非法：未知 type、缺 command/url、URL 解析失败、配置文件不可读或 JSON 坏）、`list_tools`（握上手了但取工具失败）、`other`。没有尝试连接的拨号（见下一条）不产生这个属性——它只出现在真的失败的记录上。**不追求 Claude Code 那套 40 值词表**：够区分"命令不存在""令牌被拒""配置写错"即可。
+- MCP 连接失败额外带 `mcp_failure_reason`（闭集，与 `error.category` 同级同口径）与 `mcp_phase`（`initialize` / `lazy` / `config`）。`mcp_failure_reason` 取值为 `spawn`（可执行文件起不来：ENOENT / EACCES）、`timeout`（已有的计时器超时，不是我们新加的连接超时）、`auth`（401 / 403，凭据被拒、重试无用）、`auth_required`（这次拨号真的拿到了授权地址、等用户登录，有可执行的动作）、`auth_unavailable`（这台机器开不出 OAuth 回调端口：授权在本地根本发起不了，用户需要钉端口或改用静态凭据，不是服务器拒绝——与 `auth_required` 分开，否则"授权失败激增"的告警会指向错误的一方；判定与文案见 `docs/specs/ecosystem/mcp.md` 场景 18）、`protocol`（协议版本不兼容、初始化回执非法、JSON-RPC 错误）、`closed`（握手完成前通道就被关闭——最常见的是服务器进程拉起后立刻退出：参数错、缺环境变量、启动即崩）、`config`（配置非法：未知 type、缺 command/url、URL 解析失败、配置文件不可读或 JSON 坏）、`list_tools`（握上手了但取工具失败）、`other`。没有尝试连接的拨号（见下一条）不产生这个属性——它只出现在真的失败的记录上。**不追求 Claude Code 那套 40 值词表**：够区分"命令不存在""令牌被拒""配置写错"即可。
 - MCP 失败的 `message` 是**脱敏摘要**而不是底层原文：去掉会话工作目录前缀（换成 `<workdir>`）与用户主目录（换成 `~`）、剥掉 URL 的 userinfo 与 query/hash（保留 scheme/host/path）、掩掉 `Bearer …` 令牌、折叠换行并截断。判据是"能不能据此排障"，不是"原文长什么样"：完整原文只留在本机日志里。
 - `tool_error` 事件带 `tool_name`、`tool_source`（`builtin` / `mcp` / `skill`）、`is_mcp`、`message`（截断，长度有上限）。
 - 持久化失败额外带工作目录的**形态**而非完整路径：路径的哈希（同一目录可去重、不泄露客户内部路径）+ 是否为符号链接。这两项正是判定「目录编码是否漂移」所需的全部信息。

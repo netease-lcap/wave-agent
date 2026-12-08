@@ -497,6 +497,7 @@ The \`.mcp.json\` file contains a list of MCP server configurations.
 - \`url\`: (For \`sse\`/\`http\`) The endpoint URL of a remote MCP server.
 - \`headers\`: (For \`sse\`/\`http\`) A record of HTTP headers to send with requests (e.g., \`{"Authorization": "Bearer token"}\`).
 - \`alwaysLoad\`: (Optional, default \`false\`) Wait for this server to finish connecting before the first message goes out. Without it a slow-starting server never delays a turn — see "Using MCP Tools" below.
+- \`oauth\`: (Optional, remote servers only) OAuth client settings — \`clientId\`, \`clientSecret\`, \`clientMetadataUrl\`, \`scopes\`, \`callbackPort\`. Leave it out unless the server needs a pre-registered client — see "Remote Servers That Need OAuth" below.
 
 ## Transport Types
 
@@ -574,6 +575,45 @@ By default, MCP tools require user permission before execution. When you grant p
 \`\${WAVE_PLUGIN_ROOT}\` / \`\${CLAUDE_PLUGIN_ROOT}\` are not part of this — they are substituted with the plugin directory when the server is spawned (see below).
 
 > A variable that resolves nowhere is **left in the config as the literal \`\${VAR}\`** and reported in a warning that names it, instead of being replaced with an empty string: an empty \`Authorization: Bearer \` header fails with a bare 401 that names nothing. Put such secrets in settings.json \`env\` or your OS environment.
+
+## Remote Servers That Need OAuth
+
+Many hosted MCP servers (Plane, Linear, Sentry, …) answer \`401\` until the user logs in. Point a server at such an endpoint and Wave walks the standard MCP authorization flow the first time that happens:
+
+1. discovers the authorization server (RFC 9728 protected-resource metadata, then \`oauth-authorization-server\` / \`openid-configuration\`),
+2. registers itself if needed (RFC 7591 dynamic registration — or the \`clientId\` / \`clientMetadataUrl\` you configured),
+3. hands the user an authorization URL (PKCE S256, \`resource\` = the server URL) to open in a browser,
+4. catches the callback on \`http://127.0.0.1:<random port>/callback\` and writes the tokens to \`~/.wave/mcp-oauth.json\` (mode \`0600\`),
+5. reconnects that server by itself.
+
+\`\`\`json
+{
+  "mcpServers": {
+    "plane": { "type": "http", "url": "https://mcp.plane.so/http/mcp" }
+  }
+}
+\`\`\`
+
+That is a **one-time** step per server. Tokens refresh silently afterwards and the file is read by every later session, so the same config needs nothing else.
+
+In the GUI a server in that state shows \`需要授权\` with a \`去授权\` button that opens the same URL. In a terminal — or over SSH on a machine with no browser — use the CLI:
+
+\`\`\`bash
+wave mcp login plane               # URL goes to stdout, callback listener stays open
+wave mcp login plane --no-browser  # never launch a browser, just print the URL
+wave mcp logout plane              # forget this machine's credentials, keep the config entry
+\`\`\`
+
+If no loopback port can be opened (sandboxed host, port taken, or a policy that forbids listening on \`127.0.0.1\`), that is **this machine**, not the server: the server is shown as "this machine cannot finish the authorization" (not a red server error, and no 「去授权」 button), and \`wave mcp login\` prints the same explanation instead of a URL — there is no authorization to start. Fix the machine side instead: pin a port that can be listened on with \`oauth.callbackPort\`, or send a static credential via \`headers.Authorization\` (e.g. a pre-issued token) so the server never needs OAuth.
+
+\`oauth\` keys, all optional:
+
+- \`clientId\` / \`clientSecret\`: a client registered ahead of time; no registration request is made.
+- \`clientMetadataUrl\`: a URL-based client identity (SEP-991) the authorization server fetches instead of registering you.
+- \`scopes\`: space-separated scopes to request when the server suggests none.
+- \`callbackPort\`: pin the loopback port, for a client whose redirect URI is registered against a fixed one.
+
+Credentials never go in \`.mcp.json\` — that file is committed to git. Tokens live only in \`~/.wave/mcp-oauth.json\`, which is not shared and not synced. \`wave mcp logout\` deletes them locally; it does not revoke them at the provider (use the provider's account page for that).
 
 ## Plugin MCP Servers
 

@@ -19,6 +19,8 @@
  * handful of values covers every branch this code can reach.
  */
 
+import { UnauthorizedError } from "@modelcontextprotocol/sdk/client/auth.js";
+
 /** What a failed dial failed on. Reported as `mcp_failure_reason`. */
 export type McpFailureReason =
   /** The executable could not be started (ENOENT / EACCES / EPERM). */
@@ -27,6 +29,30 @@ export type McpFailureReason =
   | "timeout"
   /** The server answered and refused us (401 / 403). */
   | "auth"
+  /**
+   * The server refused us **and we handed the user an authorization URL**
+   * (spec ecosystem/mcp.md「远程 MCP 服务器的 OAuth 授权」).
+   *
+   * Split from `auth` because it is the one auth outcome with an action
+   * attached: nothing is broken, somebody just has to finish a login. Reported
+   * as a dial failure all the same — the dial really did not connect — so it
+   * stays inside the closed set instead of becoming a new event shape.
+   */
+  | "auth_required"
+  /**
+   * The server refused us **and no authorization could be started here**: this
+   * machine could not open the OAuth loopback listener (port taken, or a policy
+   * that forbids listening), so there is no URL to click and logging in again
+   * would fail the same way (spec ecosystem/mcp.md 场景 18).
+   *
+   * A value of its own rather than `auth` or `auth_required`, because the three
+   * have three different owners: `auth` is the server's answer, `auth_required`
+   * waits on the user's login, `auth_unavailable` waits on this machine's
+   * configuration. Only the last one is not fixed by "try again" — folding it
+   * into either would make a fleet-wide "auth failures are spiking" alert point
+   * at the wrong thing.
+   */
+  | "auth_unavailable"
   /** Handshake-level protocol problem: version mismatch, invalid initialize reply. */
   | "protocol"
   /**
@@ -83,6 +109,28 @@ function nameOf(error: unknown): string | undefined {
   return typeof name === "string" ? name : undefined;
 }
 
+/**
+ * The error plus whatever it wraps, outermost first.
+ *
+ * A refusal from inside a call is re-thrown as one flat sentence
+ * (`Tool execution failed: …`), and that wrapper carries neither the SDK's
+ * `UnauthorizedError` class nor its `code = 401` — so judging the wrapper alone
+ * turns a 401 mid-session into "other", and the server keeps looking connected
+ * with no way to sign in again. The chain is short in practice (one wrap); the
+ * bound is only there to stay safe on a cycle.
+ */
+function errorChain(error: unknown): unknown[] {
+  const chain: unknown[] = [];
+  let current: unknown = error;
+  for (let depth = 0; depth < 4; depth += 1) {
+    if (typeof current !== "object" || current === null) break;
+    chain.push(current);
+    current = (current as { cause?: unknown }).cause;
+    if (current === undefined) break;
+  }
+  return chain.length > 0 ? chain : [error];
+}
+
 export function messageOf(error: unknown): string {
   if (error instanceof Error) return error.message;
   return typeof error === "string" ? error : String(error);
@@ -100,10 +148,9 @@ export function classifyMcpFailure(
   error: unknown,
   stage: McpDialStage = "connect",
 ): McpFailureReason {
-  if (stage === "list_tools") return "list_tools";
-
   const message = messageOf(error);
   const code = codeOf(error);
+  const chain = errorChain(error);
 
   // Config problems are ours, and structural — no message guessing needed.
   if (error instanceof McpConfigError) return "config";
@@ -113,20 +160,42 @@ export function classifyMcpFailure(
     return "config";
   }
 
-  if (
-    code === 401 ||
-    code === 403 ||
-    nameOf(error) === "UnauthorizedError" ||
-    /\(HTTP 40[13]\)/.test(message)
-  ) {
+  const refused = chain.some(
+    (link) =>
+      codeOf(link) === 401 ||
+      codeOf(link) === 403 ||
+      // The SDK's own 401 class. It sets neither `name` nor `code`
+      // (`client/auth.js:7` in 1.29.0 — the constructor only calls `super()`), so
+      // identity is the only thing that catches it: a real-machine dial after
+      // `wave mcp logout` threw exactly this and was bucketed as `other`, which
+      // cost the panel its "needs authorization" state.
+      link instanceof UnauthorizedError ||
+      nameOf(link) === "UnauthorizedError" ||
+      /\(HTTP 40[13]\)/.test(messageOf(link)),
+  );
+
+  if (refused) {
+    // `auth_required` / `auth_unavailable` are decided by the caller, not here:
+    // only the dial knows whether an authorization URL was handed out for this
+    // failure, or whether this machine could not even open the callback port
+    // (see `McpManager.connectServer`). This is the "credentials were refused"
+    // answer.
     return "auth";
   }
 
-  if (typeof code === "string" && SPAWN_ERROR_CODES.has(code)) return "spawn";
-  // `spawn npx ENOENT` — cross-spawn keeps the code on the error, but a wrapped
-  // error on Windows can arrive with the message alone.
-  if (/\b(ENOENT|EACCES|EPERM)\b/.test(message) && /\bspawn\b/i.test(message)) {
-    return "spawn";
+  // A spawn failure is a *connect* story only: by the `list_tools` stage the
+  // server has already answered a handshake, so there is no process left that
+  // could have failed to start — the stage is the better answer there.
+  if (stage === "connect") {
+    if (typeof code === "string" && SPAWN_ERROR_CODES.has(code)) return "spawn";
+    // `spawn npx ENOENT` — cross-spawn keeps the code on the error, but a
+    // wrapped error on Windows can arrive with the message alone.
+    if (
+      /\b(ENOENT|EACCES|EPERM)\b/.test(message) &&
+      /\bspawn\b/i.test(message)
+    ) {
+      return "spawn";
+    }
   }
 
   if (
@@ -152,7 +221,13 @@ export function classifyMcpFailure(
     return "protocol";
   }
 
-  return "other";
+  // Nothing structural matched. The stage is then the only thing left to say:
+  // "it got through the handshake and `tools/list` was the call that failed" is
+  // a better bucket than "other". Answering `list_tools` *before* looking at the
+  // error (as this did) hid every structured reason behind it — a 401 during
+  // `listTools()` was reported as "list_tools", so the dial could not tell an
+  // account that needs a login from a server that broke while listing its tools.
+  return stage === "list_tools" ? "list_tools" : "other";
 }
 
 /**
