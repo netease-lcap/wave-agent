@@ -141,10 +141,26 @@ const SettingsMcpView: React.FC<SettingsMcpViewProps> = ({
     });
   };
 
+  /**
+   * A row's second line: the address for a remote server, the command line for a
+   * stdio one.
+   *
+   * The address comes from `config` — the copy the host resolved against the
+   * session env — because it answers "which server does this row talk to".
+   * Showing the declaration there reads as a broken config: a plugin declaring
+   * `${WAVE_PM_BASE_URL:-https://…}/mcp` was printed verbatim while the very
+   * same session was already connected to the expanded URL. Resolving here is
+   * not an option either — the two expansions would drift apart, and the one
+   * that matters is the host's (spec ecosystem/mcp.md「`${VAR}` 的展开时机」).
+   *
+   * `command` / `args` keep the declaration: they can carry credentials, and
+   * the declaration is what the user edits.
+   */
   const configLabel = (server: McpServerStatus): string => {
+    const resolved = server.config ?? ({} as Record<string, unknown>);
+    if (resolved.url) return resolved.url;
     const cfg =
       server.rawConfig ?? server.config ?? ({} as Record<string, unknown>);
-    if (cfg.url) return cfg.url;
     if (cfg.command) {
       return [cfg.command, ...(cfg.args ?? [])].join(" ");
     }

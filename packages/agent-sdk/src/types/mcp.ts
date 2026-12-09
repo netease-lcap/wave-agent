@@ -132,13 +132,33 @@ export interface McpServerStatus {
    * The config exactly as declared, `${VAR}` placeholders intact. `config` is
    * the same config resolved against the session env snapshot, twice — at
    * registration and again at dial time (a plugin is loaded before
-   * settings.json `env` reaches the snapshot). Show this one in panels and
-   * logs: it never holds a resolved secret and never depends on when it was
-   * read.
+   * settings.json `env` reaches the snapshot).
+   *
+   * Which copy a panel draws depends on the field. `command` / `args` / `env` /
+   * `headers` come from here: they can carry credentials, and the declaration is
+   * what the user edits. The `url` a panel prints is `config.url` — the address
+   * the dial actually uses, because a template there reads as a broken config
+   * (spec ecosystem/mcp.md「`${VAR}` 的展开时机」②). Logs keep the declaration.
    */
   rawConfig?: McpServerConfig;
   config: McpServerConfig;
-  /** Pre-resolution URL with template variables preserved for safe display */
+  /**
+   * `${VAR}` names the last resolution could not fill — unset in the session
+   * env and written without a `:-default`. Their placeholders stay verbatim in
+   * `config` (see `expandEnvVars`), so a panel that shows an address still
+   * reading `${VAR}` must also say why, or the user reads it as a broken
+   * config (spec ecosystem/mcp.md「`${VAR}` 的展开时机」).
+   *
+   * Collected by the host while it resolves, and shipped with the server for
+   * that reason: a display that recomputed the expansion could put a different
+   * answer on screen than the one the dial used.
+   */
+  missingEnvVars?: string[];
+  /**
+   * The URL as declared, `${VAR}` intact. No longer what a panel prints (that is
+   * `config.url`); it stays as the OAuth endpoint's fallback for a server whose
+   * resolved config has no URL left.
+   */
   originalUrl?: string;
   /** Config source: user (~/.wave/mcp.json), project (<workdir>/.mcp.json),
    *  or plugin (registered from a plugin manifest) */

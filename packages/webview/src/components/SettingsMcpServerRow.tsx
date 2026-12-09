@@ -69,6 +69,20 @@ export interface SettingsMcpServerRowProps {
 export const validatePastedAuthorization = mcpOAuthPasteValidationError;
 
 /**
+ * What to say under a row whose config still holds `${VAR}`.
+ *
+ * The host tried to expand it and could not (unset variable, no `:-default`),
+ * so the placeholder stayed in place rather than becoming an empty string —
+ * which is correct for the dial, but leaves the address line reading like a
+ * config error. Naming the variables turns "why is there a template here" into
+ * "set these two keys". Claude Code ships the same sentence before its
+ * validation warning (`Missing environment variables: X`).
+ */
+export function missingEnvVarsText(names: string[]): string {
+  return `缺少环境变量：${names.join("、")}（占位符未展开，可在 settings.json 的 env 里补上）`;
+}
+
+/**
  * May this authorization URL be opened without asking first?
  *
  * `https:` only, with the loopback exception every native OAuth client needs:
@@ -328,6 +342,15 @@ export const SettingsMcpServerRow: React.FC<SettingsMcpServerRowProps> = ({
         {configLabel && (
           <div className="mcp-server-meta mcp-server-meta--break">
             {configLabel}
+          </div>
+        )}
+        {/* Why the line above may still read `${VAR}`: the host could not
+            resolve these, so it kept the placeholder in place rather than
+            dialing with an empty string (spec ecosystem/mcp.md 设置页场景 6/7).
+            Without this the template looks like a misconfiguration. */}
+        {server.missingEnvVars && server.missingEnvVars.length > 0 && (
+          <div className="mcp-server-warning">
+            {missingEnvVarsText(server.missingEnvVars)}
           </div>
         )}
         {authUrl ? (

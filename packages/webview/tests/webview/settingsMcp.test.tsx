@@ -131,6 +131,99 @@ describe("SettingsPage MCP 服务选项卡视图（用户/项目/插件 Tab）",
     ).not.toBeInTheDocument();
   });
 
+  // 第二行是宿主实际要连的地址（spec ecosystem/mcp.md 设置页场景 6/7）。插件
+  // 声明的 `${WAVE_PM_BASE_URL:-https://…}/mcp` 曾经被原样画成第二行，而同一个
+  // 会话早已连上展开后的地址、工具也能用——用户看到只会以为配置写错了。
+  const pluginUrlServer = (
+    rawUrl: string,
+    resolvedUrl: string,
+    missingEnvVars?: string[],
+  ): McpServerStatus => ({
+    name: "wave-pm",
+    rawConfig: { url: rawUrl },
+    config: { url: resolvedUrl },
+    scope: "plugin",
+    status: "connected",
+    toolCount: 9,
+    missingEnvVars,
+  });
+
+  it("MCP 行展示展开后的地址（变量未设 → 用默认值），不是配置原文", async () => {
+    renderSettingsPage();
+    sendHostMessage(
+      fixtures.mcpServersResponse([
+        pluginUrlServer(
+          "${WAVE_PM_BASE_URL:-https://wave-pm.example.com}/mcp",
+          "https://wave-pm.example.com/mcp",
+        ),
+      ]),
+    );
+
+    await act(async () => {
+      fireEvent.click(await screen.findByText("插件 MCP"));
+    });
+
+    expect(
+      await screen.findByText("https://wave-pm.example.com/mcp"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(
+        "${WAVE_PM_BASE_URL:-https://wave-pm.example.com}/mcp",
+      ),
+    ).not.toBeInTheDocument();
+    // 展开成功：不需要解释那一行。
+    expect(screen.queryByText(/缺少环境变量/)).not.toBeInTheDocument();
+  });
+
+  it("MCP 行展示展开后的地址（变量已设 → 用设的值）", async () => {
+    renderSettingsPage();
+    sendHostMessage(
+      fixtures.mcpServersResponse([
+        pluginUrlServer(
+          "${WAVE_PM_BASE_URL}/mcp",
+          "https://wave-pm.codewave-test.163yun.com/mcp",
+        ),
+      ]),
+    );
+
+    await act(async () => {
+      fireEvent.click(await screen.findByText("插件 MCP"));
+    });
+
+    expect(
+      await screen.findByText("https://wave-pm.codewave-test.163yun.com/mcp"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("${WAVE_PM_BASE_URL}/mcp"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("变量缺失且无默认值时：地址保留原文，并有一行解释为什么", async () => {
+    renderSettingsPage();
+    sendHostMessage(
+      fixtures.mcpServersResponse([
+        pluginUrlServer("${WAVE_PM_BASE_URL}/mcp", "${WAVE_PM_BASE_URL}/mcp", [
+          "WAVE_PM_BASE_URL",
+        ]),
+      ]),
+    );
+
+    await act(async () => {
+      fireEvent.click(await screen.findByText("插件 MCP"));
+    });
+
+    // The placeholder is kept on purpose (never ""): it is what the host dialed.
+    expect(
+      await screen.findByText("${WAVE_PM_BASE_URL}/mcp"),
+    ).toBeInTheDocument();
+    // …but it never stands alone: name the variable and say where it goes.
+    expect(
+      screen.getByText(
+        "缺少环境变量：WAVE_PM_BASE_URL（占位符未展开，可在 settings.json 的 env 里补上）",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("「连接」→ connectMcpServer RPC；已连接显示「断开」", async () => {
     const { vscode } = renderSettingsPage();
     sendHostMessage(

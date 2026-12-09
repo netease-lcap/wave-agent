@@ -1303,12 +1303,22 @@ export class McpManager {
 
     // Still resolve now: the panel and the settings page read this copy, and a
     // value that is already readable this early should be shown resolved.
-    const resolvedConfig = resolveMcpServerConfig(rawConfig, this.envSnapshot);
+    // Whatever could not be filled is reported with it, so a panel showing an
+    // address can explain a placeholder it had to keep.
+    const missing = new Set<string>();
+    const resolvedConfig = resolveMcpServerConfig(
+      rawConfig,
+      this.envSnapshot,
+      missing,
+    );
 
     const newServer: McpServerStatus = {
       name,
       config: resolvedConfig,
       rawConfig,
+      // Absent rather than `undefined` when nothing is missing: a status object
+      // is compared field by field in tests and diffed in hosts.
+      ...(missing.size > 0 ? { missingEnvVars: [...missing] } : {}),
       originalUrl: rawConfig.url,
       scope: resolvedConfig.pluginRoot ? "plugin" : undefined,
       status: "disconnected",
@@ -1351,6 +1361,14 @@ export class McpManager {
     );
     if (this.config) {
       this.config.mcpServers[server.name] = server.config;
+    }
+    // The display's copy of "what is still unexpanded": panels show a
+    // placeholder as-is only because this list is beside it. Dropped (not set
+    // to `undefined`) once everything resolves, so the shape stays clean.
+    if (missing.size > 0) {
+      server.missingEnvVars = [...missing];
+    } else {
+      delete server.missingEnvVars;
     }
     if (missing.size > 0) {
       logger?.warn(

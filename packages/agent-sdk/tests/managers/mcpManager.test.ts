@@ -554,6 +554,47 @@ describe("McpManager", () => {
       });
     });
 
+    // 展示层画的是 `config`（宿主展开过的副本），而 `${VAR}` 展不开时会原样留在
+    // 里面——`missingEnvVars` 就是那行地址仍读作 `${VAR}` 的解释
+    // （spec ecosystem/mcp.md「`${VAR}` 的展开时机」②③）。
+    it("resolves the copy panels show and names what it could not fill", () => {
+      delete process.env.WAVE_TEST_UNSET;
+      delete process.env.WAVE_TEST_SET;
+
+      mcpManager.addServer("remote-defaulted", {
+        url: "${WAVE_TEST_UNSET:-https://defaulted.example.com}/mcp",
+      });
+      const defaulted = mcpManager.getServer("remote-defaulted");
+      expect(defaulted?.config.url).toBe("https://defaulted.example.com/mcp");
+      expect(defaulted?.rawConfig?.url).toBe(
+        "${WAVE_TEST_UNSET:-https://defaulted.example.com}/mcp",
+      );
+      // A default counts as resolved: nothing reports as missing.
+      expect(defaulted?.missingEnvVars).toBeUndefined();
+
+      process.env.WAVE_TEST_SET = "https://set.example.com";
+      mcpManager.addServer("remote-set", {
+        url: "${WAVE_TEST_SET}/mcp",
+      });
+      expect(mcpManager.getServer("remote-set")?.config.url).toBe(
+        "https://set.example.com/mcp",
+      );
+      expect(
+        mcpManager.getServer("remote-set")?.missingEnvVars,
+      ).toBeUndefined();
+
+      // No variable, no default: the placeholder stays (never ""), and the name
+      // is reported so the panel can say why the address still reads ${...}.
+      mcpManager.addServer("remote-missing", {
+        url: "https://missing.example.com/${WAVE_TEST_UNSET}/mcp",
+      });
+      const missingServer = mcpManager.getServer("remote-missing");
+      expect(missingServer?.config.url).toBe(
+        "https://missing.example.com/${WAVE_TEST_UNSET}/mcp",
+      );
+      expect(missingServer?.missingEnvVars).toEqual(["WAVE_TEST_UNSET"]);
+    });
+
     it("should not add duplicate server", () => {
       const result = mcpManager.addServer(
         "test-server",

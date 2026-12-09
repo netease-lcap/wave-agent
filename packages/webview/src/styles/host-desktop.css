@@ -6099,7 +6099,8 @@
 [data-host="desktop"] .mcp-tool-count,
 [data-host="desktop"] .mcp-server-last-connected,
 [data-host="desktop"] .mcp-server-error,
-[data-host="desktop"] .mcp-server-auth {
+[data-host="desktop"] .mcp-server-auth,
+[data-host="desktop"] .mcp-server-warning {
   font-size: 12px;
 }
 
