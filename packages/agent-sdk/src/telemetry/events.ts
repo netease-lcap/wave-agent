@@ -3,56 +3,40 @@
  *
  * Provides the `logOTelEvent` API for structured session lifecycle events
  * with PII gates.
+ *
+ * The record shape is Claude Code's, down to the details its own consumers
+ * depend on: `body` carries the product prefix (`claude_code.<name>` there,
+ * `wave.<name>` here) while `event.name` stays bare, every record carries
+ * `event.timestamp` and an in-process `event.sequence`, and the record's
+ * severity is left at the OTel default — Claude Code's emitter sets no
+ * `severityNumber` at all, so "which records are failures" is a question about
+ * `event.name`, not about a level this side would have to invent.
  */
 
+import type { Attributes } from "@opentelemetry/api";
 import type { OTelEventName } from "../types/telemetry.js";
 import { createHash } from "node:crypto";
 import { isInitialized, getCurrentConfig } from "./instrumentation.js";
-import { standardAttributes } from "./attributes.js";
+import { getServiceVersion, standardAttributes } from "./attributes.js";
 import type { StandardAttributeContext } from "./attributes.js";
 
 interface OTelLogger {
   emit: (logRecord: {
+    timestamp?: Date;
     body?: unknown;
-    severityNumber: number;
-    severityText: string;
-    attributes?: Record<string, unknown>;
+    attributes?: Attributes;
   }) => void;
 }
 
-/** OTel `SeverityNumber` values in use — INFO=9, ERROR=17. */
-const SEVERITY_INFO = 9;
-const SEVERITY_ERROR = 17;
-
 /**
- * Event name → severity, so "which events are failures" is one list to read and
- * the same event can never report two levels from two call sites.
+ * Where each record sits in this process's stream of records.
  *
- * Every event is `INFO` except `api_error`, which is `ERROR`: an upstream
- * request failed. A failed tool produces no event of its own — it rides
- * `tool_result` with `success = "false"`, which is `INFO` because it is
- * still a call record, not a system fault (spec:
- * `enterprise/opentelemetry.md`「可感知的失败里，只有工具执行有遥测出口」).
- *
- * Total over `OTelEventName` on purpose — adding an event fails to compile
- * until it is given a level.
+ * A batch exporter delivers records out of order and a collector that merges
+ * two hosts cannot tell "this came later" from "this arrived later" — the
+ * timestamp has second granularity in some backends. Claude Code stamps the
+ * same counter for the same reason.
  */
-const EVENT_SEVERITY: Record<
-  OTelEventName,
-  { severityNumber: number; severityText: "INFO" | "ERROR" }
-> = {
-  api_error: { severityNumber: SEVERITY_ERROR, severityText: "ERROR" },
-  // One record per tool call, successes included: this is the denominator the
-  // failure stream cannot provide.
-  tool_result: { severityNumber: SEVERITY_INFO, severityText: "INFO" },
-  session_start: { severityNumber: SEVERITY_INFO, severityText: "INFO" },
-  session_end: { severityNumber: SEVERITY_INFO, severityText: "INFO" },
-  user_prompt: { severityNumber: SEVERITY_INFO, severityText: "INFO" },
-  tool_decision: { severityNumber: SEVERITY_INFO, severityText: "INFO" },
-  compaction: { severityNumber: SEVERITY_INFO, severityText: "INFO" },
-  system_prompt: { severityNumber: SEVERITY_INFO, severityText: "INFO" },
-  tool_schema: { severityNumber: SEVERITY_INFO, severityText: "INFO" },
-};
+let nextSequence = 0;
 
 let cachedLogger: OTelLogger | undefined;
 let cachedProvider: unknown;
@@ -64,7 +48,10 @@ async function getOTelLogger(): Promise<OTelLogger | undefined> {
     // captured from the retired provider would keep dropping every event.
     const provider = logs.getLoggerProvider();
     if (!cachedLogger || cachedProvider !== provider) {
-      cachedLogger = logs.getLogger("wave") as OTelLogger;
+      cachedLogger = logs.getLogger(
+        "wave.events",
+        getServiceVersion(),
+      ) as OTelLogger;
       cachedProvider = provider;
     }
     return cachedLogger;
@@ -78,9 +65,9 @@ async function getOTelLogger(): Promise<OTelLogger | undefined> {
  *
  * `context` carries what the caller knows about the record (the session it
  * belongs to, and its working directory); every event gets the standard
- * attributes, not just `session_start` — one process hosts several sessions,
- * so an event without `session.id` cannot be attributed to the turn it
- * describes.
+ * attributes, not just the session bookends — one process hosts several
+ * sessions, so an event without `session.id` cannot be attributed to the turn
+ * it describes.
  */
 export async function logOTelEvent(
   eventName: OTelEventName,
@@ -92,31 +79,37 @@ export async function logOTelEvent(
   const log = await getOTelLogger();
   if (!log) return;
 
-  // PII gate: strip prompt text if logUserPrompts is false
-  const attributes: Record<string, string> = {};
   const config = getCurrentConfig();
+  const attributes: Attributes = {
+    // The whole context rides along (session, entrypoint, …): events carry
+    // the standard attributes unconditionally, and re-listing the fields here
+    // is how `app.entrypoint` went missing while metrics kept it.
+    ...standardAttributes({
+      ...context,
+      includeRepository: config?.includeRepository,
+    }),
+    // Bare name here, product-prefixed body below — the split Claude Code uses,
+    // and the reason a rule written against `event.name = "tool_result"` does
+    // not have to know the product.
+    "event.name": eventName,
+    "event.timestamp": new Date().toISOString(),
+    "event.sequence": nextSequence++,
+  };
 
   for (const [key, value] of Object.entries(metadata)) {
     if (value === undefined) continue;
-    if (key === "prompt" && !config?.logUserPrompts) continue;
-    attributes[key] = value;
+    // Redacted, not dropped: Claude Code sends `<REDACTED>` when its prompt
+    // gate is off, so a consumer can tell "this event had a prompt and it was
+    // withheld" from "this event never carries a prompt". Dropping the key made
+    // those two cases identical.
+    attributes[key] =
+      key === "prompt" && !config?.logUserPrompts ? "<REDACTED>" : value;
   }
 
   log.emit({
-    body: eventName,
-    // The level is derived from the event name, never chosen by the call site.
-    ...EVENT_SEVERITY[eventName],
-    attributes: {
-      "event.name": eventName,
-      // The whole context rides along (session, entrypoint, …): events carry
-      // the standard attributes unconditionally, and re-listing the fields here
-      // is how `app.entrypoint` went missing while metrics kept it.
-      ...standardAttributes({
-        ...context,
-        includeRepository: config?.includeRepository,
-      }),
-      ...attributes,
-    },
+    timestamp: new Date(),
+    body: `wave.${eventName}`,
+    attributes,
   });
 }
 
@@ -124,8 +117,6 @@ export async function logOTelEvent(
 
 /** System prompt hashes already emitted — the full text is sent once per hash */
 const seenSystemPromptHashes = new Set<string>();
-/** Tool schema hashes already emitted — one event per tool per hash */
-const seenToolSchemaHashes = new Set<string>();
 
 /** SHA-256 of content, first 12 hex chars — the dedupe key for content events */
 function hashContent(content: string): string {
@@ -133,15 +124,17 @@ function hashContent(content: string): string {
 }
 
 /**
- * Emit the content-level request events: the full system prompt and each
- * tool's schema, both deduped by hash so a long session sends each variant
- * once instead of on every request. Gated by `OTEL_LOG_TOOL_CONTENT` — with
- * the gate off this is a no-op, and the caller does not have to check.
+ * Emit the system prompt event, deduped by hash so a long session sends each
+ * variant once instead of on every request. Gated by `OTEL_LOG_TOOL_CONTENT` —
+ * with the gate off this is a no-op, and the caller does not have to check.
+ *
+ * Claude Code also emits a `tool_schema` event here; Wave no longer does. It is
+ * not one of Claude Code's event names, so a dashboard built against Claude Code
+ * has no rule for it, and the schema itself is recoverable from the request.
  */
 export async function logRequestContentEvents(
   input: {
     systemPrompt?: string;
-    toolsSchema?: string;
   },
   context?: StandardAttributeContext,
 ): Promise<void> {
@@ -149,47 +142,24 @@ export async function logRequestContentEvents(
   const config = getCurrentConfig();
   if (!config?.logToolContent) return;
 
-  if (input.systemPrompt) {
-    const hash = hashContent(input.systemPrompt);
-    if (!seenSystemPromptHashes.has(hash)) {
-      seenSystemPromptHashes.add(hash);
-      logOTelEvent(
-        "system_prompt",
-        {
-          system_prompt_hash: hash,
-          system_prompt: input.systemPrompt,
-        },
-        context,
-      ).catch(() => {});
-    }
-  }
+  const systemPrompt = input.systemPrompt;
+  if (!systemPrompt) return;
 
-  if (input.toolsSchema) {
-    try {
-      const tools = JSON.parse(input.toolsSchema);
-      if (Array.isArray(tools)) {
-        for (const tool of tools) {
-          const name =
-            (tool as { function?: { name?: string } })?.function?.name ||
-            "unknown";
-          const hash = hashContent(JSON.stringify(tool));
-          if (seenToolSchemaHashes.has(hash)) continue;
-          seenToolSchemaHashes.add(hash);
-          logOTelEvent(
-            "tool_schema",
-            {
-              tool_name: name,
-              tool_hash: hash,
-              tool_schema: JSON.stringify(tool),
-            },
-            context,
-          ).catch(() => {});
-        }
-      }
-    } catch {
-      // toolsSchema is not valid JSON — skip
-    }
-  }
+  const hash = hashContent(systemPrompt);
+  if (seenSystemPromptHashes.has(hash)) return;
+  seenSystemPromptHashes.add(hash);
+
+  logOTelEvent(
+    "system_prompt",
+    {
+      system_prompt_hash: hash,
+      system_prompt: systemPrompt,
+      // Claude Code's own field: the hash proves two requests shared a prompt,
+      // the length says how big the shared one was.
+      system_prompt_length: String(systemPrompt.length),
+    },
+    context,
+  ).catch(() => {});
 }
 
 /**
@@ -199,5 +169,4 @@ export async function logRequestContentEvents(
  */
 export function resetContentEventState(): void {
   seenSystemPromptHashes.clear();
-  seenToolSchemaHashes.clear();
 }

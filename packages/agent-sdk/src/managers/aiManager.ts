@@ -1272,6 +1272,7 @@ export class AIManager {
     // ecosystem/plugin-mods.md「轮次内外的事件」).
     const tokensBefore = estimateContextTokens(messagesToCompact);
     const trigger = options.trigger ?? "manual";
+    const compactionStartedAt = Date.now();
 
     // Circuit breaker: skip if already compacting
     if (this.isCompacting) {
@@ -1468,12 +1469,21 @@ export class AIManager {
       resetContentEventState();
 
       // 10. Log OTEL event
+      // Claude Code's compaction record, field for field. The two counts come
+      // from the same estimator the auto-compaction threshold uses, so a
+      // dashboard and the client agree on what "before" means — the previous
+      // pair reported the message *count* under a name that says tokens, and a
+      // hard-coded "1" for the count afterwards.
       logOTelEvent(
         "compaction",
         {
-          beforeTokens: String(messagesToCompact.length),
-          afterTokens: "1",
-          model: compactModel,
+          trigger,
+          success: "true",
+          duration_ms: String(Date.now() - compactionStartedAt),
+          pre_tokens: String(tokensBefore),
+          post_tokens: String(
+            estimateContextTokens(this.messageManager.getMessages()),
+          ),
         },
         {
           sessionId: sessionIdAtStart,
@@ -2964,6 +2974,10 @@ ${question}`;
           "user_prompt",
           {
             prompt_length: String(userPromptText.length),
+            // Sent either way: when `OTEL_LOG_USER_PROMPTS` is off the gate in
+            // `events.ts` replaces the text with `<REDACTED>`, which is how a
+            // consumer tells "withheld" from "this event has no prompt".
+            prompt: userPromptText,
           },
           this.telemetryContext,
         ).catch(() => {}); // Non-blocking
@@ -3367,17 +3381,17 @@ ${question}`;
             };
           }
 
-          // Content-level events (opt-in): the system prompt and tool schemas,
-          // deduped by hash inside — a no-op unless OTEL_LOG_TOOL_CONTENT is on.
+          // Content-level event (opt-in): the system prompt, deduped by hash
+          // inside — a no-op unless OTEL_LOG_TOOL_CONTENT is on. The tool
+          // schemas are no longer reported: `tool_schema` is not one of Claude
+          // Code's event names, and the schemas themselves travel in the
+          // request a collector can already see.
           logRequestContentEvents(
             {
               systemPrompt:
                 typeof callAgentOptions.systemPrompt === "string"
                   ? callAgentOptions.systemPrompt
                   : undefined,
-              toolsSchema: callAgentOptions.tools
-                ? JSON.stringify(callAgentOptions.tools)
-                : undefined,
             },
             this.telemetryContext,
           ).catch(() => {}); // Non-blocking

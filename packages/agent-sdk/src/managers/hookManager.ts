@@ -666,11 +666,15 @@ export class HookManager {
         context.messageManager,
       );
 
+      // Claude Code 的 `tool_decision`,取值也是它的 `accept` / `reject`。
+      // 这条记的是 PreToolUse hook 的裁决(`source = "hook"`),权限那一层的
+      // 结论走 `PermissionManager.checkPermission` 里的同一条事件 —— 两处都
+      // 是 CC `decisionReasonToOTelSource` 认的来源,只是拦截点不同。
       logOTelEvent(
         "tool_decision",
         {
           tool_name: toolName,
-          decision: blocking ? "blocked" : "approved",
+          decision: blocking ? "reject" : "accept",
           source: "hook",
         },
         {

@@ -264,8 +264,8 @@ async function run(): Promise<number> {
     counts.set(row.eventName, (counts.get(row.eventName) ?? 0) + 1);
   }
   checks.push({
-    label: "事件流里有 session_start / user_prompt",
-    pass: counts.has("session_start") && counts.has("user_prompt"),
+    label: "事件流里有 user_prompt",
+    pass: counts.has("user_prompt"),
     detail:
       [...counts.entries()].map(([name, n]) => `${name}×${n}`).join(" ") ||
       "(无事件)",

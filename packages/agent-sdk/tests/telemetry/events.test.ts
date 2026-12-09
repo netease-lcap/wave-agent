@@ -18,6 +18,9 @@ vi.mock("@/telemetry/instrumentation.js", () => ({
 // an event carries, not how identity or the repository are resolved.
 vi.mock("@/telemetry/attributes.js", () => ({
   standardAttributes: (...args: unknown[]) => mockStandardAttributes(...args),
+  // The logger's scope carries the package version; stubbed so an unbuilt tree
+  // does not decide what this file asserts.
+  getServiceVersion: () => "0.0.0-test",
 }));
 
 vi.mock("@opentelemetry/api-logs", () => ({
@@ -48,7 +51,7 @@ describe("events", () => {
 
   describe("logOTelEvent", () => {
     it("should be no-op when not initialized", async () => {
-      await events.logOTelEvent("session_start", {
+      await events.logOTelEvent("user_prompt", {
         sessionId: "abc123",
         model: "gpt-4",
         workdir: "/test",
@@ -64,14 +67,14 @@ describe("events", () => {
         logToolContent: false,
       });
 
-      await events.logOTelEvent("session_start", {});
-      await events.logOTelEvent("session_start", {});
+      await events.logOTelEvent("user_prompt", {});
+      await events.logOTelEvent("user_prompt", {});
       const { logs } = await import("@opentelemetry/api-logs");
       expect(vi.mocked(logs.getLogger)).toHaveBeenCalledTimes(1);
 
       mockLoggerProvider.current = {};
 
-      await events.logOTelEvent("session_start", {});
+      await events.logOTelEvent("user_prompt", {});
 
       expect(vi.mocked(logs.getLogger)).toHaveBeenCalledTimes(2);
       expect(mockLogEmit).toHaveBeenCalledTimes(3);
@@ -84,18 +87,16 @@ describe("events", () => {
         logToolContent: false,
       });
 
-      await events.logOTelEvent("session_start", {
+      await events.logOTelEvent("user_prompt", {
         sessionId: "abc123",
         model: "gpt-4",
         workdir: "/test",
       });
 
-      expect(mockLogEmit).toHaveBeenCalledWith({
-        body: "session_start",
-        severityNumber: 9,
-        severityText: "INFO",
+      expect(mockLogEmit.mock.calls.at(-1)?.[0]).toMatchObject({
+        body: "wave.user_prompt",
         attributes: {
-          "event.name": "session_start",
+          "event.name": "user_prompt",
           sessionId: "abc123",
           model: "gpt-4",
           workdir: "/test",
@@ -112,7 +113,7 @@ describe("events", () => {
       });
 
       await events.logOTelEvent(
-        "session_start",
+        "user_prompt",
         { model: "gpt-4" },
         {
           sessionId: "abc123",
@@ -140,13 +141,14 @@ describe("events", () => {
         prompt: "Build me a website",
       });
 
-      expect(mockLogEmit).toHaveBeenCalledWith({
-        body: "user_prompt",
-        severityNumber: 9,
-        severityText: "INFO",
+      // Withheld, not dropped: Claude Code sends `<REDACTED>`, so a consumer can
+      // tell this event carried a prompt from one that never does.
+      expect(mockLogEmit.mock.calls.at(-1)?.[0]).toMatchObject({
+        body: "wave.user_prompt",
         attributes: {
           "event.name": "user_prompt",
           prompt_length: "42",
+          prompt: "<REDACTED>",
         },
       });
     });
@@ -163,10 +165,8 @@ describe("events", () => {
         prompt: "Build me a website",
       });
 
-      expect(mockLogEmit).toHaveBeenCalledWith({
-        body: "user_prompt",
-        severityNumber: 9,
-        severityText: "INFO",
+      expect(mockLogEmit.mock.calls.at(-1)?.[0]).toMatchObject({
+        body: "wave.user_prompt",
         attributes: {
           "event.name": "user_prompt",
           prompt_length: "42",
@@ -189,10 +189,8 @@ describe("events", () => {
         extra: undefined,
       });
 
-      expect(mockLogEmit).toHaveBeenCalledWith({
-        body: "compaction",
-        severityNumber: 9,
-        severityText: "INFO",
+      expect(mockLogEmit.mock.calls.at(-1)?.[0]).toMatchObject({
+        body: "wave.compaction",
         attributes: {
           "event.name": "compaction",
           beforeTokens: "100",
@@ -216,42 +214,14 @@ describe("events", () => {
         extra_field: "some_value",
       });
 
-      expect(mockLogEmit).toHaveBeenCalledWith({
-        body: "tool_decision",
-        severityNumber: 9,
-        severityText: "INFO",
+      expect(mockLogEmit.mock.calls.at(-1)?.[0]).toMatchObject({
+        body: "wave.tool_decision",
         attributes: {
           "event.name": "tool_decision",
           tool_name: "Bash",
           decision: "approved",
           source: "user",
           extra_field: "some_value",
-        },
-      });
-    });
-
-    it("should handle session_end event", async () => {
-      mockIsInitialized.mockReturnValue(true);
-      mockGetCurrentConfig.mockReturnValue({
-        logUserPrompts: false,
-        logToolContent: false,
-      });
-
-      await events.logOTelEvent("session_end", {
-        duration: "120s",
-        totalTokens: "5000",
-        exitReason: "user_quit",
-      });
-
-      expect(mockLogEmit).toHaveBeenCalledWith({
-        body: "session_end",
-        severityNumber: 9,
-        severityText: "INFO",
-        attributes: {
-          "event.name": "session_end",
-          duration: "120s",
-          totalTokens: "5000",
-          exitReason: "user_quit",
         },
       });
     });
@@ -269,10 +239,8 @@ describe("events", () => {
         status_code: "429",
       });
 
-      expect(mockLogEmit).toHaveBeenCalledWith({
-        body: "api_error",
-        severityNumber: 17,
-        severityText: "ERROR",
+      expect(mockLogEmit.mock.calls.at(-1)?.[0]).toMatchObject({
+        body: "wave.api_error",
         attributes: {
           "event.name": "api_error",
           model: "claude-sonnet-4-5",
@@ -295,10 +263,8 @@ describe("events", () => {
         model: "gemini-3-flash",
       });
 
-      expect(mockLogEmit).toHaveBeenCalledWith({
-        body: "compaction",
-        severityNumber: 9,
-        severityText: "INFO",
+      expect(mockLogEmit.mock.calls.at(-1)?.[0]).toMatchObject({
+        body: "wave.compaction",
         attributes: {
           "event.name": "compaction",
           beforeTokens: "50",
@@ -321,10 +287,8 @@ describe("events", () => {
         source: undefined,
       });
 
-      expect(mockLogEmit).toHaveBeenCalledWith({
-        body: "tool_decision",
-        severityNumber: 9,
-        severityText: "INFO",
+      expect(mockLogEmit.mock.calls.at(-1)?.[0]).toMatchObject({
+        body: "wave.tool_decision",
         attributes: {
           "event.name": "tool_decision",
           tool_name: "Bash",
@@ -339,14 +303,12 @@ describe("events", () => {
         logToolContent: false,
       });
 
-      await events.logOTelEvent("session_start", {});
+      await events.logOTelEvent("user_prompt", {});
 
-      expect(mockLogEmit).toHaveBeenCalledWith({
-        body: "session_start",
-        severityNumber: 9,
-        severityText: "INFO",
+      expect(mockLogEmit.mock.calls.at(-1)?.[0]).toMatchObject({
+        body: "wave.user_prompt",
         attributes: {
-          "event.name": "session_start",
+          "event.name": "user_prompt",
         },
       });
     });
@@ -389,10 +351,8 @@ describe("events", () => {
         { sessionId: "session-1" },
       );
 
-      expect(mockLogEmit).toHaveBeenCalledWith({
-        body: "user_prompt",
-        severityNumber: 9,
-        severityText: "INFO",
+      expect(mockLogEmit.mock.calls.at(-1)?.[0]).toMatchObject({
+        body: "wave.user_prompt",
         attributes: {
           "event.name": "user_prompt",
           "user.id": "u-1",
@@ -409,7 +369,7 @@ describe("events", () => {
         logToolContent: false,
       });
 
-      await events.logOTelEvent("session_end", {}, { sessionId: "session-1" });
+      await events.logOTelEvent("compaction", {}, { sessionId: "session-1" });
 
       expect(mockStandardAttributes).toHaveBeenCalledWith({
         sessionId: "session-1",
@@ -419,41 +379,55 @@ describe("events", () => {
     });
 
     /**
-     * Levels are derived from the event name, so this table is the whole
-     * contract: `api_error` is the upstream request failing, everything else is
-     * informational — a failed tool rides `tool_result` at INFO. A monitoring
-     * backend filters logs and buckets counters on these two fields.
+     * 记录形状的契约:body 带产品前缀、`event.name` 是裸名、每条带时间戳与
+     * 进程内序号、且**不设** `severityNumber` —— Claude Code 的 emitter 也
+     * 不设(`{timestamp, body, attributes}` 就 emit),它那边的「哪些记录是失败」
+     * 由 `event.name` 回答。这几条一起钉住,少一条看板就得猜。
      */
-    it.each([
-      ["session_start", 9, "INFO"],
-      ["session_end", 9, "INFO"],
-      ["user_prompt", 9, "INFO"],
-      ["tool_decision", 9, "INFO"],
-      ["tool_result", 9, "INFO"],
-      ["compaction", 9, "INFO"],
-      ["system_prompt", 9, "INFO"],
-      ["tool_schema", 9, "INFO"],
-      ["api_error", 17, "ERROR"],
-    ] as const)(
-      "should report %s at severity %i %s",
-      async (eventName, severityNumber, severityText) => {
-        mockIsInitialized.mockReturnValue(true);
-        mockGetCurrentConfig.mockReturnValue({
-          logUserPrompts: false,
-          logToolContent: false,
-        });
+    it("should shape records the way Claude Code does", async () => {
+      mockIsInitialized.mockReturnValue(true);
+      mockGetCurrentConfig.mockReturnValue({
+        logUserPrompts: false,
+        logToolContent: false,
+      });
 
-        await events.logOTelEvent(eventName, {});
+      await events.logOTelEvent("api_error", { model: "gpt-4" });
+      const record = mockLogEmit.mock.calls.at(-1)?.[0] as {
+        body: string;
+        timestamp?: Date;
+        attributes: Record<string, unknown>;
+      };
 
-        expect(mockLogEmit).toHaveBeenCalledWith(
-          expect.objectContaining({
-            body: eventName,
-            severityNumber,
-            severityText,
-          }),
-        );
-      },
-    );
+      expect(record.body).toBe("wave.api_error");
+      expect(record.attributes["event.name"]).toBe("api_error");
+      expect(typeof record.attributes["event.timestamp"]).toBe("string");
+      // A record's place in the process's own stream — a batch exporter does
+      // not preserve arrival order.
+      expect(typeof record.attributes["event.sequence"]).toBe("number");
+      expect(record.timestamp).toBeInstanceOf(Date);
+      // No level at all: the OTel default is what Claude Code ships.
+      expect(record).not.toHaveProperty("severityNumber");
+      expect(record).not.toHaveProperty("severityText");
+    });
+
+    it("hands each record a sequence number one higher than the last", async () => {
+      mockIsInitialized.mockReturnValue(true);
+      mockGetCurrentConfig.mockReturnValue({
+        logUserPrompts: false,
+        logToolContent: false,
+      });
+
+      await events.logOTelEvent("tool_result", {});
+      const first = mockLogEmit.mock.calls.at(-1)?.[0].attributes[
+        "event.sequence"
+      ] as number;
+      await events.logOTelEvent("tool_result", {});
+      const second = mockLogEmit.mock.calls.at(-1)?.[0].attributes[
+        "event.sequence"
+      ] as number;
+
+      expect(second).toBe(first + 1);
+    });
   });
 
   describe("logRequestContentEvents", () => {
@@ -516,7 +490,7 @@ describe("events", () => {
         body: string;
         attributes: Record<string, string>;
       };
-      expect(record.body).toBe("system_prompt");
+      expect(record.body).toBe("wave.system_prompt");
       expect(record.attributes.system_prompt).toBe("Same prompt");
       expect(record.attributes.system_prompt_hash).toMatch(/^[0-9a-f]{12}$/);
 
@@ -533,51 +507,6 @@ describe("events", () => {
       expect(mockLogEmit).toHaveBeenCalledTimes(2);
     });
 
-    it("should emit a tool_schema event per tool, deduped by hash", async () => {
-      // One tool per call on purpose: `logRequestContentEvents` fires its
-      // events without awaiting them, and a whole batch under a mocked
-      // `@opentelemetry/api-logs` does not reliably resolve to the mock. The
-      // multi-tool batch is covered end to end in `events.content.test.ts`.
-      await events.logRequestContentEvents({
-        toolsSchema: JSON.stringify([
-          { type: "function", function: { name: "Bash", parameters: {} } },
-        ]),
-      });
-
-      await settleEmits();
-      expect(mockLogEmit).toHaveBeenCalledTimes(1);
-      const record = mockLogEmit.mock.calls[0]![0] as {
-        body: string;
-        attributes: Record<string, string>;
-      };
-      expect(record.body).toBe("tool_schema");
-      expect(record.attributes.tool_name).toBe("Bash");
-      expect(record.attributes.tool_hash).toMatch(/^[0-9a-f]{12}$/);
-      expect(record.attributes.tool_schema).toContain('"Bash"');
-
-      // Same schema again — the hash was already sent, so nothing new goes out.
-      await events.logRequestContentEvents({
-        toolsSchema: JSON.stringify([
-          { type: "function", function: { name: "Bash", parameters: {} } },
-        ]),
-      });
-      await settleEmits();
-      expect(mockLogEmit).toHaveBeenCalledTimes(1);
-    });
-
-    it("should name a tool without a function name 'unknown'", async () => {
-      await events.logRequestContentEvents({
-        toolsSchema: JSON.stringify([{ type: "function" }]),
-      });
-
-      await settleEmits();
-      expect(mockLogEmit).toHaveBeenCalledTimes(1);
-      const record = mockLogEmit.mock.calls[0]![0] as {
-        attributes: Record<string, string>;
-      };
-      expect(record.attributes.tool_name).toBe("unknown");
-    });
-
     it("should re-emit after resetContentEventState (compaction)", async () => {
       await events.logRequestContentEvents({ systemPrompt: "Same prompt" });
       await settleEmits();
@@ -590,13 +519,6 @@ describe("events", () => {
       await settleEmits();
 
       expect(mockLogEmit).toHaveBeenCalledTimes(2);
-    });
-
-    it("should skip a tools schema that is not valid JSON", async () => {
-      await events.logRequestContentEvents({ toolsSchema: "not-json" });
-      await settleEmits();
-
-      expect(mockLogEmit).not.toHaveBeenCalled();
     });
   });
 });
@@ -626,7 +548,7 @@ describe("events with logger import failure", () => {
 
     // Should not throw, just silently return
     await expect(
-      events.logOTelEvent("session_start", { sessionId: "test" }),
+      events.logOTelEvent("user_prompt", { sessionId: "test" }),
     ).resolves.toBeUndefined();
 
     vi.restoreAllMocks();
