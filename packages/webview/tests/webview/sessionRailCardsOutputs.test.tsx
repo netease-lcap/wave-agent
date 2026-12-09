@@ -10,7 +10,8 @@ import type { Message, ToolBlock } from "../../src/types";
 /**
  * 对话信息栏的「产出」卡与「连接器」卡（spec desktop-session-rail.md「列里首批承载
  * 的卡片」）。两张卡都是纯展示：这里只钉「画出来的字/色对不对」「空数组整卡不渲染」
- * 与「回调给了才可点」三件事，取数不在这一层。
+ * 与「回调给了才可点」三件事，取数不在这一层。连接器卡的行整行是去设置页
+ * 「MCP 服务」一节的热区（spec 场景 26），行尾的状态字仍只是文字。
  *
  * 产出卡的行只有一种内容 —— 本会话**写出**过的文件（读过的文件不进这张卡，那条
  * 口径在 `conversationFiles` 的派生里筛，见 conversationFiles.test.ts 与
@@ -437,6 +438,73 @@ describe("对话信息栏「连接器」卡", () => {
     fireEvent.click(more);
     expect(screen.getAllByTestId(/^connectors-row-/)).toHaveLength(3);
     expect(more).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("点行打开设置页的 MCP 一节；不给回调时行是只读的", () => {
+    const onOpenMcpSettings = vi.fn();
+    const { unmount } = render(
+      <ConnectorsCard
+        servers={[{ name: "plane", status: "auth" }]}
+        onOpenMcpSettings={onOpenMcpSettings}
+      />,
+    );
+
+    const row = screen.getByTestId("connectors-row-0");
+    expect(row).toHaveAttribute("role", "button");
+    expect(row).toHaveAttribute("tabindex", "0");
+    // 无障碍名带上名字与状态：读屏用户不看那枚行尾的状态字也知道这台怎么了。
+    expect(row).toHaveAttribute("aria-label", "plane 待授权");
+
+    fireEvent.click(row);
+    expect(onOpenMcpSettings).toHaveBeenCalledTimes(1);
+    unmount();
+
+    // 宿主没给入口时退回只读：不留一颗「点下去没有任何变化」的行。
+    render(<ConnectorsCard servers={[{ name: "plane", status: "auth" }]} />);
+    const staticRow = screen.getByTestId("connectors-row-0");
+    expect(staticRow).not.toHaveAttribute("role");
+    expect(staticRow).not.toHaveAttribute("tabindex");
+    fireEvent.click(staticRow);
+    expect(onOpenMcpSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it("回车与空格等价于点击，空格不再滚动整列", () => {
+    const onOpenMcpSettings = vi.fn();
+    render(
+      <ConnectorsCard
+        servers={[{ name: "gitlab", status: "failed" }]}
+        onOpenMcpSettings={onOpenMcpSettings}
+      />,
+    );
+
+    const row = screen.getByTestId("connectors-row-0");
+    // fireEvent 返回 false = 这次按键被 preventDefault 掉了。
+    expect(fireEvent.keyDown(row, { key: " " })).toBe(false);
+    expect(onOpenMcpSettings).toHaveBeenCalledTimes(1);
+    expect(fireEvent.keyDown(row, { key: "Enter" })).toBe(false);
+    expect(onOpenMcpSettings).toHaveBeenCalledTimes(2);
+  });
+
+  it("五种状态都可点：已连接 / 已停用 也是同一个落点", () => {
+    const onOpenMcpSettings = vi.fn();
+    render(
+      <ConnectorsCard
+        servers={[
+          { name: "context7", status: "connected" },
+          { name: "sentry", status: "connecting" },
+          { name: "plane", status: "auth" },
+          { name: "gitlab", status: "failed" },
+          { name: "old-jira", status: "disabled" },
+        ]}
+        onOpenMcpSettings={onOpenMcpSettings}
+        maxRows={5}
+      />,
+    );
+
+    for (let i = 0; i < 5; i += 1) {
+      fireEvent.click(screen.getByTestId(`connectors-row-${i}`));
+    }
+    expect(onOpenMcpSettings).toHaveBeenCalledTimes(5);
   });
 
   it("正好 3 个时不出现折叠行", () => {
