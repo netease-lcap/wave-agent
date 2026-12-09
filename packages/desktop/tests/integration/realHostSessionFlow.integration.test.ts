@@ -13,7 +13,9 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { readFileSync } from "fs";
+import { existsSync, readFileSync, realpathSync } from "fs";
+import { execFileSync } from "child_process";
+import * as path from "path";
 import {
   assertNoUnexpectedRejections,
   clearFakeModelEndpoint,
@@ -52,6 +54,32 @@ afterEach(async () => {
   clearFakeModelEndpoint();
   assertNoUnexpectedRejections();
 });
+
+function git(cwd: string, args: string[]): string {
+  return execFileSync("git", args, { cwd, encoding: "utf-8" });
+}
+
+/**
+ * 把 `dir` 变成一个带一棵**已存在**链接 worktree 的仓库 —— 「会话开在 worktree
+ * 里」的现场（真机上由 worktree 勾选框或 `wave -w` 建，这里直接摆好）。
+ */
+function repoWithWorktree(dir: string): { repo: string; worktree: string } {
+  git(dir, ["init", "-q", "."]);
+  git(dir, [
+    "-c",
+    "user.email=probe@example.com",
+    "-c",
+    "user.name=probe",
+    "commit",
+    "-q",
+    "--allow-empty",
+    "-m",
+    "init",
+  ]);
+  const worktree = path.join(dir, ".wave", "worktrees", "fork-parent");
+  git(dir, ["worktree", "add", "-q", "-b", "worktree-fork-parent", worktree]);
+  return { repo: realpathSync(dir), worktree: realpathSync(worktree) };
+}
 
 /** `desktopReady` → pick a workdir → first real session bound to the pane. */
 async function openProject(dir: string): Promise<void> {
@@ -189,6 +217,84 @@ describe("real host · session lifecycle", () => {
     expect((state.session as { firstMessage?: string }).firstMessage).toBe(
       "会话一 (Branch)",
     );
+  });
+
+  it("forks a worktree session into its own worktree (spec commands/branch-command.md)", async () => {
+    const { repo, worktree } = repoWithWorktree(dirB);
+
+    await ctx.host.handleWebviewMessage({ command: "desktopReady" });
+    await ctx.host.handleWebviewMessage({
+      command: "desktopSelectRecentWorkdir",
+      path: worktree,
+      host: "local",
+    });
+    await ctx.waitFor("setInitialState");
+    await ctx.turn("会话一");
+
+    const sourceId = ctx.paneSessionId() as string;
+    const parentEntry = ctx.store
+      .getSessionIndex()
+      .find((e) => e.sessionId === sourceId);
+    // 现场：会话起点是工作树路径（所以它「拥有」这棵树），分组仍是仓库根。
+    expect(parentEntry?.worktree?.path).toBe(worktree);
+    expect(parentEntry?.workdir).toBe(repo);
+
+    ctx.clear();
+    await ctx.host.handleWebviewMessage({
+      command: "forkSession",
+      requestId: "fork-wt",
+    });
+    await ctx.waitFor("forkResult", {
+      predicate: (m) => m.requestId === "fork-wt",
+    });
+    expect(ctx.last("forkResult")?.ok).toBe(true);
+
+    const state = await ctx.waitFor("setInitialState", {
+      predicate: (m) => {
+        const id = (m.session as { id?: string } | undefined)?.id;
+        return id !== undefined && id !== sourceId;
+      },
+    });
+    const forkedId = (state.session as { id: string }).id;
+    const forkEntry = ctx.store
+      .getSessionIndex()
+      .find((e) => e.sessionId === forkedId);
+
+    // 派生会话有自己的树与临时分支 —— 删它不会带走源会话的目录（这是被修掉的
+    // 那条数据丢失：两条会话曾经同时记着同一个 worktree 路径）。
+    expect(forkEntry?.worktree?.path).not.toBe(worktree);
+    expect(forkEntry?.workdir).toBe(repo);
+    const forkPath = forkEntry?.worktree?.path ?? "";
+    expect(forkPath.startsWith(path.join(repo, ".wave", "worktrees"))).toBe(
+      true,
+    );
+    expect(existsSync(forkPath)).toBe(true);
+    expect(forkEntry?.worktree?.branch).not.toBe("worktree-fork-parent");
+    // 源会话那棵树原样留着，git 里两棵树都在。
+    // 两侧都归一成 "/"：Windows 上 realpath 给反斜杠，而 `git worktree list`
+    // 打印的是正斜杠，直接 toContain 会在 check-windows 上红。
+    expect(existsSync(worktree)).toBe(true);
+    const asPosix = (p: string): string => p.replace(/\\/g, "/");
+    const listed = asPosix(git(repo, ["worktree", "list"]));
+    expect(listed).toContain(asPosix(worktree));
+    expect(listed).toContain(asPosix(forkPath));
+
+    // 派生会话知道自己在新树上：一条用户看不见的提醒（spec 场景 7），说清未提交
+    // 的改动没跟过来——模型最容易默认「我刚才改的文件还在」。
+    const reminder = (
+      state.messages as Array<{
+        isMeta?: boolean;
+        blocks?: Array<{ type: string; content?: string }>;
+      }>
+    )
+      .filter((m) => m.isMeta === true)
+      .flatMap((m) => m.blocks ?? [])
+      .map((block) => block.content ?? "")
+      .join("\n");
+    expect(reminder).toContain(
+      "forked from another session into a new git worktree",
+    );
+    expect(reminder).toContain("uncommitted changes");
   });
 
   it("forks while a turn is still generating: the original turn still finishes", async () => {

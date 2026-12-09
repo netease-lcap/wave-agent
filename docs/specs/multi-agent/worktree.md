@@ -344,6 +344,7 @@ order: 90
 - **当 stdio RPC 传入的 git-based worktree 路径为符号链接或逃逸 repo root 时会发生什么？** 删除被拒绝并返回 RPC 错误，hook 不触发；hook-based worktree 跳过该 containment 校验（hook 拥有路径）。
 - **当 worktree 内 checkout 了别的分支时删除会发生什么？** 只删除该 worktree 自己的临时分支 `worktree-<name>`，checkout 的那条分支与它的提交保留（对齐 Claude Code）；hook-based worktree 的删除由 hook 脚本自行决定。
 - **当用户在会话内手动 `git worktree remove` 删除当前 worktree 目录时会发生什么？** 会话工作目录在下一次工具调用时自动回退到主仓库（原始 cwd），spawn 工具恢复可用，工具结果包含一次性回退提示；WorktreeRemove hook 不补触发（与 Claude Code 一致；该场景针对 git-based worktree，hook-based worktree 由 hook 负责删除、不存在 wave 侧的 git 移除）。
+- **派生（Fork / `/branch`）与 worktree 的关系？** 派生不继承源会话的 worktree 归属：能同时持有两条会话的宿主（桌面端、daemon）为新会话另建一棵树，只有一条会话槽位的宿主沿用原树（判据与取舍见 `commands/branch-command.md`）。配置了 `WorktreeCreate` hook 的仓库不给派生建树——hook 只在人新建的会话里创建 worktree，派生被拒绝并说明原因（对齐 Claude Code）。
 - **当后台清理撞上另一个进程正在用的临时 worktree 时会发生什么？** 由 mtime 与「工作区干净 + 无未推送提交」两道闸门兜住：正在被使用的 worktree 要么最近有改动，要么里面有内容，不会被判为陈旧。
 
 ## 假设

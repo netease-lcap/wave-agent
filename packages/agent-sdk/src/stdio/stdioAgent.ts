@@ -563,10 +563,18 @@ export class StdioAgent {
   async branchSession(
     upToMessageId?: string,
     mode?: "switch" | "interrupt" | "detach",
+    /**
+     * 派生会话的**会话起点**（`SessionWorkdir`）：宿主为它另建了一棵 worktree
+     * 时传这个新目录，缺省则沿用本会话的会话起点（spec
+     * `commands/branch-command.md`「派生不继承源会话的 worktree 归属」）。
+     */
+    workdir?: string,
   ): Promise<{ sessionId: string; title: string } | null> {
     return (await this.client.request(
       "branchSession",
-      { upToMessageId, mode },
+      workdir === undefined
+        ? { upToMessageId, mode }
+        : { upToMessageId, mode, workdir },
       this.sessionId,
     )) as { sessionId: string; title: string } | null;
   }
