@@ -386,9 +386,10 @@ describe("reply action bar", () => {
   });
 
   // Fork 那颗图标左右两边的空白要等宽。左边是另一颗图标按钮（中间只有 gap），
-  // 右边是裸文本的时间 —— 时间没有按钮盒，所以右侧少了一整份「按钮内衬」，
-  // 行尾还得再补 2px：codicon 的 copy 墨迹在 16px 盒里右空 2px，而 repo-forked
-  // 左右各 1px、时间「1」左空 0，两两抵消后净差 2px。
+  // 右边是裸文本的时间 —— 时间没有按钮盒，行尾那侧补回这一份「按钮内衬」
+  //（`margin-left: var(--message-action-btn-inset)`，见 Message.css `.message-reply-time`）。
+  // 2026-12-09 两颗图标都从 codicon 字体字形换成官方矢量后，右空不再多出 2px，原先公式
+  // 里的 `+ 2px` 一并去掉；这条跟着量到的盒间距（= inset）走，不再额外加 2。
   it("Fork 那颗图标左右两边的空白等宽（时间那侧补回按钮内衬）", () => {
     renderChatApp();
     sendCommand("updateMessages", {
@@ -410,6 +411,6 @@ describe("reply action bar", () => {
     );
 
     expect(inset).toBeGreaterThan(0);
-    expect(toTime - betweenButtons).toBeCloseTo(inset + 2, 1);
+    expect(toTime - betweenButtons).toBeCloseTo(inset, 1);
   });
 });
