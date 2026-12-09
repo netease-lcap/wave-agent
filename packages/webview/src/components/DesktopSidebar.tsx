@@ -1008,9 +1008,11 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
                         className="desktop-session-group-host"
                         title={group.hostLabel ?? group.host}
                       >
-                        {/* 分隔符跟着名字走（对齐 CC 组头「目录 · 主机」的写法），
-                            不占 flex gap：点与主机名同属一段文字，一起收缩。 */}
-                        {"· "}
+                        {/* 分隔符跟着名字走（对齐 CC 的 "SSH · {host}"：整段文字里
+                            一个中点、两侧各一个空格），不占 flex gap：点与主机名同属
+                            一段文字，一起收缩。前导的空格必须用 \u00a0 —— 普通空格
+                            在 flex item 行首会被折叠掉，右侧就只剩一半间距。 */}
+                        {"\u00a0· "}
                         {group.hostLabel ?? group.host}
                       </span>
                     )}

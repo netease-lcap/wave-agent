@@ -473,11 +473,14 @@ html[data-theme="dark"] .desktop-sidebar-new-chat.is-active {
    亚像素悬崖：wave-docs 实测文字 71.408px、盒子 71.375px，差 0.03px 就被
    Chromium 画成「wave-do…」。淡出没有这个悬崖，差多少 px 就淡掉多少。 */
 .desktop-session-group-label {
-  /* 目录名 + 主机名合起来这一段：自己是一条 flex 链（内部 gap 与组头一致），
-     并作为组头里唯一可收缩的一件。 */
+  /* 目录名 + 主机名合起来这一段：自己是一条 flex 链，并作为组头里唯一可收缩的
+     一件。两段之间的间距不用 gap —— 交给分隔符「 · 」自己的空格（见
+     DesktopSidebar.tsx 的 `{"\u00a0· "}`）：与 CC 的 "SSH · {host}" 同口径，两侧各
+     一个空格（14px 字号 ≈3.9px）；gap 8 会让左侧凭空多出 8px、右侧只有一个空格，
+     实测 8.00 / 3.89 不对称（2026-12-15 用户反馈「圆点左右空白太大」）。 */
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 0;
   flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
