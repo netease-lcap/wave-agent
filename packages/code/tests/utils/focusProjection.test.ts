@@ -35,13 +35,20 @@ interface ToolOptions {
   success?: boolean;
   result?: string;
   error?: string | Error;
+  parameters?: string;
+  compactParams?: string;
 }
 
 const tool = (name: string, options: ToolOptions = {}): MessageBlock => ({
   type: "tool",
   name,
-  compactParams: `${name} …`,
+  // The formatters never repeat the tool name (`Bash` + `pnpm test`), so the
+  // live row reads "tool name + params".
+  compactParams: options.compactParams ?? "…",
   stage: options.stage ?? "end",
+  ...(options.parameters === undefined
+    ? {}
+    : { parameters: options.parameters }),
   ...(options.success === undefined ? {} : { success: options.success }),
   ...(options.result === undefined ? {} : { result: options.result }),
   ...(options.error === undefined ? {} : { error: options.error }),
@@ -255,7 +262,7 @@ describe("projectFocusView", () => {
     // Printing it now would freeze a row the upload has not earned yet; until
     // it lands it is process, and the open segment is what the live zone shows.
     expect(kinds(rows)).toEqual(["question"]);
-    expect(live.activity).toBe("SendUserFile");
+    expect(live.activity).toBe("SendUserFile …");
   });
 
   it("folds a compaction block without counting it as a call", () => {
@@ -447,7 +454,10 @@ describe("projectFocusView", () => {
     // `lastTool` rides along so the renderer can hold the resting label for
     // a minimum dwell without comparing rendered strings (spec ui/focus-view.md
     // 场景 5).
-    expect(whileRunning.live).toEqual({ activity: "Bash", lastTool: "Bash" });
+    expect(whileRunning.live).toEqual({
+      activity: "Bash …",
+      lastTool: "Bash",
+    });
 
     const settled = projectFocusView({
       messages: [
@@ -502,7 +512,7 @@ describe("projectFocusView", () => {
     expect(foldCalls(whileWriting.rows)).toEqual([]);
     // The segment is still open, so the line still names its last call — the
     // paragraph that lands below is what takes it away, not the call ending.
-    expect(whileWriting.live).toEqual({ activity: "Read", lastTool: "Read" });
+    expect(whileWriting.live).toEqual({ activity: "Read …", lastTool: "Read" });
 
     // The pass in which the paragraph lands prints both, summary first.
     const landed = projectFocusView({
@@ -526,7 +536,7 @@ describe("projectFocusView", () => {
 
     // The count would still grow, and a printed count cannot be rewritten.
     expect(kinds(rows)).toEqual(["question"]);
-    expect(live.activity).toBe("Read");
+    expect(live.activity).toBe("Read …");
   });
 
   it("names a call only once it runs, and keeps naming it after", () => {
@@ -560,7 +570,7 @@ describe("projectFocusView", () => {
       ],
       isStreaming: true,
     });
-    expect(executing.live).toEqual({ activity: "Bash", lastTool: "Bash" });
+    expect(executing.live).toEqual({ activity: "Bash …", lastTool: "Bash" });
 
     // Done, and the model reasons again: the line keeps the call instead of
     // falling back — the next call, or the paragraph that closes the segment,
@@ -572,7 +582,7 @@ describe("projectFocusView", () => {
       ],
       isStreaming: true,
     });
-    expect(done.live).toEqual({ activity: "Bash", lastTool: "Bash" });
+    expect(done.live).toEqual({ activity: "Bash …", lastTool: "Bash" });
 
     const next = projectFocusView({
       messages: [
@@ -581,7 +591,7 @@ describe("projectFocusView", () => {
       ],
       isStreaming: true,
     });
-    expect(next.live).toEqual({ activity: "Read", lastTool: "Read" });
+    expect(next.live).toEqual({ activity: "Read …", lastTool: "Read" });
   });
 
   it("skips Poll: the line stays on the last call that did something", () => {
@@ -594,7 +604,7 @@ describe("projectFocusView", () => {
       ],
       isStreaming: true,
     });
-    expect(polling.live).toEqual({ activity: "Bash", lastTool: "Bash" });
+    expect(polling.live).toEqual({ activity: "Bash …", lastTool: "Bash" });
 
     // Nothing else started in the segment: back to the fallback word.
     const onlyPoll = projectFocusView({
@@ -605,6 +615,72 @@ describe("projectFocusView", () => {
       isStreaming: true,
     });
     expect(onlyPoll.live).toEqual({ activity: "Thinking" });
+  });
+
+  it("writes a call's own line when its tool allows the description", () => {
+    // Same judgement as the webview's card header (spec ui/focus-view.md 场景 3):
+    // the allow-listed tools declare `description` as a one-line summary, so the
+    // call names itself and the tool name is dropped. The task tools have no
+    // compactParams formatter, so the description is all the line has.
+    const described = projectFocusView({
+      messages: [
+        prompt("记一下"),
+        assistant("a1", [
+          tool("TaskCreate", {
+            stage: "running",
+            compactParams: "",
+            parameters: JSON.stringify({
+              subject: "修标题",
+              description: "把标题\n改成 A",
+            }),
+          }),
+        ]),
+      ],
+      isStreaming: true,
+    });
+    // Whitespace collapses to one line, like `compactParams`.
+    expect(described.live).toEqual({
+      activity: "把标题 改成 A",
+      lastTool: "TaskCreate",
+    });
+
+    // Everything else keeps "tool name + params" and the description takes no
+    // part in it — even when the field is called `description` and is long.
+    // MCP is the case that matters: that field carries the server's own data.
+    const mcp = projectFocusView({
+      messages: [
+        prompt("查一下"),
+        assistant("a1", [
+          tool("mcp__jira__search", {
+            stage: "running",
+            parameters: JSON.stringify({ description: "工单标题：登录页 500" }),
+          }),
+        ]),
+      ],
+      isStreaming: true,
+    });
+    expect(mcp.live).toEqual({
+      activity: "mcp__jira__search …",
+      lastTool: "mcp__jira__search",
+    });
+
+    // Parameters still streaming: the description is there but the call has not
+    // started, so the row stays on the fallback word (one wording change per
+    // call, not two).
+    const streaming = projectFocusView({
+      messages: [
+        prompt("记一下"),
+        assistant("a1", [
+          tool("TaskCreate", {
+            stage: "streaming",
+            compactParams: "",
+            parameters: JSON.stringify({ description: "把标题改成 A" }),
+          }),
+        ]),
+      ],
+      isStreaming: true,
+    });
+    expect(streaming.live).toEqual({ activity: "Thinking" });
   });
 
   it("keeps the settled rows as the prefix of the next projection", () => {

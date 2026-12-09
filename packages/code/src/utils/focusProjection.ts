@@ -4,6 +4,7 @@ import {
   POLL_TOOL_NAME,
   SEND_USER_FILE_TOOL_NAME,
 } from "wave-agent-sdk";
+import { lastStartedToolLabel } from "./toolHeadLabel.js";
 
 /**
  * One row of the terminal's focus view (`viewMode: "focus"`, or `/focus`).
@@ -81,15 +82,18 @@ export type FocusRow =
  */
 export interface FocusLive {
   /**
-   * What the open segment is about: the last call in it that has actually
-   * started executing (`Bash`), `Thinking` otherwise (model reasoning, the
+   * What the open segment is about: the summary of the last call in it that has
+   * actually started executing (`Bash pnpm test`, or just the call's own
+   * `description` when its tool lets the description replace the name —
+   * `lastStartedToolLabel`), `Thinking` otherwise (model reasoning, the
    * parameters of a call still streaming in, nothing sent yet in this turn, an
    * automatic compaction in between).
    *
    * It names the last call, not the one running right now: once a call is done
    * the line keeps saying it, and only the next call — or a paragraph that
    * lands, which closes the segment — changes it (spec ui/focus-view.md 场景 2,
-   * 2026-12-15). Same judgement as the webview's folded card header.
+   * 2026-12-15). Same judgement, same string as the webview's folded card
+   * header (only the language differs: this side stays English).
    *
    * Always set while the round is live. It is a row of its own at the bottom of
    * the message list (`● Bash`, same `● ` marker and same gray as the summary
@@ -98,10 +102,10 @@ export interface FocusLive {
    */
   activity?: string;
   /**
-   * The last call that started executing in the open segment; absent while the
-   * segment has none (the wording is the resting `Thinking`). The renderer
-   * needs the distinction to hold the resting label for a minimum dwell (spec
-   * ui/focus-view.md 场景 5) without comparing rendered strings.
+   * The name of the last call that started executing in the open segment;
+   * absent while the segment has none (the wording is the resting `Thinking`).
+   * The renderer needs the distinction to hold the resting label for a minimum
+   * dwell (spec ui/focus-view.md 场景 5) without comparing rendered strings.
    */
   lastTool?: string;
 }
@@ -315,12 +319,12 @@ const projectRound = (
   let segmentHasReasoning = false;
   /**
    * The last call of the open segment that has started executing: the live line
-   * names it, and keeps naming it after it is done. Reset when the segment
-   * closes — those calls are in the segment's summary by then, and the segment
-   * after the paragraph starts from its own emptiness, like every webview card
-   * has its own header.
+   * shows its summary (`lastStartedToolLabel`) and keeps showing it after the
+   * call is done. Reset when the segment closes — those calls are in the
+   * segment's summary by then, and the segment after the paragraph starts from
+   * its own emptiness, like every webview card has its own header.
    */
-  let lastTool: string | undefined;
+  let lastTool: ToolBlock | undefined;
 
   const closeSegment = () => {
     lastTool = undefined;
@@ -379,7 +383,7 @@ const projectRound = (
           block.stage !== "start" &&
           block.stage !== "streaming"
         ) {
-          lastTool = block.name;
+          lastTool = block;
         }
         return;
       }
@@ -406,7 +410,7 @@ const projectRound = (
           if (pending) {
             // A `!cmd` in flight is the last call that started executing here,
             // and the line names it instead of "Thinking".
-            if (block.type === "tool" && block.name) lastTool = block.name;
+            if (block.type === "tool" && block.name) lastTool = block;
             return;
           }
           rows.push({
@@ -465,8 +469,10 @@ const projectRound = (
     live: {
       // A running round always has an activity: the line must never go blank
       // between two calls, only change what it says.
-      activity: lastTool ?? "Thinking",
-      lastTool,
+      activity: lastTool
+        ? (lastStartedToolLabel(lastTool) ?? "Thinking")
+        : "Thinking",
+      lastTool: lastTool?.name,
     },
   };
 };
