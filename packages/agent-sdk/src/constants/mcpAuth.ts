@@ -3,10 +3,10 @@
  *
  * These are not log lines: a server that needs a login is not a故障, and the
  * sentence a user reads has to be the same one wherever they meet it — the
- * settings panel, the session rail 的「待授权」badge, the CLI panel, the tool-call
- * failure and `wave mcp login`. Four surfaces phrasing the same situation four
- * ways is what made "where do I even start this login?" a question in the first
- * place (spec ecosystem/mcp.md 场景 26 / 场景 28).
+ * settings panel, the session rail 的「待授权」badge, the CLI panel and the
+ * tool-call failure. Four surfaces phrasing the same situation four ways is what
+ * made "where do I even start this login?" a question in the first place (spec
+ * ecosystem/mcp.md 场景 26 / 场景 28).
  *
  * Dependency-free on purpose: this module is re-exported from
  * `wave-agent-sdk/constants`, which is the only SDK entry the webview bundle may

@@ -23,6 +23,18 @@ export interface McpServerConfig {
    * whether the connection exists by the time the turn starts.
    */
   alwaysLoad?: boolean;
+  /**
+   * The user turned this server off from the `/mcp` panel
+   * (spec ecosystem/mcp.md「MCP 服务器的启用与禁用」).
+   *
+   * Lives in the config file rather than in memory because it is a decision
+   * about the project, not about this session: a disabled server is never
+   * dialed, so it spawns no process and contributes no tools, prompts or
+   * resources to any later session either. Deleting the key (what 「启用」
+   * does) is the same as never having disabled it, so a config written by
+   * hand keeps working.
+   */
+  disabled?: boolean;
   /** Internal: plugin directory path when the server is registered by a plugin */
   pluginRoot?: string;
   /**
@@ -137,6 +149,17 @@ export interface McpServerStatus {
     | "connecting"
     | "reconnecting"
     | "error";
+  /**
+   * `config.disabled` as the last config read saw it.
+   *
+   * Kept beside `status` for the same reason `auth` is: "switched off by the
+   * user" and "not connected" are different answers to "why is this server not
+   * running", and every panel has to be able to tell them apart without
+   * re-reading the config file. A disabled server keeps status
+   * `disconnected` — nothing is broken, and the reconnect/backoff machinery
+   * has no state to move.
+   */
+  disabled?: boolean;
   tools?: McpTool[];
   toolCount?: number;
   capabilities?: string[];

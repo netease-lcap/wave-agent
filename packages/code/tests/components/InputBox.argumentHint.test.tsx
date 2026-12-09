@@ -165,13 +165,15 @@ describe("InputBox 参数提示", () => {
       (command) => command.argumentHint,
     ).map((command) => command.name);
     // `/export <filename>` 与 CC 一样直接落盘、跳过选择浮层，所以它有提示；
-    // `/focus [on|off]` 真的读参数（裸命令才是取反），提示写的是可选值。
+    // `/focus [on|off]` 真的读参数（裸命令才是取反），提示写的是可选值；
+    // `/mcp enable|disable|reconnect <name>` 同样读参数（裸 `/mcp` 才开面板）。
     expect(hinted.sort()).toEqual([
       "branch",
       "btw",
       "compact",
       "export",
       "focus",
+      "mcp",
       "plan",
       "rename",
       "subtask",

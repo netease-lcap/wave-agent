@@ -151,7 +151,8 @@ type McpDialSkipReason =
   | "not_registered"
   | "destroyed"
   | "disconnecting"
-  | "user_disconnected";
+  | "user_disconnected"
+  | "disabled";
 
 /** Human wording for a skip, for the one debug line each one leaves behind. */
 const SKIP_REASON_TEXT: Record<McpDialSkipReason, string> = {
@@ -159,6 +160,7 @@ const SKIP_REASON_TEXT: Record<McpDialSkipReason, string> = {
   destroyed: "the manager was already destroyed",
   disconnecting: "a user-initiated teardown is in flight",
   user_disconnected: "the user disconnected it earlier in this session",
+  disabled: "the user switched it off in its config file",
 };
 
 /**
@@ -608,6 +610,10 @@ export class McpManager {
       if (this.disconnecting.has(name)) continue;
       if (this.userDisconnected.has(name)) continue;
       if (this.autoDialAttempted.has(name)) continue;
+      // Switched off in its config file: no process, no tools, no dial. This is
+      // the only gate the automatic pass needs — a disabled server is dropped
+      // here, and 「启用」 clears the flag before it asks for a dial.
+      if (this.servers.get(name)?.disabled) continue;
       targets.push(name);
     }
     return targets;
@@ -882,6 +888,10 @@ export class McpManager {
             }
           }
 
+          // Read off the declaration, not the resolved copy: resolution only
+          // expands `${VAR}` in values, and which keys it keeps is its business.
+          const disabled = (rawServers[name] ?? config).disabled === true;
+
           if (existingServer) {
             // Update config but preserve status and other runtime info
             this.servers.set(name, {
@@ -890,6 +900,7 @@ export class McpManager {
               rawConfig: rawServers[name] ?? config,
               originalUrl: originalUrls[name] ?? existingServer.originalUrl,
               scope,
+              disabled,
             });
           } else {
             // New server, initialize with disconnected status
@@ -900,6 +911,7 @@ export class McpManager {
               originalUrl: originalUrls[name],
               scope,
               status: "disconnected",
+              disabled,
             });
           }
         }
@@ -1220,7 +1232,7 @@ export class McpManager {
     // A failure notice belongs to the flow that produced it. A server that is
     // connected right now has working credentials — this is an older flow that
     // was superseded (another session completed the login, or the flow timed
-    // out after a `wave mcp login` in another process already set the tokens).
+    // out after another process already set the tokens).
     // Painting it as "your login failed" would send the user to a browser for a
     // server that needs nothing.
     if (this.servers.get(name)?.status === "connected") return;
@@ -1329,6 +1341,7 @@ export class McpManager {
       originalUrl: rawConfig.url,
       scope: resolvedConfig.pluginRoot ? "plugin" : undefined,
       status: "disconnected",
+      disabled: rawConfig.disabled === true,
     };
 
     this.servers.set(name, newServer);
@@ -1464,8 +1477,9 @@ export class McpManager {
     //
     // Best-effort on purpose: the config is already written, and failing the
     // removal now would tell the user "could not delete" about a server that is
-    // in fact deleted. The failure is logged, and `wave mcp logout` remains for
-    // the same server name.
+    // in fact deleted. The failure is logged; if that leftover grant still
+    // matters it has to be removed from `~/.wave/mcp-oauth.json` by hand, because
+    // the row that could have cleared it is gone.
     if (endpoint) {
       try {
         const cleared = await this.oauth.clear(name, endpoint, client);
@@ -1486,6 +1500,140 @@ export class McpManager {
       }
     }
     return true;
+  }
+
+  /**
+   * Switch one configured server on or off, persisting the decision in the
+   * file it came from (spec ecosystem/mcp.md「MCP 服务器的启用与禁用」).
+   *
+   * `disabled: true` is the one bit of an MCP entry the user owns from the
+   * panel: the server stays registered (so the panel can list it and turn it
+   * back on) but is never dialed, which is why its process, tools, prompts and
+   * resources are all absent from the session. 「启用」 deletes the key instead
+   * of writing `false`, so a config that was written by hand reads the same
+   * either way.
+   *
+   * Refuses two cases on purpose:
+   * - a server no config file owns (plugin servers, whose lifecycle belongs to
+   *   the plugin, and constructor-provided ones, whose source is the caller);
+   * - a name that is not in the file we would write. User-level and
+   *   project-level entries shadow each other by name, so the file to edit is
+   *   the one that actually defines this server — writing the other one would
+   *   either do nothing or toggle a server the user never pointed at.
+   *
+   * Never throws: a failure is an answer, and the panel says it.
+   */
+  async setServerEnabled(
+    name: string,
+    enabled: boolean,
+  ): Promise<{ ok: boolean; error?: string }> {
+    const server = this.servers.get(name);
+    if (!server) {
+      return { ok: false, error: `MCP 服务「${name}」不在已注册的列表里` };
+    }
+    if (server.scope === "plugin") {
+      return {
+        ok: false,
+        error: `「${name}」由插件提供，开关由插件的配置决定`,
+      };
+    }
+
+    // Project scope wins over user scope in the merge order, so the active
+    // definition is the first file that has this name.
+    const candidates: string[] = [];
+    if (this.configPath) candidates.push(this.configPath);
+    if (this.userConfigPath) candidates.push(this.userConfigPath);
+
+    let target: { path: string; config: McpConfig } | undefined;
+    for (const path of candidates) {
+      const config = await this.readConfigFile(path);
+      if (config?.mcpServers && name in config.mcpServers) {
+        target = { path, config };
+        break;
+      }
+    }
+    if (!target) {
+      return {
+        ok: false,
+        error: `「${name}」不在任何 MCP 配置文件里，无法保存开关`,
+      };
+    }
+
+    const entry = target.config.mcpServers[name];
+    if (enabled) {
+      delete entry.disabled;
+    } else {
+      entry.disabled = true;
+    }
+    try {
+      await fs.writeFile(target.path, JSON.stringify(target.config, null, 2));
+    } catch (error) {
+      logger?.error(`Failed to persist the enabled state of ${name}:`, error);
+      return {
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+
+    // Memory follows the file, in that order: a failed write must leave the
+    // panel showing what the config actually says.
+    const current = this.servers.get(name) ?? server;
+    this.servers.set(name, {
+      ...current,
+      config: { ...current.config, disabled: entry.disabled },
+      rawConfig: current.rawConfig
+        ? { ...current.rawConfig, disabled: entry.disabled }
+        : current.rawConfig,
+    });
+    if (this.config?.mcpServers[name]) {
+      this.config.mcpServers[name] = (
+        this.servers.get(name) as McpServerStatus
+      ).config;
+    }
+
+    if (!enabled) {
+      // Off means off now: a live connection would keep answering tool calls
+      // for a server the panel is about to draw as 「已禁用」.
+      this.cancelReconnect(name);
+      this.updateServerStatus(name, { disabled: true });
+      await this.disconnectServer(name);
+      this.updateServerStatus(name, {
+        disabled: true,
+        status: "disconnected",
+        tools: [],
+        toolCount: 0,
+        instructions: undefined,
+        error: undefined,
+        auth: undefined,
+      });
+      return { ok: true };
+    }
+
+    this.updateServerStatus(name, { disabled: false });
+    // Switching a server back on is the user asking for it, so the dial may
+    // override an earlier explicit disconnect — the same rule a manual connect
+    // follows. The outcome is the server's own status (it may come back
+    // 「需要授权」), not this answer: the file is written either way.
+    await this.connectServer(name, true);
+    return { ok: true };
+  }
+
+  /**
+   * Stop and dial again — the panel's `Reconnect` (Claude Code's
+   * `reconnectMcpServer`).
+   *
+   * `connectServer` alone cannot express this: an already-connected server
+   * short-circuits with `{ ok: true }`, so the one case the user means by
+   * "reconnect" would be the only case that did nothing. Tearing the old
+   * connection (and its process tree) down first is what makes it a redial; the
+   * manual flag then clears the `userDisconnected` mark `disconnectServer` just
+   * set, so the new connection is not treated as a decision to stay down.
+   */
+  async reconnectServer(name: string): Promise<McpDialOutcome> {
+    if (this.connections.has(name)) {
+      await this.disconnectServer(name);
+    }
+    return this.connectServer(name, true);
   }
 
   // Real MCP connection implementation
@@ -1534,6 +1682,18 @@ export class McpManager {
         `MCP server ${name} was not dialed: ${SKIP_REASON_TEXT.destroyed}`,
       );
       return { ok: false, kind: "skipped", skip: "destroyed" };
+    }
+
+    // A disabled server is not dialed by anyone, including a manual connect:
+    // the config file says the user turned it off, and spawning it back would
+    // contradict the very list they are looking at (spec ecosystem/mcp.md
+    // 「MCP 服务器的启用与禁用」). The one path that may proceed is
+    // `setServerEnabled(name, true)`, which clears the flag first.
+    if (server.disabled) {
+      logger?.debug(
+        `MCP server ${name} was not dialed: ${SKIP_REASON_TEXT.disabled}`,
+      );
+      return { ok: false, kind: "skipped", skip: "disabled" };
     }
 
     if (manual) {
@@ -1869,8 +2029,8 @@ export class McpManager {
       this.reconnectEligibleAt.delete(name);
 
       // The credentials work, so an authorization this process still thinks is
-      // pending was completed elsewhere (`wave mcp login` in another process) or
-      // is obsolete. Keeping it would let a later, unrelated tool error be
+      // pending was completed elsewhere (another process) or is obsolete.
+      // Keeping it would let a later, unrelated tool error be
       // rewritten as "needs authorization" on a healthy server.
       this.oauth.clearPending(name);
 

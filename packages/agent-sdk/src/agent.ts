@@ -2639,6 +2639,34 @@ export class Agent {
   }
 
   /**
+   * Stop an MCP server and dial it again — the panel's `Reconnect`.
+   *
+   * Not the same as `connectMcpServer` on a live server: that one answers `true`
+   * without doing anything, because "already connected" is a success. Here the
+   * old connection (and the process tree it spawned) is closed first, which is
+   * the whole point of the action.
+   */
+  public async reconnectMcpServer(serverName: string): Promise<boolean> {
+    return (await this.mcpManager.reconnectServer(serverName)).ok;
+  }
+
+  /**
+   * Switch an MCP server on or off for good (spec ecosystem/mcp.md
+   * 「MCP 服务器的启用与禁用」).
+   *
+   * Writes `disabled` into the config file the server came from, so the answer
+   * outlives this session: a disabled server is not dialed by anything, which
+   * is what makes it usable as a per-project switch rather than a temporary
+   * disconnect. Switching one back on dials it immediately.
+   */
+  public async setMcpServerEnabled(
+    serverName: string,
+    enabled: boolean,
+  ): Promise<{ ok: boolean; error?: string }> {
+    return await this.mcpManager.setServerEnabled(serverName, enabled);
+  }
+
+  /**
    * Finish an MCP authorization with the value the user pasted (the whole
    * redirect URL from the browser's address bar, or just the code).
    *

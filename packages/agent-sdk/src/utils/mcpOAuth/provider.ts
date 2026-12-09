@@ -11,7 +11,8 @@
  * Everything a flow produces (client registration, PKCE verifier, discovery
  * results, tokens) is persisted as it arrives, because the flow can span two
  * process lifetimes — a dial that fails with "needs authorization" and a
- * callback that lands minutes later, or a `wave mcp login` run in between.
+ * callback that lands minutes later, or an authorization started from the panel
+ * in between.
  */
 
 import type { OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js";
@@ -51,9 +52,10 @@ export interface WaveOAuthProviderOptions {
   /**
    * Re-throw when the credential file cannot be written.
    *
-   * `wave mcp login` promises the token is on disk, so it must fail loudly when
-   * it is not. A dial is the opposite: a read-only HOME has to cost "the grant is
-   * not saved", never "this server is broken".
+   * An explicit authorization (the panel's authorize action) promises the token
+   * is on disk, so it must fail loudly when it is not. A dial is the opposite: a
+   * read-only HOME has to cost "the grant is not saved", never "this server is
+   * broken".
    */
   persistStrictly?: boolean;
   logger?: Logger;
@@ -97,8 +99,8 @@ export class WaveOAuthProvider implements OAuthClientProvider {
    * Set when a write failed and this instance holds credentials the file does
    * not have.
    *
-   * Every read re-reads the file (a daemon session and `wave mcp login` share
-   * it), so a failed write would otherwise be undone by the very next read: the
+   * Every read re-reads the file (a daemon session and the panel share it), so a
+   * failed write would otherwise be undone by the very next read: the
    * grant would be missing from `tokens()`, the server would answer 401 again,
    * and a read-only HOME would turn every request into a new authorization.
    * While this is set, the instance's own copy wins.
@@ -487,9 +489,8 @@ export class WaveOAuthProvider implements OAuthClientProvider {
       current ?? { serverUrl: this.options.serverUrl, updatedAt: Date.now() };
     try {
       // The updater runs against whatever is on disk *now*, not against this
-      // instance's copy: two processes (a daemon session and `wave mcp login`)
-      // can hold the same server, and a blind overwrite would drop the other's
-      // write.
+      // instance's copy: two processes (a daemon session and the panel) can hold
+      // the same server, and a blind overwrite would drop the other's write.
       this.cached = await this.options.store.update(
         this.key,
         {

@@ -27,6 +27,8 @@ export const ChatInterface: React.FC = () => {
     mcpServers,
     connectMcpServer,
     disconnectMcpServer,
+    reconnectMcpServer,
+    setMcpServerEnabled,
     reauthorizeMcpServer,
     completeMcpAuthorization,
     clearMcpAuthorization,
@@ -173,6 +175,8 @@ export const ChatInterface: React.FC = () => {
             mcpServers={mcpServers}
             connectMcpServer={connectMcpServer}
             disconnectMcpServer={disconnectMcpServer}
+            reconnectMcpServer={reconnectMcpServer}
+            setMcpServerEnabled={setMcpServerEnabled}
             reauthorizeMcpServer={reauthorizeMcpServer}
             completeMcpAuthorization={completeMcpAuthorization}
             clearMcpAuthorization={clearMcpAuthorization}
