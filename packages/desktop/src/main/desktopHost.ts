@@ -7178,22 +7178,22 @@ export class DesktopHost {
         break;
       }
 
-      case "desktopArtifactRevoke": {
+      case "desktopArtifactDelete": {
         const slug = msg.slug as string;
         const result = await this.requestArtifact<Record<string, never>>(
-          "artifactRevoke",
+          "artifactDelete",
           { slug },
         );
         this.postMessage(
           result.ok
             ? {
-                command: "desktopArtifactRevoke",
+                command: "desktopArtifactDelete",
                 requestId: msg.requestId,
                 slug,
                 ok: true,
               }
             : {
-                command: "desktopArtifactRevoke",
+                command: "desktopArtifactDelete",
                 requestId: msg.requestId,
                 slug,
                 error: result.error,

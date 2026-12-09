@@ -10,8 +10,8 @@ import type { ArtifactGalleryItem } from "wave-webview-fixtures";
 /**
  * 创作集整页（spec desktop/desktop-artifacts.md）。
  *
- * 页面的数据全部经宿主消息往来：列表 `desktopArtifactsList`、撤销
- * `desktopArtifactRevoke`、分享弹层的
+ * 页面的数据全部经宿主消息往来：列表 `desktopArtifactsList`、永久删除
+ * `desktopArtifactDelete`、分享弹层的
  * `desktopArtifactShareView` / `desktopArtifactMemberSearch` /
  * `desktopArtifactShareSave`。测试直接渲染页面并注入这些回包，锚定 testid。
  */
@@ -377,7 +377,7 @@ describe("创作集 · 列表", () => {
   });
 });
 
-describe("创作集 · 模板新建与撤销", () => {
+describe("创作集 · 模板新建与删除", () => {
   it("选模板 → 把提示词交给宿主（宿主负责建会话并预填）", () => {
     const harness = renderPage();
     fireEvent.click(screen.getByTestId("artifacts-new"));
@@ -394,29 +394,101 @@ describe("创作集 · 模板新建与撤销", () => {
     );
   });
 
-  it("撤销发布二次确认后发命令，成功后行消失并提示", () => {
+  it("行内删除二次确认后发命令，成功后行消失并提示", () => {
     const harness = renderPage();
     answerList(harness, [mine("a", "页面 A", { shareMode: "owner" })]);
 
-    fireEvent.click(screen.getByTestId("artifacts-share-a"));
-    fireEvent.click(screen.getByTestId("artifacts-share-revoke"));
-    fireEvent.click(screen.getByTestId("artifacts-revoke-confirm"));
+    fireEvent.click(screen.getByTestId("artifacts-delete-a"));
+    expect(screen.getByTestId("artifacts-delete-dialog")).toHaveTextContent(
+      "页面 A",
+    );
+    fireEvent.click(screen.getByTestId("artifacts-delete-confirm"));
 
-    const revoke = harness
+    const removed = harness
       .sent()
-      .find((m) => m.command === "desktopArtifactRevoke");
-    expect(revoke?.slug).toBe("a");
+      .find((m) => m.command === "desktopArtifactDelete");
+    expect(removed?.slug).toBe("a");
 
     harness.reply({
-      command: "desktopArtifactRevoke",
-      requestId: revoke?.requestId,
+      command: "desktopArtifactDelete",
+      requestId: removed?.requestId,
       slug: "a",
       ok: true,
     });
 
     expect(screen.queryByTestId("artifacts-row-a")).not.toBeInTheDocument();
+    // 轻提示带标题（spec「永久删除创作」场景 3）。
     expect(screen.getByTestId("artifacts-toast")).toHaveTextContent(
-      "已撤销发布",
+      "已删除「页面 A」",
+    );
+  });
+
+  it("删除确认弹层说清不可恢复，取消不发命令、行仍在", () => {
+    const harness = renderPage();
+    answerList(harness, [mine("a", "页面 A", { shareMode: "owner" })]);
+
+    fireEvent.click(screen.getByTestId("artifacts-delete-a"));
+    const dialog = screen.getByTestId("artifacts-delete-dialog");
+    // 文案必须按服务端实际行为写：整篇硬删除、不可恢复（#3409 的核心）。
+    expect(dialog).toHaveTextContent("永久删除");
+    expect(dialog).toHaveTextContent("不可恢复");
+    expect(dialog).toHaveTextContent("本地文件不受影响");
+    // 也不再出现会误导的「撤销」字样。
+    expect(dialog).not.toHaveTextContent("撤销发布");
+
+    fireEvent.click(screen.getByText("取消"));
+    expect(
+      harness.sent().some((m) => m.command === "desktopArtifactDelete"),
+    ).toBe(false);
+    expect(screen.getByTestId("artifacts-row-a")).toBeInTheDocument();
+  });
+
+  it("删除失败时不提前移除行，给错误提示", () => {
+    const harness = renderPage();
+    answerList(harness, [mine("a", "页面 A", { shareMode: "owner" })]);
+
+    fireEvent.click(screen.getByTestId("artifacts-delete-a"));
+    fireEvent.click(screen.getByTestId("artifacts-delete-confirm"));
+    const removed = harness
+      .sent()
+      .find((m) => m.command === "desktopArtifactDelete");
+    harness.reply({
+      command: "desktopArtifactDelete",
+      requestId: removed?.requestId,
+      slug: "a",
+      error: "服务暂时不可用",
+    });
+
+    expect(screen.getByTestId("artifacts-row-a")).toBeInTheDocument();
+    expect(screen.getByTestId("artifacts-toast")).toHaveTextContent(
+      "服务暂时不可用",
+    );
+  });
+
+  it("共享给我的行没有删除入口", () => {
+    const harness = renderPage();
+    answerList(harness, [
+      {
+        slug: "s",
+        title: "别人的页面",
+        rel: "shared",
+        ownerEmail: "owner@corp.com",
+      },
+    ]);
+    fireEvent.click(screen.getByTestId("artifacts-tab-shared"));
+
+    expect(screen.getByTestId("artifacts-row-s")).toBeInTheDocument();
+    expect(screen.queryByTestId("artifacts-delete-s")).toBeNull();
+  });
+
+  it("分享弹层页脚不再有「撤销发布」，删除只在行内", () => {
+    const harness = renderPage();
+    answerList(harness, [mine("a", "页面 A", { shareMode: "owner" })]);
+
+    fireEvent.click(screen.getByTestId("artifacts-share-a"));
+    expect(screen.queryByTestId("artifacts-share-revoke")).toBeNull();
+    expect(screen.getByTestId("artifacts-share-dialog")).not.toHaveTextContent(
+      "撤销发布",
     );
   });
 });

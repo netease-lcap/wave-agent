@@ -6318,12 +6318,12 @@
    仅 [data-host="desktop"]，插件端保持 base 原样。
 
    作用域 = 「确认键是危险键的弹窗」，靠确认键的 testid + class 圈定：
-   - 撤销发布：`artifacts-revoke-confirm` + `.artifacts-danger-btn`（1022 追加评论：
-     「撤销发布弹窗参考删除弹窗的样式」）。 */
+   - 删除创作：`artifacts-delete-confirm` + `.artifacts-danger-btn`（1022 追加评论：
+     「撤销发布弹窗参考删除弹窗的样式」—— 现在两者本就是同一个弹窗）。 */
 
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
+    :has([data-testid="artifacts-delete-confirm"].artifacts-danger-btn)
   ) {
   box-sizing: border-box;
   position: relative;
@@ -6344,7 +6344,7 @@
    右侧让出 28px 给关闭控件（契约 :80「reserve room for the close control」） */
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
+    :has([data-testid="artifacts-delete-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-header {
   position: static;
@@ -6359,7 +6359,7 @@
 /* 描述：8px 接在标题下（body 的 padding-top 承担，不用 margin 以免叠加） */
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
+    :has([data-testid="artifacts-delete-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-body {
   padding: 8px 0 0;
@@ -6372,78 +6372,18 @@
    22（8 + 14）、描述↔页脚会变成 14（14 + 0）。清零后才是契约的 8 / 24。 */
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
+    :has([data-testid="artifacts-delete-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-body
   p {
   margin: 0;
 }
 
-/* 页脚里那颗独立的破坏性动作（分享 →「撤销发布」）：契约 :70「one height, label size and
-   radius across the row」—— 改前是 12px 纯文本，比同排 32 高的按钮小两档，基线也错开。
-   1022 追加评论：「这个可以用删除按钮，就是带浅色红色背景的」⇒ 从「透明底 + 产品红文字」
-   换成与确认弹窗危险键同一档的 soft-danger（浅 #FEF2F2/#DC2626、深 #332021/#FC4E52），
-   尺寸按 :83 走 32 高 / r8 / 14-22 / 500 / 横向内衬 12；hover/active 只转字色，不加红描边。 */
-[data-host="desktop"]
-  .artifacts-modal:is(
-    [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"]
-  )
-  .artifacts-modal-footer
-  .artifacts-danger-link {
-  display: inline-flex;
-  flex: 0 0 auto;
-  align-items: center;
-  height: 32px;
-  padding: 0 12px;
-  border: none;
-  border-radius: var(--cc-radius-md, 8px);
-  background: var(--cc-color-danger-soft, #fef2f2);
-  color: var(--cc-color-danger, #dc2626);
-  font-size: var(--cc-font-size-md, 14px);
-  line-height: 22px;
-  font-weight: 500;
-  cursor: pointer;
-}
-
-[data-host="desktop"]
-  .artifacts-modal:is(
-    [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"]
-  )
-  .artifacts-modal-footer
-  .artifacts-danger-link:hover {
-  background: var(--cc-color-danger-soft, #fef2f2);
-  color: var(--cc-color-danger-hover, #b91c1c);
-}
-
-[data-host="desktop"]
-  .artifacts-modal:is(
-    [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"]
-  )
-  .artifacts-modal-footer
-  .artifacts-danger-link:active {
-  background: var(--cc-color-danger-soft, #fef2f2);
-  color: var(--cc-color-danger-active, #991b1b);
-}
-
-[data-host="desktop"]
-  .artifacts-modal:is(
-    [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"]
-  )
-  .artifacts-modal-footer
-  .artifacts-danger-link:focus-visible {
-  outline: 2px solid var(--cc-border-focus, #2f5edb);
-  outline-offset: 2px;
-}
-
 /* 右上角关闭控件：20×20 盒 + r8 + 1 级图标色，盒内仍是 24 的官方矢量
    （1014 同款：24 图标在 20 盒里靠 flex 居中溢出，不能让它被压小） */
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
+    :has([data-testid="artifacts-delete-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-close {
   position: absolute;
@@ -6466,7 +6406,7 @@
 }
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
+    :has([data-testid="artifacts-delete-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-close::before {
   content: "";
@@ -6483,7 +6423,7 @@
 }
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
+    :has([data-testid="artifacts-delete-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-close:hover {
   background-color: var(--cc-fill-hover, #eef0f3);
@@ -6491,14 +6431,14 @@
 }
 [data-host="desktop"][data-theme="dark"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
+    :has([data-testid="artifacts-delete-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-close:hover {
   background-color: rgba(255, 255, 255, 0.08);
 }
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
+    :has([data-testid="artifacts-delete-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-close:focus-visible {
   outline: 2px solid var(--cc-border-focus, #2f5edb);
@@ -6508,7 +6448,7 @@
 /* 页脚：24px 接在描述下（= 契约的容器 gap）、8px 按钮间隔、去掉上分隔线 */
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
+    :has([data-testid="artifacts-delete-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-footer {
   padding: 24px 0 0;
@@ -6519,13 +6459,13 @@
 /* 按钮：32 高 / r8 / 14-22 / 500 / 12px 横向内衬 / 宽度按内容 */
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
+    :has([data-testid="artifacts-delete-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-footer
   .artifacts-secondary-btn,
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
+    :has([data-testid="artifacts-delete-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-footer
   .artifacts-danger-btn {
@@ -6541,7 +6481,7 @@
 /* 取消 = 次级描边档（透明底 + border-light + 1 级字色），与 1014 完全同族 */
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
+    :has([data-testid="artifacts-delete-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-footer
   .artifacts-secondary-btn {
@@ -6551,7 +6491,7 @@
 }
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
+    :has([data-testid="artifacts-delete-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-footer
   .artifacts-secondary-btn:not(:disabled):hover {
@@ -6559,7 +6499,7 @@
 }
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
+    :has([data-testid="artifacts-delete-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-footer
   .artifacts-secondary-btn:not(:disabled):active {
@@ -6567,7 +6507,7 @@
 }
 [data-host="desktop"][data-theme="dark"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
+    :has([data-testid="artifacts-delete-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-footer
   .artifacts-secondary-btn:not(:disabled):hover {
@@ -6575,7 +6515,7 @@
 }
 [data-host="desktop"][data-theme="dark"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
+    :has([data-testid="artifacts-delete-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-footer
   .artifacts-secondary-btn:not(:disabled):active {
@@ -6586,7 +6526,7 @@
    不加装饰性红描边；焦点环走中性焦点色以与红字可区分 */
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
+    :has([data-testid="artifacts-delete-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-footer
   .artifacts-danger-btn {
@@ -6596,7 +6536,7 @@
 }
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
+    :has([data-testid="artifacts-delete-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-footer
   .artifacts-danger-btn:not(:disabled):hover {
@@ -6605,7 +6545,7 @@
 }
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
+    :has([data-testid="artifacts-delete-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-footer
   .artifacts-danger-btn:not(:disabled):active {
@@ -6614,13 +6554,13 @@
 }
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
+    :has([data-testid="artifacts-delete-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-footer
   .artifacts-danger-btn:focus-visible,
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
+    :has([data-testid="artifacts-delete-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-footer
   .artifacts-secondary-btn:focus-visible {

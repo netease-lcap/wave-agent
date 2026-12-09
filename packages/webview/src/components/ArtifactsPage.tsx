@@ -288,7 +288,7 @@ export interface ArtifactsPageProps {
 type DefaultTab = "mine" | "shared";
 
 interface ConfirmState {
-  kind: "revoke";
+  kind: "delete";
   slug: string;
   title: string;
 }
@@ -387,7 +387,7 @@ const RowActionsMenu: React.FC<{
 };
 
 /** 量宽镜像用的固定文案（= 操作列可能出现的最长组合）。 */
-const MEASURE_LABELS = ["复制链接", "在浏览器中打开", "分享"];
+const MEASURE_LABELS = ["复制链接", "在浏览器中打开", "分享", "删除"];
 
 /**
  * 表格操作列：宽窗口里三颗文字按钮并排；列放不下时收成一颗「⋯」，
@@ -404,7 +404,8 @@ const RowActions: React.FC<{
   onCopy: () => void;
   onOpen: () => void;
   onShare?: () => void;
-}> = ({ slug, onCopy, onOpen, onShare }) => {
+  onDelete?: () => void;
+}> = ({ slug, onCopy, onOpen, onShare, onDelete }) => {
   const cellRef = useRef<HTMLTableCellElement>(null);
   const measureRef = useRef<HTMLSpanElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -435,8 +436,20 @@ const RowActions: React.FC<{
             },
           ]
         : []),
+      // 删除放最后：它是唯一不可逆的动作，位置与其余几颗拉开、
+      // 收起时也是下拉菜单的最后一项（不会落在「分享」上面误点）。
+      ...(onDelete
+        ? [
+            {
+              key: "delete",
+              label: "删除",
+              testId: `artifacts-delete-${slug}`,
+              run: onDelete,
+            },
+          ]
+        : []),
     ],
-    [slug, onCopy, onOpen, onShare],
+    [slug, onCopy, onOpen, onShare, onDelete],
   );
 
   useLayoutEffect(() => {
@@ -478,9 +491,9 @@ const RowActions: React.FC<{
   return (
     <td className="artifacts-col-actions" ref={cellRef}>
       {/* 量宽镜像：与按钮同字号同内衬，`aria-hidden` 且不是 button ⇒ 不参与键盘。
-          固定按「三颗都在」量（含只在我发布的出现的「分享」）——同一列的所有行共用
-          一个列宽，按最长那行判定，整列要么全并排、要么全收成「⋯」，不会一行三颗、
-          另一行三点。 */}
+          固定按「四颗都在」量（含只在我发布的出现的「分享」「删除」）——同一列的
+          所有行共用一个列宽，按最长那行判定，整列要么全并排、要么全收成「⋯」，
+          不会一行四颗、另一行三点。 */}
       <span
         ref={measureRef}
         className="artifacts-actions-measure"
@@ -589,7 +602,7 @@ export const ArtifactsPage: React.FC<ArtifactsPageProps> = ({
   const [shareSlug, setShareSlug] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
   const [newOpen, setNewOpen] = useState(false);
-  // 页面内轻提示（复制链接 / 撤销发布…）。设计师 2026-10-23 预览评论：
+  // 页面内轻提示（复制链接 / 创作已删除…）。设计师 2026-10-23 预览评论：
   // 「复制链接成功的提示应该出现在顶部用绿色的成功提示」⇒ 位置改顶部居中、
   // 成功走 --cc-color-success(+soft)、失败走 danger，并按 skill「不得只靠颜色」
   // 前置 16px 语义图标（与全局 `.toast-stack--top` 同一枚矢量）。
@@ -608,8 +621,9 @@ export const ArtifactsPage: React.FC<ArtifactsPageProps> = ({
   const listRequestRef = useRef<string | null>(null);
   /** 当前这次列表请求是否来自手动刷新（用于回包后给「刷新成功」提示）。 */
   const refreshRequestRef = useRef(false);
-  const revokeRequestRef = useRef<string | null>(null);
-  const revokeTargetRef = useRef<string | null>(null);
+  const deleteRequestRef = useRef<string | null>(null);
+  // 回包时要用标题拼轻提示（「已删除「{标题}」」），slug 用来就地把行移除。
+  const deleteTargetRef = useRef<{ slug: string; title: string } | null>(null);
   // 页签条：方向键漫游要在这里面找 `.artifacts-tab`。
   const tabsStripRef = useRef<HTMLDivElement>(null);
   // 登录态（null = 还没收到过）。只用来识别「未登录 → 已登录 / 已登录 → 未登录」
@@ -617,8 +631,8 @@ export const ArtifactsPage: React.FC<ArtifactsPageProps> = ({
   // 打开那一刻的结果上（PM 缺陷 3500345467492608）。
   const authAuthedRef = useRef<boolean | null>(null);
   // useHostMessage 的处理器只在挂载时注册一次（经 latest ref 读最新闭包），
-  // 撤销回包要调用的 handleRevoked 在其后定义 —— 经 ref 取。
-  const handleRevokedRef = useRef<(slug: string) => void>(() => {});
+  // 删除回包要调用的 handleDeleted 在其后定义 —— 经 ref 取。
+  const handleDeletedRef = useRef<(slug: string) => void>(() => {});
 
   const showToast = useCallback(
     (message: string, type: "success" | "error" = "success") => {
@@ -727,17 +741,19 @@ export const ArtifactsPage: React.FC<ArtifactsPageProps> = ({
         refreshRequestRef.current = false;
         return;
       }
-      case "desktopArtifactRevoke": {
-        if (data.requestId !== revokeRequestRef.current) return;
+      case "desktopArtifactDelete": {
+        if (data.requestId !== deleteRequestRef.current) return;
         const payload = message as { ok?: boolean; error?: string };
-        const slug = revokeTargetRef.current;
-        revokeRequestRef.current = null;
-        revokeTargetRef.current = null;
+        const target = deleteTargetRef.current;
+        deleteRequestRef.current = null;
+        deleteTargetRef.current = null;
         if (payload.ok) {
-          if (slug) handleRevokedRef.current(slug);
-          showToast("已撤销发布");
+          if (target) {
+            handleDeletedRef.current(target.slug);
+            showToast(`已删除「${target.title}」`);
+          }
         } else {
-          showToast(payload.error ?? "撤销发布失败", "error");
+          showToast(payload.error ?? "删除失败", "error");
         }
         return;
       }
@@ -919,11 +935,11 @@ export const ArtifactsPage: React.FC<ArtifactsPageProps> = ({
     }
   }, [renaming, showToast]);
 
-  const handleRevoked = useCallback((slug: string) => {
+  const handleDeleted = useCallback((slug: string) => {
     setItems((prev) => prev.filter((item) => item.slug !== slug));
   }, []);
 
-  handleRevokedRef.current = handleRevoked;
+  handleDeletedRef.current = handleDeleted;
 
   // ── 渲染 ────────────────────────────────────────────────────────────────
 
@@ -1246,6 +1262,16 @@ export const ArtifactsPage: React.FC<ArtifactsPageProps> = ({
                             ? () => setShareSlug(item.slug)
                             : undefined
                         }
+                        onDelete={
+                          item.rel === "mine"
+                            ? () =>
+                                setConfirm({
+                                  kind: "delete",
+                                  slug: item.slug,
+                                  title: item.title,
+                                })
+                            : undefined
+                        }
                       />
                     </tr>
                   );
@@ -1266,17 +1292,13 @@ export const ArtifactsPage: React.FC<ArtifactsPageProps> = ({
             showToast(message);
             setShareSlug(null);
           }}
-          onRevokeRequest={(title) => {
-            setShareSlug(null);
-            setConfirm({ kind: "revoke", slug: shareSlug, title });
-          }}
         />
       )}
 
       {confirm && (
         <Modal
-          title="撤销发布"
-          testid="artifacts-revoke-dialog"
+          title="删除创作"
+          testid="artifacts-delete-dialog"
           onClose={() => setConfirm(null)}
           footer={
             <>
@@ -1292,25 +1314,31 @@ export const ArtifactsPage: React.FC<ArtifactsPageProps> = ({
                 className="artifacts-danger-btn"
                 onClick={() => {
                   const requestId = nextRequestId();
-                  revokeRequestRef.current = requestId;
-                  revokeTargetRef.current = confirm.slug;
+                  deleteRequestRef.current = requestId;
+                  deleteTargetRef.current = {
+                    slug: confirm.slug,
+                    title: confirm.title,
+                  };
                   postMessage({
-                    command: "desktopArtifactRevoke",
+                    command: "desktopArtifactDelete",
                     requestId,
                     slug: confirm.slug,
                   });
                   setConfirm(null);
                 }}
-                data-testid="artifacts-revoke-confirm"
+                data-testid="artifacts-delete-confirm"
               >
-                撤销发布
+                删除
               </button>
             </>
           }
         >
+          {/* 服务端这个接口是整篇硬删除（版本 + 上传资源 + 分享记录一起没、
+              404 且不可恢复）——文案必须按实际行为写。旧文案只说「不会删除
+              本地文件」，读起来像「把发布撤下来」，与实际后果不符（#3409）。 */}
           <p>
-            「{confirm.title}」撤销后将不再出现在创作集里，分享链接失效；
-            <strong>不会删除本地文件</strong>。
+            将永久删除「{confirm.title}」及其全部版本、上传的资源与分享记录，
+            <strong>不可恢复</strong>；本地文件不受影响。
           </p>
         </Modal>
       )}
@@ -1372,7 +1400,6 @@ interface ShareDialogProps {
   postMessage: (message: unknown) => void;
   onClose: () => void;
   onSaved: (mode: ArtifactShareMode, emails: string[], message: string) => void;
-  onRevokeRequest: (title: string) => void;
 }
 
 const ShareDialog: React.FC<ShareDialogProps> = ({
@@ -1380,7 +1407,6 @@ const ShareDialog: React.FC<ShareDialogProps> = ({
   postMessage,
   onClose,
   onSaved,
-  onRevokeRequest,
 }) => {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -1489,7 +1515,7 @@ const ShareDialog: React.FC<ShareDialogProps> = ({
       };
       setSaving(false);
       if (payload.error) {
-        setSaveError(payload.notFound ? "该创作已被撤销" : payload.error);
+        setSaveError(payload.notFound ? "该创作已被删除" : payload.error);
         return;
       }
       const emails = selectedMembers.map((m) => m.email);
@@ -1533,14 +1559,6 @@ const ShareDialog: React.FC<ShareDialogProps> = ({
       onClose={onClose}
       footer={
         <>
-          <button
-            type="button"
-            className="artifacts-danger-link"
-            onClick={() => onRevokeRequest(title || slug)}
-            data-testid="artifacts-share-revoke"
-          >
-            撤销发布
-          </button>
           <span className="artifacts-footer-spacer" />
           <button
             type="button"

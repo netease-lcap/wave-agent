@@ -885,7 +885,9 @@ export class AgentBridge {
           userIds: p.userIds as string[] | undefined,
           pinnedVersion: p.pinnedVersion as number | null | undefined,
         });
-      case "artifactRevoke":
+      case "artifactDelete":
+        // SDK 侧这个导出仍叫 revokeArtifact（已发布的公共 API，不改名以免破坏
+        // 调用方）；它发的就是整篇硬删除的 DELETE，语义见其文档注释。
         return revokeArtifact(p.slug as string);
       case "artifactMembersSearch":
         return searchArtifactMembers(
