@@ -194,8 +194,10 @@ describe("Sidebar group header host label", () => {
     const shortLabel = groupHeaders()[1].querySelector<HTMLElement>(
       ".desktop-session-group-label",
     )!;
-    // textContent 拼起来没有空格：名字与主机名之间的 8px 是 flex gap，不是字符。
-    expect((shortLabel.textContent ?? "").trim()).toBe("app· matrix");
+    // 分隔点两侧各一个空格（对齐 CC 的 "SSH · {host}"）：前导那个是 NBSP ——
+    // flex item 行首的普通空格会被折叠掉，只剩右侧一半间距（2026-12-15 定案，
+    // 原先两段之间靠 flex gap 8px，左右实测 8.00 / 3.89 不对称）。
+    expect((shortLabel.textContent ?? "").trim()).toBe("app\u00a0· matrix");
     expect(shortLabel.hasAttribute("data-overflowing")).toBe(false);
     expect(getComputedStyle(shortLabel).maskImage).toBe("none");
 
