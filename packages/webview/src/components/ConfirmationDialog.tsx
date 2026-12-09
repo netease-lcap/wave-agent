@@ -14,12 +14,7 @@ import {
   WRITE_TOOL_NAME,
   isShellToolName,
 } from "wave-agent-sdk/constants";
-import {
-  CloseIcon,
-  ConversationCloseIcon,
-  PermCaretIcon,
-  QueueChevronIcon,
-} from "./HeaderIcons";
+import { CloseIcon, ConversationCloseIcon, PermCaretIcon } from "./HeaderIcons";
 import { isDesktopHost } from "../utils/platform";
 import { useClickOutside } from "../utils/useClickOutside";
 import { useAnchorRect, useAnchoredMenuStyle } from "../utils/anchoredMenu";
@@ -375,36 +370,6 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
     observer.observe(el);
     return () => observer.disconnect();
   }, [confirmation.toolName, measureQuestionsList]);
-
-  // ---- 选项区折叠（仅 AskUserQuestion，见 ask-user-tool.md「提问弹窗选项区可折叠」）----
-  // 收起的是选项交互区：题干 chip、进度条与底部三按钮留在原位，作答前必须展开。
-  // 折叠态随本组件实例生灭——ChatApp 用 confirmationId 作 key 重挂载，队列里的
-  // 下一个确认因此自动回到展开态。
-  const [optionsCollapsed, setOptionsCollapsed] = useState(false);
-  // display:none 会丢掉列表的滚动位置（浏览器不保留被折叠元素的滚动状态），
-  // 折叠时记下、展开后回填（场景 3「折叠前选项区的滚动位置不丢失」）。预览面板
-  // 与选项列各滚各的，两栏位置都要留（ask-user-tool.md 边界「两栏滚动位置保持」）。
-  const optionsScrollTopRef = useRef(0);
-  const previewScrollTopRef = useRef(0);
-  const previewRef = useRef<HTMLDivElement>(null);
-
-  const toggleOptionsCollapsed = useCallback(() => {
-    if (!optionsCollapsed) {
-      const el = questionsListRef.current;
-      if (el) optionsScrollTopRef.current = el.scrollTop;
-      const previewEl = previewRef.current;
-      if (previewEl) previewScrollTopRef.current = previewEl.scrollTop;
-    }
-    setOptionsCollapsed((prev) => !prev);
-  }, [optionsCollapsed]);
-
-  useLayoutEffect(() => {
-    if (optionsCollapsed) return;
-    const el = questionsListRef.current;
-    if (el) el.scrollTop = optionsScrollTopRef.current;
-    const previewEl = previewRef.current;
-    if (previewEl) previewEl.scrollTop = previewScrollTopRef.current;
-  }, [optionsCollapsed]);
 
   // The element focused before the dialog took focus; restored on dismiss.
   const previousFocusRef = useRef<HTMLElement | null>(null);
@@ -967,7 +932,7 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
                       ? "selected"
                       : ""
                   }`}
-                  tabIndex={optionsCollapsed ? -1 : 0}
+                  tabIndex={0}
                   // 焦点或**悬停**决定右侧预览显示哪一个（对齐 CC 桌面端：它的
                   // onFocus 与 onMouseEnter 是同一个处理函数；鼠标移出只清悬停态，
                   // 不改预览）。两者都不改选中状态。
@@ -1055,7 +1020,7 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
                       className={`option-item other-option ${
                         isOtherChecked ? "selected" : ""
                       }`}
-                      tabIndex={optionsCollapsed ? -1 : 0}
+                      tabIndex={0}
                       onKeyDown={(e) => {
                         // The Other textarea stopPropagation's its own keys, so
                         // keydown here always originates from the label itself.
@@ -1159,7 +1124,6 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
                 role="region"
                 aria-label="选项预览"
                 data-testid="option-preview"
-                ref={previewRef}
                 style={
                   {
                     "--preview-lines": previewLines,
@@ -1444,9 +1408,7 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
   return (
     <div
       ref={dialogRef}
-      className={`confirmation-dialog${
-        optionsCollapsed ? " is-options-collapsed" : ""
-      }`}
+      className="confirmation-dialog"
       tabIndex={-1}
       onKeyDown={handleDialogKeyDown}
     >
@@ -1684,25 +1646,10 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
         )}
 
         {/* 头部按钮组只剩提问卡在用：它没有操作条，右上角这颗关闭是那类卡唯一的
-            退出路径（远控页 spec 场景 27 就是按这两枚图标量手指热区的）。审批卡
+            退出路径（远控页 spec 场景 27 就是按这枚图标量手指热区的）。审批卡
             的否决已经挪进操作条的「拒绝」，头部不再有叉。 */}
         {confirmation.toolName === ASK_USER_QUESTION_TOOL_NAME && (
           <div className="confirmation-header-actions">
-            <button
-              type="button"
-              className="confirmation-collapse-btn"
-              data-testid="confirmation-collapse-toggle"
-              onClick={toggleOptionsCollapsed}
-              aria-expanded={!optionsCollapsed}
-              aria-label={optionsCollapsed ? "展开选项" : "折叠选项"}
-              title={optionsCollapsed ? "展开选项" : "折叠选项"}
-            >
-              <QueueChevronIcon
-                className={`confirmation-collapse-chevron${
-                  optionsCollapsed ? "" : " expanded"
-                }`}
-              />
-            </button>
             <button
               type="button"
               className="confirmation-close-btn"

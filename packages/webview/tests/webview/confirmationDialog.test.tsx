@@ -6,7 +6,6 @@ import {
   act,
   sendCommand,
   waitFor,
-  pinScrollBoxHeight,
 } from "./test-utils";
 import {
   EDIT_TOOL_NAME,
@@ -2069,9 +2068,9 @@ describe("AskUserQuestion Other input", () => {
         ).toBeInTheDocument();
       });
       const dialog = document.querySelector(".confirmation-dialog")!;
-      // With the question unanswered the enabled focusables are the collapse
-      // toggle, the three option labels, the submit button (now always
-      // clickable) and the close button.
+      // With the question unanswered the enabled focusables are the three
+      // option labels, the submit button (now always clickable) and the close
+      // button.
       const enabled = Array.from(
         dialog.querySelectorAll<HTMLElement>(
           'button:not([disabled]), [tabindex]:not([tabindex="-1"])',
@@ -2079,7 +2078,7 @@ describe("AskUserQuestion Other input", () => {
       ).filter((el) => el.tabIndex !== -1);
       const first = enabled[0];
       const last = enabled[enabled.length - 1];
-      expect(enabled.length).toBe(6);
+      expect(enabled.length).toBe(5);
 
       // 卡住在消息流里、输入框一直可用 ⇒ 非模态：Tab 在两端都不再被拦，
       // 焦点照浏览器的顺序走出卡片进下一块（输入框）。`fireEvent` 返回 false
@@ -2211,268 +2210,6 @@ describe("AskUserQuestion Other input", () => {
       // Every option remains a Tab stop.
       expect(other.tabIndex).toBe(0);
     });
-  });
-});
-
-describe("AskUserQuestion 选项区折叠", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-  });
-
-  const showAskUser = (
-    questions: unknown[],
-    confirmationId = "ask-collapse",
-  ) => {
-    act(() => {
-      sendCommand("showConfirmation", {
-        confirmationId,
-        toolName: ASK_USER_QUESTION_TOOL_NAME,
-        confirmationType: "需要确认",
-        toolInput: { questions },
-      });
-    });
-  };
-
-  const questions = [
-    {
-      question: "Q1 选哪个？",
-      options: [{ label: "方案 A" }, { label: "方案 B" }],
-      multiSelect: false,
-    },
-    {
-      question: "Q2 选择语言？",
-      options: [{ label: "TypeScript" }, { label: "Python" }],
-      multiSelect: false,
-    },
-  ];
-
-  const waitForDialog = () =>
-    waitFor(() => {
-      expect(
-        document.querySelector(".confirmation-dialog"),
-      ).toBeInTheDocument();
-    });
-
-  const toggle = () =>
-    screen.getByTestId("confirmation-collapse-toggle") as HTMLButtonElement;
-
-  const dialogEl = () => document.querySelector(".confirmation-dialog")!;
-
-  const navLabels = () =>
-    Array.from(
-      document.querySelectorAll(".question-navigation .confirmation-btn"),
-    ).map((b) => b.textContent!.trim());
-
-  // 折叠的像素级结果（选项区真的被收掉、弹窗变矮、消息列表拿回空间）属于视觉
-  // 回归，交给 e2e/confirm-collapse.e2e.ts；这里锁的是更稳的那套契约：状态类 +
-  // aria + DOM 归属 + 交互后果。
-  it("folds the option area, keeping the question chip, progress bar and nav bar", async () => {
-    renderChatAppInTurn();
-    showAskUser(questions);
-    await waitForDialog();
-
-    expect(toggle()).toHaveAttribute("aria-expanded", "true");
-    expect(toggle()).toHaveAccessibleName("折叠选项");
-    const list = document.querySelector(".options-list");
-    expect(list).toBeInTheDocument();
-
-    act(() => {
-      fireEvent.click(toggle());
-    });
-
-    expect(dialogEl()).toHaveClass("is-options-collapsed");
-    // 收起 ≠ 卸载：列表节点留在 DOM 上，滚动位置由组件显式保存/回填。
-    expect(document.querySelector(".options-list")).toBe(list);
-    // 上下文（题干、题号进度）与底部三按钮留在原位。
-    expect(screen.getByTestId("question-progress-bar")).toBeInTheDocument();
-    expect(document.querySelector(".question-header-chip")).toHaveTextContent(
-      "Q1 选哪个？",
-    );
-    expect(navLabels()).toEqual(["上一个", "下一个", "提交回答⏎"]);
-    // 折叠键自身转为「展开」语义。
-    expect(toggle()).toHaveAttribute("aria-expanded", "false");
-    expect(toggle()).toHaveAccessibleName("展开选项");
-
-    act(() => {
-      fireEvent.click(toggle());
-    });
-    expect(dialogEl()).not.toHaveClass("is-options-collapsed");
-    expect(toggle()).toHaveAttribute("aria-expanded", "true");
-  });
-
-  it("keeps answers, Other text, current question and list scroll offset across a fold", async () => {
-    // 列表得真的溢出，scrollTop 才留得住：内容放得下时浏览器会把它夹回 0。
-    // 高度在挂载前就由样式表给（组件挂载后立刻读/写滚动位置）。
-    const restore = pinScrollBoxHeight(".options-list", 100);
-    try {
-      renderChatAppInTurn();
-      // Q2 多给几项，选项列表才能长出 100px 的视口。
-      showAskUser([
-        questions[0],
-        {
-          question: "Q2 选择语言？",
-          options: Array.from({ length: 8 }, (_, i) => ({
-            label: `语言 ${i}`,
-          })),
-          multiSelect: false,
-        },
-      ]);
-      await waitForDialog();
-
-      // Q1：选中「其他」并输入自定义答案。
-      act(() => {
-        fireEvent.click(
-          document.querySelector(
-            '.option-item[data-option-index="other"] input',
-          )!,
-        );
-      });
-      const otherInput = (await waitFor(() => {
-        const el =
-          document.querySelector<HTMLTextAreaElement>(".other-text-input");
-        expect(el).toBeInTheDocument();
-        return el!;
-      })) as HTMLTextAreaElement;
-      act(() => {
-        fireEvent.change(otherInput, { target: { value: "自定义回答" } });
-      });
-
-      // 切到 Q2（当前题号 = 1），并给选项列表一个滚动位置。
-      act(() => {
-        fireEvent.click(
-          document.querySelector(
-            '.question-navigation [aria-label="下一个"]',
-          ) as HTMLElement,
-        );
-      });
-      const list = document.querySelector<HTMLElement>(".options-list")!;
-      list.scrollTop = 120;
-
-      act(() => {
-        fireEvent.click(toggle());
-      });
-      act(() => {
-        fireEvent.click(toggle());
-      });
-
-      // 当前题号仍在 Q2。
-      expect(document.querySelector(".question-header-chip")).toHaveTextContent(
-        "Q2 选择语言？",
-      );
-      // 列表滚动位置回填（display:none 会丢掉它）。
-      expect(
-        document.querySelector<HTMLElement>(".options-list")!.scrollTop,
-      ).toBe(120);
-      // Q1 的「其他」输入内容仍在（切回 Q1 验证）。
-      act(() => {
-        fireEvent.click(
-          document.querySelector(
-            '.question-navigation [aria-label="上一个"]',
-          ) as HTMLElement,
-        );
-      });
-      expect(
-        document.querySelector<HTMLTextAreaElement>(".other-text-input")!.value,
-      ).toBe("自定义回答");
-    } finally {
-      restore();
-    }
-  });
-
-  it("drops the folded options from the Tab cycle", async () => {
-    renderChatAppInTurn();
-    showAskUser([questions[0]]);
-    await waitForDialog();
-
-    act(() => {
-      fireEvent.click(toggle());
-    });
-
-    // 选项标签降为 tabIndex=-1 —— display:none 之外的第二道保险：折叠后它们
-    // 既不占位也不在 Tab 顺序里（卡不再自建焦点圈，顺序就是浏览器的顺序）。
-    for (const el of document.querySelectorAll(".option-item")) {
-      expect((el as HTMLElement).tabIndex).toBe(-1);
-    }
-
-    // 折叠也不改变非模态语义：关闭键上按 Tab 照样不被拦。
-    const close = document.querySelector<HTMLElement>(
-      ".confirmation-close-btn",
-    )!;
-    close.focus();
-    let notPrevented = true;
-    act(() => {
-      notPrevented = fireEvent.keyDown(close, { key: "Tab" });
-    });
-    expect(notPrevented).toBe(true);
-    expect(document.activeElement).toBe(close);
-  });
-
-  it("renders the collapse toggle only for AskUserQuestion", async () => {
-    renderChatAppInTurn();
-    await act(async () => {
-      sendCommand("showConfirmation", {
-        confirmationId: "bash-collapse",
-        toolName: BASH_TOOL_NAME,
-        confirmationType: "命令执行待确认",
-        toolInput: { command: "pnpm test" },
-      });
-    });
-    await waitForDialog();
-    expect(screen.queryByTestId("confirmation-collapse-toggle")).toBeNull();
-    // 审批卡头部不再有叉：否决是操作条最左那颗「拒绝」。
-    expect(document.querySelector(".confirmation-close-btn")).toBeNull();
-    expect(screen.getByTestId("confirmation-dismiss")).toHaveTextContent(
-      "拒绝",
-    );
-  });
-
-  it("resets a folded dialog back to expanded when the next queued confirmation shows", async () => {
-    renderChatAppInTurn();
-    showAskUser([questions[0]], "ask-collapse-1");
-    await waitForDialog();
-
-    // 答完唯一一题后收起，再从折叠态提交（提交按钮不在被收起的区域内）。
-    act(() => {
-      fireEvent.click(
-        document.querySelector('.option-item[data-option-index="0"] input')!,
-      );
-    });
-    act(() => {
-      fireEvent.click(toggle());
-    });
-    expect(dialogEl()).toHaveClass("is-options-collapsed");
-    act(() => {
-      fireEvent.click(
-        document.querySelector(
-          ".question-navigation .confirmation-btn-apply",
-        ) as HTMLElement,
-      );
-    });
-
-    // 队列里的下一个确认（新 confirmationId → ChatApp 换 key 重挂载）总是展开态。
-    await act(async () => {
-      sendCommand("showConfirmation", {
-        confirmationId: "ask-collapse-2",
-        toolName: ASK_USER_QUESTION_TOOL_NAME,
-        confirmationType: "需要确认",
-        toolInput: {
-          questions: [
-            {
-              question: "Q9 队列里的下一题？",
-              options: [{ label: "确定" }],
-              multiSelect: false,
-            },
-          ],
-        },
-      });
-    });
-    await waitFor(() => {
-      expect(document.querySelector(".question-header-chip")).toHaveTextContent(
-        "Q9 队列里的下一题？",
-      );
-    });
-    expect(dialogEl()).not.toHaveClass("is-options-collapsed");
-    expect(toggle()).toHaveAttribute("aria-expanded", "true");
   });
 });
 
