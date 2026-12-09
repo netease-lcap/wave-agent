@@ -3008,8 +3008,8 @@ export class AgentBridge {
   /**
    * Pasted callback URL / code for an MCP authorization in flight. The flow lives
    * in the session's own agent (the loopback listener belongs to it), so this
-   * must reach that session — not a fresh `McpOAuthService` like the standalone
-   * `wave mcp login` uses.
+   * must reach that session — never a freshly constructed `McpOAuthService`,
+   * which would own no listener and know nothing about that flow.
    */
   private async completeMcpAuthorization(
     serverName: string,

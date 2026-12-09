@@ -164,9 +164,9 @@ describe("McpOAuthStore", () => {
 
     it("tells the caller when the file could not be written", async () => {
       // A full disk, a read-only home, a hostile umask: the token did not reach
-      // the disk. Answering "saved" here makes `wave mcp login` claim success
-      // for a grant that will be gone on the next start (spec ecosystem/mcp.md
-      // 场景 27), and makes a logout a no-op nobody notices.
+      // the disk. Answering "saved" here makes an authorization claim success for
+      // a grant that will be gone on the next start (spec ecosystem/mcp.md
+      // 场景 27), and makes a clear a no-op nobody notices.
       writeFile({});
       vi.mocked(fs.rename).mockRejectedValueOnce(
         new Error("EACCES: permission denied"),

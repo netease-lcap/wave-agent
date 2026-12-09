@@ -497,6 +497,7 @@ The \`.mcp.json\` file contains a list of MCP server configurations.
 - \`url\`: (For \`sse\`/\`http\`) The endpoint URL of a remote MCP server.
 - \`headers\`: (For \`sse\`/\`http\`) A record of HTTP headers to send with requests (e.g., \`{"Authorization": "Bearer token"}\`).
 - \`alwaysLoad\`: (Optional, default \`false\`) Wait for this server to finish connecting before the first message goes out. Without it a slow-starting server never delays a turn — see "Using MCP Tools" below.
+- \`disabled\`: (Optional, default \`false\`) Switch this server off for good. A disabled server is never dialed — not on session start, not by the reconnect pass, not by a manual connect — and brings no tools. \`/mcp disable <name>\` (or \`Disable\` in the panel) writes this key for you; \`/mcp enable <name>\` (\`Enable\`) deletes it again and dials once. Plugin-provided servers are read-only: their switch belongs to the plugin's own config.
 - \`oauth\`: (Optional, remote servers only) OAuth client settings — \`clientId\`, \`clientSecret\`, \`clientMetadataUrl\`, \`scopes\`, \`callbackPort\`. Leave it out unless the server needs a pre-registered client — see "Remote Servers That Need OAuth" below.
 
 ## Transport Types
@@ -596,15 +597,9 @@ Many hosted MCP servers (Plane, Linear, Sentry, …) answer \`401\` until the us
 
 That is a **one-time** step per server. Tokens refresh silently afterwards and the file is read by every later session, so the same config needs nothing else.
 
-In the GUI a server in that state shows \`需要授权\` with a \`去授权\` button that opens the same URL. In a terminal — or over SSH on a machine with no browser — use the CLI:
+In the GUI a server in that state shows \`需要授权\` with a \`去授权\` button that opens the same URL. In a terminal the session's \`/mcp\` panel is the same entry: open a server, pick \`Authenticate\` (or \`Re-authenticate\`) from its menu and the browser opens with the authorization URL; inside that screen \`c\` copies the link and the always-on \`URL >\` line takes a pasted callback URL back; \`Clear authentication\` (in the menu, confirmed first) forgets the stored credentials. All of it works on a machine whose browser is elsewhere, since the URL can be copied out and the callback pasted back.
 
-\`\`\`bash
-wave mcp login plane               # URL goes to stdout, callback listener stays open
-wave mcp login plane --no-browser  # never launch a browser, just print the URL
-wave mcp logout plane              # forget this machine's credentials, keep the config entry
-\`\`\`
-
-If no loopback port can be opened (sandboxed host, port taken, or a policy that forbids listening on \`127.0.0.1\`), that is **this machine**, not the server: the server is shown as "this machine cannot finish the authorization" (not a red server error, and no 「去授权」 button), and \`wave mcp login\` prints the same explanation instead of a URL — there is no authorization to start. Fix the machine side instead: pin a port that can be listened on with \`oauth.callbackPort\`, or send a static credential via \`headers.Authorization\` (e.g. a pre-issued token) so the server never needs OAuth.
+If no loopback port can be opened (sandboxed host, port taken, or a policy that forbids listening on \`127.0.0.1\`), that is **this machine**, not the server: the server is shown as "this machine cannot finish the authorization" (not a red server error, and no 「去授权」 button), and the \`/mcp\` panel shows the same explanation instead of an authorization URL — there is no authorization to start. Fix the machine side instead: pin a port that can be listened on with \`oauth.callbackPort\`, or send a static credential via \`headers.Authorization\` (e.g. a pre-issued token) so the server never needs OAuth.
 
 \`oauth\` keys, all optional:
 
@@ -613,7 +608,7 @@ If no loopback port can be opened (sandboxed host, port taken, or a policy that 
 - \`scopes\`: space-separated scopes to request when the server suggests none.
 - \`callbackPort\`: pin the loopback port, for a client whose redirect URI is registered against a fixed one.
 
-Credentials never go in \`.mcp.json\` — that file is committed to git. Tokens live only in \`~/.wave/mcp-oauth.json\`, which is not shared and not synced. \`wave mcp logout\` deletes them locally; it does not revoke them at the provider (use the provider's account page for that).
+Credentials never go in \`.mcp.json\` — that file is committed to git. Tokens live only in \`~/.wave/mcp-oauth.json\`, which is not shared and not synced. \`清除授权\` in the \`/mcp\` panel or the settings page deletes them locally, after trying the authorization server's revocation endpoint when it publishes one.
 
 ## Plugin MCP Servers
 

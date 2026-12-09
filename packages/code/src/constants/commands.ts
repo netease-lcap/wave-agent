@@ -11,6 +11,9 @@ export const AVAILABLE_COMMANDS: SlashCommand[] = [
     id: "mcp",
     name: "mcp",
     description: "View and manage MCP servers",
+    // The arguments the panel understands, shown the way Claude Code shows
+    // them (its `commands/mcp/index.ts` carries the same hint).
+    argumentHint: "[enable|disable [server-name]|reconnect <server-name>]",
     handler: () => {}, // Handler here won't be used, actual processing is in the hook
   },
   {

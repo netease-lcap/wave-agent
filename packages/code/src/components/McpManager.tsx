@@ -13,7 +13,6 @@ import { McpServerStatus, type McpOAuthClearResult } from "wave-agent-sdk";
 // state (spec ecosystem/mcp.md 场景 26 / 场景 28).
 import {
   MCP_OAUTH_AUTH_FAILED_TEXT,
-  MCP_OAUTH_AUTH_REQUIRED_BADGE_TEXT,
   MCP_OAUTH_AUTH_REQUIRED_TEXT,
   MCP_OAUTH_CLEARED_AND_REVOKED_TEXT,
   mcpOAuthClearedLocallyText,
@@ -21,10 +20,15 @@ import {
   mcpOAuthPasteValidationError,
 } from "wave-agent-sdk/constants";
 import {
+  focusedMenuItem,
+  initialMcpManagerState,
   mcpManagerReducer,
+  mcpServerMenu,
+  type McpIntent,
   type McpManagerState,
+  type McpServerSummary,
 } from "../reducers/mcpManagerReducer.js";
-import { openBrowser } from "../commands/mcp.js";
+import { openBrowser } from "../utils/browser.js";
 import { setClipboardText } from "../utils/clipboard.js";
 
 /**
@@ -32,7 +36,8 @@ import { setClipboardText } from "../utils/clipboard.js";
  *
  * Five minutes, the same window Claude Code's desktop app uses: long enough for
  * a password manager, an SSO hop and a 2FA prompt; short enough that a callback
- * nobody can receive stops looking like progress.
+ * nobody can receive stops looking like progress. The paste box is always on
+ * screen anyway — this only changes the sentence under it.
  */
 export const MCP_OAUTH_WAIT_TIMEOUT_MS = 5 * 60 * 1000;
 
@@ -40,7 +45,14 @@ export interface McpManagerProps {
   onCancel: () => void;
   servers: McpServerStatus[];
   onConnectServer: (serverName: string) => Promise<boolean>;
+  /** Stop and dial again — the menu's `Reconnect` (not a no-op connect). */
+  onReconnectServer: (serverName: string) => Promise<boolean>;
   onDisconnectServer: (serverName: string) => Promise<boolean>;
+  /** Switch a server on/off for good, writing `disabled` into its config. */
+  onSetServerEnabled: (
+    serverName: string,
+    enabled: boolean,
+  ) => Promise<{ ok: boolean; error?: string }>;
   /** Authenticate / re-authenticate: drop the stored token and start a flow. */
   onAuthorizeServer: (serverName: string) => Promise<boolean>;
   /** Hand a pasted callback URL (or a bare code) to the running flow. */
@@ -50,12 +62,9 @@ export interface McpManagerProps {
   ) => Promise<boolean>;
   /** Revoke where the server allows it, then delete this machine's copy. */
   onClearAuthorization: (serverName: string) => Promise<McpOAuthClearResult>;
+  /** What `/mcp enable|disable|reconnect` asked for (Claude Code's arguments). */
+  intent?: McpIntent;
 }
-
-const initialState: McpManagerState = {
-  selectedIndex: 0,
-  viewMode: "list",
-};
 
 /**
  * The config as declared: `${VAR}` placeholders intact. `config` is the same
@@ -73,22 +82,71 @@ const authorizationUrl = (server: McpServerStatus): string | undefined =>
  * Could this server have been authorized with OAuth at all?
  *
  * Only a remote (HTTP) server: a stdio server carries its credentials in `env`
- * and has no browser in its model, so 「授权」/「清除授权」 would be buttons that
+ * and has no browser in its model, so 「授权」/「清除授权」 would be menu items that
  * cannot mean anything.
  */
 const isRemote = (server: McpServerStatus): boolean =>
   typeof declaredConfig(server)?.url === "string";
 
+/** What the server brings, live when connected and from the snapshot when not. */
+const toolsOf = (
+  server: McpServerStatus,
+): Array<{ name: string; description?: string }> =>
+  server.tools ?? server.toolsFromCache ?? [];
+
+/** Claude Code's group order for the list (`MCPListPanel.tsx` `SCOPE_ORDER`). */
+const SCOPE_ORDER = ["project", "user", "plugin"];
+const SCOPE_HEADINGS: Record<string, string> = {
+  project: "Project MCPs",
+  user: "User MCPs",
+  plugin: "Plugin MCPs",
+};
+
+/**
+ * One server's line: the word and the glyph Claude Code uses
+ * (`MCPListPanel.tsx:284-320`), plus 「已禁用」 and 「未连接」 for the two states it
+ * does not have.
+ */
+const statusView = (
+  server: McpServerStatus,
+): { icon: string; text: string; color: string } => {
+  if (server.disabled) return { icon: "○", text: "disabled", color: "gray" };
+  switch (server.auth?.state) {
+    case "required":
+    case "unavailable":
+      // Not an error: a browser has to log in. A red ✗ would send the user to
+      // debug a server that is fine.
+      return { icon: "▲", text: "needs authentication", color: "yellow" };
+    case "failed":
+      return { icon: "✗", text: "failed", color: "red" };
+  }
+  switch (server.status) {
+    case "connected":
+      return { icon: "✓", text: "connected", color: "green" };
+    case "connecting":
+      return { icon: "⟳", text: "connecting…", color: "yellow" };
+    case "reconnecting":
+      return { icon: "⟳", text: "reconnecting…", color: "yellow" };
+    case "error":
+      return { icon: "✗", text: "failed", color: "red" };
+    default:
+      return { icon: "○", text: "disconnected", color: "gray" };
+  }
+};
+
 export const McpManager: React.FC<McpManagerProps> = ({
   onCancel,
   servers,
   onConnectServer,
+  onReconnectServer,
   onDisconnectServer,
+  onSetServerEnabled,
   onAuthorizeServer,
   onCompleteAuthorization,
   onClearAuthorization,
+  intent,
 }) => {
-  const [state, setState] = useState<McpManagerState>(initialState);
+  const [state, setState] = useState<McpManagerState>(initialMcpManagerState);
   /**
    * What the last key decided.
    *
@@ -97,14 +155,11 @@ export const McpManager: React.FC<McpManagerProps> = ({
    * same starting point and only move one row. The pending decision is the
    * source of truth between renders; `state` only exists to draw.
    */
-  const latestState = useRef<McpManagerState>(initialState);
+  const latestState = useRef<McpManagerState>(initialMcpManagerState);
 
-  /** The panel's own `URL >` line (D2): the paste box Claude Code opens. */
-  const [paste, setPaste] = useState<{
-    serverName: string;
-    value: string;
-    error?: string;
-  } | null>(null);
+  /** The panel's own `URL >` line: the paste box Claude Code keeps on screen. */
+  const [paste, setPaste] = useState("");
+  const [pasteError, setPasteError] = useState<string | undefined>();
   /** Confirmation gate for 「清除授权」 — it deletes credentials, so ask. */
   const [clearTarget, setClearTarget] = useState<string | null>(null);
   /**
@@ -112,62 +167,75 @@ export const McpManager: React.FC<McpManagerProps> = ({
    * URL, so the timeout of the previous one cannot leak into it).
    */
   const [expiredUrl, setExpiredUrl] = useState<string | undefined>();
-  const [copyState, setCopyState] = useState<"copied" | "failed" | undefined>();
-  /** One line of "what just happened" under the list (copy / clear outcomes). */
+  const [copied, setCopied] = useState(false);
+  /** One line of "what just happened" under the list (CC's completion line). */
   const [statusLine, setStatusLine] = useState<string | undefined>();
   /** URLs already handed to the browser, so one flow opens one tab. */
   const openedUrls = useRef<Set<string>>(new Set());
 
-  const selectedServer =
-    servers.length > 0 && state.selectedIndex < servers.length
-      ? servers[state.selectedIndex]
-      : undefined;
-
   /**
-   * The URL waiting for a human, and the server it belongs to.
-   *
-   * Derived from the server's own state, not remembered here: "a flow is
-   * waiting" is exactly `auth.state === "required"`, and keeping a second copy
-   * meant clearing it in an effect every time the server connected.
+   * Sorted the way the list is drawn, and handed to the reducer as-is: a cursor
+   * index means a row on screen, so both have to walk the same order.
    */
-  const awaitingUrl = selectedServer
-    ? authorizationUrl(selectedServer)
-    : undefined;
-  const awaitingServer = awaitingUrl ? selectedServer?.name : undefined;
-  /** The browser is presumed unreachable once this flow's window has passed. */
-  const waitExpired = awaitingUrl !== undefined && expiredUrl === awaitingUrl;
+  const displayServers = useMemo(
+    () =>
+      [...servers].sort((a, b) => {
+        const ga = SCOPE_ORDER.indexOf(a.scope ?? "");
+        const gb = SCOPE_ORDER.indexOf(b.scope ?? "");
+        const order =
+          (ga === -1 ? SCOPE_ORDER.length : ga) -
+          (gb === -1 ? SCOPE_ORDER.length : gb);
+        return order !== 0 ? order : a.name.localeCompare(b.name);
+      }),
+    [servers],
+  );
+
+  const selectedServer = displayServers[state.selectedIndex];
 
   /** What the reducer needs to decide a key: one flat row per server. */
-  const serverSummaries = useMemo(
+  const serverSummaries: McpServerSummary[] = useMemo(
     () =>
-      servers.map((server) => ({
+      displayServers.map((server) => ({
         name: server.name,
         status: server.status,
         remote: isRemote(server),
         authState: server.auth?.state,
         authUrl: authorizationUrl(server),
         authUnavailable: server.auth?.state === "unavailable",
+        disabled: server.disabled === true,
+        // A connected remote server answered without asking for credentials (or
+        // after a login), so it is the one state where "authenticated" is
+        // observable from here.
+        authenticated: server.status === "connected",
+        toolCount: toolsOf(server).length,
       })),
-    [servers],
+    [displayServers],
   );
 
+  const authUrl = selectedServer ? authorizationUrl(selectedServer) : undefined;
+  const waitExpired = authUrl !== undefined && expiredUrl === authUrl;
+
+  const setViewMode = useCallback((viewMode: McpManagerState["viewMode"]) => {
+    latestState.current = { ...latestState.current, viewMode, menuIndex: 0 };
+    setState(latestState.current);
+  }, []);
+
   const submitPaste = useCallback(() => {
-    if (!paste) return;
-    const problem = mcpOAuthPasteValidationError(paste.value);
+    const serverName = selectedServer?.name;
+    if (!serverName) return;
+    const problem = mcpOAuthPasteValidationError(paste);
     if (problem) {
-      setPaste((prev) => (prev ? { ...prev, error: problem } : prev));
+      setPasteError(problem);
       return;
     }
-    const { serverName } = paste;
-    const value = paste.value.trim();
-    setPaste(null);
+    const value = paste.trim();
+    setPaste("");
+    setPasteError(undefined);
     setStatusLine("已提交回调地址，正在完成授权…");
     void onCompleteAuthorization(serverName, value).then((ok) => {
-      if (!ok) {
-        setStatusLine("这个回调地址没有完成授权，可以再按 p 粘贴一次");
-      }
+      if (!ok) setStatusLine("这个回调地址没有完成授权，可以再试一次");
     });
-  }, [onCompleteAuthorization, paste]);
+  }, [onCompleteAuthorization, paste, selectedServer?.name]);
 
   const confirmClear = useCallback(() => {
     const serverName = clearTarget;
@@ -189,18 +257,51 @@ export const McpManager: React.FC<McpManagerProps> = ({
 
   const startAuthorize = useCallback(
     (serverName: string) => {
-      setPaste(null);
       setClearTarget(null);
-      setStatusLine("正在向授权服务器申请授权链接…");
+      setPaste("");
+      setPasteError(undefined);
+      setStatusLine(`Authenticating with ${serverName}…`);
       void onAuthorizeServer(serverName).then((ok) => {
-        if (!ok) {
-          setStatusLine(
-            `没能发起授权：可在终端执行 wave mcp login ${serverName} 完成登录`,
-          );
-        }
+        if (!ok) setStatusLine("没能发起授权，请稍后重试");
       });
     },
     [onAuthorizeServer],
+  );
+
+  const reconnect = useCallback(
+    (serverName: string) => {
+      setStatusLine(`Reconnecting to ${serverName}…`);
+      void onReconnectServer(serverName).then((ok) => {
+        if (ok) {
+          setStatusLine(`Reconnected to ${serverName}.`);
+          return;
+        }
+        // Claude Code's own wording for a redial that lands back on a login
+        // (`utils/reconnectHelpers.tsx:18-48`): the fix is the Authenticate item,
+        // not another redial.
+        const server = servers.find((item) => item.name === serverName);
+        setStatusLine(
+          server?.auth?.state === "required"
+            ? `${serverName} requires authentication. Use the 'Authenticate' option.`
+            : `Failed to reconnect to ${serverName}.`,
+        );
+      });
+    },
+    [onReconnectServer, servers],
+  );
+
+  const setEnabled = useCallback(
+    (serverName: string, enabled: boolean) => {
+      void onSetServerEnabled(serverName, enabled).then((result) => {
+        setStatusLine(
+          result.ok
+            ? `MCP server "${serverName}" ${enabled ? "enabled" : "disabled"}`
+            : (result.error ??
+                `Failed to ${enabled ? "enable" : "disable"} ${serverName}`),
+        );
+      });
+    },
+    [onSetServerEnabled],
   );
 
   // The one place a reducer decision becomes something outside this component.
@@ -214,7 +315,7 @@ export const McpManager: React.FC<McpManagerProps> = ({
         type: "HANDLE_KEY",
         input,
         key,
-        serverCount: servers.length,
+        serverCount: displayServers.length,
         servers: serverSummaries,
       });
       if (decision.state !== latestState.current) {
@@ -230,162 +331,169 @@ export const McpManager: React.FC<McpManagerProps> = ({
         case "CONNECT_SERVER":
           void onConnectServer(effect.serverName);
           break;
+        case "RECONNECT_SERVER":
+          reconnect(effect.serverName);
+          break;
         case "DISCONNECT_SERVER":
           void onDisconnectServer(effect.serverName);
+          break;
+        case "SET_ENABLED":
+          setEnabled(effect.serverName, effect.enabled);
           break;
         case "AUTHORIZE_SERVER":
           startAuthorize(effect.serverName);
           break;
-        case "PASTE_AUTH":
-          setClearTarget(null);
-          setPaste({ serverName: effect.serverName, value: "" });
-          break;
         case "CLEAR_AUTH":
-          setPaste(null);
           setClearTarget(effect.serverName);
           break;
         case "COPY_URL":
-          // OSC 52: the same channel `wave mcp login` leaves the URL on. A
-          // terminal that drops it still shows the URL on screen.
-          void setClipboardText(effect.url).then((ok) =>
-            setCopyState(ok ? "copied" : "failed"),
-          );
+          // OSC 52: a copy without an external program. A terminal that drops
+          // the escape sequence still shows the URL on screen.
+          void setClipboardText(effect.url).then((ok) => {
+            setCopied(ok);
+            if (!ok) setStatusLine("复制失败：终端不支持剪贴板");
+          });
           break;
       }
     },
     [
-      servers.length,
+      displayServers.length,
       serverSummaries,
       onCancel,
       onConnectServer,
       onDisconnectServer,
+      reconnect,
+      setEnabled,
       startAuthorize,
     ],
   );
 
+  // `(Copied!)` is a two-second state, like Claude Code's.
   useEffect(() => {
-    if (!copyState) return;
-    const timer = setTimeout(() => setCopyState(undefined), 2000);
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 2000);
     return () => clearTimeout(timer);
-  }, [copyState]);
+  }, [copied]);
 
-  // Open the browser the moment a flow has a URL: the terminal cannot show a
-  // login form, and opening it is what Claude Code's Authenticate does. One tab
-  // per URL — a re-render is not a reason to open another.
+  // `/mcp disable plane` carries work for the panel to do once, on arrival. A ref
+  // keeps a re-render (or the intent staying in the reducer until the panel
+  // closes) from running it twice.
+  const intentRan = useRef(false);
   useEffect(() => {
-    if (!awaitingUrl || openedUrls.current.has(awaitingUrl)) return;
-    openedUrls.current.add(awaitingUrl);
-    openBrowser(awaitingUrl);
-  }, [awaitingUrl]);
+    if (!intent || intentRan.current) return;
+    intentRan.current = true;
+    const names = intent.target
+      ? [intent.target]
+      : displayServers.map((server) => server.name);
+    const enable = intent.action === "enable";
+    const verb = enable ? "enabled" : "disabled";
+    void (async () => {
+      if (
+        intent.target &&
+        !displayServers.some((s) => s.name === intent.target)
+      ) {
+        setStatusLine(`MCP server "${intent.target}" not found`);
+        return;
+      }
+      if (intent.action === "reconnect" && intent.target) {
+        reconnect(intent.target);
+        return;
+      }
+      let changed = 0;
+      for (const name of names) {
+        const server = displayServers.find((item) => item.name === name);
+        // Already in the requested state: Claude Code reports that as such
+        // instead of writing the config again (`mcp.tsx:33-40`).
+        if (!server || server.disabled === !enable) continue;
+        const result = await onSetServerEnabled(name, enable);
+        if (result.ok) changed += 1;
+        else
+          setStatusLine(
+            result.error ??
+              `Failed to ${enable ? "enable" : "disable"} ${name}`,
+          );
+      }
+      if (changed === 0) {
+        setStatusLine(`All MCP servers are already ${verb}`);
+      } else if (intent.target) {
+        setStatusLine(`MCP server "${intent.target}" ${verb}`);
+      } else {
+        setStatusLine(
+          `${enable ? "Enabled" : "Disabled"} ${changed} MCP server${
+            changed === 1 ? "" : "s"
+          }`,
+        );
+      }
+    })();
+  }, [intent, displayServers, onSetServerEnabled, reconnect]);
+
+  // Open the browser once the authorization screen has a URL: the terminal
+  // cannot show a login form, and opening it is what Authenticate does in
+  // Claude Code. One tab per URL — a re-render is not a reason to open another.
+  useEffect(() => {
+    if (state.viewMode !== "auth" || !authUrl) return;
+    if (openedUrls.current.has(authUrl)) return;
+    openedUrls.current.add(authUrl);
+    openBrowser(authUrl);
+  }, [state.viewMode, authUrl]);
 
   // The 5-minute window: after it the callback is presumed unreachable and the
-  // panel points at what to do instead (paste the address the browser ended on).
-  // What it records is the URL it timed out on, so a newer flow starts fresh.
+  // panel says so under the paste box. What it records is the URL it timed out
+  // on, so a newer flow starts fresh.
   useEffect(() => {
-    if (!awaitingUrl) return;
+    if (!authUrl) return;
     const timer = setTimeout(
-      () => setExpiredUrl(awaitingUrl),
+      () => setExpiredUrl(authUrl),
       MCP_OAUTH_WAIT_TIMEOUT_MS,
     );
     return () => clearTimeout(timer);
-  }, [awaitingUrl]);
+  }, [authUrl]);
 
-  const formatTime = (timestamp: number): string => {
-    return new Date(timestamp).toLocaleTimeString();
-  };
-
-  const getStatusColor = (status: string): string => {
-    switch (status) {
-      case "connected":
-        return "green";
-      case "connecting":
-        return "yellow";
-      case "error":
-        return "red";
-      default:
-        return "gray";
+  // A flow that finished on its own (the browser reached the loopback port):
+  // Claude Code prints `Authentication successful. Connected to x.` and leaves
+  // the authorization screen; the panel stays open so the new state is visible.
+  //
+  // The reminder is a *set*, not an edge: `auth` stops being `required` the
+  // moment the callback lands, while the server only turns `connected` once the
+  // SDK's re-dial behind it lands — the two never arrive on the same render, so
+  // an edge detector latched on the first of them and the panel then sat on the
+  // authorization screen forever (seen on the real CLI: `/mcp` → Authenticate →
+  // browser → still 「正在向授权服务器申请授权链接…」). Remembering the server
+  // instead of the transition waits out that gap.
+  const authState = selectedServer?.auth?.state;
+  const selectedStatus = selectedServer?.status;
+  const awaitingAuth = useRef(new Set<string>());
+  useEffect(() => {
+    if (!selectedServer) return;
+    if (authState === "required" || authState === "failed") {
+      awaitingAuth.current.add(selectedServer.name);
+      return;
     }
-  };
-
-  const getStatusIcon = (status: string): string => {
-    switch (status) {
-      case "connected":
-        return "✓";
-      case "connecting":
-        return "⟳";
-      case "error":
-        return "✗";
-      default:
-        return "○";
-    }
-  };
-
-  /**
-   * 「需要授权」在终端里的呈现。
-   *
-   * The status is `error` under the hood, but nothing is broken: a browser has
-   * to log in. Drawing it as a red ✗ would tell the user to go debug a server
-   * that is fine, and — worse — the panel would offer only "c to connect", which
-   * redials into the same 401 forever. The actions that actually work are in the
-   * panel now (a = 授权/重新授权, p = 粘贴回调, c = 复制链接), and the hint names
-   * them; `wave mcp login` stays as the fallback for the one state that cannot be
-   * solved here (`unavailable` — no loopback port on this machine).
-   */
-  const authBadge = (
-    server: McpServerStatus,
-  ):
-    | { color: string; icon: string; hint: string; label: string }
-    | undefined => {
-    const url = authorizationUrl(server);
-    if (url) {
-      return {
-        color: "yellow",
-        icon: "▲",
-        label: MCP_OAUTH_AUTH_REQUIRED_BADGE_TEXT,
-        hint: waitExpired
-          ? mcpOAuthPastePrompt(server.name) + "（p 粘贴回调地址）"
-          : `需要授权：在浏览器打开下面的授权链接完成登录（c 复制链接 · p 粘贴回调地址 · x 清除授权）`,
-      };
-    }
-    if (server.auth?.state === "required") {
-      return {
-        color: "yellow",
-        icon: "▲",
-        label: MCP_OAUTH_AUTH_REQUIRED_BADGE_TEXT,
-        hint: `${MCP_OAUTH_AUTH_REQUIRED_TEXT}（a 发起授权）`,
-      };
-    }
-    if (server.auth?.state === "unavailable") {
-      return {
-        color: "yellow",
-        icon: "!",
-        label: MCP_OAUTH_AUTH_REQUIRED_BADGE_TEXT,
-        hint: `${
-          server.auth.error ??
-          server.error ??
-          "本机无法启动 OAuth 回调端口，登录完成不了"
-        }；可在一台能开浏览器的机器上执行 wave mcp login ${server.name}`,
-      };
-    }
-    if (server.auth?.state === "failed") {
-      return {
-        color: "yellow",
-        icon: "▲",
-        label: MCP_OAUTH_AUTH_FAILED_TEXT,
-        hint: `${MCP_OAUTH_AUTH_FAILED_TEXT}：${
-          server.auth.error ?? "原因未知"
-        }；按 a 重新授权，或按 p 粘贴回调地址`,
-      };
-    }
-    return undefined;
-  };
+    if (state.viewMode !== "auth") return;
+    if (!awaitingAuth.current.has(selectedServer.name)) return;
+    if (selectedStatus !== "connected") return;
+    const name = selectedServer.name;
+    awaitingAuth.current.delete(name);
+    // One microtask later: this fires off a pushed status that several
+    // components are already reacting to, and writing both values in the effect
+    // body started a second render pass synchronously. The mark above is what
+    // keeps it idempotent, not the nesting.
+    queueMicrotask(() => {
+      setStatusLine(`Authentication successful. Connected to ${name}.`);
+      setViewMode("detail");
+    });
+  }, [selectedServer, authState, selectedStatus, state.viewMode, setViewMode]);
 
   useInput((input, key) => {
-    // The paste box owns the keyboard while it is open — it is a text field, so
-    // every printable key belongs to it, not to the list's hotkeys.
-    if (paste) {
+    // The authorization screen owns the keyboard: it is a text field, so every
+    // printable key belongs to it. `c` is Claude Code's copy key there
+    // (`MCPRemoteServerMenu.tsx:192-207`) and is answered as a copy rather than
+    // typed, so the URL never grows a stray character.
+    if (state.viewMode === "auth") {
       if (key.escape) {
-        setPaste(null);
+        setPaste("");
+        setPasteError(undefined);
+        applyKey(input, key);
         return;
       }
       if (key.return) {
@@ -393,24 +501,21 @@ export const McpManager: React.FC<McpManagerProps> = ({
         return;
       }
       if (key.backspace || key.delete) {
-        setPaste((prev) =>
-          prev
-            ? { ...prev, value: prev.value.slice(0, -1), error: undefined }
-            : prev,
-        );
+        setPaste((prev) => prev.slice(0, -1));
+        setPasteError(undefined);
         return;
       }
       if (key.ctrl || key.meta || key.tab) return;
       if (key.upArrow || key.downArrow || key.leftArrow || key.rightArrow) {
         return;
       }
-      if (input) {
-        setPaste((prev) =>
-          prev
-            ? { ...prev, value: prev.value + input, error: undefined }
-            : prev,
-        );
+      if (!input) return;
+      if (input === "c" && authUrl && !copied) {
+        applyKey(input, key);
+        return;
       }
+      setPaste((prev) => prev + input);
+      setPasteError(undefined);
       return;
     }
 
@@ -435,209 +540,14 @@ export const McpManager: React.FC<McpManagerProps> = ({
   // whole chunk.
   usePaste(
     (text) => {
-      if (!paste) return;
-      const cleaned = text.replace(/[\r\n]+/g, "");
-      setPaste((prev) =>
-        prev
-          ? { ...prev, value: prev.value + cleaned, error: undefined }
-          : prev,
-      );
+      if (state.viewMode !== "auth") return;
+      setPaste((prev) => prev + text.replace(/[\r\n]+/g, ""));
+      setPasteError(undefined);
     },
-    { isActive: paste !== null },
+    { isActive: state.viewMode === "auth" },
   );
 
-  const renderWaiting = (server: McpServerStatus) => {
-    const waiting = awaitingServer === server.name;
-    return (
-      <Box flexDirection="column">
-        <Text dimColor>
-          {waiting
-            ? "等待浏览器完成登录…（5 分钟内没回来就按 p 粘贴回调地址）"
-            : ""}
-        </Text>
-      </Box>
-    );
-  };
-
-  if (state.viewMode === "detail" && selectedServer) {
-    const cfg = declaredConfig(selectedServer);
-    const badge = authBadge(selectedServer);
-    return (
-      <Box
-        flexDirection="column"
-        borderStyle="single"
-        borderColor="cyan"
-        borderBottom={false}
-        borderLeft={false}
-        borderRight={false}
-        paddingTop={1}
-        gap={1}
-      >
-        <Box>
-          <Text color="cyan" bold>
-            MCP Server Details: {selectedServer.name}
-          </Text>
-        </Box>
-
-        <Box flexDirection="column" gap={1}>
-          <Box>
-            <Text>
-              <Text color="blue">Status:</Text>{" "}
-              <Text
-                color={badge?.color ?? getStatusColor(selectedServer.status)}
-              >
-                {badge?.icon ?? getStatusIcon(selectedServer.status)}{" "}
-                {badge ? badge.label : selectedServer.status}
-              </Text>
-            </Text>
-          </Box>
-          {selectedServer.config.type && (
-            <Box>
-              <Text>
-                <Text color="blue">Type:</Text> {selectedServer.config.type}
-              </Text>
-            </Box>
-          )}
-          <Box>
-            <Text>
-              <Text color="blue">Command:</Text> {cfg.command}
-            </Text>
-          </Box>
-          {selectedServer.originalUrl && (
-            <Box>
-              <Text>
-                <Text color="blue">URL:</Text> {selectedServer.originalUrl}
-              </Text>
-            </Box>
-          )}
-          {cfg.args && (
-            <Box>
-              <Text>
-                <Text color="blue">Args:</Text> {cfg.args.join(" ")}
-              </Text>
-            </Box>
-          )}
-          {selectedServer.toolCount !== undefined && (
-            <Box>
-              <Text>
-                <Text color="blue">Tools:</Text> {selectedServer.toolCount}{" "}
-                tools
-              </Text>
-            </Box>
-          )}
-          {/* Not connected yet (the automatic dial may still be running): the
-              tool list comes from the local snapshot of the last successful
-              connection, and says so. */}
-          {selectedServer.status !== "connected" &&
-            selectedServer.toolsFromCache && (
-              <Box>
-                <Text>
-                  <Text color="blue">Tools:</Text>{" "}
-                  {selectedServer.toolsFromCache.length} tools{" "}
-                  <Text color="gray" dimColor>
-                    (cached
-                    {selectedServer.toolsCachedAt
-                      ? ` · last connected ${formatTime(selectedServer.toolsCachedAt)}`
-                      : ""}
-                    )
-                  </Text>
-                </Text>
-              </Box>
-            )}
-          {selectedServer.capabilities && (
-            <Box>
-              <Text>
-                <Text color="blue">Capabilities:</Text>{" "}
-                {selectedServer.capabilities.join(", ")}
-              </Text>
-            </Box>
-          )}
-          {selectedServer.lastConnected && (
-            <Box>
-              <Text>
-                <Text color="blue">Last Connected:</Text>{" "}
-                {formatTime(selectedServer.lastConnected)}
-              </Text>
-            </Box>
-          )}
-          {badge ? (
-            <Box>
-              <Text color="yellow">{badge.hint}</Text>
-            </Box>
-          ) : (
-            selectedServer.error && (
-              <Box>
-                <Text>
-                  <Text color="red">Error:</Text> {selectedServer.error}
-                </Text>
-              </Box>
-            )
-          )}
-          {authorizationUrl(selectedServer) && (
-            <Box flexDirection="column">
-              <Text color="blue">Authorize URL:</Text>
-              <Text>{authorizationUrl(selectedServer)}</Text>
-            </Box>
-          )}
-        </Box>
-
-        {selectedServer.config.env &&
-          Object.keys(selectedServer.config.env).length > 0 && (
-            <Box flexDirection="column" marginTop={1}>
-              <Text color="blue" bold>
-                Environment Variables:
-              </Text>
-              <Box borderStyle="single" borderColor="blue" padding={1}>
-                {Object.entries(selectedServer.config.env).map(
-                  ([key, value]) => (
-                    <Text key={key}>
-                      {key}={value}
-                    </Text>
-                  ),
-                )}
-              </Box>
-            </Box>
-          )}
-
-        {renderWaiting(selectedServer)}
-        {statusLine && <Text color="cyan">{statusLine}</Text>}
-        {copyState && (
-          <Text color={copyState === "copied" ? "green" : "red"}>
-            {copyState === "copied"
-              ? "授权链接已复制"
-              : "复制失败：终端不支持剪贴板"}
-          </Text>
-        )}
-
-        <Box marginTop={1}>
-          <Text dimColor>
-            {isRemote(selectedServer) &&
-            selectedServer.auth?.state !== "unavailable"
-              ? "a to authorize · "
-              : ""}
-            {authorizationUrl(selectedServer) ? "c to copy link · " : ""}
-            {isRemote(selectedServer) &&
-            (selectedServer.auth?.state === "required" ||
-              selectedServer.auth?.state === "failed")
-              ? "p to paste callback · "
-              : ""}
-            {isRemote(selectedServer) &&
-            selectedServer.auth?.state !== "unavailable"
-              ? "x to clear auth · "
-              : ""}
-            {selectedServer.status === "disconnected" ||
-            selectedServer.status === "error"
-              ? "c to connect · "
-              : ""}
-            {selectedServer.status === "connected" ? "d to disconnect · " : ""}
-            Esc to go back
-          </Text>
-        </Box>
-      </Box>
-    );
-  }
-
-  if (servers.length === 0) {
+  if (displayServers.length === 0) {
     return (
       <Box
         flexDirection="column"
@@ -651,18 +561,37 @@ export const McpManager: React.FC<McpManagerProps> = ({
         <Text color="cyan" bold>
           Manage MCP servers
         </Text>
-        <Text>No MCP servers configured</Text>
+        <Text>No MCP servers configured.</Text>
         <Text dimColor>
-          Create a .mcp.json file in your project root to add servers
+          Add one to .mcp.json in this project or to ~/.wave/mcp.json, then run
+          /mcp again.
         </Text>
         <Text dimColor>Press Escape to close</Text>
       </Box>
     );
   }
 
-  const selectedBadge = selectedServer ? authBadge(selectedServer) : undefined;
+  if (!selectedServer) {
+    return (
+      <Box flexDirection="column" paddingTop={1}>
+        <Text color="cyan" bold>
+          Manage MCP servers
+        </Text>
+        <Text dimColor>Press Escape to close</Text>
+      </Box>
+    );
+  }
 
-  return (
+  const cfg = declaredConfig(selectedServer);
+  const status = statusView(selectedServer);
+  const tools = toolsOf(selectedServer);
+  const menuItems = mcpServerMenu(serverSummaries[state.selectedIndex]);
+  const focused = focusedMenuItem(
+    serverSummaries[state.selectedIndex],
+    state.menuIndex,
+  );
+
+  const shell = (children: React.ReactNode) => (
     <Box
       flexDirection="column"
       borderStyle="single"
@@ -673,104 +602,310 @@ export const McpManager: React.FC<McpManagerProps> = ({
       paddingTop={1}
       gap={1}
     >
+      {children}
+    </Box>
+  );
+
+  if (state.viewMode === "auth") {
+    return shell(
+      <>
+        <Text color="cyan" bold>
+          Authenticating with {selectedServer.name}…
+        </Text>
+        <Text dimColor>⟳ A browser window will open for authentication</Text>
+        {authUrl ? (
+          <Box flexDirection="column">
+            <Box>
+              <Text dimColor>
+                If your browser doesn't open automatically, copy this URL
+                manually{" "}
+              </Text>
+              {copied ? (
+                <Text color="green">(Copied!)</Text>
+              ) : (
+                <Text dimColor>(c)</Text>
+              )}
+            </Box>
+            {/* `wrap="hard"`: an authorization URL has no spaces, so the default
+                wrap leaves it as one over-wide line the terminal breaks on its own —
+                and Ink then erases one row where the screen used five, leaving the
+                previous frame behind. */}
+            <Text wrap="hard">{authUrl}</Text>
+          </Box>
+        ) : (
+          <Text dimColor>
+            {selectedServer.auth?.state === "failed"
+              ? `${MCP_OAUTH_AUTH_FAILED_TEXT}：${selectedServer.auth.error ?? "原因未知"}`
+              : "正在向授权服务器申请授权链接…"}
+          </Text>
+        )}
+        <Box flexDirection="column" marginTop={1}>
+          <Text dimColor>
+            If the redirect page shows a connection error, paste the URL from
+            your browser's address bar:
+          </Text>
+          <Box>
+            <Text dimColor>URL {">"} </Text>
+            <Text wrap="hard">{paste}</Text>
+          </Box>
+          {pasteError ? (
+            <Text color="red">{pasteError}</Text>
+          ) : waitExpired ? (
+            <Text color="yellow">
+              {mcpOAuthPastePrompt(selectedServer.name)}
+            </Text>
+          ) : null}
+        </Box>
+        <Text dimColor>
+          Return here after authenticating in your browser. Press Esc to go
+          back.
+        </Text>
+        {statusLine && <Text color="cyan">{statusLine}</Text>}
+      </>,
+    );
+  }
+
+  if (state.viewMode === "tools") {
+    return shell(
+      <>
+        <Box>
+          <Text color="cyan" bold>
+            {selectedServer.name} · {tools.length} tools
+          </Text>
+        </Box>
+        {tools.length === 0 ? (
+          <Text dimColor>This server listed no tools.</Text>
+        ) : (
+          <Box flexDirection="column">
+            {tools.map((tool) => (
+              <Box key={tool.name} flexDirection="column">
+                <Text>• {tool.name}</Text>
+                {tool.description && <Text dimColor> {tool.description}</Text>}
+              </Box>
+            ))}
+          </Box>
+        )}
+        {selectedServer.status !== "connected" &&
+          selectedServer.toolsFromCache && (
+            <Text dimColor>
+              From the last successful connection on this machine.
+            </Text>
+          )}
+        <Box marginTop={1}>
+          <Text dimColor>Esc back</Text>
+        </Box>
+      </>,
+    );
+  }
+
+  if (state.viewMode === "detail") {
+    return shell(
+      <>
+        <Box>
+          <Text color="cyan" bold>
+            {selectedServer.name} MCP Server
+          </Text>
+        </Box>
+
+        <Box flexDirection="column">
+          <Text>
+            <Text color="blue">Status:</Text>{" "}
+            <Text color={status.color}>
+              {status.icon} {status.text}
+            </Text>
+          </Text>
+          {isRemote(selectedServer) && (
+            <Text>
+              <Text color="blue">Auth:</Text>{" "}
+              <Text color={selectedStatus === "connected" ? "green" : "red"}>
+                {selectedStatus === "connected"
+                  ? "✓ authenticated"
+                  : "✗ not authenticated"}
+              </Text>
+            </Text>
+          )}
+          {cfg.type && (
+            <Text>
+              <Text color="blue">Type:</Text> {cfg.type}
+            </Text>
+          )}
+          {cfg.command && (
+            <Text wrap="hard">
+              <Text color="blue">Command:</Text> {cfg.command}
+            </Text>
+          )}
+          {cfg.args && (
+            <Text wrap="hard">
+              <Text color="blue">Args:</Text> {cfg.args.join(" ")}
+            </Text>
+          )}
+          {selectedServer.originalUrl && (
+            <Text wrap="hard">
+              <Text color="blue">URL:</Text> {selectedServer.originalUrl}
+            </Text>
+          )}
+          {selectedServer.capabilities && (
+            <Text>
+              <Text color="blue">Capabilities:</Text>{" "}
+              {selectedServer.capabilities.join(", ")}
+            </Text>
+          )}
+          <Text>
+            <Text color="blue">Tools:</Text> {tools.length} tools
+            {selectedStatus !== "connected" &&
+              selectedServer.toolsFromCache && (
+                <Text dimColor>
+                  {" "}
+                  (cached
+                  {selectedServer.toolsCachedAt
+                    ? ` · last connected ${new Date(
+                        selectedServer.toolsCachedAt,
+                      ).toLocaleTimeString()}`
+                    : ""}
+                  )
+                </Text>
+              )}
+          </Text>
+          {selectedServer.lastConnected && (
+            <Text>
+              <Text color="blue">Last connected:</Text>{" "}
+              {new Date(selectedServer.lastConnected).toLocaleTimeString()}
+            </Text>
+          )}
+          {selectedServer.disabled && (
+            <Text color="gray">
+              Switched off in its config file (`"disabled": true`). It is not
+              dialed and brings no tools until you enable it.
+            </Text>
+          )}
+          {selectedServer.error &&
+            selectedServer.auth?.state !== "required" && (
+              <Text>
+                <Text color="red">Error:</Text> {selectedServer.error}
+              </Text>
+            )}
+          {authState === "required" && (
+            <Text color="yellow">
+              {MCP_OAUTH_AUTH_REQUIRED_TEXT}（选择 Authenticate 打开授权链接）
+            </Text>
+          )}
+          {authState === "failed" && (
+            <Text color="yellow">
+              {MCP_OAUTH_AUTH_FAILED_TEXT}：
+              {selectedServer.auth?.error ?? "原因未知"}
+            </Text>
+          )}
+          {authState === "unavailable" && (
+            <Text color="yellow">
+              {selectedServer.auth?.error ??
+                "本机无法启动 OAuth 回调端口，登录完成不了"}
+              ；可在 MCP 配置里用 oauth.callbackPort
+              指定一个可监听的端口，或改用静态 Authorization 头 / 预签发令牌
+            </Text>
+          )}
+        </Box>
+
+        {cfg.env && Object.keys(cfg.env).length > 0 && (
+          <Box flexDirection="column">
+            <Text color="blue" bold>
+              Environment Variables:
+            </Text>
+            <Box borderStyle="single" borderColor="blue" padding={1}>
+              {Object.entries(cfg.env).map(([name, value]) => (
+                <Text key={name} wrap="hard">
+                  {name}={value}
+                </Text>
+              ))}
+            </Box>
+          </Box>
+        )}
+
+        <Box flexDirection="column">
+          {menuItems.map((item, index) => (
+            <Text
+              key={item.id}
+              color={index === state.menuIndex ? "cyan" : undefined}
+              bold={index === state.menuIndex}
+            >
+              {index === state.menuIndex ? "▶ " : "  "}
+              {index + 1}. {item.label}
+            </Text>
+          ))}
+        </Box>
+
+        {clearTarget && (
+          <Box flexDirection="column">
+            <Text color="yellow">清除 MCP 服务「{clearTarget}」的授权？</Text>
+            <Text dimColor>
+              清除后本机会删除这份凭据；授权服务器提供撤销端点时会一并撤销，否则服务端授权可能仍然有效。之后可以重新授权。
+            </Text>
+            <Text dimColor>y 确认 · n/Esc 取消</Text>
+          </Box>
+        )}
+
+        {statusLine && <Text color="cyan">{statusLine}</Text>}
+
+        <Box marginTop={1}>
+          <Text dimColor>
+            ↑/↓ navigate · Enter confirm{focused ? ` (${focused.label})` : ""} ·
+            Esc back
+          </Text>
+        </Box>
+      </>,
+    );
+  }
+
+  // The list.
+  let previousHeading: string | undefined;
+  const rows = displayServers.map((server) => {
+    const heading = SCOPE_HEADINGS[server.scope ?? ""];
+    const start = heading !== undefined && heading !== previousHeading;
+    previousHeading = heading;
+    return { server, heading: start ? heading : undefined };
+  });
+  const anyFailed = displayServers.some(
+    (server) => statusView(server).text === "failed",
+  );
+
+  return shell(
+    <>
       <Box>
         <Text color="cyan" bold>
           Manage MCP servers
         </Text>
+        <Text dimColor>
+          {" "}
+          · {displayServers.length}{" "}
+          {displayServers.length === 1 ? "server" : "servers"}
+        </Text>
       </Box>
-      <Text dimColor>Select a server to view details</Text>
 
-      {servers.map((server, index) => {
-        const cfg = declaredConfig(server);
-        const badge = authBadge(server);
-        return (
-          <Box key={server.name} flexDirection="column">
-            <Text
-              color={index === state.selectedIndex ? "black" : "white"}
-              backgroundColor={
-                index === state.selectedIndex ? "cyan" : undefined
-              }
-            >
-              {index === state.selectedIndex ? "▶ " : "  "}
-              {index + 1}.{" "}
-              <Text color={badge?.color ?? getStatusColor(server.status)}>
-                {badge?.icon ?? getStatusIcon(server.status)}
-              </Text>{" "}
-              {server.name}
-              {badge && <Text> {badge.label}</Text>}
-              {server.status === "connected" && server.toolCount && (
-                <Text color="green"> · {server.toolCount} tools</Text>
-              )}
-              {server.status !== "connected" && server.toolsFromCache && (
+      <Box flexDirection="column">
+        {rows.map(({ server, heading }, index) => {
+          const view = statusView(server);
+          const selected = index === state.selectedIndex;
+          return (
+            <Box key={server.name} flexDirection="column">
+              {heading && (
                 <Text color="gray" dimColor>
-                  {" "}
-                  · {server.toolsFromCache.length} tools (cached)
+                  {heading}
                 </Text>
               )}
-            </Text>
-            {index === state.selectedIndex && (
-              <Box marginLeft={4} flexDirection="column">
-                {cfg.command ? (
-                  <Text color="gray" dimColor>
-                    {cfg.command}
-                    {cfg.args ? ` ${cfg.args.join(" ")}` : ""}
-                  </Text>
-                ) : server.originalUrl ? (
-                  <Text color="gray" dimColor>
-                    {server.originalUrl}
-                  </Text>
-                ) : null}
-                {server.lastConnected && (
-                  <Text color="gray" dimColor>
-                    Last connected: {formatTime(server.lastConnected)}
-                  </Text>
-                )}
-              </Box>
-            )}
-          </Box>
-        );
-      })}
+              <Text
+                color={selected ? "black" : "white"}
+                backgroundColor={selected ? "cyan" : undefined}
+              >
+                {selected ? "▶ " : "  "}
+                {index + 1}. <Text color={view.color}>{view.icon}</Text>{" "}
+                {server.name}
+                <Text> · {view.text}</Text>
+              </Text>
+            </Box>
+          );
+        })}
+      </Box>
 
-      {selectedBadge && <Text color="yellow">{selectedBadge.hint}</Text>}
-
-      {selectedServer && authorizationUrl(selectedServer) && (
-        <Box flexDirection="column">
-          <Text color="blue">
-            {"Authorize URL: "}
-            <Text>{authorizationUrl(selectedServer)}</Text>
-          </Text>
-          {copyState && (
-            <Text color={copyState === "copied" ? "green" : "red"}>
-              {copyState === "copied"
-                ? "授权链接已复制"
-                : "复制失败：终端不支持剪贴板"}
-            </Text>
-          )}
-        </Box>
-      )}
-
-      {awaitingServer && !paste && (
-        <Text dimColor>
-          等待 {awaitingServer} 的浏览器回调…
-          {waitExpired ? "（超时：按 p 粘贴地址栏里的回调地址）" : ""}
-        </Text>
-      )}
-
-      {paste && (
-        <Box flexDirection="column">
-          <Text color="cyan">
-            {"URL > "}
-            <Text>{paste.value}</Text>
-          </Text>
-          {paste.error ? (
-            <Text color="red">{paste.error}</Text>
-          ) : (
-            <Text dimColor>
-              粘贴浏览器最后停在的那条完整地址，Enter 提交 · Esc 取消
-            </Text>
-          )}
-        </Box>
-      )}
+      {anyFailed && <Text dimColor>※ Run wave --debug to see error logs</Text>}
 
       {clearTarget && (
         <Box flexDirection="column">
@@ -785,37 +920,8 @@ export const McpManager: React.FC<McpManagerProps> = ({
       {statusLine && <Text color="cyan">{statusLine}</Text>}
 
       <Box marginTop={1}>
-        <Text dimColor>
-          ↑/↓ to select · Enter to view ·{" "}
-          {selectedServer &&
-          isRemote(selectedServer) &&
-          selectedServer.auth?.state !== "unavailable"
-            ? "a to authorize · "
-            : ""}
-          {selectedServer && authorizationUrl(selectedServer)
-            ? "c to copy link · "
-            : ""}
-          {selectedServer &&
-          isRemote(selectedServer) &&
-          (selectedServer.auth?.state === "required" ||
-            selectedServer.auth?.state === "failed")
-            ? "p to paste callback · "
-            : ""}
-          {selectedServer &&
-          isRemote(selectedServer) &&
-          selectedServer.auth?.state !== "unavailable"
-            ? "x to clear auth · "
-            : ""}
-          {selectedServer &&
-          !authorizationUrl(selectedServer) &&
-          (selectedServer.status === "disconnected" ||
-            selectedServer.status === "error")
-            ? "c to connect · "
-            : ""}
-          {selectedServer?.status === "connected" ? "d to disconnect · " : ""}
-          Esc to close
-        </Text>
+        <Text dimColor>↑/↓ navigate · Enter confirm · Esc cancel</Text>
       </Box>
-    </Box>
+    </>,
   );
 };

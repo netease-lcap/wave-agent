@@ -378,15 +378,16 @@ wave -w my-feature
 
 需要登录的远程服务器（如 `https://mcp.plane.so/http/mcp`）走标准 OAuth：首次连接返回 401 时，会话里给出授权链接（设置页「MCP 服务」显示「需要授权」+「去授权」），浏览器完成登录后 token 落到 `~/.wave/mcp-oauth.json`（权限 0600），此后每个会话零配置可用、过期自动刷新。
 
-在没有浏览器、或在远端主机上时，用子命令完成同一件事：
+会话内的 `/mcp` 面板是 CLI 里唯一的查看与操作入口，结构与 Claude Code 同构：
 
-```bash
-wave mcp login <名字>                # 授权链接打印到 stdout，回调监听保持打开
-wave mcp login <名字> --no-browser    # 不尝试拉起浏览器，只打印链接
-wave mcp logout <名字>               # 忘掉本机凭据（配置里的服务器条目保留）
-```
+- **列表**：按来源分组（项目级 / 用户级 / 插件），每行 `▶ N. <图标> <name> · <状态词>`——`✓ connected` / `⟳ connecting…` / `✗ failed` / `○ disconnected` / `▲ needs authentication` / `○ disabled`。`↑/↓` 移动、数字键直达、`Enter` 进详情、`Esc` 关闭面板。
+- **详情**：服务器字段（状态、授权、类型、命令、参数、URL、能力、工具数、上次连接时间）加一个动作菜单——`View tools` / `Authenticate`（已授权时是 `Re-authenticate`）/ `Clear authentication` / `Reconnect` / `Disconnect` / `Enable` 与 `Disable`，菜单项随状态出现。`↑/↓` 选、`Enter` 或数字键执行、`Esc` 返回。
+- **工具列表**：这台服务器带了哪些工具（未连接时显示上次成功连接的快照，并标明来源）。
+- **授权**：`Authenticate` 会尝试打开浏览器并给出授权链接，`c` 复制链接；浏览器回不到本机时，把地址栏里的回调地址粘进常驻的 `URL >` 框（`Enter` 提交、`Esc` 清空）。授权成功后面板自己转回详情并显示已连接。
 
-守护/自动化场景通常这样接力：在远端主机上 `wave mcp login plane` 拿到 URL，在自己机器的浏览器里打开，登录完成后把回调地址粘回终端——凭据就落在远端主机上。
+参数可以一次做完某个动作：`/mcp enable|disable [<server-name>]`（不带名字作用于全部服务器）、`/mcp reconnect <server-name>`。`disable` 会把 `"disabled": true` 写进该服务器所在的配置文件，之后所有会话都不再连接它；`enable` 删掉这个键并立刻连接一次。`Disconnect` 只是本会话的断开，配置不动，下次会话照常连接。
+
+浏览器在另一台机器上时这样接力：在面板里复制链接，到那台机器的浏览器里打开，登录完成后把地址栏里的回调地址粘贴回面板——凭据落在跑会话的这台机器上。
 
 ### 7.8 插件系统 {#plugin}
 

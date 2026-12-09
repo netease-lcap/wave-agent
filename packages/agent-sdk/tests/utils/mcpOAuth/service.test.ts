@@ -444,7 +444,7 @@ describe("McpOAuthService login", () => {
     // It says what is unknown and how to force a real login, instead of quietly
     // claiming the token is known-good.
     expect(result.note).toContain("没有给出到期时间");
-    expect(result.note).toContain("wave mcp logout plane");
+    expect(result.note).toContain("先清除这台服务器的本机凭据");
     expect(owned.authState("plane").pending).toBe(false);
     await owned.close();
   });
@@ -552,8 +552,8 @@ describe("McpOAuthService login", () => {
 describe("McpOAuthService pending flow lifecycle", () => {
   it("drops a pending flow once the server is connected anyway", async () => {
     // The credentials work, so an authorization this process still believes is
-    // pending was completed elsewhere (`wave mcp login` in another process) or is
-    // obsolete — keeping it paints a live connection as "needs authorization".
+    // pending was completed elsewhere (another process) or is obsolete — keeping
+    // it paints a live connection as "needs authorization".
     await pendingFlow(service, "state-1");
     expect(service.authState("plane").pending).toBe(true);
 
@@ -674,8 +674,9 @@ describe("McpOAuthService without a callback port", () => {
 describe("McpOAuthService credential persistence", () => {
   it("holds a dial to the in-memory copy, and fails the login that promised a file", async () => {
     // A read-only HOME must not kill a dial: the session keeps the credential in
-    // memory instead of dying inside the authorization flow. `wave mcp login` makes
-    // the opposite promise — the token is on disk — so it hears the failure.
+    // memory instead of dying inside the authorization flow. An explicit
+    // authorization makes the opposite promise — the token is on disk — so it
+    // hears the failure.
     const dialProvider = await service.prepare("plane", SERVER_URL);
     const loginProvider = await service.prepare(
       "plane",

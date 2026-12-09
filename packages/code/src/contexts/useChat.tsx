@@ -238,6 +238,13 @@ export interface ChatContextType {
   mcpServers: McpServerStatus[];
   connectMcpServer: (serverName: string) => Promise<boolean>;
   disconnectMcpServer: (serverName: string) => Promise<boolean>;
+  /** Stop and dial again (the panel's `Reconnect`). */
+  reconnectMcpServer: (serverName: string) => Promise<boolean>;
+  /** Switch a server on/off for good, writing `disabled` into its config. */
+  setMcpServerEnabled: (
+    serverName: string,
+    enabled: boolean,
+  ) => Promise<{ ok: boolean; error?: string }>;
   /** Authenticate / re-authenticate: forget the stored token, start a flow. */
   reauthorizeMcpServer: (serverName: string) => Promise<boolean>;
   /** Finish a running flow with a pasted callback URL (or a bare code). */
@@ -1991,6 +1998,22 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({
     return (await agentRef.current?.disconnectMcpServer(serverName)) ?? false;
   }, []);
 
+  const reconnectMcpServer = useCallback(async (serverName: string) => {
+    return (await agentRef.current?.reconnectMcpServer(serverName)) ?? false;
+  }, []);
+
+  const setMcpServerEnabled = useCallback(
+    async (serverName: string, enabled: boolean) => {
+      return (
+        (await agentRef.current?.setMcpServerEnabled(serverName, enabled)) ?? {
+          ok: false,
+          error: "会话还没有准备好",
+        }
+      );
+    },
+    [],
+  );
+
   // Authorization actions the MCP panel drives in place (spec ecosystem/mcp.md
   // 场景 28). All three are plain Agent calls: the panel owns the interaction,
   // the SDK owns the flow and the credential file, so there is no second
@@ -2317,6 +2340,8 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({
     mcpServers: mcpServerStatuses,
     connectMcpServer,
     disconnectMcpServer,
+    reconnectMcpServer,
+    setMcpServerEnabled,
     reauthorizeMcpServer,
     completeMcpAuthorization,
     clearMcpAuthorization,

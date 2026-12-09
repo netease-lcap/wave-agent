@@ -186,7 +186,7 @@ export class McpOAuthService {
     this.store = new McpOAuthStore(options.storePath, options.logger);
   }
 
-  /** Where credentials live — for `wave mcp logout` and for tests. */
+  /** Where credentials live — for `clear()` and for tests. */
   get storePath(): string {
     return this.store.path;
   }
@@ -205,8 +205,8 @@ export class McpOAuthService {
     client?: McpOAuthClientConfig,
     /**
      * `persistStrictly`: fail when the credential file cannot be written.
-     * `wave mcp login` asks for it (it promises a saved token); a dial does not,
-     * because a read-only HOME must not kill the dial.
+     * The panel's authorize action asks for it (it promises a saved token); a
+     * dial does not, because a read-only HOME must not kill the dial.
      */
     options: { persistStrictly?: boolean } = {},
   ): Promise<WaveOAuthProvider | undefined> {
@@ -282,8 +282,8 @@ export class McpOAuthService {
    * Forget any flow this process is waiting on for `serverName`.
    *
    * Called when a dial succeeds: the credentials work, so an authorization this
-   * process still believes is pending was completed elsewhere (`wave mcp login`
-   * in another process) or is simply obsolete, and keeping it would paint the
+   * process still believes is pending was completed elsewhere (another process)
+   * or is simply obsolete, and keeping it would paint the
    * live connection as "needs authorization" later.
    */
   clearPending(serverName: string): void {
@@ -346,8 +346,8 @@ export class McpOAuthService {
   }
 
   /**
-   * Run the whole flow once, for `wave mcp login`: authorize if needed, then wait
-   * for the callback (or a pasted code).
+   * Run the whole flow once, for the panel's authorize action: authorize if
+   * needed, then wait for the callback (or a pasted code).
    */
   async login(options: McpOAuthLoginOptions): Promise<McpOAuthLoginResult> {
     const {
@@ -364,8 +364,8 @@ export class McpOAuthService {
       persistStrictly: true,
     });
     if (!provider) {
-      // Same copy as the status path: one explanation of the one cause, whether
-      // the user started this from the panel or from `wave mcp login`.
+      // Same copy as the status path: one explanation of the one cause, however
+      // this flow was started.
       return {
         ok: false,
         error:
@@ -412,7 +412,7 @@ export class McpOAuthService {
           return {
             ok: true,
             alreadyAuthorized: true,
-            note: `服务器 ${serverName} 在本机已有凭据，但授权服务器没有给出到期时间、也没有 refresh token，无法判断它是否仍然有效，所以这次没有重新打开浏览器。如果服务器已经在拒绝它：先执行 wave mcp logout ${serverName}，再重新登录。`,
+            note: `服务器 ${serverName} 在本机已有凭据，但授权服务器没有给出到期时间、也没有 refresh token，无法判断它是否仍然有效，所以这次没有重新打开浏览器。如果服务器已经在拒绝它：先清除这台服务器的本机凭据，再重新授权。`,
           };
         }
       }
@@ -497,7 +497,7 @@ export class McpOAuthService {
    * remove, so it happens first. It is also strictly best-effort — a server that
    * publishes no `revocation_endpoint`, or refuses the call, leaves the local
    * clear as the only real outcome, and `revoked: false` plus `note` is how the
-   * callers (panel, `wave mcp logout`) avoid claiming more than that.
+   * callers (panel, settings page) avoid claiming more than that.
    */
   async clear(
     serverName: string,
@@ -833,7 +833,7 @@ export class McpOAuthService {
    * Wait for the flow this call started — that one, not "whatever this server has
    * pending when the timer fires".
    *
-   * A second login (the panel and `wave mcp login`, or two of either) supersedes
+   * A second login (two panel presses, or a dial and a panel press) supersedes
    * the first flow, and the newer one has somebody else waiting behind a URL they
    * may already have open. Ending *that* flow because an older waiter's deadline
    * passed revoked a link nobody had finished with yet.

@@ -63,6 +63,13 @@ export interface InputBoxProps {
   mcpServers?: McpServerStatus[];
   connectMcpServer?: (serverName: string) => Promise<boolean>;
   disconnectMcpServer?: (serverName: string) => Promise<boolean>;
+  /** Stop and dial again (the panel's `Reconnect`). */
+  reconnectMcpServer?: (serverName: string) => Promise<boolean>;
+  /** Switch a server on/off for good, writing `disabled` into its config. */
+  setMcpServerEnabled?: (
+    serverName: string,
+    enabled: boolean,
+  ) => Promise<{ ok: boolean; error?: string }>;
   /** 面板内授权：发起/重新发起、粘贴回调、清除（spec ecosystem/mcp.md 场景 28）。 */
   reauthorizeMcpServer?: (serverName: string) => Promise<boolean>;
   completeMcpAuthorization?: (
@@ -94,6 +101,11 @@ export const InputBox: React.FC<InputBoxProps> = ({
   mcpServers = [],
   connectMcpServer = async () => false,
   disconnectMcpServer = async () => false,
+  reconnectMcpServer = async () => false,
+  setMcpServerEnabled = async () => ({
+    ok: false,
+    error: "会话还没有准备好",
+  }),
   reauthorizeMcpServer = async () => false,
   completeMcpAuthorization = async () => false,
   clearMcpAuthorization = async () => ({
@@ -193,6 +205,7 @@ export const InputBox: React.FC<InputBoxProps> = ({
     // Task/MCP Manager
     showBackgroundTaskManager,
     showMcpManager,
+    mcpManagerIntent,
     showAgentsManager,
     showRewindManager,
     showResumeSelector,
@@ -470,10 +483,13 @@ export const InputBox: React.FC<InputBoxProps> = ({
           onCancel={() => setShowMcpManager(false)}
           servers={mcpServers}
           onConnectServer={connectMcpServer}
+          onReconnectServer={reconnectMcpServer}
           onDisconnectServer={disconnectMcpServer}
+          onSetServerEnabled={setMcpServerEnabled}
           onAuthorizeServer={reauthorizeMcpServer}
           onCompleteAuthorization={completeMcpAuthorization}
           onClearAuthorization={clearMcpAuthorization}
+          intent={mcpManagerIntent}
         />
       )}
 

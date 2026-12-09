@@ -21,8 +21,8 @@
  *   moved aside rather than ignored, because the next write would otherwise
  *   overwrite bytes that may be the only copy of a refresh token.
  * - A **failed write is an error**, not a log line. Silently answering "saved"
- *   for a token that never reached the disk turns `wave mcp login` into a lie
- *   and a logout into a no-op users cannot see (spec ecosystem/mcp.md 场景 27).
+ *   for a token that never reached the disk turns an authorization into a lie
+ *   and a clear into a no-op users cannot see (spec ecosystem/mcp.md 场景 27).
  */
 
 import { promises as fs } from "fs";

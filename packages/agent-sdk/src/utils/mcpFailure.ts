@@ -166,9 +166,9 @@ export function classifyMcpFailure(
       codeOf(link) === 403 ||
       // The SDK's own 401 class. It sets neither `name` nor `code`
       // (`client/auth.js:7` in 1.29.0 — the constructor only calls `super()`), so
-      // identity is the only thing that catches it: a real-machine dial after
-      // `wave mcp logout` threw exactly this and was bucketed as `other`, which
-      // cost the panel its "needs authorization" state.
+      // identity is the only thing that catches it: a real-machine dial after the
+      // stored credentials were cleared threw exactly this and was bucketed as
+      // `other`, which cost the panel its "needs authorization" state.
       link instanceof UnauthorizedError ||
       nameOf(link) === "UnauthorizedError" ||
       /\(HTTP 40[13]\)/.test(messageOf(link)),

@@ -588,7 +588,7 @@ describe("WaveOAuthProvider", () => {
       await expect(provider.tokens()).resolves.toBeUndefined();
     });
 
-    it("fails loudly for `wave mcp login`, which promises a saved token", async () => {
+    it("fails loudly for an explicit authorization, which promises a saved token", async () => {
       const provider = makeProvider({ persistStrictly: true });
       breakDisk();
 
