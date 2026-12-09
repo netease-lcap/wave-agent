@@ -994,14 +994,6 @@ html[data-host="desktop"][data-theme="dark"] .artifacts-file-icon {
   flex: 1 1 auto;
 }
 
-.artifacts-danger-link {
-  border: none;
-  background: transparent;
-  color: #d93025;
-  font-size: 12px;
-  cursor: pointer;
-}
-
 .artifacts-form {
   display: flex;
   flex-direction: column;
@@ -1478,7 +1470,7 @@ html[data-host="desktop"][data-theme="dark"] .artifacts-file-icon {
   white-space: normal;
 }
 
-/* 页面内轻提示（链接已复制 / 撤销发布 / 已重命名…）。
+/* 页面内轻提示（链接已复制 / 创作已删除 / 已重命名…）。
    设计师 2026-10-23 预览评论：点 `div.artifacts-toast`「链接已复制」——
    「复制链接成功的提示应该出现在顶部用绿色的成功提示」。
    改前：右下角固定（right/bottom 24）、深色半透明底 rgba(32,35,40,.92) + 白字、

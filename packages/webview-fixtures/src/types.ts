@@ -2047,9 +2047,9 @@ export interface DesktopArtifactMembersMessage
   authRequired?: boolean;
 }
 
-/** 撤销发布结果（`desktopArtifactRevoke`）。 */
-export interface DesktopArtifactRevokeMessage extends HostToWebviewMessageBase {
-  command: "desktopArtifactRevoke";
+/** 永久删除结果（`desktopArtifactDelete`）：服务端整篇硬删除，成功后该行不再存在。 */
+export interface DesktopArtifactDeleteMessage extends HostToWebviewMessageBase {
+  command: "desktopArtifactDelete";
   requestId: string;
   slug: string;
   ok?: boolean;
@@ -2337,7 +2337,7 @@ export type HostToWebviewMessage =
   | DesktopArtifactShareViewMessage
   | DesktopArtifactShareSaveMessage
   | DesktopArtifactMembersMessage
-  | DesktopArtifactRevokeMessage;
+  | DesktopArtifactDeleteMessage;
 
 /**
  * Reply-to 消息归属键注册表（契约锁，见文件头部「归属契约」）。
@@ -2437,7 +2437,7 @@ type ReplyAttribution = {
   desktopArtifactShareView: "requestId";
   desktopArtifactShareSave: "requestId";
   desktopArtifactMembersSearch: "requestId";
-  desktopArtifactRevoke: "requestId";
+  desktopArtifactDelete: "requestId";
   // 远控页「新建会话」的最近目录：弹窗每打开一次问一次，晚到的旧回复不得盖掉
   // 新的一次（列表本身很短，这里只要求归属键在）。
   recentWorkdirsResponse: "requestId";
@@ -2531,7 +2531,7 @@ export const replyAttributionLocked = {
   desktopArtifactShareView: true,
   desktopArtifactShareSave: true,
   desktopArtifactMembersSearch: true,
-  desktopArtifactRevoke: true,
+  desktopArtifactDelete: true,
   recentWorkdirsResponse: true,
   imagePreviewResponse: true,
   workflowAgentActivity: true,

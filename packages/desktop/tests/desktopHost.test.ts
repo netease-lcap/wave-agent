@@ -137,7 +137,7 @@ const h = vi.hoisted(() => ({
       case "artifactGalleryList":
       case "artifactShareView":
       case "artifactShareSave":
-      case "artifactRevoke":
+      case "artifactDelete":
       case "artifactMembersSearch":
         return (
           h.artifactResponses.get(method) ?? {
@@ -17877,7 +17877,7 @@ describe("创作集（desktop-artifacts）", () => {
       ok: true,
       data: { members: [{ userId: "u1", email: "x@corp.com" }] },
     });
-    h.artifactResponses.set("artifactRevoke", {
+    h.artifactResponses.set("artifactDelete", {
       ok: false,
       error: "not found",
       notFound: true,
@@ -17895,11 +17895,11 @@ describe("创作集（desktop-artifacts）", () => {
     });
 
     await host.handleWebviewMessage({
-      command: "desktopArtifactRevoke",
+      command: "desktopArtifactDelete",
       requestId: "rv-1",
       slug: "a",
     });
-    expect(sent("desktopArtifactRevoke").at(-1)).toMatchObject({
+    expect(sent("desktopArtifactDelete").at(-1)).toMatchObject({
       requestId: "rv-1",
       slug: "a",
       notFound: true,
