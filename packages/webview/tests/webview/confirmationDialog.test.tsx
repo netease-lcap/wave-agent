@@ -21,14 +21,6 @@ describe("Confirmation Dialog", () => {
     vi.clearAllMocks();
   });
 
-  // 「更多允许选项」下拉（spec ui/confirm-ui.md「确认操作面板按钮布局」场景 4）：
-  // 放宽档（跳过权限确认 / 允许本会话编辑某目录 / 不再询问 / 自动接受后续修改）只在
-  // 菜单展开时才挂进 DOM，所以断言它们之前先点开 ▾；没有放宽档的卡不渲染这颗键。
-  const openMoreMenu = () => {
-    const toggle = screen.getByTestId("confirmation-more-toggle");
-    fireEvent.click(toggle);
-  };
-
   it("should show compact confirmation dialog for ExitPlanMode without inline plan preview", async () => {
     renderChatAppInTurn();
 
@@ -58,9 +50,8 @@ describe("Confirmation Dialog", () => {
     const applyBtn = document.querySelector(".confirmation-btn-apply");
     expect(applyBtn).toHaveTextContent("批准并继续");
     // 放宽档在「更多允许选项」菜单里（spec「确认操作面板按钮布局」场景 4）
-    openMoreMenu();
     expect(
-      screen.getByRole("menuitem", { name: "批准并自动接受后续修改" }),
+      screen.getByRole("button", { name: "批准并自动接受后续修改" }),
     ).toBeInTheDocument();
   });
 
@@ -92,11 +83,13 @@ describe("Confirmation Dialog", () => {
     // Verify buttons are present
     const applyBtn = document.querySelector(".confirmation-btn-apply");
     expect(applyBtn).toHaveTextContent("批准并继续");
-    // 否决是操作条最左那颗「拒绝」；审批卡不再有右上角关闭键（卡长在消息流里，
-    // 那颗叉读起来是「删除这条消息」，CC 桌面端审批卡同样是操作条里的 Deny）。
-    const rejectBtn = document.querySelector(".confirmation-btn-reject");
-    expect(rejectBtn).toHaveTextContent("拒绝");
-    expect(document.querySelector(".confirmation-close-btn")).toBeNull();
+    // 否决是卡片右上角的关闭键（四类卡统一，spec「确认操作面板按钮布局」场景 1）；
+    // 操作条上没有「拒绝」。
+    expect(document.querySelector(".confirmation-btn-reject")).toBeNull();
+    expect(document.querySelector(".confirmation-close-btn")).toHaveAttribute(
+      "aria-label",
+      "关闭",
+    );
 
     // 卡片在流里、输入框常驻可用（spec ui/confirm-ui.md「确认卡长在消息流里」
     // 场景 3）：确认期间还能继续打字、继续排队。
@@ -143,23 +136,25 @@ describe("Confirmation Dialog", () => {
     // up, in this pane or a sibling one.
     expect(document.activeElement).toBe(initialFocus);
 
-    // DOM order matches the visual left-to-right order: [拒绝] [批准并继续] [▾]
-    // （spec「确认操作面板按钮布局」场景 1/2）。允许侧的其余档位收在 ▾ 的菜单
-    // 里，所以这一行只有这三颗；安全侧的否决最先可达、批准类收尾，与 CC
-    // 桌面端审批卡（Deny / Allow once + More allow options ▾）同序。
+    // DOM order matches the visual left-to-right order（spec「确认操作面板按钮布局」
+    // 场景 1/2）：[提供反馈] → 放宽档（平铺）→ [批准并继续]。否决在右上角的
+    // 关闭键里，操作条上没有「拒绝」，也不再有任何 ▾ 下拉。
     const actionBar = document.querySelector(".confirmation-actions")!;
     const buttons = Array.from(
       actionBar.querySelectorAll<HTMLButtonElement>("button:not([disabled])"),
     );
-    expect(buttons[0]).toHaveClass("confirmation-btn-reject");
-    expect(buttons[0]).toHaveTextContent("拒绝");
-    const primary = buttons[1]!;
+    expect(buttons[0]).toHaveClass("confirmation-btn-feedback");
+    expect(buttons[0]).toHaveTextContent("提供反馈");
+    const primary = buttons[buttons.length - 1]!;
     expect(primary).toHaveClass("confirmation-btn-apply");
     expect(primary).toHaveTextContent("批准并继续");
-    const moreToggle = buttons[2]!;
-    expect(moreToggle).toHaveAttribute("aria-haspopup", "menu");
-    expect(moreToggle).toHaveAttribute("aria-label", "更多允许选项");
-    expect(buttons).toHaveLength(3);
+    expect(
+      buttons.filter((b) => b.classList.contains("confirmation-btn-auto"))
+        .length,
+    ).toBeGreaterThan(0);
+    expect(
+      document.querySelector('[data-testid="confirmation-more-toggle"]'),
+    ).toBeNull();
   });
 
   it("should send approval response when clicking apply button", async () => {
@@ -536,12 +531,8 @@ describe("Confirmation Dialog", () => {
       "批准并继续",
     );
 
-    // 放宽档收在「更多允许选项」菜单里：收起时不在 DOM，点开 ▾ 才是菜单项
-    expect(
-      screen.queryByText("是，且不再询问：mcp__fetch__web_fetch"),
-    ).not.toBeInTheDocument();
-    openMoreMenu();
-    const autoBtn = screen.getByRole("menuitem", {
+    // 放宽档平铺在操作条里（不再收进 ▾ 菜单），一渲染就在 DOM 里
+    const autoBtn = screen.getByRole("button", {
       name: "是，且不再询问：mcp__fetch__web_fetch",
     });
 
@@ -708,8 +699,7 @@ describe("Confirmation Dialog", () => {
       });
     });
 
-    openMoreMenu();
-    const bypassBtn = screen.queryByRole("menuitem", {
+    const bypassBtn = screen.queryByRole("button", {
       name: "是，并跳过权限确认",
     });
     expect(bypassBtn).toBeInTheDocument();
@@ -748,8 +738,7 @@ describe("Confirmation Dialog", () => {
       });
     });
 
-    openMoreMenu();
-    const bypassBtn = screen.queryByRole("menuitem", {
+    const bypassBtn = screen.queryByRole("button", {
       name: "是，并跳过权限确认",
     });
     expect(bypassBtn).toBeInTheDocument();
@@ -797,9 +786,8 @@ describe("Confirmation Dialog", () => {
       "Get-ChildItem -Recurse -Filter *.ts",
     );
 
-    openMoreMenu();
     const autoButton = Array.from(
-      document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
+      document.querySelectorAll<HTMLButtonElement>(".confirmation-btn-auto"),
     ).find((b) => b.textContent?.includes("不再询问：Get-ChildItem"))!;
     expect(autoButton).toBeInTheDocument();
 
@@ -833,9 +821,8 @@ describe("Confirmation Dialog", () => {
     expect(
       screen.queryByText("是，且在此工作目录下不再询问此命令"),
     ).not.toBeInTheDocument();
-    openMoreMenu();
     expect(
-      screen.getByRole("menuitem", { name: "是，并跳过权限确认" }),
+      screen.getByRole("button", { name: "是，并跳过权限确认" }),
     ).toBeInTheDocument();
   });
 
@@ -881,8 +868,7 @@ describe("Confirmation Dialog", () => {
     // The auto-accept button is hidden out-of-zone, but the add-directory option
     // names the target's last path segment.
     expect(screen.queryByText("是，且自动接受修改")).not.toBeInTheDocument();
-    openMoreMenu();
-    const addDirBtn = screen.getByRole("menuitem", {
+    const addDirBtn = screen.getByRole("button", {
       name: "是，且允许本会话编辑 project/",
     });
 
@@ -973,9 +959,8 @@ describe("Confirmation Dialog", () => {
     });
 
     expect(document.querySelector(".confirmation-dialog")).toBeInTheDocument();
-    openMoreMenu();
     expect(
-      screen.getByRole("menuitem", { name: "是，并跳过权限确认" }),
+      screen.getByRole("button", { name: "是，并跳过权限确认" }),
     ).toBeInTheDocument();
   });
 });

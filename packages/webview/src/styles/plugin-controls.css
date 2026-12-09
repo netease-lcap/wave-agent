@@ -224,7 +224,8 @@
   .confirm-dialog-btn-confirm,
 :root[data-host="editor"]:not([data-remote-page])
   body:is(.vscode-high-contrast, .vscode-high-contrast-light)
-  .confirmation-btn-reject,
+  .confirmation-btn-auto,
+.confirmation-btn-reject,
 :root[data-host="editor"]:not([data-remote-page])
   body:is(.vscode-high-contrast, .vscode-high-contrast-light)
   .confirmation-btn-secondary,
@@ -354,47 +355,8 @@
   background: var(--ccp-action-primary-active);
 }
 
-/* 「更多允许选项」下拉键（spec ui/confirm-ui.md 场景 1/4）：与主按钮同填充、
- * 同圆角，左两角切平贴在主按钮右缘；菜单用 editor 端的 popover 档。 */
-[data-host="editor"]:not([data-remote-page]) .confirmation-more-btn {
-  height: auto;
-  min-height: 32px;
-  border-radius: 0 8px 8px 0;
-  color: var(--ccp-action-primary-text);
-  background: var(--ccp-action-primary);
-}
-
-[data-host="editor"]:not([data-remote-page])
-  .confirmation-more-btn:hover:not(:disabled) {
-  background: var(--ccp-action-primary-hover);
-}
-
-[data-host="editor"]:not([data-remote-page])
-  .confirmation-actions:has(.confirmation-more)
-  .confirmation-btn-apply {
-  border-top-right-radius: 0;
-  border-bottom-right-radius: 0;
-}
-
-[data-host="editor"]:not([data-remote-page]) .confirmation-more-menu {
-  border-radius: 8px;
-  border-color: var(--ccp-secondary-border);
-  background: var(--vscode-menu-background);
-}
-
-[data-host="editor"]:not([data-remote-page]) .confirmation-more-item {
-  font-family: inherit;
-  font-size: var(--ccp-ui-size);
-  line-height: var(--ccp-ui-line);
-  font-weight: 400;
-  color: var(--ccp-text);
-}
-
-[data-host="editor"]:not([data-remote-page]) .confirmation-more-item:hover {
-  background: var(--ccp-secondary-hover-bg);
-}
-
 /* ── Secondary: transparent + border; form row 32 / row tool 28 ───────────── */
+[data-host="editor"]:not([data-remote-page]) .confirmation-btn-auto,
 [data-host="editor"]:not([data-remote-page]) .confirmation-btn-reject,
 [data-host="editor"]:not([data-remote-page]) .confirmation-btn-secondary {
   height: auto;
@@ -434,7 +396,8 @@
 }
 
 [data-host="editor"]:not([data-remote-page])
-  .confirmation-btn-reject:hover:not(:disabled),
+  .confirmation-btn-auto:hover:not(:disabled),
+.confirmation-btn-reject:hover:not(:disabled),
 [data-host="editor"]:not([data-remote-page])
   .confirmation-btn-secondary:hover:not(:disabled),
 [data-host="editor"]:not([data-remote-page])
@@ -445,7 +408,8 @@
 }
 
 [data-host="editor"]:not([data-remote-page])
-  .confirmation-btn-reject:active:not(:disabled),
+  .confirmation-btn-auto:active:not(:disabled),
+.confirmation-btn-reject:active:not(:disabled),
 [data-host="editor"]:not([data-remote-page])
   .confirmation-btn-secondary:active:not(:disabled),
 [data-host="editor"]:not([data-remote-page])
@@ -473,6 +437,31 @@
 
 [data-host="editor"]:not([data-remote-page])
   .settings-back:active:not(:disabled) {
+  background: var(--ccp-fill-pressed);
+}
+
+/* ── Text buttons: settings back / confirmation feedback ─────────────────── */
+[data-host="editor"]:not([data-remote-page]) .settings-back,
+[data-host="editor"]:not([data-remote-page]) .confirmation-btn-feedback {
+  height: auto;
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: var(--ccp-text);
+}
+
+[data-host="editor"]:not([data-remote-page])
+  .settings-back:hover:not(:disabled),
+[data-host="editor"]:not([data-remote-page])
+  .confirmation-btn-feedback:hover:not(:disabled) {
+  background: var(--ccp-fill-hover);
+}
+
+[data-host="editor"]:not([data-remote-page])
+  .settings-back:active:not(:disabled),
+[data-host="editor"]:not([data-remote-page])
+  .confirmation-btn-feedback:active:not(:disabled) {
   background: var(--ccp-fill-pressed);
 }
 

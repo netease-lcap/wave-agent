@@ -49,11 +49,9 @@ describe("EnterPlanMode Confirmation Dialog", () => {
       });
     });
 
-    // EnterPlanMode 没有任何「放宽」档 ⇒ 连「更多允许选项」下拉键都不渲染
+    // EnterPlanMode 没有任何「放宽」档 ⇒ 操作条上一颗 `.confirmation-btn-auto` 都没有
     // （spec「确认操作面板按钮布局」场景 4）。
-    expect(
-      document.querySelector('[data-testid="confirmation-more-toggle"]'),
-    ).not.toBeInTheDocument();
+    expect(document.querySelectorAll(".confirmation-btn-auto")).toHaveLength(0);
   });
 
   it("should send plan mode permission on approve", async () => {

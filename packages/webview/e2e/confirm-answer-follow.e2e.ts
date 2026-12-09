@@ -65,6 +65,25 @@ const geometry = (page: Page) =>
     };
   });
 
+/**
+ * 「回到最新」入口的显隐是在 scroll / 内容变化里重算的：卡摘掉那一帧
+ * `scrollHeight` 先落回去（`waitForBottom` 就此返回），收回入口是下一帧的事
+ * （实测 ≤ 50ms，无滚动事件时靠 `totalSize` 的 layout 期对账）。落地那一刻直接
+ * 断言 `data-visible` 会随调度抖动：本用例在 HEAD 上 20 跑 7 红、改动后 8 红，
+ * 全是这一档，所以这里等它收回。
+ */
+const waitForJumpHidden = (page: Page) =>
+  page.waitForFunction(
+    () =>
+      (
+        document.querySelector(
+          '[data-testid="jump-to-bottom-layer"]',
+        ) as HTMLElement | null
+      )?.dataset.visible === "false",
+    undefined,
+    { timeout: 3000 },
+  );
+
 const waitForBottom = (page: Page) =>
   page.waitForFunction(
     () => {
@@ -130,7 +149,8 @@ test.describe("answering a confirmation dialog re-arms bottom follow", () => {
     expect(landed.hasDialog).toBe(false);
     // 列表高度不再变（卡在流里，不挤列表），变的是被滚走的那段内容。
     expect(Math.abs(landed.clientHeight - parked.clientHeight)).toBeLessThan(2);
-    expect(landed.jumpVisible).toBe(false);
+    await waitForJumpHidden(webviewPage);
+    expect((await geometry(webviewPage)).jumpVisible).toBe(false);
 
     // 而且真的重新钉上了：这一轮后续的内容继续把视口带到底部。
     const next = buildHistory(60);
@@ -163,6 +183,7 @@ test.describe("answering a confirmation dialog re-arms bottom follow", () => {
     await waitForBottom(webviewPage);
     const landed = await geometry(webviewPage);
     expect(landed.hasDialog).toBe(false);
-    expect(landed.jumpVisible).toBe(false);
+    await waitForJumpHidden(webviewPage);
+    expect((await geometry(webviewPage)).jumpVisible).toBe(false);
   });
 });
