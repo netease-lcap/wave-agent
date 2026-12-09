@@ -53,6 +53,16 @@ interface TooltipProps {
    */
   anchorRef?: RefObject<HTMLElement>;
   /**
+   * 只在「放不下」时才弹：这个元素承担溢出判据（`scrollWidth > clientWidth`），
+   * 量下来完整显示就直接不弹。给「气泡补的就是触发元素自己那行被省略的文字」的
+   * 调用点用 —— 口径照 CC 桌面端的会话标题气泡（卷 A shared-18-B81GVIH5.js:1636
+   * 的 `CE`）：那里溢出判定为假时 `content` 直接是 `undefined`，气泡不挂。
+   *
+   * 这类气泡**不挂 `aria-describedby`**：内容与触发元素已可读的文本重合，关联上去
+   * 等于让读屏把同一个标题念两遍（CC 的 tooltip 也没有 id、触发元素无 `aria-*`）。
+   */
+  truncatedRef?: RefObject<HTMLElement | null>;
+  /**
    * 只借这个元素的**右缘**当水平锚点，垂直方向仍按触发元素居中（`position="right"`
    * 专用）。
    *
@@ -96,6 +106,7 @@ export const Tooltip: React.FC<TooltipProps> = ({
   keyboardFocusOnly = false,
   anchorRef,
   rightEdgeRef,
+  truncatedRef,
   portal = false,
   forceVisible = false,
 }) => {
@@ -253,6 +264,27 @@ export const Tooltip: React.FC<TooltipProps> = ({
     };
   }, [shown, disabled, calculatePosition]);
 
+  // 气泡尺寸变化时重新定位（对齐 CC 的 floating-ui `autoUpdate`：它用
+  // ResizeObserver 同时观测参考元素与浮层，任一尺寸变动就重算）。会撞上的场景：
+  // 气泡里长标题折成两三行、字体加载完宽度变化、触发元素被容器挤窄 —— 只量一次的
+  // 落点会停在旧位置。
+  useEffect(() => {
+    if (!shown || disabled) return;
+    if (typeof ResizeObserver === "undefined") return;
+    let raf = 0;
+    const ro = new ResizeObserver(() => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(calculatePosition);
+    });
+    if (tooltipRef.current) ro.observe(tooltipRef.current);
+    const anchor = anchorRef?.current ?? containerRef.current;
+    if (anchor) ro.observe(anchor);
+    return () => {
+      cancelAnimationFrame(raf);
+      ro.disconnect();
+    };
+  }, [shown, disabled, calculatePosition, anchorRef]);
+
   // When disabled, render children without tooltip wrapper
   if (disabled) {
     return children;
@@ -260,6 +292,9 @@ export const Tooltip: React.FC<TooltipProps> = ({
 
   const handleShow = () => {
     if (!canHover) return;
+    // 放不下才弹：完整显示、或元素还没挂 / 还没布局（量出 0 宽）时都不显示。
+    const fitEl = truncatedRef?.current;
+    if (fitEl && fitEl.scrollWidth <= fitEl.clientWidth + 1) return;
     setIsVisible(true);
     // Calculate position after tooltip is rendered
     requestAnimationFrame(calculatePosition);
@@ -299,9 +334,13 @@ export const Tooltip: React.FC<TooltipProps> = ({
       onBlur={handleHide}
       ref={containerRef}
     >
-      {React.cloneElement(children, {
-        "aria-describedby": id,
-      })}
+      {/* 溢出气泡的内容与触发元素自己的可见文本重合（truncatedRef），挂描述只会
+          被读屏念两遍 ⇒ 这类气泡不关联；CC 的溢出气泡同样不进无障碍树。 */}
+      {truncatedRef
+        ? children
+        : React.cloneElement(children, {
+            "aria-describedby": id,
+          })}
       {portal ? createPortal(tooltipBox, document.body) : tooltipBox}
     </span>
   );
