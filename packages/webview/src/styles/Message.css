@@ -269,9 +269,14 @@
    「按钮内衬」。再叠上字形自身的留白（codicon 的 copy 墨迹在 16px 盒里偏左、右空
    2px，repo-forked 左右各 1px，时间「1」左空 0），净差 = 按钮单侧内衬 + 2px。
    补在时间这一侧（它右边没有东西、撑宽不会挤到谁），两侧刻意只按同一份公式算，
-   不写死 6px：换盒档或换字形时跟着 `--message-action-btn-inset` 走。 */
+   不写死 6px：换盒档或换字形时跟着 `--message-action-btn-inset` 走。
+
+   2026-12-09 换字形后又量了一次：复制那颗从 codicon 字形换成官方矢量（墨迹 11 →
+   14，右侧留白 3.25 → 1.82），左边那份缺口自己补上了，原先那 `+2px` 反而把右侧
+   撑宽成 16.75 vs 15。所以只留按钮内衬这一份、把 `+2px` 去掉（实测 15 / 14.75，
+   Δ 0.25 —— 与换字形前同一量级）。 */
 .message-reply-time {
-  margin-left: calc(var(--message-action-btn-inset, 5px) + 2px);
+  margin-left: var(--message-action-btn-inset, 5px);
   font-size: 11px;
   line-height: 16px;
   color: var(--vscode-descriptionForeground);
