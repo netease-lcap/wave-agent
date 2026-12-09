@@ -74,7 +74,9 @@ interface ToolOptions {
 const tool = (name: string, options: ToolOptions = {}): MessageBlock => ({
   type: "tool",
   name,
-  compactParams: options.compactParams ?? `${name} --flag`,
+  // The real formatters never repeat the tool name (`Bash` + `pnpm test`),
+  // so the live row reads "tool name + params".
+  compactParams: options.compactParams ?? "--flag",
   stage: options.stage ?? "end",
   ...(options.success === undefined ? {} : { success: options.success }),
   ...(options.result === undefined ? {} : { result: options.result }),
@@ -178,7 +180,7 @@ describe("MessageList focus view", () => {
       prompt("跑一下测试"),
       assistant("a1", [
         text("先跑一遍", "streaming"),
-        tool("Bash", { stage: "running" }),
+        tool("Bash", { stage: "running", compactParams: "pnpm test" }),
       ]),
     ];
 
@@ -187,12 +189,13 @@ describe("MessageList focus view", () => {
     const frame = view.lastFrame() ?? "";
     // The paragraph being written is not on screen at all — a text block is
     // printed once, when it ends. What the segment is about is the list's one
-    // dynamic row (`Bash`), without a `✻`: that one belongs to the
+    // dynamic row (`Bash pnpm test`, the call's summary — the same string the
+    // webview's card header shows), without a `✻`: that one belongs to the
     // `LoadingIndicator` row below, which keeps the tokens and the abort hint.
     expect(frame).not.toContain("先跑一遍");
     // The live row wears the settled row's marker, so the lead does not jump
     // when the round ends.
-    expect(frame).toContain("● Bash");
+    expect(frame).toContain("● Bash pnpm test");
     expect(frame).not.toContain("✻");
     // Nothing of the segment itself, and no count line: it is still open.
     expect(frame).not.toContain("tool call");
