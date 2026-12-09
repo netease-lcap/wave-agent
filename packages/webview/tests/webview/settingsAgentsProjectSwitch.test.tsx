@@ -55,9 +55,9 @@ async function openSettings() {
   await screen.findByText("管理 CodeWave IDE 的界面、模型和基础行为。");
 }
 
-/** 进入个性化视图并把作用域切到「项目级」。 */
+/** 进入记忆视图并把作用域切到「项目级」。 */
 async function openProjectTab() {
-  fireEvent.click(screen.getByRole("button", { name: "个性化" }));
+  fireEvent.click(screen.getByRole("button", { name: "记忆" }));
   const tab = await screen.findByRole("tab", { name: "项目级" });
   fireEvent.click(tab);
   await screen.findByLabelText("项目级 AGENTS.md 内容");
@@ -72,9 +72,9 @@ function projectRequests(mockVscode: ReturnType<typeof createMockVscode>) {
   );
 }
 
-/** 进入个性化视图并把作用域切到「个人级」（AGENTS.local.md）。 */
+/** 进入记忆视图并把作用域切到「个人级」（AGENTS.local.md）。 */
 async function openLocalTab() {
-  fireEvent.click(screen.getByRole("button", { name: "个性化" }));
+  fireEvent.click(screen.getByRole("button", { name: "记忆" }));
   const tab = await screen.findByRole("tab", { name: "个人级" });
   fireEvent.click(tab);
   await screen.findByLabelText("个人级 AGENTS.md 内容");
@@ -100,7 +100,7 @@ function sentMessages(
 }
 
 /**
- * Bug 回归：desktop 设置页「个性化」项目级 AGENTS.md 编辑器。
+ * Bug 回归：desktop 设置页「记忆」项目级 AGENTS.md 编辑器。
  *
  * 根因 1（读回旧值）：AGENTS.md 内容缓存在 root ChatApp state，只在值为 null
  * 时（设置页首次挂载）才向 host 请求——保存后关闭再打开设置页不重新读取磁盘，
@@ -111,7 +111,7 @@ function sentMessages(
  * 设置页仍显示上一个项目那份文件。与根因 1 同一修复点（逐次打开按当前项目
  * 重读；workdir 归属由 desktopHost 按聚焦 pane 解析，见 desktopHost.test）。
  */
-describe("desktop 设置页「个性化」项目级 AGENTS.md 随项目切换刷新", () => {
+describe("desktop 设置页「记忆」项目级 AGENTS.md 随项目切换刷新", () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });

@@ -11,7 +11,7 @@ import {
  * 拍板「用户偏好即时提交、无保存按钮」）：
  *
  * 设置页此前自己渲染页面内提示（`.settings-save-message` 内联灰字，全局设置 /
- * 个性化 / AGENTS.md 三处）。拍板后改为：写盘结果的用户可见反馈由宿主（桌面
+ * 记忆 / AGENTS.md 三处）。拍板后改为：写盘结果的用户可见反馈由宿主（桌面
  * showToast / VSCE showInformationMessage / JB IdeService.showInfo）给出，webview
  * 只负责 ①发出正确的写盘消息 ②（仅 AGENTS.md 整文件写入）维护「保存中」禁用态并
  * 在 host 回包后复位，**不再渲染任何页面内提示**。本文件驱动真实 settings.js
@@ -151,12 +151,12 @@ test.describe("设置页写盘反馈（settings tab）", () => {
     await expect(webviewPage.getByText(/保存成功/)).toHaveCount(0);
   });
 
-  test("个性化：自动记忆开关拨动即写、轮次失焦写；失败回执后回滚、无页面内错误文案", async ({
+  test("记忆：自动记忆开关拨动即写、轮次失焦写；失败回执后回滚、无页面内错误文案", async ({
     webviewPage,
   }) => {
     await openSettings(webviewPage);
     await webviewPage
-      .getByRole("button", { name: "个性化", exact: true })
+      .getByRole("button", { name: "记忆", exact: true })
       .click();
 
     const toggle = webviewPage.getByLabel("开启自动记忆");
@@ -204,7 +204,7 @@ test.describe("设置页写盘反馈（settings tab）", () => {
   }) => {
     await openSettings(webviewPage);
     await webviewPage
-      .getByRole("button", { name: "个性化", exact: true })
+      .getByRole("button", { name: "记忆", exact: true })
       .click();
     await simulateHostMessage(webviewPage, {
       command: "agentsContentResponse",
@@ -266,7 +266,7 @@ test.describe("设置页写盘反馈（settings tab）", () => {
       settingsState: { workdir: "/work/wave-agent" },
     });
     await webviewPage
-      .getByRole("button", { name: "个性化", exact: true })
+      .getByRole("button", { name: "记忆", exact: true })
       .click();
     await webviewPage.getByRole("tab", { name: "项目级" }).click();
     await simulateHostMessage(webviewPage, {
@@ -316,7 +316,7 @@ test.describe("设置页写盘反馈（settings tab）", () => {
       settingsState: { workdir: "/work/wave-agent" },
     });
     await webviewPage
-      .getByRole("button", { name: "个性化", exact: true })
+      .getByRole("button", { name: "记忆", exact: true })
       .click();
 
     // 三档 tab 排成一行（第三个 tab 不得换行/挤坏布局），宽窄两档都验
@@ -383,14 +383,14 @@ test.describe("设置页写盘反馈（settings tab）", () => {
    *
    * spec memory-management 场景 6：项目级与个人级必须按新项目重新读取，用户级不重读。
    */
-  test("个性化：宿主重推新 workdir 后项目级编辑器作废重读，不停着上一项目的正文", async ({
+  test("记忆：宿主重推新 workdir 后项目级编辑器作废重读，不停着上一项目的正文", async ({
     webviewPage,
   }) => {
     await openSettings(webviewPage, {
       settingsState: { workdir: "/work/project-a" },
     });
     await webviewPage
-      .getByRole("button", { name: "个性化", exact: true })
+      .getByRole("button", { name: "记忆", exact: true })
       .click();
     await webviewPage.getByRole("tab", { name: "项目级" }).click();
 
@@ -449,7 +449,7 @@ test.describe("设置页写盘反馈（settings tab）", () => {
   }) => {
     await openSettings(webviewPage);
     await webviewPage
-      .getByRole("button", { name: "个性化", exact: true })
+      .getByRole("button", { name: "记忆", exact: true })
       .click();
 
     // ① 读取失败：内容为空 + readable: false + error
@@ -517,7 +517,7 @@ test.describe("设置页写盘反馈（settings tab）", () => {
       settingsState: { workdir: "/work/wave-agent" },
     });
     await webviewPage
-      .getByRole("button", { name: "个性化", exact: true })
+      .getByRole("button", { name: "记忆", exact: true })
       .click();
     await webviewPage.getByRole("tab", { name: "项目级" }).click();
     await simulateHostMessage(webviewPage, {

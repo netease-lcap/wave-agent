@@ -60,7 +60,7 @@ const CREDENTIAL_PATTERN =
 
 const VIEWS = [
   "全局设置",
-  "个性化",
+  "记忆",
   "项目设置",
   "技能",
   "子代理",
@@ -153,8 +153,8 @@ test.describe("插件端设置页无凭据输入控件（真 settings bundle）"
     expect(globalSurfaces.inputs.join(" | ")).not.toMatch(CREDENTIAL_PATTERN);
     expect(globalSurfaces.copy.join(" | ")).not.toMatch(CREDENTIAL_PATTERN);
 
-    // 个性化视图（自动记忆 + AGENTS.md 编辑器）同样没有任何凭据输入。
-    await openView(webviewPage, "个性化");
+    // 记忆视图（自动记忆 + AGENTS.md 编辑器）同样没有任何凭据输入。
+    await openView(webviewPage, "记忆");
     const personalization = await collectViewSurfaces(webviewPage);
     expect(personalization.inputs.join(" | ")).not.toMatch(CREDENTIAL_PATTERN);
     expect(personalization.copy.join(" | ")).not.toMatch(CREDENTIAL_PATTERN);

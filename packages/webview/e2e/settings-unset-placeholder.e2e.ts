@@ -56,7 +56,7 @@ test.describe("设置页未设置态与写盘载荷（文件里没有这些键�
       "跟随模型配置（默认 200k）",
     );
 
-    await webviewPage.getByRole("button", { name: "个性化" }).click();
+    await webviewPage.getByRole("button", { name: "记忆" }).click();
     // 布尔开关不做占位态：它的真实默认就是「开」。
     await expect(webviewPage.getByLabel("开启自动记忆")).toBeChecked();
     const frequency = webviewPage.getByLabel("触发记忆提取会话轮次");
@@ -110,11 +110,11 @@ test.describe("设置页未设置态与写盘载荷（文件里没有这些键�
     expect(await allSavePayloads(webviewPage)).toEqual([]);
   });
 
-  test("个性化：只拨开关 → 载荷只有 autoMemoryEnabled（轮次仍处未设置态不写）", async ({
+  test("记忆：只拨开关 → 载荷只有 autoMemoryEnabled（轮次仍处未设置态不写）", async ({
     webviewPage,
   }) => {
     await openSettings(webviewPage, { configurationData: {} });
-    await webviewPage.getByRole("button", { name: "个性化" }).click();
+    await webviewPage.getByRole("button", { name: "记忆" }).click();
 
     // 开关 input 是视觉隐藏的自绘 switch：点可视滑轨切换（与既有 e2e 一致）。
     await webviewPage

@@ -99,7 +99,9 @@ const navigationActions: DesktopAction[] = [
  *  会**编译报错**，不会像手抄两份那样静默漏进面板。 */
 const settingsHints: Record<NavKey, string[]> = {
   global: ["设置", "全局", "settings", "general"],
-  personalization: ["个性化", "customize"],
+  // 视图名 2026-12-09 由「个性化」改为「记忆」（见 SettingsPage 的 NAV_GROUPS），
+  // 旧名留作搜索别名：改名前用过的人继续打「个性化」也能搜到同一项。
+  personalization: ["记忆", "个性化", "memory", "customize"],
   remoteControl: ["远程", "控制", "remote"],
   project: ["项目", "工作目录", "project", "workspace"],
   plugins: ["插件", "plugin", "market", "扩展"],

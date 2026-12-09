@@ -277,7 +277,7 @@
    ② 字重：600 → 500（`--cc-font-weight-medium`，var 带 500 fallback；与同页
       `.settings-section-heading h2` / `.settings-row-copy h3` 的 token 写法一致）。
    字号 20 / 行高 25 / 颜色（1 级 `--vscode-foreground`）/ 盒 712×25 均未动。
-   本条对所有使用 `.settings-page-header` 的设置视图（全局设置 / 个性化 / 项目设置 /
+   本条对所有使用 `.settings-page-header` 的设置视图（全局设置 / 记忆 / 项目设置 /
    插件市场 / 技能 / 子代理 / 钩子 / MCP 服务）统一生效。 */
 .settings-page-header h1 {
   color: var(--vscode-foreground);
@@ -582,7 +582,7 @@
    （浅色块只有 primary / primary-hover），故 fallback 必须写字面量 #111318
    （= skill tokens.css:20 的浅色 active 值），不能回落 hover 色——回落 hover
    会让浅色下的按压态与 hover 无差别（首版就是这么写的，实测按压仍是 #34383F）。
-   作用域为整个 .settings-save-btn 类（含全局设置 / MCP / 钩子 / 个性化 的「保存」），
+   作用域为整个 .settings-save-btn 类（含全局设置 / MCP / 钩子 / 记忆 的「保存」），
    如只想要弹窗内那一颗，说一声收窄。 */
 .settings-save-btn:active:not(:disabled) {
   background: var(--cc-action-primary-active, #111318);

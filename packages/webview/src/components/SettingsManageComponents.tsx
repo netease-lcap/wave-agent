@@ -25,7 +25,7 @@ export interface SettingsTabsProps {
   stripRef?: React.Ref<HTMLDivElement>;
 }
 
-/** 来源 Tab 栏（复用个性化视图的 settings-tabs 样式） */
+/** 来源 Tab 栏（复用记忆视图的 settings-tabs 样式） */
 export const SettingsTabs: React.FC<SettingsTabsProps> = ({
   tabs,
   activeTab,
