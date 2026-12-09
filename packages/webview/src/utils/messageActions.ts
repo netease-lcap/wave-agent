@@ -44,8 +44,10 @@ export function replyTextOf(message: Message): string | null {
  * 2px、行高仍按这一档）。
  *
  * 它是**流内**的一行（`.message-reply-actions`，见 Message.css），所以这 28px 是
- * 真的占在消息盒子里 —— 轮间留白要把它扣掉，否则两段文字的墨迹间距会从 32 变
- * 成 60（MessageList 的 AFTER_TURN_GAP 那段按这个值减）。两端必须同值。
+ * 真的占在消息盒子里（与 CC 桌面端同款：`pt-[4px]` 的流内行 + 容器的 gap）。
+ * 这一行的下内衬因此单独一档（MessageList 的 `AFTER_REPLY_ACTIONS_GAP` = 16）：
+ * 28 归内容高度，16 是按钮底边到下一条消息的呼吸，两者不相减。MessageList 的
+ * `estimate` 按这个值补未挂载行的高度，两处必须同值。
  */
 export const REPLY_ACTIONS_ROW_HEIGHT = 28;
 

@@ -139,6 +139,13 @@ function timelineDotCount(message: MessageType): number {
 /** 一轮结束后到下一轮之间的留白（见 `timelineRuns` 的墨迹口径说明）。 */
 const AFTER_TURN_GAP = 29;
 
+/**
+ * 轮末那一行**带操作条**时，它自己的下内衬。操作条是消息盒子里的流内一行、
+ * 真占 28，所以这一轮是「28 内容 + 16 呼吸」= 44：比整份轮间留白（29 + 28 = 57）
+ * 紧，按钮底边与下一条消息之间又留得下 16px 不贴住。见 `timelineRuns` 尾部注释。
+ */
+const AFTER_REPLY_ACTIONS_GAP = 16;
+
 export const MessageList = forwardRef<
   {
     scrollToBottom: (behavior?: ScrollBehavior) => void;
@@ -370,8 +377,10 @@ export const MessageList = forwardRef<
    *
    * 三条判据（轮末收尾 / 不是在长的那段 / 正文收尾）合起来就是「这一行真会
    * 渲染出操作条」的那一批，只此一份：渲染侧 `showReplyActions` 直接查它，
-   * 几何侧轮间留白也按它扣（操作条是流内的一行、真占高度，见 timelineRuns）。
-   * 两处各算一套的话，「算进去但没渲染」的行会白丢一份留白。
+   * 几何侧两处也查它：`estimate` 按 REPLY_ACTIONS_ROW_HEIGHT 给未挂载的行补这份
+   * 行高（否则滚动中高度会跳）；`timelineRuns` 给这一行换一个下内衬
+   * （AFTER_REPLY_ACTIONS_GAP 16，不是 29）。两处各算一套的话，「算进去但没渲染」
+   * 的行会白丢一份留白。
    */
   const replyToolbarIds = useMemo(() => {
     const ids = new Set<string>();
@@ -579,14 +588,15 @@ export const MessageList = forwardRef<
       }
     });
     flushRun(items.length - 1);
-    // 操作条是消息盒子里的**流内**一行、真占 REPLY_ACTIONS_ROW_HEIGHT：带操作条的
-    // 行把这份高度从轮间留白里扣掉，两段文字的墨迹间距仍是 32（不扣就变 60 ——
-    // 行占的 28 加留白的 29）。判断复用 replyToolbarIds：与「真渲染出操作条」
-    // 的那一批完全同一批，不会出现「扣了留白却没画操作条」的空行。
+    // 带操作条的那一行：下内衬换成 AFTER_REPLY_ACTIONS_GAP（16）。
+    // 既不整份给（29 + 28 = 57，按钮看不见时这一轮比邻轮松一大截），也不从留白里
+    // 扣它的 28（`29 - 28 = 1`，按钮底边紧贴下一条用户消息 —— 2026-12-09 远控页
+    // 真机反馈的那个 bug）。16 是「按钮底边到下一条消息」的呼吸，这一轮总高
+    // 28 + 16 = 44；不带操作条的行（流式中的 live 轮、以工具块收尾的轮）仍是 29。
     items.forEach((item, i) => {
       if (item.kind !== "message") return;
       if (!replyToolbarIds.has(item.message.id)) return;
-      paddings[i] = Math.max(0, (paddings[i] ?? 0) - REPLY_ACTIONS_ROW_HEIGHT);
+      paddings[i] = AFTER_REPLY_ACTIONS_GAP;
     });
     return { classes, paddings };
   }, [items, replyToolbarIds]);

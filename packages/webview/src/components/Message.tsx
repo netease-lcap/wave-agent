@@ -2678,7 +2678,8 @@ export const Message: React.FC<MessageProps> = React.memo(
           <div
             className="message-reply-actions"
             // 这一行是流内的一行、真占高度：28 是**唯一来源**（CSS 只负责内衬
-            // 与显隐），轮间留白按同一个常量扣（见 utils/messageActions）。
+            // 与显隐）。这 28 归内容高度，轮间留白换成 16 的呼吸档、不扣它
+            // （见 MessageList 的 AFTER_REPLY_ACTIONS_GAP）。
             style={{ height: REPLY_ACTIONS_ROW_HEIGHT }}
             data-testid="message-reply-actions"
           >
