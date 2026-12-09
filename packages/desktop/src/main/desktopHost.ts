@@ -873,6 +873,13 @@ export class DesktopHost {
   private static updatePollIntervalMs = 60 * 60 * 1000;
   private updatePollTimer: NodeJS.Timeout | null = null;
 
+  /** 待清理 worktree 的重试周期（spec desktop-sessions.md「删除 worktree 会话失败后的
+   *  自动回收」场景 5/6）：启动后跑一次，之后每 30 分钟。Static so tests can shrink it. */
+  private static worktreeRecoveryIntervalMs = 30 * 60 * 1000;
+  /** 同一条记录两次重试之间的最短间隔（场景 6）。 */
+  private static worktreeRecoveryBackoffMs = 24 * 60 * 60 * 1000;
+  private worktreeRecoveryTimer: NodeJS.Timeout | null = null;
+
   /** Latest panel toggle state reported by each pane's webview (drives the 面板 menu). */
   private panePanelState = new Map<string, PanelKind[]>();
 
@@ -1441,6 +1448,10 @@ export class DesktopHost {
     if (this.updatePollTimer) {
       clearInterval(this.updatePollTimer);
       this.updatePollTimer = null;
+    }
+    if (this.worktreeRecoveryTimer) {
+      clearInterval(this.worktreeRecoveryTimer);
+      this.worktreeRecoveryTimer = null;
     }
   }
 
@@ -5612,6 +5623,22 @@ export class DesktopHost {
         resetSolePane = true;
       }
     }
+    // Write-ahead intent for the session's own worktree (spec desktop-sessions.md
+    //「删除 worktree 会话失败后的自动回收」场景 1): written BEFORE the index entry
+    // disappears and before the (slow) destroy, so quitting mid-flight leaves a
+    // ledger record instead of a directory nothing names. Dropped again below
+    // when the probe finds nothing left to clean.
+    const worktree = entry?.worktree;
+    if (worktree) {
+      this.configStore.beginPendingWorktreeRemoval({
+        host,
+        path: worktree.path,
+        branch: worktree.branch,
+        repoRoot: worktree.repoRoot,
+        hookBased: worktree.hookBased,
+      });
+    }
+
     // Destroy the agent BEFORE removing its worktree directory. The agent's
     // cwd is the worktree path, and Agent.destroy() flushes the session file
     // (which resolves the worktree path via realpath). Previously destroy and
@@ -5681,7 +5708,6 @@ export class DesktopHost {
       }
     }
 
-    const worktree = entry?.worktree;
     if (worktree) {
       // `git worktree remove` on a directory that is already gone fails with
       // "not a working tree" and leaves nothing to clean — the common case
@@ -5709,6 +5735,10 @@ export class DesktopHost {
             hookBased: worktree.hookBased,
           }),
         );
+      } else {
+        // Nothing on disk to clean (场景 10): the intent above has no leftover
+        // to point at, so it must not stay behind as an eternal retry.
+        this.configStore.dropPendingWorktreeRemoval(host, worktree.path);
       }
     }
   }
@@ -6298,7 +6328,16 @@ export class DesktopHost {
     });
   }
 
-  /** Best-effort worktree removal via stdio (FR-053), routed to the entry's host. */
+  /**
+   * Best-effort worktree removal via stdio (FR-053), routed to the entry's host.
+   *
+   * `removed: false` — the RPC answered, the directory is still there (a held
+   * file, a permission problem) — is the case that used to vanish without a
+   * trace: nothing throws, and the index entry that named this path is already
+   * gone. Both failure shapes now land in the pending-removal ledger and are
+   * retried by `retryPendingWorktreeRemovals()` (spec desktop-sessions.md
+   * 「删除 worktree 会话失败后的自动回收」场景 2/3).
+   */
   private async removeWorktree(
     host: string,
     params: {
@@ -6309,16 +6348,109 @@ export class DesktopHost {
     },
   ): Promise<void> {
     try {
-      await this.utilityClientFor(host).request("removeWorktree", params);
+      // An older daemon omits `removed`; then "it did not report a survivor" is
+      // the most this side can honestly say — the same reading
+      // `daemon destroy --remove-worktree` uses for its own reply.
+      const reply = (await this.utilityClientFor(host).request(
+        "removeWorktree",
+        params,
+      )) as { removed?: boolean } | undefined;
+      if (reply?.removed === false) {
+        this.failWorktreeRemoval(host, params, "目录仍在磁盘上");
+        return;
+      }
+      this.configStore.dropPendingWorktreeRemoval(host, params.path);
     } catch (error) {
-      // Best-effort: the session is already gone, so a failure here only costs
-      // a leftover directory. Log it anyway — swallowing the request error is
-      // why an orphaned worktree had no trace at all when the RPC itself
-      // failed (host unreachable, stale CLI without the method, refused path).
-      console.warn(
-        `[DesktopHost] worktree 清理请求失败 host=${host} path=${params.path} branch=${params.branch}:`,
-        error,
+      // The session is already gone, so this is the ledger's problem, not the
+      // user's: no blocking error, just a record that outlives the failure.
+      this.failWorktreeRemoval(
+        host,
+        params,
+        error instanceof Error ? error.message : String(error),
       );
+    }
+  }
+
+  /** One failed attempt: keep the record, count it, and hold it back (场景 6). */
+  private failWorktreeRemoval(
+    host: string,
+    params: { path: string },
+    reason: string,
+  ): void {
+    console.warn(
+      `[DesktopHost] worktree 清理未完成，已记入待清理列表 host=${host} path=${params.path}: ${reason}`,
+    );
+    this.configStore.failPendingWorktreeRemoval(
+      host,
+      params.path,
+      reason,
+      DesktopHost.worktreeRecoveryBackoffMs,
+    );
+  }
+
+  /**
+   * Startup + periodic retry of worktree removals that did not go through
+   * (spec desktop-sessions.md「删除 worktree 会话失败后的自动回收」场景 5/6).
+   */
+  startWorktreeRecovery(): void {
+    // Sweep on every call, arm the interval only once: the webview may report
+    // ready more than once, and a repeat must not stack timers — but a repeat
+    // is also the cheapest moment to pick up a record written since the last
+    // pass.
+    void this.retryPendingWorktreeRemovals();
+    if (this.worktreeRecoveryTimer) return;
+    this.worktreeRecoveryTimer = setInterval(() => {
+      void this.retryPendingWorktreeRemovals();
+    }, DesktopHost.worktreeRecoveryIntervalMs);
+  }
+
+  /**
+   * One pass over the ledger.
+   *
+   * - `nextAttemptAt` in the future = backoff, skip (场景 6).
+   * - State "removing" = the previous attempt never reported back (quit or crash
+   *   mid-flight), so it is retried like a failure (场景 7).
+   * - A remote host that is not connected right now is skipped **without**
+   *   counting an attempt: connecting from a background sweep would surface a
+   *   connect prompt/progress for a host the user is not looking at, and an
+   *   unreachable host is not a verdict about the directory (场景 8).
+   */
+  private async retryPendingWorktreeRemovals(): Promise<void> {
+    const records = this.configStore.listPendingWorktreeRemovals();
+    if (records.length === 0) return;
+    const now = Date.now();
+    for (const record of records) {
+      if (record.nextAttemptAt !== undefined && record.nextAttemptAt > now) {
+        continue;
+      }
+      if (record.host !== LOCAL_HOST && !this.remoteHosts.has(record.host)) {
+        continue;
+      }
+      let leftover: boolean;
+      try {
+        // Unlike the RPC, this distinguishes "directory gone" from "host
+        // unreachable" — the two answers the sweep must treat differently.
+        leftover = await this.pathExistsOn(record.host, record.path);
+      } catch (error) {
+        console.warn(
+          `[DesktopHost] 待清理 worktree 本轮跳过（主机不可达）host=${record.host} path=${record.path}:`,
+          error,
+        );
+        continue;
+      }
+      if (!leftover) {
+        // Worth the call even with the directory gone: the branch it was
+        // created on can outlive it, and removal is idempotent by contract.
+        console.info(
+          `[DesktopHost] 待清理 worktree 目录已不在，只回收临时分支 host=${record.host} path=${record.path}`,
+        );
+      }
+      await this.removeWorktree(record.host, {
+        path: record.path,
+        branch: record.branch,
+        repoRoot: record.repoRoot,
+        hookBased: record.hookBased,
+      });
     }
   }
 
@@ -8253,6 +8385,10 @@ export class DesktopHost {
       // stays running (spec desktop-shell 场景 11). Idempotent — a repeat
       // webviewReady must not stack timers.
       this.startUpdatePolling();
+
+      // Worktree removals that did not go through are retried from here
+      // (spec desktop-sessions.md「删除 worktree 会话失败后的自动回收」场景 5).
+      this.startWorktreeRecovery();
 
       // Auto update check: once per app launch after the first agent is ready.
       if (!this.updateCheckTriggered) {

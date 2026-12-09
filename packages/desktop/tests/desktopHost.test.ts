@@ -124,8 +124,10 @@ const h = vi.hoisted(() => ({
       case "removeWorktree":
         if (h.removeWorktreeError) throw h.removeWorktreeError;
         if (h.removeWorktreeGate)
-          return h.removeWorktreeGate.then(() => ({ removed: true }));
-        return { removed: true };
+          return h.removeWorktreeGate.then(() => ({
+            removed: !h.removeWorktreeSurvived,
+          }));
+        return { removed: !h.removeWorktreeSurvived };
       case "getWorktreeChanges":
         if (h.worktreeChangesError) throw h.worktreeChangesError;
         return h.worktreeChangesResult;
@@ -232,6 +234,9 @@ const h = vi.hoisted(() => ({
   // without the method, path validation refused) — the host must log why
   // instead of swallowing the worktree cleanup failure.
   removeWorktreeError: null as Error | null,
+  // When true the removeWorktree RPC answers { removed: false } — git deleted
+  // what it could but the directory survived (a held file, permissions).
+  removeWorktreeSurvived: false as boolean,
   // getWorktreeChanges RPC (delete-confirmation loss summary). null = the CLI
   // could not inspect the worktree.
   worktreeChangesResult: null as null | { files: number; commits: number },
@@ -1243,6 +1248,7 @@ beforeEach(() => {
   h.relocateError = null;
   h.removeWorktreeGate = null;
   h.removeWorktreeError = null;
+  h.removeWorktreeSurvived = false;
   h.worktreeChangesResult = null;
   h.worktreeChangesError = null;
   h.machineRecentWorkdirs = null;
@@ -10628,6 +10634,156 @@ describe("worktree flow", () => {
       .join("\n");
     expect(logged).toContain(worktree.path);
     expect(logged).toContain("Host unreachable");
+  });
+
+  it("records the removal intent before the cleanup and drops it once the directory goes", async () => {
+    const { host, store } = await readyHost();
+    h.existingPaths.add(worktree.path);
+    let releaseRemoval: () => void = () => {};
+    h.removeWorktreeGate = new Promise<void>((resolve) => {
+      releaseRemoval = () => resolve();
+    });
+    store.upsertSession({
+      sessionId: "sess-wt-ledger",
+      title: "wt",
+      workdir: worktree.repoRoot,
+      cwd: worktree.path,
+      host: "local",
+      createdAt: Date.now(),
+      lastActiveAt: Date.now(),
+      worktree: {
+        path: worktree.path,
+        branch: worktree.branch,
+        baseBranch: "main",
+        repoRoot: worktree.repoRoot,
+      },
+    });
+
+    await host.handleWebviewMessage({
+      command: "desktopDeleteSession",
+      sessionId: "sess-wt-ledger",
+    });
+
+    // 清理请求还在飞（gate 未放开）：账本里已经有一条「清理中」——写入先于
+    // 清理动作，也先于会话索引被移除（spec desktop-sessions.md 场景 1）。
+    expect(store.listPendingWorktreeRemovals()).toEqual([
+      expect.objectContaining({
+        path: worktree.path,
+        branch: worktree.branch,
+        state: "removing",
+      }),
+    ]);
+
+    releaseRemoval();
+    await vi.waitFor(() =>
+      expect(store.listPendingWorktreeRemovals()).toEqual([]),
+    );
+  });
+
+  it("keeps a ledger record when the directory survives the removal", async () => {
+    const { host, store } = await readyHost();
+    h.removeWorktreeSurvived = true;
+    h.existingPaths.add(worktree.path);
+    store.upsertSession({
+      sessionId: "sess-wt-survive",
+      title: "wt",
+      workdir: worktree.repoRoot,
+      cwd: worktree.path,
+      host: "local",
+      createdAt: Date.now(),
+      lastActiveAt: Date.now(),
+      worktree: {
+        path: worktree.path,
+        branch: worktree.branch,
+        baseBranch: "main",
+        repoRoot: worktree.repoRoot,
+      },
+    });
+
+    await host.handleWebviewMessage({
+      command: "desktopDeleteSession",
+      sessionId: "sess-wt-survive",
+    });
+
+    // RPC 正常返回、但目录仍在（removed:false）——过去这条路径连日志都没有。
+    await vi.waitFor(() => {
+      const [record] = store.listPendingWorktreeRemovals();
+      expect(record).toEqual(
+        expect.objectContaining({
+          path: worktree.path,
+          state: "failed",
+          attempts: 1,
+          lastError: "目录仍在磁盘上",
+        }),
+      );
+    });
+    const [record] = store.listPendingWorktreeRemovals();
+    // 退避：下一次重试不是下一轮清扫（场景 6）。
+    expect(record.nextAttemptAt ?? 0).toBeGreaterThan(
+      Date.now() + 60 * 60 * 1000,
+    );
+  });
+
+  it("retries a record left in 清理中 at startup and clears it once the removal succeeds", async () => {
+    const { host, store } = await readyHost();
+    h.existingPaths.add(worktree.path);
+    // 上次清理途中退出：意图已落盘、结果未知（场景 7）。
+    store.beginPendingWorktreeRemoval({
+      host: "local",
+      path: worktree.path,
+      branch: worktree.branch,
+      repoRoot: worktree.repoRoot,
+    });
+
+    host.startWorktreeRecovery();
+
+    await vi.waitFor(() =>
+      expect(store.listPendingWorktreeRemovals()).toEqual([]),
+    );
+    expect(h.clientRequests).toContainEqual({
+      method: "removeWorktree",
+      params: {
+        path: worktree.path,
+        branch: worktree.branch,
+        repoRoot: worktree.repoRoot,
+      },
+    });
+  });
+
+  it("leaves a record for a host that is not connected instead of dialing it", async () => {
+    const { host, store } = await readyHost();
+    h.existingPaths.add(worktree.path);
+    store.beginPendingWorktreeRemoval({
+      host: "local",
+      path: worktree.path,
+      branch: worktree.branch,
+      repoRoot: worktree.repoRoot,
+    });
+    store.beginPendingWorktreeRemoval({
+      host: "devbox",
+      path: "/home/u/repo/.wave/worktrees/wt-b",
+      branch: "worktree-wt-b",
+      repoRoot: "/home/u/repo",
+    });
+
+    host.startWorktreeRecovery();
+
+    // 本地那条被回收，证明这一轮清扫确实跑过。
+    await vi.waitFor(() =>
+      expect(store.listPendingWorktreeRemovals()).toHaveLength(1),
+    );
+    // 远端没连上：记录保留、不累加尝试次数、也不去连它（场景 8：后台清扫
+    // 不得替用户弹出连接进度）。
+    expect(store.listPendingWorktreeRemovals()[0]).toEqual(
+      expect.objectContaining({ host: "devbox", attempts: 0 }),
+    );
+    expect(
+      h.clientRequests.some(
+        (r) =>
+          r.method === "removeWorktree" &&
+          (r.params as { repoRoot?: string }).repoRoot === "/home/u/repo",
+      ),
+    ).toBe(false);
   });
 
   it("desktopDeleteSession refreshes the tree without waiting for worktree removal", async () => {
