@@ -6,7 +6,6 @@ import { ContextCard } from "../../src/components/sessionRailCards/ContextCard";
 import {
   contextUsageLevel,
   describeContextUsage,
-  formatAutoCompactRemaining,
   toContextPercent,
 } from "../../src/utils/contextUsage";
 
@@ -56,16 +55,6 @@ describe("上下文用量的取数与取词（唯一一处）", () => {
     expect(view?.tokensLabel).toBe("84.8k / 200k");
     expect(describeContextUsage({ percent: 0 })).toBeUndefined();
     expect(describeContextUsage({})).toBeUndefined();
-  });
-
-  it("「离自动压缩还有 N」按绝对 token 数说，缺阈值时整行不给", () => {
-    expect(formatAutoCompactRemaining(28_000, 167_000)).toBe(
-      "离自动压缩还有 139k",
-    );
-    // 剩余不足 30k（CC 同一档）：不再报数，改说过几天就要发生的那件事。
-    expect(formatAutoCompactRemaining(150_000, 167_000)).toBe("即将自动压缩");
-    expect(formatAutoCompactRemaining(28_000, 0)).toBeNull();
-    expect(formatAutoCompactRemaining(undefined, 167_000)).toBeNull();
   });
 });
 

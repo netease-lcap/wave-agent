@@ -20,8 +20,6 @@ export type ContextUsageLevel = "normal" | "warning" | "danger";
 export const CONTEXT_USAGE_WARNING_PERCENT = 75;
 /** 到这一档算危险（对齐 CC 桌面端的 90）。 */
 export const CONTEXT_USAGE_DANGER_PERCENT = 90;
-/** 离自动压缩不足这么多 token 时那行改说「即将自动压缩」—— CC 用的也是 30k 这个绝对值。 */
-export const AUTO_COMPACT_SOON_TOKENS = 30_000;
 
 /**
  * 卡底那颗「压缩对话」从这一档百分比开始出现：**用量不到半个窗口时整行都不渲染**
@@ -97,27 +95,6 @@ export function formatContextTokensLine(
   return null;
 }
 
-/**
- * 「还有多少才自动压缩」那一行（绝对 token 数，spec core/message-compact.md
- * 「用量百分比的分母按端分工」：压缩阈值只以绝对 token 数出现，不折算第二个百分比）。
- *
- * 阈值来自构成报告（`ContextBreakdown.autoCompactThreshold`）—— 用量推送里没有
- * 它，所以取不到报告时这一行不出现（不是写 0）。剩余量按**上面那一行同一个已用数**
- * 算，两行不会一个说 12.3k 用了、另一个按旧数说还剩多少。
- */
-export function formatAutoCompactRemaining(
-  usedTokens?: number,
-  autoCompactThreshold?: number,
-): string | null {
-  if (usedTokens === undefined || !Number.isFinite(usedTokens)) return null;
-  if (autoCompactThreshold === undefined || !(autoCompactThreshold > 0)) {
-    return null;
-  }
-  const remaining = autoCompactThreshold - usedTokens;
-  if (remaining < AUTO_COMPACT_SOON_TOKENS) return "即将自动压缩";
-  return `离自动压缩还有 ${formatCompactTokens(remaining)}`;
-}
-
 /** 环与卡共用的那份视图：两种 presentation 读的是同一个对象。 */
 export interface ContextUsageView {
   /** 收敛后的整数百分比（0–100）。 */
@@ -131,7 +108,7 @@ export interface ContextUsageView {
   summaryLabel: string;
   /** `12.3k / 200K`；缺字段时为 `null` */
   tokensLabel: string | null;
-  /** 已用 tokens（原样透传，给「离自动压缩还有 N」用）。 */
+  /** 已用 tokens（原样透传）。 */
   tokens?: number;
   /** 上下文窗口（原样透传）。 */
   window?: number;

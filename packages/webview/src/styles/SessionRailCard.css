@@ -88,6 +88,29 @@
   text-overflow: ellipsis;
 }
 
+/* 卡头第二行（spec desktop-session-rail.md 场景 7）：标题行之下的一条只读数字行，
+   上下文卡用它摆「左百分比、右 已用 / 窗口」。它与上面 `.session-rail-card-summary`
+   的分工是「挤在标题行右端」vs「自己占一行」；这一行不进折叠开关那颗按钮，并且
+   收起时不渲染（卡头只剩标题行 —— 对齐 CC 桌面端：它折叠态的卡头文案是从正文 DOM
+   刮的，正文收起了就刮不到）。基线对齐让两段不同字号时也能坐在同一条线上。 */
+.session-rail-card-detail {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 20px;
+  color: var(--vscode-descriptionForeground, #999);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 两段时后一段贴右缘（`42% 已用` … `12.3k / 200k`）；只有一段时它自己靠左。 */
+.session-rail-card-detail > :not(:first-child) {
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+
 /* 卡头的图标按钮（现只剩「⋯」一颗）：22px 热区装 14px 图标、8px 圆角
    （`common-components.md`「Desktop icon-only and toolbar action buttons use 8px
    radius, including compact 22–24px boxes. Keep glyph size separate from the hit

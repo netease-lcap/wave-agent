@@ -21,8 +21,9 @@ import "../styles/SessionRailCard.css";
  * 正文）：每块内容只负责给标题、右侧摘要和正文，壳本身兜住四件事 ——
  *
  * - `data-rail-section`：列的「有没有内容」判据就靠它（空卡不占位）；
- * - 标题行：左边标题、右边摘要（如「3 个文件」），整行是折叠开关；
- * - 折叠：默认展开，收起后正文不渲染，标题与摘要仍在（长列表不占满整列）；
+ * - 标题行：左边标题、右边摘要（如「3 个文件」），整行是折叠开关；给了 `detail`
+ *   时标题行下面还有一条只读的数字行（如上下文卡的 `42% 已用` / `12.3k / 200k`）；
+ * - 折叠：默认展开，收起后正文与 `detail` 都不渲染，标题与摘要仍在（长列表不占满整列）；
  * - 卡片动作：给了 `onHide` / `onMoveUp` / `onMoveDown` 任一个，标题行右端出现「⋯」，
  *   浮层里只有隐藏/上移/下移三条，走不通的那条真置灰（disabled）。偏好由列（
  *   `SessionRail`）持有，卡片自己只负责把动作报上去。
@@ -36,6 +37,13 @@ export interface SessionRailCardProps {
   title: ReactNode;
   /** 标题行右侧的小字摘要（计数、状态）。 */
   summary?: ReactNode;
+  /**
+   * 卡头第二行：标题行之下、正文之上的一整行只读信息，两端对齐摆（给两段时
+   * 后一段贴右缘）。与 `summary` 的区别是它自己占一行；**折叠态不渲染** ——
+   * 收起时它跟正文一起收掉，卡头只剩标题行。目前只有上下文卡用它放「左百分比、
+   * 右已用 / 窗口」（spec desktop-session-rail.md 场景 7）。
+   */
+  detail?: ReactNode;
   children?: ReactNode;
   /** 折叠态由调用方控制时传（默认是卡内自管）。 */
   collapsed?: boolean;
@@ -85,6 +93,7 @@ export const SessionRailCard: React.FC<SessionRailCardProps> = ({
   id,
   title,
   summary,
+  detail,
   children,
   collapsed,
   defaultCollapsed = false,
@@ -285,6 +294,13 @@ export const SessionRailCard: React.FC<SessionRailCardProps> = ({
           </div>
         )}
       </div>
+      {/* 卡头第二行：只读数字行，不是折叠开关的热区（它不进上面那颗按钮）。
+          只在展开态渲染 —— 它和正文一样属于「收起要收掉的内容」，折叠后卡头只留
+          标题行（对齐 CC 桌面端：它折叠态的卡头文案是从正文 DOM 刮的，正文不渲染
+          就刮不到，所以折叠态也没有那个数）。 */}
+      {!isCollapsed && detail !== undefined && detail !== null && (
+        <div className="session-rail-card-detail">{detail}</div>
+      )}
       {!isCollapsed && (
         <div className="session-rail-card-body" id={bodyId}>
           {children}
