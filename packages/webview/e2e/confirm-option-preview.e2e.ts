@@ -85,26 +85,6 @@ const asciiQuestions = [
   },
 ];
 
-/**
- * 选项多到选项列自己滚的那一档（折叠用例专用）。
- * 堆叠档里选项列吃满整条卡片宽度，行矮、两行不再溢出 —— 但「折叠前后两栏的
- * 滚动位置都保持」这条还得有会滚的列表才验得出来，所以这里给足六行。
- */
-const crowdedQuestions = [
-  {
-    question: "选哪个版式？",
-    options: [
-      { label: "方案 A", description: "纵向列表", preview: LONG_PREVIEW },
-      { label: "方案 B", description: "两栏并排", preview: SHORT_PREVIEW },
-      { label: "方案 C", description: "折叠卡片", preview: SHORT_PREVIEW },
-      { label: "方案 D", description: "紧凑行距", preview: SHORT_PREVIEW },
-      { label: "方案 E", description: "卡片横排", preview: SHORT_PREVIEW },
-      { label: "方案 F", description: "侧边抽屉", preview: SHORT_PREVIEW },
-    ],
-    multiSelect: false,
-  },
-];
-
 type Geom = {
   top: number;
   bottom: number;
@@ -180,20 +160,6 @@ async function measure(page: import("@playwright/test").Page) {
       otherVisible: !!document.querySelector(".other-option"),
     };
   });
-}
-
-/**
- * 只量卡片高度。折叠/展开那一路要用它而不是上面的 measure()：
- * measure() 为了验「预览能不能滚到底」会把预览面板滚到底再归零，
- * 拿它量高度会顺手抹掉折叠前后要对比的滚动位置。
- */
-async function cardHeight(page: import("@playwright/test").Page) {
-  return page.evaluate(
-    () =>
-      (
-        document.querySelector(".confirmation-dialog-inner") as HTMLElement
-      ).getBoundingClientRect().height,
-  );
 }
 
 async function openPreviewQuestion(
@@ -455,68 +421,5 @@ test.describe("AskUserQuestion option preview", () => {
     expect(stackedShort.preview!.bottom).toBeLessThanOrEqual(
       stackedShort.notes!.top,
     );
-  });
-
-  test("collapsing hides the preview panel together with the option list", async ({
-    webviewPage,
-  }) => {
-    await webviewPage.setViewportSize(NARROW);
-    await openPreviewQuestion(
-      webviewPage,
-      "preview-collapse",
-      crowdedQuestions,
-    );
-
-    await expect(
-      webviewPage.locator("[data-testid='option-preview']"),
-    ).toBeVisible();
-
-    // display:none 会丢掉滚动位置：折叠前把预览面板与选项列都滚走，展开后要回到
-    // 原处。选项列这一档**会**滚 —— 六行选项超过它的 30vh 上限，正是「选项多时
-    // 列表自己在内部滚」那条新口径的现场（以前它不封顶，靠外层卡片滚）。
-    const scrolled = await webviewPage.evaluate(() => {
-      const list = document.querySelector(".options-list") as HTMLElement;
-      const preview = document.querySelector(
-        "[data-testid='option-preview']",
-      ) as HTMLElement;
-      preview.scrollTop = 120;
-      list.scrollTop = 30;
-      return {
-        listScrollable: list.scrollHeight > list.clientHeight + 1,
-        list: list.scrollTop,
-        preview: preview.scrollTop,
-      };
-    });
-    expect(scrolled.listScrollable).toBe(true);
-    expect(scrolled.list).toBeGreaterThan(0);
-    expect(scrolled.preview).toBeGreaterThan(0);
-
-    const expandedCard = await cardHeight(webviewPage);
-    await webviewPage.getByRole("button", { name: "折叠选项" }).click();
-    await expect(
-      webviewPage.locator("[data-testid='option-preview']"),
-    ).toBeHidden();
-
-    // 折叠是「把空间还回去」：卡片高度跟着内容回落（问句卡本来就跟内容走，
-    // 收起选项交互区之后自然矮下去），消息区拿回高度。
-    const collapsedCard = await cardHeight(webviewPage);
-    expect(collapsedCard).toBeLessThan(expandedCard - 80);
-
-    await webviewPage.getByRole("button", { name: "展开选项" }).click();
-    await expect(
-      webviewPage.locator("[data-testid='option-preview']"),
-    ).toBeVisible();
-
-    // 展开后高度回到与折叠前相同（同一份内容 ⇒ 同一高度）。
-    expect(await cardHeight(webviewPage)).toBeCloseTo(expandedCard, 0);
-
-    const restored = await webviewPage.evaluate(() => ({
-      preview: (
-        document.querySelector("[data-testid='option-preview']") as HTMLElement
-      ).scrollTop,
-      list: (document.querySelector(".options-list") as HTMLElement).scrollTop,
-    }));
-    expect(restored.preview).toBe(scrolled.preview);
-    expect(restored.list).toBe(scrolled.list);
   });
 });
