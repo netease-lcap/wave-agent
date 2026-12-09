@@ -34,7 +34,6 @@ import {
   type DeliveredFile,
 } from "../utils/deliveredFiles";
 import { readReportedFindings } from "../utils/reportedFindings";
-import { executedToolHead } from "../utils/toolCallLabel";
 import { highlightCode } from "../utils/highlight";
 import { copyTextToClipboard } from "../utils/clipboard";
 import { COPY_PATH_ICON_PATHS } from "./FilePaneToolbarIcons";
@@ -1832,16 +1831,10 @@ export const Message: React.FC<MessageProps> = React.memo(
             ? String(toolBlock.parameters).slice(-30)
             : ""
           : toolBlock.compactParams || "";
-      // 这次调用给了 `description`（人话描述）时，卡头**只**写这段，工具名一个
-      // 字都不出现、也不加「工具名 · 描述」那类前缀（2026-12-08 用户定案）。
-      // 判据是「已经进入执行阶段」（`running` 或 `end`，2026-12-08 口径顺延）：
-      // 跑完之后行内不再把工具名补回来，同一次调用只换一次文案。
-      // 文案本身由 `executedToolHead` 给（先取 `compactParams` —— shell 工具的
-      // formatter 本来就把它算成 description，所以卡头文案与 formatter 不会分叉；
-      // 只有它为空时——任务管理那几个动作没有 formatter——才用参数里那段
-      // description），跟折叠卡卡头共用同一份兜底。`streaming`（参数还在流）
-      // 一个字都不动。
-      const describedHead = executedToolHead(toolBlock);
+      // 工具行卡头一律「工具名 + 参数摘要」：描述顶掉工具名只发生在聚焦视图
+      // 折叠卡卡头（`utils/focusItems`）与 CLI 聚焦视图那一行，完整转录不跟
+      // （spec ui/focus-view.md 场景 3；这里曾顺延过一次，2026-12-16 撤销 —— 流水
+      // 里要能一眼分清是 Bash 还是 PowerShell / Agent / TaskCreate）。
       const toolStatusColor = getToolStatusColor(toolBlock);
       // 已后台化的工具行是本轮任务在消息流里唯一还看得见的东西，所以行尾就是
       // 进后台任务面的入口（spec task-background-execution.md「从工具行进入
@@ -1863,8 +1856,8 @@ export const Message: React.FC<MessageProps> = React.memo(
             >
               ●
             </span>{" "}
-            {describedHead ?? (toolBlock.name || "Tool")}
-            {!describedHead && compactInfo ? (
+            {toolBlock.name || "Tool"}
+            {compactInfo ? (
               <span className="compact-params"> {compactInfo}</span>
             ) : (
               ""

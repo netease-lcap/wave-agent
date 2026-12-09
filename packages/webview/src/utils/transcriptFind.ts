@@ -98,15 +98,12 @@ const toolTexts = (
   block: Extract<MessageBlock, { type: "tool" }>,
 ): string[] => {
   const texts: string[] = [];
-  // 这次调用给了 `description`、且它的工具在「描述顶掉工具名」的允许集里时，
-  // 工具行卡头与折叠卡卡头都只写那段描述、工具名一个字都不出现
-  // （`utils/toolCallLabel` 的 `DESCRIPTION_AS_HEAD_TOOLS`，2026-12-08 定案）。名字
-  // 这时既不在行上也不在卡头上，再算进可见文本就会报出一个点不亮的命中。
-  // 反向同理：集外的工具（MCP / 插件工具）屏幕上仍然只有工具名，它参数里那段
-  // `description` 一个字都不显示 —— 判据返回 `undefined`，它就不进可搜文本，
-  // 否则会出现「搜得到却点不亮」。
+  // 工具名在完整转录的工具行上恒可见（「工具名 + 参数摘要」），所以恒进可搜
+  // 文本；描述只可能在折叠卡卡头露出来（`utils/toolCallLabel` 的
+  // `DESCRIPTION_AS_HEAD_TOOLS`，且摘要为空时才轮到它 —— 摘要非空时卡头写的是
+  // 摘要），所以它按下面的条件单独补。
   const described = executedToolDescription(block);
-  if (block.name && !described) texts.push(block.name);
+  if (block.name) texts.push(block.name);
   const summary = block.compactParams || block.parameters;
   if (summary) texts.push(summary);
   // 摘要为空时卡头摆的就是归一成一行的那段描述（换行压成空格），而 `parameters`

@@ -103,9 +103,9 @@ describe("countMessageHits", () => {
     expect(countMessageHits(msg, regex!)).toBe(4);
   });
 
-  it("给了 description 的工具块不把工具名算成可见文本", () => {
-    // 卡头这时只写那段描述、工具名一个字都不出现（2026-12-08 定案）：名字既不
-    // 在工具行上、也不在折叠卡卡头上，查找不该为它报一个点不亮的命中。
+  it("给了 description 的工具块仍把工具名算成可见文本", () => {
+    // 描述顶替只发生在聚焦视图折叠卡卡头；完整转录的工具行照旧写「工具名 +
+    // 参数摘要」，工具名在屏幕上看得见，就得搜得到（2026-12-16）。
     const msg = message([
       {
         type: "tool",
@@ -120,7 +120,7 @@ describe("countMessageHits", () => {
     ]);
     const nameHits = buildFindRegex("Bash", NO_TOGGLES).regex;
     const summaryHits = buildFindRegex("折叠卡", NO_TOGGLES).regex;
-    expect(countMessageHits(msg, nameHits!)).toBe(0);
+    expect(countMessageHits(msg, nameHits!)).toBe(1);
     expect(countMessageHits(msg, summaryHits!)).toBe(1);
   });
 

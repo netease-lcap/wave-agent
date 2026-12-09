@@ -16,6 +16,9 @@ import type { Message } from "wave-agent-sdk";
  * 调用 `running → end` 文案不跳变）。**集外**（MCP 的 `mcp__*`、插件工具）不受
  * 影响：卡头照旧「工具名 + 摘要」，参数里的 `description` 一个字都不显示。
  * 结算态（这一轮结束后卡头换成活动量）一个字都不动。
+ *
+ * **范围只有卡头**：完整转录里的工具行不跟这条，照旧「工具名 + 参数摘要」
+ * （2026-12-16 撤销此前那次顺延），下面 verbose 那两条守的就是这个边界。
  */
 
 test.use({ remotePage: true });
@@ -224,12 +227,12 @@ test.describe("focus fold head uses the call's description", () => {
     ).toContainText('"description"');
   });
 
-  test("verbose: the tool row head uses the description too", async ({
+  test("verbose: the tool row keeps 工具名 + compactParams", async ({
     webviewPage,
   }) => {
-    // 卡头文案有两个合成点：聚焦视图收起的折叠卡卡头（utils/focusItems）、
-    // 工具行卡头（components/Message 的 renderToolBlock，verbose 档与展开态各
-    // 行都是它）。两处共用同一个判据，词面必须一致。
+    // 描述顶替只发生在聚焦视图折叠卡卡头：完整转录的工具行（components/Message
+    // 的 renderToolBlock，verbose 档与展开态各行都是它）照旧写「工具名 +
+    // 参数摘要」，工具名不消失（2026-12-16 撤销此前那次顺延）。
     const injector = new MessageInjector(webviewPage);
     await injector.simulateExtensionMessage("setInitialState", {
       isAuthenticated: true,
@@ -256,8 +259,10 @@ test.describe("focus fold head uses the call's description", () => {
     await injector.startStreaming();
 
     const row = webviewPage.locator(".tool-block-text").first();
-    await expect(row).toContainText("跑折叠卡相关的 e2e");
-    await expect(row).not.toContainText("Bash");
+    await expect(row).toContainText("Bash");
+    await expect(
+      webviewPage.locator(".tool-block-text .compact-params").first(),
+    ).toContainText("跑折叠卡相关的 e2e");
   });
 
   test("任务管理这类没有 formatter 的调用：摘要为空时用描述", async ({
@@ -286,7 +291,7 @@ test.describe("focus fold head uses the call's description", () => {
     await expect(head).not.toContainText("TaskCreate");
   });
 
-  test("verbose: 摘要为空的调用同样只用描述（不渲染弱化色那一段）", async ({
+  test("verbose: 摘要为空的调用只写工具名、不渲染弱化色那一段", async ({
     webviewPage,
   }) => {
     const injector = new MessageInjector(webviewPage);
@@ -315,9 +320,9 @@ test.describe("focus fold head uses the call's description", () => {
     await injector.startStreaming();
 
     const row = webviewPage.locator(".tool-block-text").first();
-    await expect(row).toContainText("把卡头文案改成描述 第二段说明");
-    await expect(row).not.toContainText("TaskCreate");
-    // 描述是这一行的正文，不再单独出一个 `.compact-params` 弱化色段。
+    await expect(row).toContainText("TaskCreate");
+    await expect(row).not.toContainText("把卡头文案改成描述");
+    // 摘要为空，行上就只有工具名，没有 `.compact-params` 那一段。
     await expect(
       webviewPage.locator(".tool-block-text .compact-params"),
     ).toHaveCount(0);
