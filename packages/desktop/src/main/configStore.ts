@@ -179,19 +179,6 @@ export interface PendingWorktreeRemoval {
   nextAttemptAt?: number;
 }
 
-/**
- * 创作集分类的本机存储（一个账号一份）。
- *
- * 分类是**本机数据**而不是服务端模型（spec desktop-artifacts.md「非功能需求 /
- * 写动作的口径」）：换机器看不到自己的分类，但也不需要服务端改动。`assignments`
- * 是 slug → 分类 id，一个文件最多一个分类；分类被删后残留的 slug 记录无害
- * （渲染时按「分类不存在即不显示」处理）。
- */
-export interface ArtifactCategoryRecord {
-  categories: Array<{ id: string; name: string }>;
-  assignments: Record<string, string>;
-}
-
 interface StoreData {
   configuration: DesktopConfigData;
   /** App appearance preference: follow the OS, or force light/dark. Defaults to "system". */
@@ -221,8 +208,6 @@ interface StoreData {
   sshConnections: SshConnection[];
   /** One-time upgrade import of the old `~/.ssh/config` host list (场景 32). */
   sshConnectionsMigrated: boolean;
-  /** 创作集分类：按账号（邮箱）隔离命名空间。 */
-  artifactCategories?: Record<string, ArtifactCategoryRecord>;
 }
 
 const MAX_RECENT_WORKDIRS = 10;
@@ -282,12 +267,6 @@ export class ConfigStore {
         pendingWorktreeRemovals: sanitizePendingWorktreeRemovals(
           parsed.pendingWorktreeRemovals,
         ),
-        // 分类是本机数据：读不出来就按空集合处理，不影响其它字段。
-        artifactCategories:
-          parsed.artifactCategories &&
-          typeof parsed.artifactCategories === "object"
-            ? parsed.artifactCategories
-            : {},
         // 坏条目跳过、其余照常可用（spec 边界「连接库文件损坏」）。
         sshConnections: sanitizeSshConnections(parsed.sshConnections),
         sshConnectionsMigrated: parsed.sshConnectionsMigrated === true,
@@ -304,7 +283,6 @@ export class ConfigStore {
         recentWorkdirs: [],
         sessions: [],
         pendingWorktreeRemovals: [],
-        artifactCategories: {},
         sshConnections: [],
         sshConnectionsMigrated: false,
       };
@@ -354,33 +332,6 @@ export class ConfigStore {
   /** Persist the appearance preference (desktop host applies it to nativeTheme). */
   setThemeSource(source: ThemeSource): void {
     this.data.theme = source;
-    this.save();
-  }
-
-  /**
-   * 创作集分类（本机存储，按账号隔离）。账号取自当前登录用户邮箱；未登录时
-   * 读不到列表、也就不会写分类，这里的 fallback 只保证类型安全。
-   */
-  getArtifactCategories(account: string): ArtifactCategoryRecord {
-    const record = this.data.artifactCategories?.[account];
-    return {
-      categories: Array.isArray(record?.categories)
-        ? record.categories.filter(
-            (c) => typeof c?.id === "string" && typeof c?.name === "string",
-          )
-        : [],
-      assignments:
-        record?.assignments && typeof record.assignments === "object"
-          ? { ...record.assignments }
-          : {},
-    };
-  }
-
-  setArtifactCategories(account: string, record: ArtifactCategoryRecord): void {
-    this.data.artifactCategories = {
-      ...(this.data.artifactCategories ?? {}),
-      [account]: record,
-    };
     this.save();
   }
 

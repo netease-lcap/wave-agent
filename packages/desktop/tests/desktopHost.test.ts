@@ -17906,35 +17906,6 @@ describe("创作集（desktop-artifacts）", () => {
     });
   });
 
-  it("分类存取走本机 userData，读写同一个命名空间", async () => {
-    const { host, sent } = await readyHost();
-
-    await host.handleWebviewMessage({
-      command: "desktopArtifactCategoriesSave",
-      requestId: "cat-1",
-      categories: [{ id: "cat-1", name: "运营" }],
-      assignments: { a: "cat-1" },
-    });
-    expect(sent("desktopArtifactCategoriesSaved").at(-1)).toMatchObject({
-      requestId: "cat-1",
-      ok: true,
-    });
-
-    await host.handleWebviewMessage({
-      command: "desktopArtifactCategoriesGet",
-      requestId: "cat-2",
-    });
-    expect(sent("desktopArtifactCategories").at(-1)).toMatchObject({
-      requestId: "cat-2",
-      categories: [{ id: "cat-1", name: "运营" }],
-      assignments: { a: "cat-1" },
-    });
-    // 分类不产生任何网络/RPC 请求
-    expect(h.clientRequests.some((r) => r.method.startsWith("artifact"))).toBe(
-      false,
-    );
-  });
-
   it("模板新建：新开一个对话（目录沿用左侧选中的文件夹）再预填提示词", async () => {
     const { host, sent } = await readyHost();
     const agentsBefore = h.agentInstances.length;

@@ -11,9 +11,7 @@ import {
   ArtifactsIcon,
   FileCodeIcon,
   MoreIcon,
-  PlusIcon,
   QueueEditIcon,
-  QueueTrashIcon,
   RefreshIcon,
   SearchIcon,
   SidebarExpandIcon,
@@ -27,7 +25,6 @@ import { useClickOutside } from "../utils/useClickOutside";
 import { useAnchoredMenuStyle } from "../utils/anchoredMenu";
 import { createPortal } from "react-dom";
 import type {
-  ArtifactCategory,
   ArtifactGalleryItem,
   ArtifactMemberCandidate,
   ArtifactShareMode,
@@ -41,8 +38,7 @@ import "../styles/DesktopPage.css";
  * 创作集（Artifacts 画廊）整页 —— desktop 独有、账号级。
  *
  * 形态与「插件市场」同源：替换 pane 行、保留侧栏、自带返回。数据全部经宿主
- * （主进程 → CLI 进程 RPC）取，webview 不直连网络；分类与归属写本机存储
- * （`desktopArtifactCategories*`），按账号隔离。
+ * （主进程 → CLI 进程 RPC）取，webview 不直连网络，本页不写任何本机存储。
  *
  * 规格：docs/specs/desktop/desktop-artifacts.md。
  */
@@ -101,13 +97,8 @@ const NEW_TEMPLATES: Array<{ id: string; name: string; prompt: string }> = [
 const PUBLISH_AFTER_REVIEW =
   "先在本地做好；每次生成结束后，都给我「继续调整」和「发布为创作（artifact）」两个选项让我选：选「继续调整」就按我的意见改，选「发布为创作（artifact）」才发布，不要自己直接发布。";
 
-const CATEGORY_NAME_MAX = 20;
-
 /** 创作名上限（spec「重命名创作」场景 6）：与发布时的标题口径一致。 */
 const ARTIFACT_TITLE_MAX = 60;
-
-/** 分类名不能与默认视图的分组同名（spec 场景 2 的保留名）。 */
-const RESERVED_CATEGORY_NAMES = ["我发布的", "共享给我的", "全部"];
 
 /**
  * 重命名的**原型期提交占位**：服务端还没有改标题接口（spec「外部依赖」第 8 条），
@@ -294,47 +285,7 @@ export interface ArtifactsPageProps {
   onNewFromTemplate: (prompt: string) => void;
 }
 
-type ArtifactsView = "default" | "custom";
 type DefaultTab = "mine" | "shared";
-
-/**
- * 视图偏好（「默认视图 / 自定义视图」）的本机记忆（设计师 2026-11-06）：
- * 视图只是辅助开关，主 tab 是当前视图下的分类；但每次进创作集都从默认档
- * 起步会打断习惯，故记住上次选的那一档，下次直接落回去。
- *
- * 只落在 webview 本机存储：分类与归属是账号级数据、走宿主按账号隔离存，
- * 这条纯粹是浏览习惯，不值得为它新增一条宿主协议。
- */
-const VIEW_STORAGE_KEY = "wave-artifacts-view";
-
-/**
- * 存储不可用时的兜底：原型 artifact 是 `srcdoc` + sandbox iframe（origin 为
- * null），`localStorage` 一读就抛 SecurityError。没有这层兜底，设计师在预览里
- * 切到自定义视图、出门再回来就被打回默认视图 —— 看起来就是「没记住我的偏好」。
- * 只保本次页面会话内的选择（刷新后必然归位，沙箱没有可写的地方）。
- */
-let memoryView: ArtifactsView | null = null;
-
-function readStoredView(): ArtifactsView {
-  try {
-    // 存储可读时以它为准（即使为空）：模块级 memoryView 会被同一次页面会话里的
-    // 其它用例/页面共享，不能让上一次的选择盖住「本机明确没存过」。
-    return window.localStorage.getItem(VIEW_STORAGE_KEY) === "custom"
-      ? "custom"
-      : "default";
-  } catch {
-    return memoryView ?? "default";
-  }
-}
-
-function writeStoredView(view: ArtifactsView) {
-  memoryView = view;
-  try {
-    window.localStorage.setItem(VIEW_STORAGE_KEY, view);
-  } catch {
-    // 存储不可用（隐私模式 / 配额满 / 沙箱）只丢这次记忆，不阻断浏览。
-  }
-}
 
 interface ConfirmState {
   kind: "revoke";
@@ -342,242 +293,8 @@ interface ConfirmState {
   title: string;
 }
 
-interface CategoryDialogState {
-  kind: "create" | "rename" | "delete";
-  categoryId?: string;
-  name?: string;
-}
-
-/**
- * 页头右上角「视图」开关的图标（设计师 2026-11-06：两个视图不能共用同一颗
- * 图标 —— 长得一样就只是装饰，看不出切了哪一档）。两档各给一颗轮廓完全不同
- * 的图标，切换时跟着变，下拉里也一项一颗：
- * - 默认视图：表格（外框 + 表头分隔线 + 表头下的列分隔线）；
- * - 自定义视图：宫格（2×2 方块），与表格的「横线」轮廓区分开。
- *
- * 2026-11-19 预览评论（`svg.artifacts-view-icon`）「按照现在已有的图标和规范重新
- * 绘制这两个图标，注意圆角、表意、线的粗细」——三件事各改一处：
- *   ① 线宽 1.2 → **1.4**：同页/同应用的自绘图标集（`HeaderIcons.tsx`、
- *      `FilePaneToolbarIcons.tsx`）一律 1.4 + 圆头圆角，这两颗是当年按 1.2 单独画的，
- *      并排时明显更淡一档。
- *   ② 圆角 1 → 外框 **2.2** / 宫格 **1.6**：原值在 16 格里几乎是直角，与全应用
- *      「盒 = r8 / 16px 图标 → r2 档」的观感对不上。
- *   ③ 表意：表格补上**列分隔线**（原来只有两条行线，读起来像「列表/窗口」而不是
- *      「表格」）；宫格四格原来是 4.8×4.6 + 缝 1.2 —— 缝扣掉 1.2 的描边后墨迹
- *      之间只剩 0px，1× 下四格糊成一块，改 4.6 + 缝 2.4（墨迹净距 1.0）。
- * 坐标也顺手对齐到半像素（`.5`）：1.4 的描边落在整数坐标上会摊成两条各 70% 的
- * 灰边，落在半像素上才是「一条实线 + 两侧 0.2 的淡边」，四边粗细才一致。
- * 外框 11×11（2.5 起）与宫格 11.6×11.6（2.2 起）的墨迹只差 0.6，视觉等大。
- */
-const DefaultViewIcon: React.FC<{ className?: string }> = ({ className }) => (
-  <svg
-    className={className}
-    width="16"
-    height="16"
-    viewBox="0 0 16 16"
-    fill="none"
-    aria-hidden="true"
-  >
-    <g
-      stroke="currentColor"
-      strokeWidth="1.4"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      {/* 表格：外框 + 表头分隔线 + 表头下方的列分隔线（左列 = 作品名，宽一档） */}
-      <rect x="2.5" y="2.5" width="11" height="11" rx="2.2" />
-      <path d="M2.5 6.5H13.5" />
-      <path d="M8.5 6.5V13.5" />
-    </g>
-  </svg>
-);
-
-const CustomViewIcon: React.FC<{ className?: string }> = ({ className }) => (
-  <svg
-    className={className}
-    width="16"
-    height="16"
-    viewBox="0 0 16 16"
-    fill="none"
-    aria-hidden="true"
-  >
-    <g
-      stroke="currentColor"
-      strokeWidth="1.4"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      {/* 宫格：四格 4.6、缝 2.4（墨迹净距 1.0，1× 下不会糊成一块） */}
-      <rect x="2.2" y="2.2" width="4.6" height="4.6" rx="1.6" />
-      <rect x="9.2" y="2.2" width="4.6" height="4.6" rx="1.6" />
-      <rect x="2.2" y="9.2" width="4.6" height="4.6" rx="1.6" />
-      <rect x="9.2" y="9.2" width="4.6" height="4.6" rx="1.6" />
-    </g>
-  </svg>
-);
-
-/**
- * 「视图」下拉（默认视图 / 自定义视图）。
- *
- * 设计师 2026-11-06：视图是辅助功能，不该占主切换位 —— 收成页头右上角一颗
- * 图标键 + 下拉；主 tab 位让给「当前视图下的分类」。菜单皮肤与同页分类「⋯」
- * 菜单共用（`.desktop-session-menu*`），定位规则同：右对齐触发键 + 夹在视口内。
- *
- * 2026-11-13：当前档原来靠右侧一个 ✓ 标记，现按契约改成 fill-pressed 底色 +
- * 1 级字（`selection uses fill-pressed with primary text`）；她当日评论「选中的
- * ✓ 那一拿掉」⇒ ✓ 已删除，选中与否只由底色与字色表达。
- */
-const ViewMenu: React.FC<{
-  anchorRect: DOMRect;
-  triggerRef: React.RefObject<HTMLButtonElement | null>;
-  view: ArtifactsView;
-  onSelect: (view: ArtifactsView) => void;
-  onClose: () => void;
-}> = ({ anchorRect, triggerRef, view, onSelect, onClose }) => {
-  const menuRef = useRef<HTMLDivElement>(null);
-  const options: Array<{
-    value: ArtifactsView;
-    label: string;
-    testId: string;
-    icon: React.ReactNode;
-  }> = [
-    {
-      value: "default",
-      label: "默认视图",
-      testId: "artifacts-view-default",
-      icon: <DefaultViewIcon className="artifacts-view-menu-icon" />,
-    },
-    {
-      value: "custom",
-      label: "自定义视图",
-      testId: "artifacts-view-custom",
-      icon: <CustomViewIcon className="artifacts-view-menu-icon" />,
-    },
-  ];
-  const { getItemProps } = useRovingMenu(menuRef, {
-    itemSelector: ".desktop-session-menu-item",
-    itemCount: options.length,
-    triggerRef,
-    closeOnActivate: true,
-    onRequestClose: onClose,
-    onActivate: (i) => {
-      const option = options[i];
-      if (option) onSelect(option.value);
-    },
-  });
-  useClickOutside({ refs: [menuRef], onClickOutside: onClose });
-
-  const menuWidth = 148;
-  // 1123 评论「下拉列表和选择器左对齐」：横向由右对齐触发键改成**左对齐**触发键
-  // 左沿（anchorRect 就是页头那颗 `.artifacts-view-btn`），菜单从选择器处向右展开；
-  // 菜单 148 比按钮 110 宽，右侧会多出 38px，仍在页头留白内、不触视口夹取。
-  // 纵向「下 → 翻上 → 夹取并内部滚动」与会话行菜单同一份实现
-  // （spec desktop-sessions.md「会话行菜单完整可见」场景 3），未动。
-  const { style: menuStyle, attachRef: menuAttachRef } = useAnchoredMenuStyle(
-    menuRef,
-    anchorRect,
-    menuWidth,
-    "left",
-  );
-  return createPortal(
-    <div
-      ref={menuAttachRef}
-      className="desktop-session-menu"
-      role="menu"
-      style={menuStyle}
-      data-testid="artifacts-view-menu"
-    >
-      {options.map((option, i) => (
-        <div
-          key={option.value}
-          className="desktop-session-menu-item artifacts-view-menu-item"
-          role="menuitemradio"
-          aria-checked={view === option.value}
-          {...getItemProps(i)}
-          data-testid={option.testId}
-        >
-          {option.icon}
-          <span className="artifacts-view-menu-label">{option.label}</span>
-        </div>
-      ))}
-    </div>,
-    document.body,
-  );
-};
-
-/** 分类行的「更多」菜单打开状态：哪一行 + 触发按钮的位置（fixed 定位用）。 */
-interface CategoryMenuState {
-  categoryId: string;
-  rect: DOMRect;
-}
-
-/**
- * 分类行的「⋯」菜单（重命名 / 删除）。
- *
- * 1022 评论（点 `button.artifacts-nav-item`「待整理 0」）：「编辑和删除的交互参考」
- * 侧栏会话行（`li.desktop-session-item`）——所以这里**复用会话行菜单的 DOM 与类名**
- * （`.desktop-session-menu` / `-item` / `-item--danger`），几何、配色、键盘漫游与
- * 会话行逐值相同；`fixed` 定位同样是为了逃出容器的 `overflow` 裁剪。
- * `DesktopApp.css` 在桌面端恒被 `DesktopApp`/`DesktopSidebar` 引入，本页只在桌面端
- * 渲染，故这些类名不会缺席。
- */
-const CategoryItemMenu: React.FC<{
-  anchorRect: DOMRect;
-  triggerRef: React.RefObject<HTMLButtonElement | null>;
-  onRename: () => void;
-  onDelete: () => void;
-  onClose: () => void;
-}> = ({ anchorRect, triggerRef, onRename, onDelete, onClose }) => {
-  const menuRef = useRef<HTMLDivElement>(null);
-  const { getItemProps } = useRovingMenu(menuRef, {
-    itemSelector: ".desktop-session-menu-item",
-    itemCount: 2,
-    triggerRef,
-    closeOnActivate: true,
-    onRequestClose: onClose,
-    onActivate: (i) => (i === 0 ? onRename() : onDelete()),
-  });
-  useClickOutside({ refs: [menuRef], onClickOutside: onClose });
-
-  // 与会话行菜单同宽同位置规则：右对齐触发按钮 + 夹进视口（纵向同一份实现）。
-  const menuWidth = 148;
-  const { style: menuStyle, attachRef: menuAttachRef } = useAnchoredMenuStyle(
-    menuRef,
-    anchorRect,
-    menuWidth,
-  );
-  return (
-    <div
-      ref={menuAttachRef}
-      className="desktop-session-menu"
-      role="menu"
-      style={menuStyle}
-      data-testid="artifacts-category-menu"
-    >
-      <div
-        className="desktop-session-menu-item"
-        role="menuitem"
-        {...getItemProps(0)}
-        data-testid="artifacts-category-menu-rename"
-      >
-        <QueueEditIcon className="desktop-session-menu-icon" />
-        <span>重命名</span>
-      </div>
-      <div
-        className="desktop-session-menu-item desktop-session-menu-item--danger"
-        role="menuitem"
-        {...getItemProps(1)}
-        data-testid="artifacts-category-menu-delete"
-      >
-        <QueueTrashIcon className="desktop-session-menu-icon" />
-        <span>删除</span>
-      </div>
-    </div>
-  );
-};
-
 /** 操作列收起后弹出的菜单：复用会话行皮肤（`.desktop-session-menu*`），
- * 与同页分类行菜单逐值同宽同位，`fixed` 定位避开表格的 `overflow` 裁剪。 */
+ * `fixed` 定位避开表格的 `overflow` 裁剪。 */
 const RowActionsMenu: React.FC<{
   anchorRect: DOMRect;
   triggerRef: React.RefObject<HTMLButtonElement | null>;
@@ -866,52 +583,13 @@ export const ArtifactsPage: React.FC<ArtifactsPageProps> = ({
   // 不吃掉用户后来的输入）。
   const renameRequestRef = useRef(0);
 
-  const [view, setViewState] = useState<ArtifactsView>(readStoredView);
-  // 视图切换：同时写回本机偏好（下次进页面沿用）；两个调用点（视图下拉 /
-  // 进入自定义视图时清勾选）都走这一份。
-  const setView = useCallback((next: ArtifactsView) => {
-    setViewState(next);
-    writeStoredView(next);
-  }, []);
-  // 视图下拉：null = 收起；非 null = 触发键的 rect（菜单贴着它向下展开）。
-  const [viewMenu, setViewMenu] = useState<DOMRect | null>(null);
-  const viewTriggerRef = useRef<HTMLButtonElement>(null);
   const [defaultTab, setDefaultTab] = useState<DefaultTab>("mine");
-  const [activeCategoryId, setActiveCategoryId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
-  const [selected, setSelected] = useState<Set<string>>(new Set());
-  // 「修改分类」下拉：null = 收起；非 null = 触发键的 rect（菜单左缘据此对齐按钮左缘）。
-  const [batchAnchor, setBatchAnchor] = useState<DOMRect | null>(null);
-  const batchTriggerRef = useRef<HTMLButtonElement>(null);
-
-  const [categories, setCategories] = useState<ArtifactCategory[]>([]);
-  const [assignments, setAssignments] = useState<Record<string, string>>({});
-  const [categoryDialog, setCategoryDialog] =
-    useState<CategoryDialogState | null>(null);
-  const [categoryNameDraft, setCategoryNameDraft] = useState("");
-  const [categoryError, setCategoryError] = useState<string | null>(null);
-  // 分类行「⋯」菜单：哪一行开着 + 触发按钮 rect（fixed 定位）。
-  const [categoryMenu, setCategoryMenu] = useState<CategoryMenuState | null>(
-    null,
-  );
-  // 每行「⋯」的 ref 锚点（按 id 缓存同一对象，供菜单关闭后把焦点还回去）——
-  // 与会话行的 `moreBtnAnchorsRef` 同款，避免每帧新建 ref 对象。
-  const categoryMoreAnchorsRef = useRef(
-    new Map<string, { current: HTMLButtonElement | null }>(),
-  );
-  const getCategoryMoreRef = (categoryId: string) => {
-    let anchor = categoryMoreAnchorsRef.current.get(categoryId);
-    if (!anchor) {
-      anchor = { current: null };
-      categoryMoreAnchorsRef.current.set(categoryId, anchor);
-    }
-    return anchor;
-  };
 
   const [shareSlug, setShareSlug] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
   const [newOpen, setNewOpen] = useState(false);
-  // 页面内轻提示（复制链接 / 分类保存 / 撤销发布…）。设计师 2026-10-23 预览评论：
+  // 页面内轻提示（复制链接 / 撤销发布…）。设计师 2026-10-23 预览评论：
   // 「复制链接成功的提示应该出现在顶部用绿色的成功提示」⇒ 位置改顶部居中、
   // 成功走 --cc-color-success(+soft)、失败走 danger，并按 skill「不得只靠颜色」
   // 前置 16px 语义图标（与全局 `.toast-stack--top` 同一枚矢量）。
@@ -930,23 +608,12 @@ export const ArtifactsPage: React.FC<ArtifactsPageProps> = ({
   const listRequestRef = useRef<string | null>(null);
   /** 当前这次列表请求是否来自手动刷新（用于回包后给「刷新成功」提示）。 */
   const refreshRequestRef = useRef(false);
-  const categoriesRequestRef = useRef<string | null>(null);
-  const categoriesSaveRequestRef = useRef<string | null>(null);
   const revokeRequestRef = useRef<string | null>(null);
   const revokeTargetRef = useRef<string | null>(null);
-  // 主 tab 行的「添加分类」键：溢出语义照预览面板 tab 条（`DesktopPanelTabs`
-  // 的 `pinned`，设计师 2026-11-13 预览评论「参考这里的实现，但是不要分割线」）——
-  // tab 放得下时「＋」跟在最后一个 tab 后面；一放不下就搬到可横向滚动区之外、
-  // 紧贴右侧动作键，永远不会被滚出视野。
-  // 原来它固定排在 tab 末尾，分类名一长、tab 行溢出，它就被推到行外并压到搜索框
-  // 底下（搜索框在 DOM 里更靠后 ⇒ 命中它是输入框），表现正是她说的「添加无法操作」。
+  // 页签条：方向键漫游要在这里面找 `.artifacts-tab`。
   const tabsStripRef = useRef<HTMLDivElement>(null);
-  // 「添加分类」键该贴外吗 —— 这是下面 useLayoutEffect 量出来的结果（放不下就
-  // 搬到滚动区外）。视图不是「自定义分类」时根本不需要量，派生式
-  // `categoryAddPinned` 会把这种情况统一收成「贴内」。
-  const [categoryAddOverflow, setCategoryAddOverflow] = useState(false);
   // 登录态（null = 还没收到过）。只用来识别「未登录 → 已登录 / 已登录 → 未登录」
-  // 这两个翻转：列表与分类都是账号级数据，翻转时必须重取，否则页面会一直停在
+  // 这两个翻转：列表是账号级数据，翻转时必须重取，否则页面会一直停在
   // 打开那一刻的结果上（PM 缺陷 3500345467492608）。
   const authAuthedRef = useRef<boolean | null>(null);
   // useHostMessage 的处理器只在挂载时注册一次（经 latest ref 读最新闭包），
@@ -959,85 +626,6 @@ export const ArtifactsPage: React.FC<ArtifactsPageProps> = ({
     },
     [],
   );
-
-  // 「添加分类」键贴内还是贴外（见上面 `categoryAddPinned` 的注释）：按
-  // 「全部 tab 宽 + 2px 间距 + 末尾这颗 24×24 键（含 2px 内缩）」与滚动区自身
-  // 宽度比较，跟 `DesktopPanelTabs` 的判定式同一个思路 —— 拿内容需求宽度比容器，
-  // 而不是比当前模式下的剩余空间，键在两处之间移动时才不会来回抖。
-  useLayoutEffect(() => {
-    if (view !== "custom") return;
-    const strip = tabsStripRef.current;
-    if (!strip) return;
-    const measure = () => {
-      const tabEls = Array.from(
-        strip.querySelectorAll<HTMLElement>(".artifacts-tab"),
-      );
-      const tabsTotal = tabEls.reduce((sum, el) => sum + el.offsetWidth, 0);
-      // .artifacts-tabs 的 gap 2 + 「＋」自身 24 + margin-left 2
-      const needed = tabsTotal + Math.max(0, tabEls.length - 1) * 2 + 26;
-      const next = needed > strip.clientWidth + 1;
-      setCategoryAddOverflow((prev) => (prev === next ? prev : next));
-    };
-    measure();
-    const ro = new ResizeObserver(measure);
-    ro.observe(strip);
-    strip
-      .querySelectorAll<HTMLElement>(".artifacts-tab")
-      .forEach((el) => ro.observe(el));
-    return () => ro.disconnect();
-  }, [view, categories]);
-
-  // 只有「自定义分类」视图才可能贴外 —— 其它视图没有这条 tab 行，恒为「贴内」。
-  const categoryAddPinned = view === "custom" && categoryAddOverflow;
-
-  // 选中那颗 tab 自动滚进视野（同预览面板页签的浏览器语义，设计师 2026-11-13
-  // 「现在可以继续添加，但是不会自动滚动到选项」）：新建分类总排在末尾、且被自动
-  // 选中 —— 整条滚到最右，新 tab 与「＋」一起露出来；点的是中间那颗（或「全部」）
-  // 就只滚到「刚好可见」，已经看得见的位置一点都不动。
-  useEffect(() => {
-    const strip = tabsStripRef.current;
-    if (!strip || view !== "custom") return;
-    const last = categories[categories.length - 1];
-    if (activeCategoryId && last && activeCategoryId === last.id) {
-      strip.scrollLeft = strip.scrollWidth;
-      return;
-    }
-    strip
-      .querySelector('.artifacts-tab[aria-selected="true"]')
-      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [activeCategoryId, categories, view]);
-
-  // 没有触控板时怎么横滚这一行（设计师 2026-11-13「如果没有触控板，这里如何横滚？」）：
-  // 实测鼠标只剩「倾斜滚轮（deltaX）」和方向键可用 —— 垂直滚轮完全没反应，Shift+
-  // 滚轮在 macOS 的 Chromium 里也不映射横向，滚动条又是隐藏的。所以把纵向滚轮翻译成
-  // 横向滚动：横向滚轮与触控板横扫交给浏览器，不重复处理；鼠标停在这一行时纵向滚轮
-  // 一律被它吃掉（她 2026-11-13「鼠标停在这行时永远不带页面动」），滚到两端就停住，
-  // 继续滚也不会带动页面。React 的 onWheel 是 passive 的（preventDefault 无效），
-  // 因此挂原生监听。
-  useEffect(() => {
-    const strip = tabsStripRef.current;
-    if (!strip) return;
-    const onWheel = (event: WheelEvent) => {
-      // ⌘/Ctrl + 滚轮是缩放，横向滚轮（触控板横扫 / 倾斜滚轮）走浏览器默认
-      if (event.ctrlKey || event.metaKey) return;
-      if (Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
-      event.preventDefault();
-      const max = Math.max(0, strip.scrollWidth - strip.clientWidth);
-      if (max <= 0) return;
-      const unit =
-        event.deltaMode === 1
-          ? 16
-          : event.deltaMode === 2
-            ? strip.clientWidth
-            : 1;
-      strip.scrollLeft = Math.min(
-        max,
-        Math.max(0, strip.scrollLeft + event.deltaY * unit),
-      );
-    };
-    strip.addEventListener("wheel", onWheel, { passive: false });
-    return () => strip.removeEventListener("wheel", onWheel);
-  }, [view]);
 
   // 方向键在页签之间移动焦点（设计师 2026-11-13「对齐」，参照预览面板页签的
   // roving tabindex：整组只留一个 Tab 停靠点，←/→ 串成一条）。这里只挪焦点、
@@ -1099,38 +687,10 @@ export const ArtifactsPage: React.FC<ArtifactsPageProps> = ({
     [postMessage],
   );
 
-  const requestCategories = useCallback(() => {
-    const requestId = nextRequestId();
-    categoriesRequestRef.current = requestId;
-    postMessage({ command: "desktopArtifactCategoriesGet", requestId });
-  }, [postMessage]);
-
   useEffect(() => {
-    // oxlint-disable-next-line react/set-state-in-effect -- 这条调用路径上 requestList(isRefresh=false) 写的 loading=true / error=null 与 state 初值相同（dispatch 期同值 bailout、不调度渲染），requestCategories() 只写 ref + 发消息；规则做了保守假设
+    // oxlint-disable-next-line react/set-state-in-effect -- 这条调用路径上 requestList(isRefresh=false) 写的 loading=true / error=null 与 state 初值相同（dispatch 期同值 bailout、不调度渲染）；规则做了保守假设
     requestList();
-    requestCategories();
-  }, [requestList, requestCategories]);
-
-  const saveCategories = useCallback(
-    (
-      nextCategories: ArtifactCategory[],
-      nextAssignments: Record<string, string>,
-    ) => {
-      // 先局部生效（分类是本机数据，写失败也不影响这次编辑的可见性），失败
-      // 再以轻提示告知 —— 写的是 userData，失败意味着重启后这次编辑会丢。
-      setCategories(nextCategories);
-      setAssignments(nextAssignments);
-      const requestId = nextRequestId();
-      categoriesSaveRequestRef.current = requestId;
-      postMessage({
-        command: "desktopArtifactCategoriesSave",
-        requestId,
-        categories: nextCategories,
-        assignments: nextAssignments,
-      });
-    },
-    [postMessage],
-  );
+  }, [requestList]);
 
   useHostMessage((message) => {
     const data = message as { command?: string; requestId?: string };
@@ -1167,25 +727,6 @@ export const ArtifactsPage: React.FC<ArtifactsPageProps> = ({
         refreshRequestRef.current = false;
         return;
       }
-      case "desktopArtifactCategories": {
-        if (data.requestId !== categoriesRequestRef.current) return;
-        const payload = message as {
-          categories?: ArtifactCategory[];
-          assignments?: Record<string, string>;
-        };
-        setCategories(payload.categories ?? []);
-        setAssignments(payload.assignments ?? {});
-        return;
-      }
-      case "desktopArtifactCategoriesSaved": {
-        if (data.requestId !== categoriesSaveRequestRef.current) return;
-        categoriesSaveRequestRef.current = null;
-        const payload = message as { ok?: boolean; error?: string };
-        if (payload.ok === false) {
-          showToast(payload.error ?? "分类保存失败", "error");
-        }
-        return;
-      }
       case "desktopArtifactRevoke": {
         if (data.requestId !== revokeRequestRef.current) return;
         const payload = message as { ok?: boolean; error?: string };
@@ -1200,7 +741,7 @@ export const ArtifactsPage: React.FC<ArtifactsPageProps> = ({
         }
         return;
       }
-      // 登录成功：列表与分类都按账号存，立刻重取一次。用户从空态里的「去登录」
+      // 登录成功：列表按账号存，立刻重取一次。用户从空态里的「去登录」
       // 回来后必须直接看到自己的创作集，而不是继续停在「请先登录后再查看创作集」
       // （PM 缺陷 3500345467492608）。`loginResponse` 是确定性信号；这里同时把
       // 登录态 ref 置为 true，下面 desktopAccountInfo 那一支就不会再取一遍。
@@ -1208,7 +749,6 @@ export const ArtifactsPage: React.FC<ArtifactsPageProps> = ({
         if ((message as { success?: boolean }).success) {
           authAuthedRef.current = true;
           requestList();
-          requestCategories();
         }
         return;
       }
@@ -1221,7 +761,7 @@ export const ArtifactsPage: React.FC<ArtifactsPageProps> = ({
         authAuthedRef.current = authed;
         if (authed && was === false) {
           requestList();
-          requestCategories();
+
           return;
         }
         if (!authed && was === true) {
@@ -1239,11 +779,7 @@ export const ArtifactsPage: React.FC<ArtifactsPageProps> = ({
   // ── 派生数据 ────────────────────────────────────────────────────────────
 
   const scopeItems = useMemo(() => {
-    const inScope = items.filter((item) => {
-      if (view === "default") return item.rel === defaultTab;
-      if (activeCategoryId === null) return true;
-      return assignments[item.slug] === activeCategoryId;
-    });
+    const inScope = items.filter((item) => item.rel === defaultTab);
     const keyword = search.trim().toLowerCase();
     const filtered = keyword
       ? inScope.filter((item) => item.title.toLowerCase().includes(keyword))
@@ -1253,31 +789,14 @@ export const ArtifactsPage: React.FC<ArtifactsPageProps> = ({
       if (diff !== 0) return diff;
       return a.title.localeCompare(b.title);
     });
-  }, [items, view, defaultTab, activeCategoryId, assignments, search]);
+  }, [items, defaultTab, search]);
 
-  // 「所属分类」列只在自定义视图的「全部」里出现（设计师 2026-11-06）：
-  // 分类 tab 下每行都是同一个分类，再列一遍是重复；默认视图没有分类体系可对照。
-  const showCategoryColumn = view === "custom" && activeCategoryId === null;
-  const categoryNameById = useMemo(() => {
-    const names: Record<string, string> = {};
-    for (const category of categories) names[category.id] = category.name;
-    return names;
-  }, [categories]);
-
-  // 搜索无结果和「这个分类本来就没文件」是两件事：前者是筛选没命中，
-  // 文案要指向「相关文件」；分类下没有内容时才说「还没有文件」。
   const searching = search.trim().length > 0;
   const emptyText = searching
-    ? view === "custom" && activeCategoryId !== null
-      ? "该分类下暂无相关文件"
-      : "没有找到相关文件"
-    : view === "default"
-      ? defaultTab === "mine"
-        ? "还没有创作"
-        : "还没有人分享给你"
-      : activeCategoryId === null
-        ? "还没有创作"
-        : "这个分类下还没有文件";
+    ? "没有找到相关文件"
+    : defaultTab === "mine"
+      ? "还没有创作"
+      : "还没有人分享给你";
 
   // ── 行内动作 ────────────────────────────────────────────────────────────
 
@@ -1402,146 +921,11 @@ export const ArtifactsPage: React.FC<ArtifactsPageProps> = ({
 
   const handleRevoked = useCallback((slug: string) => {
     setItems((prev) => prev.filter((item) => item.slug !== slug));
-    setSelected((prev) => {
-      if (!prev.has(slug)) return prev;
-      const next = new Set(prev);
-      next.delete(slug);
-      return next;
-    });
   }, []);
 
   handleRevokedRef.current = handleRevoked;
 
-  // ── 分类写动作 ──────────────────────────────────────────────────────────
-
-  const openCategoryDialog = useCallback((dialog: CategoryDialogState) => {
-    setCategoryError(null);
-    setCategoryNameDraft(dialog.name ?? "");
-    setCategoryDialog(dialog);
-  }, []);
-
-  const validateCategoryName = useCallback(
-    (name: string, excludeId?: string): string | null => {
-      const trimmed = name.trim();
-      if (!trimmed) return "请输入分类名称";
-      if (trimmed.length > CATEGORY_NAME_MAX)
-        return `分类名称最多 ${CATEGORY_NAME_MAX} 个字`;
-      if (RESERVED_CATEGORY_NAMES.includes(trimmed)) {
-        return "这是默认视图的分组名，请换一个";
-      }
-      if (categories.some((c) => c.id !== excludeId && c.name === trimmed)) {
-        return "分类名称不能重复";
-      }
-      return null;
-    },
-    [categories],
-  );
-
-  const handleCategorySubmit = useCallback(() => {
-    if (!categoryDialog) return;
-    if (categoryDialog.kind === "delete") {
-      const categoryId = categoryDialog.categoryId ?? "";
-      const nextCategories = categories.filter((c) => c.id !== categoryId);
-      // 设计师 2026-11-06（统一文案）：删分类不再要求先选迁移目标，原分类下的
-      // 文件一律自动移出 —— 即删掉归属，回到「未分类」。
-      const nextAssignments = { ...assignments };
-      for (const [slug, value] of Object.entries(nextAssignments)) {
-        if (value === categoryId) delete nextAssignments[slug];
-      }
-      saveCategories(nextCategories, nextAssignments);
-      if (activeCategoryId === categoryId) setActiveCategoryId(null);
-      setCategoryDialog(null);
-      showToast("分类已删除");
-      return;
-    }
-
-    const nameError = validateCategoryName(
-      categoryNameDraft,
-      categoryDialog.kind === "rename" ? categoryDialog.categoryId : undefined,
-    );
-    if (nameError) {
-      setCategoryError(nameError);
-      return;
-    }
-    const trimmed = categoryNameDraft.trim();
-    if (categoryDialog.kind === "create") {
-      // 新分类排在末尾并自动选中，列表随之切到该分类（此时为空态）。
-      const created = { id: `cat-${Date.now()}`, name: trimmed };
-      saveCategories([...categories, created], assignments);
-      setActiveCategoryId(created.id);
-      showToast("分类已创建");
-    } else {
-      saveCategories(
-        categories.map((c) =>
-          c.id === categoryDialog.categoryId ? { ...c, name: trimmed } : c,
-        ),
-        assignments,
-      );
-      showToast("分类已重命名");
-    }
-    setCategoryDialog(null);
-  }, [
-    categoryDialog,
-    categoryNameDraft,
-    assignments,
-    categories,
-    activeCategoryId,
-    saveCategories,
-    showToast,
-    validateCategoryName,
-  ]);
-
-  const handleBatchAssign = useCallback(
-    (categoryId: string | null) => {
-      const nextAssignments = { ...assignments };
-      for (const slug of selected) {
-        if (categoryId === null) delete nextAssignments[slug];
-        else nextAssignments[slug] = categoryId;
-      }
-      saveCategories(categories, nextAssignments);
-      setSelected(new Set());
-      setBatchAnchor(null);
-      showToast(categoryId === null ? "已移出分类" : "已归类");
-    },
-    [assignments, categories, selected, saveCategories, showToast],
-  );
-
-  /** 页头「修改分类」下拉：各分类 + 「移出分类（未分类）」（沿用原 testid，
-   *  走查脚本不用改）。末尾这一项与分类列表之间加分割线（设计师 2026-11-06：
-   *  「此处可以加一个分割线」）—— 它是「退出分类」而不是某一个分类。 */
-  const batchMenuItems = useMemo(
-    () => [
-      ...categories.map((category) => ({
-        key: category.id,
-        label: category.name,
-        testId: `artifacts-batch-${category.id}`,
-        run: () => handleBatchAssign(category.id),
-      })),
-      {
-        key: "remove",
-        label: "移出分类（未分类）",
-        testId: "artifacts-batch-remove",
-        run: () => handleBatchAssign(null),
-        separatorBefore: true,
-      },
-    ],
-    [categories, handleBatchAssign],
-  );
-
   // ── 渲染 ────────────────────────────────────────────────────────────────
-
-  const toggleSelection = (slug: string) => {
-    setSelected((prev) => {
-      const next = new Set(prev);
-      if (next.has(slug)) next.delete(slug);
-      else next.add(slug);
-      return next;
-    });
-  };
-
-  const allSelected =
-    scopeItems.length > 0 &&
-    scopeItems.every((item) => selected.has(item.slug));
 
   return (
     <div className="artifacts-page" data-testid="artifacts-page" ref={pageRef}>
@@ -1593,106 +977,6 @@ export const ArtifactsPage: React.FC<ArtifactsPageProps> = ({
             <p>这里有发布和共享给你的作品，随时和团队一起分享创作吧</p>
           </div>
           <div className="artifacts-page-header-actions">
-            {/* 视图是辅助开关（设计师 2026-11-06）：从主切换位收成页头右上角
-                一颗图标键 + 下拉，主 tab 位让给当前视图下的分类。按钮上仍直接
-                显示当前视图名，避免「图标看不出现在在哪一档」。
-                按钮已有文字说明，不再挂 hover tooltip（设计师 2026-11-06：
-                「这个 hover 说明不要」）。 */}
-            <button
-              type="button"
-              ref={viewTriggerRef}
-              className="artifacts-view-btn"
-              aria-haspopup="menu"
-              aria-expanded={viewMenu ? true : undefined}
-              onClick={(event) => {
-                const rect = event.currentTarget.getBoundingClientRect();
-                setViewMenu((prev) => (prev ? null : rect));
-              }}
-              data-testid="artifacts-view-toggle"
-              data-view={view}
-            >
-              {view === "default" ? (
-                <DefaultViewIcon className="artifacts-view-icon" />
-              ) : (
-                <CustomViewIcon className="artifacts-view-icon" />
-              )}
-              <span className="artifacts-view-label">
-                {view === "default" ? "默认视图" : "自定义视图"}
-              </span>
-              {/* 1113 评论（`svg.artifacts-view-caret`「这个三角也太小了」）：原来
-                  复用自绘的 `ChevronDownIcon`，12px 盒里墨迹像素实测只有 4.0×2.5；改按契约
-                  §Desktop select trigger 的官方下箭头矢量，元素盒 = 墨迹盒 8×4.5，
-                  画法同本页 `select` 的箭头（mask 取 16×16 正中窗口）。 */}
-              <span className="artifacts-view-caret" aria-hidden="true" />
-            </button>
-            {viewMenu && (
-              <ViewMenu
-                anchorRect={viewMenu}
-                triggerRef={viewTriggerRef}
-                view={view}
-                onSelect={(next) => {
-                  setView(next);
-                  if (next === "default") setSelected(new Set());
-                }}
-                onClose={() => setViewMenu(null)}
-              />
-            )}
-            {/* 多选动作（设计师 2026-11-06）：「多选操作不在这里出现，统一作为
-                按钮功能，未选时按钮置灰，勾选时激活」—— 原来是列表上方那条
-                「已选 N 项 / 归类到… / 取消选择」批量条，选中才整条冒出来、
-                会把表格往下顶；现在收进页头，一颗「修改分类」常驻、只靠禁用态
-                表达有没有选中，也不显示选中计数。同日再改：「不要取消选择按钮」
-                （清勾选直接点行首方框）、按钮文案两轮演进「归类到… → 移动分组 →
-                修改分类」（末次为准）。
-                只在自定义视图渲染：默认视图没有勾选列，常驻一颗永远置灰的键
-                只是噪声。 */}
-            {view === "custom" && (
-              <>
-                {/* 置灰态补一句 hover 提示（设计师 2026-11-06）：「修改分类 置灰
-                    状态下，hover提示『请先选择文件』」—— 置灰的原因不在按钮上，
-                    不解释一句就只像坏了。勾选后按钮可点、提示自动撤掉
-                    （Tooltip 的 disabled 直接不渲染包装层）。 */}
-                <Tooltip
-                  text="请先选择文件"
-                  position="bottom"
-                  disabled={selected.size > 0}
-                >
-                  <button
-                    type="button"
-                    ref={batchTriggerRef}
-                    className="artifacts-secondary-btn"
-                    disabled={selected.size === 0}
-                    onClick={(event) => {
-                      const rect = event.currentTarget.getBoundingClientRect();
-                      setBatchAnchor((prev) => (prev ? null : rect));
-                    }}
-                    aria-haspopup="menu"
-                    aria-expanded={batchAnchor ? true : undefined}
-                    data-testid="artifacts-batch-category"
-                  >
-                    修改分类
-                  </button>
-                </Tooltip>
-                {/* 1023 评论（点 `div.artifacts-menu`）：「这里下拉要符合规范，且左侧
-                      要和按钮对齐」⇒ 换掉本页自写的 `.artifacts-menu`（r8 / pad 4 /
-                      12px 项 / 右对齐），改用与同页分类行、操作列共用的那一份
-                      `.desktop-session-menu` 皮肤（契约 §Menus：r12 / pad 8 /
-                      `--cc-shadow-popover` / 项 28px·14px·400·r6，hover fill-hover），
-                      并复用同一套定位：左缘对齐触发键、按视口夹边、Esc / 点外关闭。
-                      宽度取契约的标准面板宽 200。 */}
-                {batchAnchor && selected.size > 0 && (
-                  <RowActionsMenu
-                    anchorRect={batchAnchor}
-                    triggerRef={batchTriggerRef}
-                    items={batchMenuItems}
-                    testId="artifacts-batch-menu"
-                    width={200}
-                    header={`已选 ${selected.size} 个文件移至分类…`}
-                    onClose={() => setBatchAnchor(null)}
-                  />
-                )}
-              </>
-            )}
             <button
               type="button"
               className="artifacts-primary-btn"
@@ -1704,10 +988,8 @@ export const ArtifactsPage: React.FC<ArtifactsPageProps> = ({
           </div>
         </header>
 
-        {/* 主 tab：当前视图下的分组 / 分类（设计师 2026-11-06：「主 tab 应该是
-            每个视图下的分类 tab」）。默认视图 = 我发布的 / 共享给我的；自定义
-            视图 = 全部 + 各分类 + 添加分类。横向独占一行、工具条下方，表格随之
-            占满整宽（原来那列 172px 的竖排分类栏已去掉）。 */}
+        {/* 主 tab：固定两档分组 —— 我发布的 / 共享给我的。横向独占一行、工具条
+            下方，表格随之占满整宽。 */}
         <div className="artifacts-tabs-row">
           <div
             className="artifacts-tabs"
@@ -1715,171 +997,33 @@ export const ArtifactsPage: React.FC<ArtifactsPageProps> = ({
             ref={tabsStripRef}
             onKeyDown={handleTabsKeyDown}
           >
-            {view === "default" ? (
-              <>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={defaultTab === "mine"}
-                  className={`artifacts-tab${defaultTab === "mine" ? " is-active" : ""}`}
-                  onClick={() => {
-                    setDefaultTab("mine");
-                    setSelected(new Set());
-                  }}
-                  data-testid="artifacts-tab-mine"
-                  tabIndex={defaultTab === "mine" ? 0 : -1}
-                >
-                  我发布的
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={defaultTab === "shared"}
-                  className={`artifacts-tab${defaultTab === "shared" ? " is-active" : ""}`}
-                  onClick={() => {
-                    setDefaultTab("shared");
-                    setSelected(new Set());
-                  }}
-                  data-testid="artifacts-tab-shared"
-                  tabIndex={defaultTab === "shared" ? 0 : -1}
-                >
-                  共享给我的
-                </button>
-              </>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeCategoryId === null}
-                  className={`artifacts-tab${activeCategoryId === null ? " is-active" : ""}`}
-                  onClick={() => {
-                    setActiveCategoryId(null);
-                    setSelected(new Set());
-                  }}
-                  data-testid="artifacts-category-all"
-                  tabIndex={activeCategoryId === null ? 0 : -1}
-                >
-                  全部
-                </button>
-                {categories.map((category) => (
-                  <div key={category.id} className="artifacts-tab-item">
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={activeCategoryId === category.id}
-                      className={`artifacts-tab${activeCategoryId === category.id ? " is-active" : ""}`}
-                      // 名字被 max-width 省略后，悬停仍要能看到全名 —— 与预览面板
-                      // 页签（`.desktop-panel-tab` 的 `title={label}`）同一口径。
-                      title={category.name}
-                      onClick={() => {
-                        setActiveCategoryId(category.id);
-                        setSelected(new Set());
-                      }}
-                      data-testid={`artifacts-category-${category.id}`}
-                      tabIndex={activeCategoryId === category.id ? 0 : -1}
-                    >
-                      <span className="artifacts-tab-label">
-                        {category.name}
-                      </span>
-                    </button>
-                    {/* 1022 评论：「编辑和删除的交互参考」侧栏会话行 ——
-                        两个文字按钮换成一颗「⋯」（`.desktop-session-more-btn`
-                        同款 24×24、hover 淡入），动作收进下拉菜单。tab 化之后
-                        「⋯」贴在 tab 右缘，不论是否选中都只在 hover 时出现。 */}
-                    <button
-                      type="button"
-                      ref={getCategoryMoreRef(category.id)}
-                      className="artifacts-tab-more"
-                      title="更多操作"
-                      aria-label={`分类「${category.name}」更多操作`}
-                      aria-haspopup="menu"
-                      aria-expanded={
-                        categoryMenu?.categoryId === category.id || undefined
-                      }
-                      // 会话行靠 ←/→ 从行本身进入这个按钮（那里有漫游焦点管理）；
-                      // 创作集 tab 没有那套漫游 ⇒ 保留 Tab 可达，否则键盘用户
-                      // 完全打不开菜单。
-                      tabIndex={0}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        const rect = e.currentTarget.getBoundingClientRect();
-                        setCategoryMenu((prev) =>
-                          prev?.categoryId === category.id
-                            ? null
-                            : { categoryId: category.id, rect },
-                        );
-                      }}
-                      data-testid={`artifacts-category-more-${category.id}`}
-                    >
-                      <MoreIcon className="artifacts-tab-more-icon" />
-                    </button>
-                    {categoryMenu?.categoryId === category.id && (
-                      <CategoryItemMenu
-                        anchorRect={categoryMenu.rect}
-                        triggerRef={getCategoryMoreRef(category.id)}
-                        onRename={() => {
-                          setCategoryMenu(null);
-                          openCategoryDialog({
-                            kind: "rename",
-                            categoryId: category.id,
-                            name: category.name,
-                          });
-                        }}
-                        onDelete={() => {
-                          setCategoryMenu(null);
-                          openCategoryDialog({
-                            kind: "delete",
-                            categoryId: category.id,
-                            name: category.name,
-                          });
-                        }}
-                        onClose={() => setCategoryMenu(null)}
-                      />
-                    )}
-                  </div>
-                ))}
-                {/* 「添加分类」：放得下时跟在最后一个分类后面（浏览器 tab 条语义），
-                    放不下才搬到滚动区外 —— 见上面 `categoryAddPinned`。 */}
-                {!categoryAddPinned && (
-                  <Tooltip text="添加分类" position="bottom">
-                    <button
-                      type="button"
-                      className="artifacts-tab-add"
-                      onClick={() => openCategoryDialog({ kind: "create" })}
-                      aria-label="添加分类"
-                      data-testid="artifacts-new-category"
-                    >
-                      <PlusIcon className="artifacts-tab-add-icon" />
-                    </button>
-                  </Tooltip>
-                )}
-              </>
-            )}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={defaultTab === "mine"}
+              className={`artifacts-tab${defaultTab === "mine" ? " is-active" : ""}`}
+              onClick={() => setDefaultTab("mine")}
+              data-testid="artifacts-tab-mine"
+              tabIndex={defaultTab === "mine" ? 0 : -1}
+            >
+              我发布的
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={defaultTab === "shared"}
+              className={`artifacts-tab${defaultTab === "shared" ? " is-active" : ""}`}
+              onClick={() => setDefaultTab("shared")}
+              data-testid="artifacts-tab-shared"
+              tabIndex={defaultTab === "shared" ? 0 : -1}
+            >
+              共享给我的
+            </button>
           </div>
-          {view === "custom" && categoryAddPinned && (
-            <Tooltip text="添加分类" position="bottom">
-              <button
-                type="button"
-                className="artifacts-tab-add artifacts-tab-add--pinned"
-                onClick={() => openCategoryDialog({ kind: "create" })}
-                aria-label="添加分类"
-                data-testid="artifacts-new-category"
-              >
-                <PlusIcon className="artifacts-tab-add-icon" />
-              </button>
-            </Tooltip>
-          )}
           <div className="artifacts-tabs-actions">
             <SearchField
               value={search}
-              // 改搜索词会改变可见行集合，勾选一律清空（spec 分类场景 7 / 搜索
-              // 场景 5：「不允许保留看不见的勾选项」）——与切 tab / 切视图同一口径，
-              // 否则「修改分类」会改到已经被过滤掉的行。
-              onChange={(next) => {
-                setSearch(next);
-                setSelected(new Set());
-              }}
+              onChange={setSearch}
               placeholder="搜索文件名称"
               testId="artifacts-search"
               clearTestId="artifacts-search-clear"
@@ -1948,54 +1092,19 @@ export const ArtifactsPage: React.FC<ArtifactsPageProps> = ({
               <span>{emptyText}</span>
             </div>
           ) : (
-            <table
-              className={
-                showCategoryColumn
-                  ? "artifacts-table artifacts-table--with-category"
-                  : "artifacts-table"
-              }
-              data-testid="artifacts-table"
-            >
+            <table className="artifacts-table" data-testid="artifacts-table">
               <thead>
                 <tr>
-                  {view === "custom" && (
-                    <th className="artifacts-col-check">
-                      <label className="artifacts-table-check">
-                        <input
-                          type="checkbox"
-                          checked={allSelected}
-                          aria-label="全选"
-                          data-testid="artifacts-select-all"
-                          onChange={(event) => {
-                            if (event.target.checked) {
-                              setSelected(
-                                new Set(scopeItems.map((item) => item.slug)),
-                              );
-                            } else {
-                              setSelected(new Set());
-                            }
-                          }}
-                        />
-                        <CheckIndicator />
-                      </label>
-                    </th>
-                  )}
                   <th className="artifacts-col-name">文件名称</th>
                   <th className="artifacts-col-owner">发布人</th>
                   <th className="artifacts-col-time">最近发布时间</th>
                   <th className="artifacts-col-share">分享给</th>
-                  {showCategoryColumn && (
-                    <th className="artifacts-col-category">所属分类</th>
-                  )}
                   <th className="artifacts-col-actions">操作</th>
                 </tr>
               </thead>
               <tbody>
                 {scopeItems.map((item) => {
                   const share = shareCell(item);
-                  // 归属可能指向已删除的分类（旧数据），按「未分类」兜底。
-                  const categoryName =
-                    categoryNameById[assignments[item.slug] ?? ""] ?? "未分类";
                   // 当前账号自己发布的行：邮箱后标「（我）」。宿主的 `rel` 已经
                   // 区分 mine / shared，不用拿邮箱去比当前账号。
                   const ownerLabel =
@@ -2007,19 +1116,6 @@ export const ArtifactsPage: React.FC<ArtifactsPageProps> = ({
                       key={item.slug}
                       data-testid={`artifacts-row-${item.slug}`}
                     >
-                      {view === "custom" && (
-                        <td className="artifacts-col-check">
-                          <label className="artifacts-table-check">
-                            <input
-                              type="checkbox"
-                              checked={selected.has(item.slug)}
-                              aria-label={`选择 ${item.title}`}
-                              onChange={() => toggleSelection(item.slug)}
-                            />
-                            <CheckIndicator />
-                          </label>
-                        </td>
-                      )}
                       <td
                         className="artifacts-col-name"
                         data-renaming={
@@ -2141,16 +1237,6 @@ export const ArtifactsPage: React.FC<ArtifactsPageProps> = ({
                           {share.text}
                         </span>
                       </td>
-                      {showCategoryColumn && (
-                        <td className="artifacts-col-category">
-                          <span
-                            className="artifacts-category-name"
-                            title={categoryName}
-                          >
-                            {categoryName}
-                          </span>
-                        </td>
-                      )}
                       <RowActions
                         slug={item.slug}
                         onCopy={() => handleCopyLink(item.slug)}
@@ -2261,113 +1347,6 @@ export const ArtifactsPage: React.FC<ArtifactsPageProps> = ({
               </button>
             ))}
           </div>
-        </Modal>
-      )}
-
-      {categoryDialog && (
-        <Modal
-          title={
-            categoryDialog.kind === "create"
-              ? "添加分类"
-              : categoryDialog.kind === "rename"
-                ? "重命名分类"
-                : // 设计师 2026-11-06 统一文案：主标题带分类名，副标题说明
-                  // 原分类下的文件会被自动移出（不再让人先选迁移目标）。
-                  `确定删除分类「${categoryDialog.name ?? ""}」吗？`
-          }
-          testid="artifacts-category-dialog"
-          // 新建 / 重命名是单字段表单（compact 档 440 宽）；删除确认有多行说明、
-          // 主标题还带分类名，走默认表单档。
-          size={categoryDialog.kind === "delete" ? undefined : "compact"}
-          onClose={() => setCategoryDialog(null)}
-          footer={
-            <>
-              <button
-                type="button"
-                className="artifacts-secondary-btn"
-                onClick={() => setCategoryDialog(null)}
-              >
-                取消
-              </button>
-              <button
-                type="button"
-                className={
-                  categoryDialog.kind === "delete"
-                    ? "artifacts-danger-btn"
-                    : "artifacts-primary-btn"
-                }
-                onClick={handleCategorySubmit}
-                data-testid="artifacts-category-confirm"
-              >
-                {categoryDialog.kind === "delete" ? "删除" : "确定"}
-              </button>
-            </>
-          }
-        >
-          {categoryDialog.kind === "delete" ? (
-            <div className="artifacts-form">
-              <p>删除后，原分类下的文件将自动移出该分类</p>
-              {categoryError && (
-                <p className="artifacts-form-error">{categoryError}</p>
-              )}
-            </div>
-          ) : (
-            <div className="artifacts-form">
-              {/* 1023 评论（她：「改创作集『重命名分类』」）：字段 + 错误行合成一组，
-                  组内 4px、与说明行的 8px 拉开层级；错误出现时把它顶掉（同一位置只留
-                  一条说明，不叠成「说明 + 错误」两行）。契约 :56 要求错误描边与文案
-                  同为危险语义 ⇒ 输入框带 aria-invalid，描边走 --cc-color-danger。 */}
-              <div className="artifacts-field-stack">
-                <label className="artifacts-field">
-                  <span>名称</span>
-                  <input
-                    value={categoryNameDraft}
-                    maxLength={CATEGORY_NAME_MAX + 10}
-                    autoFocus
-                    // 设计师 2026-11-06：原来输入框下方那行说明（最多 N 个字、
-                    // 名称不能重复）收进输入框里当占位符，弹窗少一行文案。
-                    placeholder={`最多 ${CATEGORY_NAME_MAX} 个字，名称不能重复`}
-                    aria-invalid={categoryError ? true : undefined}
-                    aria-describedby={
-                      categoryError
-                        ? "artifacts-category-name-error"
-                        : undefined
-                    }
-                    onChange={(event) => {
-                      const value = event.target.value;
-                      setCategoryNameDraft(value);
-                      // 设计师 2026-11-06：「字数在输入时实时校验」——非空就立刻
-                      // 给出超长 / 重名 / 保留名的理由；清空则不提示（空名的提醒
-                      // 留给点「确定」时给，打字途中不刷存在感）。
-                      setCategoryError(
-                        value.trim()
-                          ? validateCategoryName(
-                              value,
-                              categoryDialog?.kind === "rename"
-                                ? categoryDialog.categoryId
-                                : undefined,
-                            )
-                          : null,
-                      );
-                    }}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter") handleCategorySubmit();
-                    }}
-                    data-testid="artifacts-category-name"
-                  />
-                </label>
-                {categoryError && (
-                  <p
-                    className="artifacts-form-error"
-                    id="artifacts-category-name-error"
-                    role="alert"
-                  >
-                    {categoryError}
-                  </p>
-                )}
-              </div>
-            </div>
-          )}
         </Modal>
       )}
 
