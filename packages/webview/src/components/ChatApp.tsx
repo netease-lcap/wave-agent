@@ -8319,6 +8319,9 @@ export const ChatApp: React.FC<ChatAppProps> = ({
       id="connectors"
       key="connectors"
       servers={sessionRailConnectors}
+      // 点卡里那一行 → 设置页的「MCP 服务」一节（spec 场景 26）：授权 / 重连 /
+      // 连接断开都在那儿，卡里只当入口，不自己做动作。
+      onOpenMcpSettings={() => handleOpenSettings("mcp")}
     />,
   ];
   const chatContainer = (
