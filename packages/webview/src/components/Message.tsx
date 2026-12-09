@@ -76,7 +76,11 @@ import { WriteToolPreview } from "./WriteToolPreview";
 import { ArtifactCard } from "./ArtifactCard";
 import { FileToolHeader } from "./FileToolHeader";
 import { MessageActionButton } from "./MessageActionButton";
-import { JumpToBackgroundIcon, RewindIcon } from "./HeaderIcons";
+import {
+  ForkFromMessageIcon,
+  JumpToBackgroundIcon,
+  RewindIcon,
+} from "./HeaderIcons";
 import { MessageReplyTime } from "./MessageReplyTime";
 import { REPLY_ACTIONS_ROW_HEIGHT, replyTextOf } from "../utils/messageActions";
 import { getStageColor, getToolStatusColor } from "../utils/statusColors";
@@ -2731,6 +2735,12 @@ export const Message: React.FC<MessageProps> = React.memo(
             {onForkFromMessage && (
               <MessageActionButton
                 icon="repo-forked"
+                // 官方矢量（设计师 2026-12-09 第二轮：「fork 的图标按我们的规范绘制成
+                // 类似这种的」+ 一张参考图）：横线向右挑成上箭头 + 下方一条短箭头，
+                // codicon 保留为兜底，实际渲染走 svg。
+                iconSvg={
+                  <ForkFromMessageIcon className="message-action-icon" />
+                }
                 label="从这里 Fork 新会话"
                 testId="fork-from-message"
                 disabled={forkDisabled}
