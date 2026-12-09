@@ -206,9 +206,9 @@
   padding-left: var(--timeline-row-inset, 12px);
   padding-top: 4px;
   /* 高度不写在这里：由组件内联给出（`utils/messageActions.ts` 的
-     REPLY_ACTIONS_ROW_HEIGHT，轮间留白按同一个常量扣，见 MessageList 的
-     `AFTER_TURN_GAP`）—— 一份来源。`border-box` 要写：这仓没有全局的那条重置，
-     内衬 4 否则会加在 28 外面。 */
+     REPLY_ACTIONS_ROW_HEIGHT）—— 一份来源。这 28 是行的内容高度，这一行的下内衬
+     另有一档 16（见 MessageList 的 `AFTER_REPLY_ACTIONS_GAP`），两者不相减。`border-box` 要写：这仓
+     没有全局的那条重置，内衬 4 否则会加在 28 外面。 */
   box-sizing: border-box;
   /* 藏起来但仍占位：`visibility` 既不吞点击、也不让这两颗按钮留在 tab 序里；
      热区由 `.message` 自己的盒子提供（这一行在盒子里），不靠它被命中。 */

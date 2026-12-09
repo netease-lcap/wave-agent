@@ -247,7 +247,7 @@ describe("reply action bar", () => {
     expect(getComputedStyle(bar).visibility).toBe("visible");
   });
 
-  it("操作条是盒子里的一整行：悬停这一行任意位置都算，且轮间留白扣掉了它的高度", async () => {
+  it("操作条是盒子里的一整行：悬停这一行任意位置都算，且轮间留白不因它变窄", async () => {
     renderChatApp();
     sendCommand("updateMessages", {
       messages: [
@@ -270,14 +270,15 @@ describe("reply action bar", () => {
     expect(barRect.height).toBe(28);
     expect(barRect.bottom).toBeCloseTo(rowRect.bottom, 0);
 
-    // 它真的占了高度，所以轮间留白按它扣过：这一行到下一轮第一条消息只剩 1px
-    // （29 - 28），两段文字的墨迹间距仍是 32，视觉位置与加操作条之前一致。
+    // 它占了高度，但**不吃掉**轮间留白：这 28 归消息盒子的内容高度，盒子到下一轮
+    // 第一条消息之间另有 16 的呼吸（AFTER_REPLY_ACTIONS_GAP，不是普通的 29）。
+    // 扣掉那 28 就只剩 1px，按钮贴住下一条消息（见 spec `ui/message-actions.md` 边界）。
     const nextRow =
       firstRow.parentElement?.nextElementSibling?.querySelector(".message");
     expect(nextRow).not.toBeNull();
     expect(
       (nextRow as HTMLElement).getBoundingClientRect().top - rowRect.bottom,
-    ).toBeCloseTo(1, 0);
+    ).toBeCloseTo(16, 0);
 
     // 这一行在盒子里 → 鼠标压在这一行上（此刻按钮还不可见）命中的就是这条消息
     // 的盒子，`:hover` 成立、操作条显形。这就是「按钮所在的一整行都是热区」。
