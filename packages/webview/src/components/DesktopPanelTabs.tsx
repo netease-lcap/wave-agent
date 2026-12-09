@@ -10,7 +10,7 @@ import type { DesktopPanelKind, PanelTab } from "../types";
 import { fileOf, fileTabLabels } from "../utils/fileTabs";
 import type { FileTabLabel } from "../utils/fileTabs";
 import { PANEL_LABELS } from "./ChatApp";
-import { MaximizeIcon, UnmaximizeIcon } from "./HeaderIcons";
+import { MaximizeIcon, PlusAddIcon, UnmaximizeIcon } from "./HeaderIcons";
 import { CloseTabIcon } from "./CloseTabIcon";
 import { FileTypeIcon } from "./FileTypeIcon";
 import { PanelKindIcon } from "./PanelKindIcon";
@@ -69,17 +69,6 @@ function clampMenuPosition(
 }
 
 /** 面板类型图标统一走 PanelKindIcon（Figma Component 12 · 13561:39702）。 */
-
-/** 「＋」=「功能」icon-button 添加变体官方矢量（Figma 13383:21135，
- *  13×12 viewBox 圆头实心加号，原 fill #565A60 → currentColor 随两主题）。 */
-const AddTabGlyph: React.FC = () => (
-  <svg width="13" height="12" viewBox="0 0 13 12" aria-hidden>
-    <path
-      d="M6.01572 0C6.38682 8.49952e-06 6.6875 0.300975 6.68774 0.672025V5.34374H11.3437C11.7148 5.34396 12.0157 5.64465 12.0157 6.01577C12.0157 6.38689 11.7148 6.68757 11.3437 6.68779H6.68774V11.3279C6.68754 11.699 6.38684 11.9999 6.01572 11.9999C5.64459 11.9999 5.3439 11.699 5.34369 11.3279V6.68779H0.672025C0.300956 6.68757 1.62222e-08 6.38689 0 6.01577C8.48392e-06 5.64465 0.300961 5.34396 0.672025 5.34374H5.34369V0.672025C5.34393 0.30097 5.64461 0 6.01572 0Z"
-      fill="currentColor"
-    />
-  </svg>
-);
 
 /** 「×」字形已提到 `CloseTabIcon`（1029 评论第五批要求各处关闭图标的字形一致
  *  ⇒ 同一份官方矢量共用，本处渲染结果逐像素不变）。 */
@@ -388,7 +377,7 @@ export const DesktopPanelTabs: React.FC<DesktopPanelTabsProps> = ({
               data-testid="panel-tabs-add"
               onClick={toggleAddMenu}
             >
-              <AddTabGlyph />
+              <PlusAddIcon className="" />
             </button>
           </Tooltip>
         )}
@@ -404,7 +393,7 @@ export const DesktopPanelTabs: React.FC<DesktopPanelTabsProps> = ({
             data-testid="panel-tabs-add"
             onClick={toggleAddMenu}
           >
-            <AddTabGlyph />
+            <PlusAddIcon className="" />
           </button>
         </Tooltip>
       )}

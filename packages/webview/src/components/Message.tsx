@@ -36,7 +36,7 @@ import {
 import { readReportedFindings } from "../utils/reportedFindings";
 import { highlightCode } from "../utils/highlight";
 import { copyTextToClipboard } from "../utils/clipboard";
-import { COPY_PATH_ICON_PATHS } from "./FilePaneToolbarIcons";
+import { COPY_PATH_ICON_PATHS, CopyPathIcon } from "./FilePaneToolbarIcons";
 import { marked } from "marked";
 
 // ... (existing imports)
@@ -76,7 +76,11 @@ import { WriteToolPreview } from "./WriteToolPreview";
 import { ArtifactCard } from "./ArtifactCard";
 import { FileToolHeader } from "./FileToolHeader";
 import { MessageActionButton } from "./MessageActionButton";
-import { JumpToBackgroundIcon, RewindIcon } from "./HeaderIcons";
+import {
+  ForkFromMessageIcon,
+  JumpToBackgroundIcon,
+  RewindIcon,
+} from "./HeaderIcons";
 import { MessageReplyTime } from "./MessageReplyTime";
 import { REPLY_ACTIONS_ROW_HEIGHT, replyTextOf } from "../utils/messageActions";
 import { getStageColor, getToolStatusColor } from "../utils/statusColors";
@@ -628,6 +632,43 @@ const mdCodeCopyIcon = (kind: "copy" | "check"): string => {
     `</svg>`
   );
 };
+
+/**
+ * 消息操作条「复制回复」的图标（设计师 2026-12-09 预览评论：「图标统一用复制图标」，
+ * 并点名「和这个一致」——参照物就是文件面板工具条的「复制路径」）。
+ *
+ * 所以复制态**直接用那颗组件**（`CopyPathIcon`，官方「复制.svg」那两张纸）：和
+ * 代码块复制键（`mdCodeCopyIcon`）同源 path、同 16×16 / 线宽 1.4 / `currentColor` /
+ * 圆头圆角。此前这里是 codicon 字体字形 `codicon-copy`：墨迹在 16px 盒里只有 11px
+ * 宽（官方矢量 14px），自带墨色、笔画也不跟这套描边 —— 同一条消息上两颗图标一看
+ * 就不是一只手画的。
+ *
+ * 「已复制」那 1.5s 同样走矢量（对勾用 `MD_CHECK_ICON_PATH`，与代码块复制键同一
+ * 形状与线宽），否则按下的瞬间会从矢量跳回字体字形，一闪就看出是两套。
+ *
+ * 盒不动：字形与矢量同样占 16×16 内容盒，桌面端 24×24·r8、插件端 26×22·r4 不变。
+ * 颜色也不动：这一行仍由 `.message-reply-actions .message-action-btn :is(svg, .codicon)`
+ * 压到 `--vscode-descriptionForeground`，与行尾时间同一档墨色（复制路径那颗比它亮
+ * 一档是有意为之，跟的是工具条而不是这一行）。
+ */
+const MessageReplyCopiedIcon: React.FC<{ className?: string }> = ({
+  className = "message-action-icon",
+}) => (
+  <svg
+    width={16}
+    height={16}
+    viewBox="0 0 16 16"
+    className={className}
+    aria-hidden="true"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={1.4}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+  >
+    <path d={MD_CHECK_ICON_PATH} />
+  </svg>
+);
 
 /**
  * 代码块右上角复制按钮的点击落地（spec: ui/message-rendering-system.md「助手
@@ -2678,6 +2719,15 @@ export const Message: React.FC<MessageProps> = React.memo(
           >
             <MessageActionButton
               icon={replyCopied ? "check" : "copy"}
+              // 官方矢量（设计师 2026-12-09：「图标统一用复制图标」+「和这个一致」，
+              // 参照文件面板的「复制路径」）：codicon 保留为兜底，实际渲染走 svg。
+              iconSvg={
+                replyCopied ? (
+                  <MessageReplyCopiedIcon />
+                ) : (
+                  <CopyPathIcon className="message-action-icon" />
+                )
+              }
               label={replyCopied ? "已复制" : "复制回复"}
               testId="copy-reply"
               onClick={() => void handleCopyReply(replyText)}
@@ -2685,6 +2735,12 @@ export const Message: React.FC<MessageProps> = React.memo(
             {onForkFromMessage && (
               <MessageActionButton
                 icon="repo-forked"
+                // 官方矢量（设计师 2026-12-09 第二轮：「fork 的图标按我们的规范绘制成
+                // 类似这种的」+ 一张参考图）：横线向右挑成上箭头 + 下方一条短箭头，
+                // codicon 保留为兜底，实际渲染走 svg。
+                iconSvg={
+                  <ForkFromMessageIcon className="message-action-icon" />
+                }
                 label="从这里 Fork 新会话"
                 testId="fork-from-message"
                 disabled={forkDisabled}

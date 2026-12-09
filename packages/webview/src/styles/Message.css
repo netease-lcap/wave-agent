@@ -269,9 +269,16 @@
    「按钮内衬」。再叠上字形自身的留白（codicon 的 copy 墨迹在 16px 盒里偏左、右空
    2px，repo-forked 左右各 1px，时间「1」左空 0），净差 = 按钮单侧内衬 + 2px。
    补在时间这一侧（它右边没有东西、撑宽不会挤到谁），两侧刻意只按同一份公式算，
-   不写死 6px：换盒档或换字形时跟着 `--message-action-btn-inset` 走。 */
+   不写死 6px：换盒档或换字形时跟着 `--message-action-btn-inset` 走。
+
+   2026-12-09 换字形后又量了一次：复制那颗从 codicon 字形换成官方矢量（墨迹 11 →
+   14，右侧留白 3.25 → 1.82），左边那份缺口自己补上了，原先那 `+2px` 反而把右侧
+   撑宽成 16.75 vs 15。所以只留按钮内衬这一份、把 `+2px` 去掉。
+   同日第二轮 Fork 那颗也换成矢量（墨迹 12.25，盒内左 1.75 / 右 2.25，比 codicon
+   的左右各 2.0 略窄一档右侧），两侧净空因此收成 14.75 / 14.75 —— 仍然等宽，公式不
+   再动。判据始终是这两条净空相等，换字形时照着重测一次再决定要不要补。 */
 .message-reply-time {
-  margin-left: calc(var(--message-action-btn-inset, 5px) + 2px);
+  margin-left: var(--message-action-btn-inset, 5px);
   font-size: 11px;
   line-height: 16px;
   color: var(--vscode-descriptionForeground);
@@ -280,10 +287,15 @@
 }
 
 /* 禁用态：Fork 在飞时那颗不能再点（spec 故事 3 场景 7）。底保持透明（悬停也不
-   浮底），只压透明度——整颗消失会让操作条在点下的一瞬间「少一颗」。 */
+   浮底），只压透明度——整颗消失会让操作条在点下的一瞬间「少一颗」。
+   指针走「禁用」而不是箭头（2026-12-09：「置灰状态鼠标要显示禁用」）：置灰只是
+   视觉变淡，箭头指针会让人以为还能点，点下去却毫无反应，比不提示更糟。这也是本仓
+   禁用态的主力口径——头部按钮 / 弹窗按钮 / 设置页 / 输入框那十来处 :disabled 都写
+   not-allowed（.background-task-stop:disabled 与这里原来的 default 是仅有的两处例外）。
+   指针可继承，按钮里的 svg 不用再单独写。 */
 .message-action-btn:disabled {
   opacity: 0.4;
-  cursor: default;
+  cursor: not-allowed;
 }
 
 /* 两颗消息动作键换成自绘矢量后，颜色仍跟原来的字体字形走：`.codicon` 自带

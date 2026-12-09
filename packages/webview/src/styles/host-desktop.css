@@ -5580,6 +5580,26 @@
   color: #ffffff;
 }
 
+/* 分组头文字跟着同一族一起提亮（2026-12-09 预览评论，点 span.desktop-session-group-name
+   「CC02」：「hover 后文字也变 1 级字体颜色」）。上面那两族提亮只管「控件自身」与它
+   里面的 svg / .codicon —— 分组头的文字吃不到：.desktop-session-group-header 自己有一条
+   color 声明（4 级字色 --cc-text-placeholder，见上方「分组头文字色」那对规则），直接声明
+   永远压过父级 titlebar 继承下来的色。实测 hover 时箭头已到 rgb(31,35,41) / rgb(255,255,255)，
+   项目名却钉在 rgb(139,143,149) / rgb(133,139,143)。
+   ⇒ 把组头文字显式并进同一档（浅 #1f2329 / 深 #ffffff，与箭头、行尾加号同时变）。
+   「目录名 · 主机名」是同一段文字（主机名继承本按钮的 color），所以一起提亮，不做两色拼接。
+   只换字色：13px / 400 / 行高 22 / 盒几何 / hover 底一律不动。特异性 0,5,0 > 静止档的 0,3,0。 */
+[data-host="desktop"][data-theme="light"]
+  .desktop-session-group-titlebar:hover
+  .desktop-session-group-header {
+  color: #1f2329;
+}
+[data-host="desktop"][data-theme="dark"]
+  .desktop-session-group-titlebar:hover
+  .desktop-session-group-header {
+  color: #ffffff;
+}
+
 /* ═══ 0916 评论：对话头图标按钮 —— 默认色补齐 + hover 底与刷新按钮一致 ═══
    她的两条评论（点 `button.header-button` / `svg.header-icon`，均在侧栏收起的
    对话头左侧）：

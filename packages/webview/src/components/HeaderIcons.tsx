@@ -207,6 +207,41 @@ export const PlusIcon: React.FC<IconProps> = ({
   </svg>
 );
 
+/** 「添加」加号（16 网格）。2026-12-09 设计师预览评论（侧栏分组头「新建对话」与面板
+ *  页签「新建面板」两颗）：「检查这两个添加按钮的线条粗细是否符合规范，感觉可以小
+ *  一点粗一点」——旧版是 20 / 32 画板的实心加号，缩到 16 盒后墨迹 12.0、等效描边
+ *  1.34（线宽 : 墨迹 = 0.11），在一整排 16px 图标里偏大偏细。这版按图标族口径重画：
+ *  16 网格、stroke 1.4、round cap/join、currentColor；墨迹收到 10.0（路径 3.7→12.3，
+ *  加描边 1.4 后外沿正好 10.0），线宽 : 墨迹升到 0.14 —— 小一号，也更实。
+ *  只换字形：按钮盒（24×24）、图标盒（16×16）、间距一律不动。 */
+export const PlusAddIcon: React.FC<IconProps> = ({
+  className = "header-icon",
+}) => (
+  <svg
+    width={16}
+    height={16}
+    viewBox="0 0 16 16"
+    fill="none"
+    className={className}
+    aria-hidden="true"
+  >
+    <path
+      d="M8 3.7V12.3"
+      stroke="currentColor"
+      strokeWidth={1.4}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+    <path
+      d="M3.7 8H12.3"
+      stroke="currentColor"
+      strokeWidth={1.4}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+);
+
 // Composer "/" 快捷指令按钮 — Figma composer-settings（圆角方块 + 斜线，
 // Subtract + Line 325，20×20 viewBox，glyph 16×16 居中），fill #4E5969。
 export const SlashBoxIcon: React.FC<IconProps> = ({
@@ -1500,6 +1535,65 @@ export const JumpToBackgroundIcon: React.FC<IconProps> = ({
     />
     <path
       d="M5.43164 6.72729H10.1151"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+);
+
+/**
+ * 「从这里 Fork 新会话」的矢量（设计师 2026-12-09 预览评论：给了一张参考图 ——
+ * 圆角块里一条横线向右挑成上箭头、下方一条短箭头指向右下 —— 「按我们的规范绘制成
+ * 类似这种的」）。顶掉的 `codicon-repo-forked` 是字体字形：墨迹只有 12 宽、笔画约
+ * 1.3 且自带墨色，和同排的官方矢量不是一套参数。
+ *
+ * 按同面口径绘制（16 网格 / 描边 1.4 / 圆头圆角 / `currentColor`），箭头头沿用仓内
+ * `OpenPreviewArrowIcon` 那套「横 + 竖两臂成直角」的画法（不是 45° 斜臂），两条
+ * 分支都走 45°：上支从 y8.2 起挑到 tip(13.15, 3)，下支从 (8.55, 8.8) 落到
+ * tip(13.15, 13.4)，箭头臂各 2.4。墨迹实测 12.25 × 12.00（盒内 x 1.75~14.00 /
+ * y 2.25~14.25），与同排「复制」矢量（12.38 × 12.41）同量级；水平居中（左 1.75 /
+ * 右 2.25），竖直中心 8.25 与 16 盒中心 8 只差 0.25。
+ *
+ * 只换字形：16×16 内容盒与 codicon 同尺寸，按钮盒（桌面端 24×24·r8 / 插件端
+ * 26×22·r4）、tooltip、禁用态一律不动；颜色仍由 `.message-action-btn svg` 那条
+ * 规则钉到 `--vscode-icon-foreground`。三端共用这一颗。
+ */
+export const ForkFromMessageIcon: React.FC<IconProps> = ({
+  className = "header-icon",
+}) => (
+  <svg
+    width={16}
+    height={16}
+    viewBox="0 0 16 16"
+    fill="none"
+    className={className}
+    aria-hidden="true"
+  >
+    <path
+      d="M2.55 8.2H7.95L13.15 3"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+    <path
+      d="M10.75 3H13.15V5.4"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+    <path
+      d="M8.55 8.8L13.15 13.4"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+    <path
+      d="M10.75 13.4H13.15V11"
       stroke="currentColor"
       strokeWidth="1.4"
       strokeLinecap="round"
