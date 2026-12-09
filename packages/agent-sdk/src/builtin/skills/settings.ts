@@ -98,7 +98,7 @@ Wave runs two independent OTLP pipelines: the **first-party** one (this machine'
 | \`OTEL_METRICS_INCLUDE_ENTRYPOINT\` | Add the host entrypoint (cli / desktop / vscode …) attribute to metrics. | \`false\` |
 | \`OTEL_RESOURCE_ATTRIBUTES\` | Extra resource attributes (\`key=value\` pairs, comma separated); Wave's own values win on a conflict. | - |
 | \`OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE\` | Temporality for **your** exporter. It is left at the OTLP default (cumulative) so a collector that computes \`rate()\` / \`increase()\` keeps working; the first-party channel pins delta internally and ignores this. | OTLP default (cumulative) |
-| \`OTEL_HEADERS_DEBOUNCE_MS\` | How often \`otelHeadersHelper\` is re-run to pick up a rotated credential, in milliseconds. | \`1740000\` (29 min) |
+| \`OTEL_HEADERS_HELPER_DEBOUNCE_MS\` | How often \`otelHeadersHelper\` is re-run to pick up a rotated credential, in milliseconds. The pre-alignment name \`OTEL_HEADERS_DEBOUNCE_MS\` is still read as a fallback. | \`1740000\` (29 min) |
 | \`OTEL_SHUTDOWN_TIMEOUT_MS\` | How long a process waits for the exporters to flush on exit. | \`2000\` |
 
 For a rotating credential, use the top-level \`otelHeadersHelper\` key rather than putting headers in \`env\` — its stdout is a JSON object of headers, re-read on a refresh interval so nothing has to be written into config:
