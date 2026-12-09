@@ -739,11 +739,27 @@ export const McpManager: React.FC<McpManagerProps> = ({
               <Text color="blue">Args:</Text> {cfg.args.join(" ")}
             </Text>
           )}
-          {selectedServer.originalUrl && (
+          {/* The resolved address, not the declaration: this line answers "where
+              does this server connect to", and `${WAVE_PM_BASE_URL:-…}/mcp` reads
+              as a broken config while the same process is already connected to
+              the expanded URL. The host resolved it (`config`); doing it again
+              here would drift from what the dial uses. `Command` / `Args` above
+              stay declared on purpose — they can carry credentials
+              (spec ecosystem/mcp.md 场景 7). */}
+          {selectedServer.config.url && (
             <Text wrap="hard">
-              <Text color="blue">URL:</Text> {selectedServer.originalUrl}
+              <Text color="blue">URL:</Text> {selectedServer.config.url}
             </Text>
           )}
+          {/* Unresolvable `${VAR}` keeps its placeholder, so say which one and
+              why — Claude Code's wording for the same state. */}
+          {selectedServer.missingEnvVars &&
+            selectedServer.missingEnvVars.length > 0 && (
+              <Text dimColor>
+                Missing environment variables:{" "}
+                {selectedServer.missingEnvVars.join(", ")}
+              </Text>
+            )}
           {selectedServer.capabilities && (
             <Text>
               <Text color="blue">Capabilities:</Text>{" "}

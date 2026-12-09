@@ -312,6 +312,14 @@
   word-break: break-all;
 }
 
+/* 「这一行的 ${VAR} 没能展开」（spec ecosystem/mcp.md 设置页场景 7）。
+   与 .mcp-server-auth 同一档：需要用户动手，但不是失败，所以用黄不用红。 */
+.mcp-server-warning {
+  font-size: 11px;
+  color: var(--vscode-charts-yellow);
+  word-break: break-all;
+}
+
 /* 粘贴回调（spec ecosystem/mcp.md 场景 28）：等待浏览器超时或授权失败后展开。
    输入框吃掉整行剩余宽度，按钮不换行 —— 一条回调地址常常上百字符。 */
 .mcp-server-paste {
