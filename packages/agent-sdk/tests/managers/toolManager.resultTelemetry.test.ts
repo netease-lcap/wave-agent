@@ -4,25 +4,13 @@ import { McpManager } from "@/managers/mcpManager.js";
 import { Container } from "@/utils/container.js";
 import type { ToolContext, ToolPlugin } from "@/tools/types.js";
 
-const {
-  mockReportToolResult,
-  mockReportToolCrash,
-  mockReportToolFailure,
-  mockTakePermissionDecision,
-} = vi.hoisted(() => ({
+const { mockReportToolResult, mockTakePermissionDecision } = vi.hoisted(() => ({
   mockReportToolResult: vi.fn(),
-  mockReportToolCrash: vi.fn(),
-  mockReportToolFailure: vi.fn(),
   mockTakePermissionDecision: vi.fn(),
 }));
 
 vi.mock("@/telemetry/toolResults.js", () => ({
   reportToolResult: mockReportToolResult,
-}));
-
-vi.mock("@/telemetry/failureEvents.js", () => ({
-  reportToolCrash: mockReportToolCrash,
-  reportToolFailure: mockReportToolFailure,
 }));
 
 vi.mock("@/services/artifactAvailability.js", () => ({
@@ -103,12 +91,8 @@ function onlyRecord() {
 
 beforeEach(() => {
   mockReportToolResult.mockReset();
-  mockReportToolCrash.mockReset();
-  mockReportToolFailure.mockReset();
   mockTakePermissionDecision.mockReset();
   mockReportToolResult.mockResolvedValue(undefined);
-  mockReportToolCrash.mockResolvedValue(undefined);
-  mockReportToolFailure.mockResolvedValue(undefined);
   mockTakePermissionDecision.mockReturnValue(undefined);
 });
 
@@ -148,12 +132,9 @@ describe("tool result telemetry", () => {
     expect(record.durationMs).toEqual(expect.any(Number));
     expect(record.inputSizeBytes).toBeGreaterThan(0);
     expect(record.resultSizeBytes).toBeGreaterThan(0);
-    // A success is not a failure in any sense: neither outlet fires.
-    expect(mockReportToolFailure).not.toHaveBeenCalled();
-    expect(mockReportToolCrash).not.toHaveBeenCalled();
   });
 
-  it("files a record alongside the WARN tool_error when the tool reports failure", async () => {
+  it("files one record when the tool reports failure", async () => {
     const manager = createManager([
       createTool("Grep", async () => ({
         success: false,
@@ -170,7 +151,6 @@ describe("tool result telemetry", () => {
       errorType: "tool_fs_error",
       errorDetail: "no matches",
     });
-    expect(mockReportToolFailure).toHaveBeenCalledTimes(1);
   });
 
   it("classifies a thrown shell tool and an unclassifiable one apart", async () => {
@@ -193,6 +173,21 @@ describe("tool result telemetry", () => {
     expect(mockReportToolResult.mock.calls[1][0]).toMatchObject({
       success: false,
       errorType: "tool_other_error",
+    });
+  });
+
+  it("files a missing tool as one record, not as an error event", async () => {
+    const manager = createManager([]);
+
+    const result = await manager.execute("NoSuchTool", {}, CONTEXT);
+
+    expect(result.success).toBe(false);
+    expect(onlyRecord()).toMatchObject({
+      success: false,
+      // The domain says nothing, so it lands in the catch-all bucket — the
+      // "tool does not exist" case has no event of its own.
+      errorType: "tool_other_error",
+      errorDetail: "Tool 'NoSuchTool' not found",
     });
   });
 

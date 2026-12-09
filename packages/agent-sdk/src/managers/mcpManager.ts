@@ -15,13 +15,8 @@ import {
 import { HookBlockedToolError } from "../types/hooks.js";
 import { recordToolActivity } from "../telemetry/metrics.js";
 import { entrypointOf } from "../telemetry/attributes.js";
-import type { StandardAttributeContext } from "../telemetry/attributes.js";
 import { reportMcpConnectionFailure } from "../telemetry/failureEvents.js";
-import {
-  McpConfigError,
-  classifyMcpFailure,
-  sanitizeMcpFailureMessage,
-} from "../utils/mcpFailure.js";
+import { McpConfigError, classifyMcpFailure } from "../utils/mcpFailure.js";
 import type { McpDialStage, McpFailureReason } from "../utils/mcpFailure.js";
 import { detectMcpActivity } from "../telemetry/toolActivity.js";
 import type { ToolPlugin, ToolResult, ToolContext } from "../tools/types.js";
@@ -743,56 +738,32 @@ export class McpManager {
   }
 
   /**
-   * Whose session could not reach an MCP server.
-   *
-   * Attribution comes from this manager's own container, so a nested agent's
-   * container reports its own session rather than the outer one.
-   */
-  private connectionFailureTelemetry():
-    | { sessionId: string; context: StandardAttributeContext }
-    | undefined {
-    const sessionId = this.container
-      .get<{ getSessionId(): string }>("MessageManager")
-      ?.getSessionId();
-    if (!sessionId) return undefined;
-    return {
-      sessionId,
-      context: {
-        sessionId,
-        workdir: this.container.get<string>("SessionWorkdir") ?? "",
-        entrypoint: entrypointOf(this.container),
-      },
-    };
-  }
-
-  /**
-   * Report a server that could not be reached. Deduped per server per session
+   * Log a server that could not be reached. Deduped per server per session
    * inside `reportMcpConnectionFailure`: a server that is down stays down for
    * the whole session, and the dial is retried on every use.
+   *
+   * The session id comes from this manager's own container, so a nested agent
+   * reports its own session rather than the outer one.
    */
   private reportConnectionFailure(
     serverName: string,
     phase: "initialize" | "lazy" | "config",
     failure: { reason: McpFailureReason; error?: unknown },
   ): void {
-    const telemetry = this.connectionFailureTelemetry();
-    if (!telemetry) return;
-    void reportMcpConnectionFailure({
+    const sessionId = this.container
+      .get<{ getSessionId(): string }>("MessageManager")
+      ?.getSessionId();
+    if (!sessionId) return;
+    // The message goes to the log as-is: this is the last diagnostic resort and
+    // the paths in it are the customer's own. Nothing leaves the process — an
+    // unreachable MCP server has no telemetry event of its own (spec
+    // `enterprise/opentelemetry.md`「可感知的失败里，只有工具执行有遥测出口」).
+    reportMcpConnectionFailure({
       error: failure.error,
       reason: failure.reason,
-      // The raw message stays in the local log; only this summary leaves the
-      // process (paths and URL credentials stripped, then clipped).
-      message:
-        failure.error === undefined
-          ? undefined
-          : sanitizeMcpFailureMessage(failure.error, {
-              workdir: this.workdir,
-              homeDir: homedir(),
-            }),
-      sessionId: telemetry.sessionId,
+      sessionId,
       serverName,
       phase,
-      context: telemetry.context,
     });
   }
 

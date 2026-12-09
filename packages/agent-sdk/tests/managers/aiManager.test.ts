@@ -798,17 +798,17 @@ describe("AIManager", () => {
     });
 
     /**
-     * Spec `enterprise/opentelemetry.md`「事件级别与错误的可监控性」: an `error`
-     * event is what a monitoring backend turns into an alert, so it must mean
-     * "something broke" — a user cancelling is intent, not breakage, and the
-     * event must carry a closed-set `error.category` (the class name cannot be a
-     * metric dimension: everything Wave throws itself is `Error`).
+     * Spec `enterprise/opentelemetry.md`「事件级别与上游 API 失败的可监控性」: an
+     * `api_error` is what a monitoring backend turns into an alert, so it must
+     * mean "the upstream request failed" — a user cancelling is intent, not
+     * breakage. The event carries the status code the upstream gave, never a
+     * category invented on this side.
      */
-    describe("error telemetry", () => {
-      /** The `error` events that went out, as `[name, metadata]` pairs. */
-      function errorEvents(): Array<[unknown, Record<string, string>]> {
+    describe("api error telemetry", () => {
+      /** The `api_error` events that went out, as `[name, metadata]` pairs. */
+      function apiErrorEvents(): Array<[unknown, Record<string, string>]> {
         return logOTelEventMock.mock.calls.filter(
-          (call) => call[0] === "error",
+          (call) => call[0] === "api_error",
         ) as Array<[unknown, Record<string, string>]>;
       }
 
@@ -825,12 +825,12 @@ describe("AIManager", () => {
         });
       }
 
-      it("should not log an error event when the user aborts the turn", async () => {
+      it("should not log an api_error when the user aborts the turn", async () => {
         abortDuringCall("Request was aborted");
 
         await aiManager.sendAIMessage({ recursionDepth: 0 });
 
-        expect(errorEvents()).toHaveLength(0);
+        expect(apiErrorEvents()).toHaveLength(0);
         // Suppressing telemetry must not skip the teardown: the UI still stops
         // its timers and the tool spinners.
         expect(mockMessageManager.finalizeStreamingBlocks).toHaveBeenCalled();
@@ -849,7 +849,7 @@ describe("AIManager", () => {
 
         await aiManager.sendAIMessage({ recursionDepth: 0 });
 
-        expect(errorEvents()).toHaveLength(0);
+        expect(apiErrorEvents()).toHaveLength(0);
       });
 
       it("should still log a failure whose message merely mentions an abort", async () => {
@@ -862,13 +862,30 @@ describe("AIManager", () => {
 
         await aiManager.sendAIMessage({ recursionDepth: 0 });
 
-        expect(errorEvents()).toHaveLength(1);
+        expect(apiErrorEvents()).toHaveLength(1);
       });
 
-      it("should report a closed-set category alongside the existing fields", async () => {
-        // Shaped like a provider SDK error: a real class (so `error_type` has
-        // information) carrying an HTTP status (so the category is structured).
+      it("should not log an api_error when the request never left the client", async () => {
+        // A missing model or credential fails before the request reaches the
+        // provider — Claude Code has no `api_error` for it either, so the
+        // monitoring side must not see one (spec 同上「配置类失败不上报」).
+        vi.spyOn(aiService, "callAgent").mockRejectedValue(
+          new Error("No available model: configure one before sending"),
+        );
+
+        await aiManager.sendAIMessage({ recursionDepth: 0 });
+
+        expect(apiErrorEvents()).toHaveLength(0);
+        // The user still sees the failure: only telemetry is suppressed.
+        expect(mockMessageManager.addNoticeBlock).toHaveBeenCalled();
+      });
+
+      it("should carry the status code the upstream gave, not an invented category", async () => {
+        // Shaped like a provider SDK error: a real class (so `error` opens with
+        // something readable) carrying an HTTP status (so the dashboard can
+        // group by it).
         class RateLimitError extends Error {
+          name = "RateLimitError";
           status = 429;
         }
         vi.spyOn(aiService, "callAgent").mockRejectedValue(
@@ -877,14 +894,18 @@ describe("AIManager", () => {
 
         await aiManager.sendAIMessage({ recursionDepth: 0 });
 
-        const events = errorEvents();
+        const events = apiErrorEvents();
         expect(events).toHaveLength(1);
         const metadata = events[0]![1];
-        expect(metadata["error.category"]).toBe("rate_limit");
-        // `error_type` keeps meaning "the error class" — the category is an
-        // added column, not a replacement.
-        expect(metadata.error_type).toBe("RateLimitError");
-        expect(metadata.message).toBe("Rate limit reached for gpt-4");
+        expect(metadata.status_code).toBe("429");
+        expect(metadata.error).toBe(
+          "RateLimitError: Rate limit reached for gpt-4",
+        );
+        expect(metadata.model).toBeTruthy();
+        // Nothing this side invented: Claude Code's `api_error` has no such
+        // field, so neither do we.
+        expect(metadata["error.category"]).toBeUndefined();
+        expect(metadata.error_type).toBeUndefined();
       });
     });
 

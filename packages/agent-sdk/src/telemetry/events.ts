@@ -20,29 +20,28 @@ interface OTelLogger {
   }) => void;
 }
 
-/** OTel `SeverityNumber` values in use — INFO=9, WARN=13, ERROR=17. */
+/** OTel `SeverityNumber` values in use — INFO=9, ERROR=17. */
 const SEVERITY_INFO = 9;
-const SEVERITY_WARN = 13;
 const SEVERITY_ERROR = 17;
 
 /**
  * Event name → severity, so "which events are failures" is one list to read and
  * the same event can never report two levels from two call sites.
  *
- * `WARN` exists for `tool_error` alone: a tool reported failure, which is real
- * signal but not a system fault. Filing it as `ERROR` would put every failed
- * `grep` into the alert series; filing it as `INFO` would bury it (spec:
- * `enterprise/opentelemetry.md`「可感知失败的覆盖」).
+ * Every event is `INFO` except `api_error`, which is `ERROR`: an upstream
+ * request failed. A failed tool produces no event of its own — it rides
+ * `tool_result` with `success = "false"`, which is `INFO` because it is
+ * still a call record, not a system fault (spec:
+ * `enterprise/opentelemetry.md`「可感知的失败里，只有工具执行有遥测出口」).
  *
  * Total over `OTelEventName` on purpose — adding an event fails to compile
  * until it is given a level.
  */
 const EVENT_SEVERITY: Record<
   OTelEventName,
-  { severityNumber: number; severityText: "INFO" | "WARN" | "ERROR" }
+  { severityNumber: number; severityText: "INFO" | "ERROR" }
 > = {
-  error: { severityNumber: SEVERITY_ERROR, severityText: "ERROR" },
-  tool_error: { severityNumber: SEVERITY_WARN, severityText: "WARN" },
+  api_error: { severityNumber: SEVERITY_ERROR, severityText: "ERROR" },
   // One record per tool call, successes included: this is the denominator the
   // failure stream cannot provide.
   tool_result: { severityNumber: SEVERITY_INFO, severityText: "INFO" },

@@ -104,9 +104,8 @@ export type OTelEventName =
   | "session_end"
   | "user_prompt"
   | "tool_decision"
-  | "tool_error"
   | "tool_result"
   | "compaction"
-  | "error"
+  | "api_error"
   | "system_prompt"
   | "tool_schema";

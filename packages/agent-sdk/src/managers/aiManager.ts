@@ -3737,22 +3737,37 @@ ${question}`;
           if (!turnAborted) {
             // 中断不算故障，也不进影子事件：用户按 Esc 收尾的一轮发
             // `classic.Stop`（`turn.complete` 带 `isAborted`），不发 StopFailure。
+            const kind = classifyError(error);
             turnError = {
-              kind: classifyError(error),
+              kind,
               message: error instanceof Error ? error.message : String(error),
             };
-            logOTelEvent(
-              "error",
-              {
-                error_type:
-                  error instanceof Error ? error.constructor.name : "Unknown",
-                // 闭集类别：客户端自抛的错误 error_type 恒为 "Error"，只有类别能
-                // 当监控侧的维度用。
-                "error.category": classifyError(error),
-                message: error instanceof Error ? error.message : String(error),
-              },
-              this.telemetryContext,
-            ).catch(() => {}); // Non-blocking
+            // 配置类失败（未选模型、拿不到凭据）在 CC 那边没走出客户端就结束了，
+            // 所以没有 `api_error`；我方同样不发（spec 同上「配置类失败不上报」）。
+            //
+            // 其余失败：事件名与字段面逐字对齐 Claude Code 的 api_error（spec:
+            // `enterprise/opentelemetry.md`「事件级别与上游 API 失败的可监控性」）：
+            // 事件名不叫 error，也没有自创的闭集分类；分类交给上游给的
+            // status_code 与错误文本。拿不到的 attempt / speed / duration_ms
+            // 一律不带 —— 宁缺，不造恒值。
+            if (kind !== "config") {
+              const failure = error as { status?: unknown } | undefined;
+              logOTelEvent(
+                "api_error",
+                {
+                  model: this.getModelConfig().model ?? "unknown",
+                  error:
+                    error instanceof Error
+                      ? `${error.name}: ${error.message}`
+                      : String(error),
+                  status_code:
+                    typeof failure?.status === "number"
+                      ? String(failure.status)
+                      : undefined,
+                },
+                this.telemetryContext,
+              ).catch(() => {}); // Non-blocking
+            }
           }
 
           // Finalize any streaming text/reasoning blocks so the UI stops ticking

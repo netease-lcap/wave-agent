@@ -256,28 +256,28 @@ describe("events", () => {
       });
     });
 
-    it("should handle error event", async () => {
+    it("should handle api_error event", async () => {
       mockIsInitialized.mockReturnValue(true);
       mockGetCurrentConfig.mockReturnValue({
         logUserPrompts: false,
         logToolContent: false,
       });
 
-      await events.logOTelEvent("error", {
-        error_type: "TypeError",
-        message: "Cannot read property of undefined",
-        stack: "Error at line 42",
+      await events.logOTelEvent("api_error", {
+        model: "claude-sonnet-4-5",
+        error: "RateLimitError: 429 rate limited",
+        status_code: "429",
       });
 
       expect(mockLogEmit).toHaveBeenCalledWith({
-        body: "error",
+        body: "api_error",
         severityNumber: 17,
         severityText: "ERROR",
         attributes: {
-          "event.name": "error",
-          error_type: "TypeError",
-          message: "Cannot read property of undefined",
-          stack: "Error at line 42",
+          "event.name": "api_error",
+          model: "claude-sonnet-4-5",
+          error: "RateLimitError: 429 rate limited",
+          status_code: "429",
         },
       });
     });
@@ -420,9 +420,9 @@ describe("events", () => {
 
     /**
      * Levels are derived from the event name, so this table is the whole
-     * contract: `error` is a system fault, `tool_error` is a tool reporting
-     * failure (real signal, not an alert), everything else is informational. A
-     * monitoring backend filters logs and buckets counters on these two fields.
+     * contract: `api_error` is the upstream request failing, everything else is
+     * informational — a failed tool rides `tool_result` at INFO. A monitoring
+     * backend filters logs and buckets counters on these two fields.
      */
     it.each([
       ["session_start", 9, "INFO"],
@@ -433,8 +433,7 @@ describe("events", () => {
       ["compaction", 9, "INFO"],
       ["system_prompt", 9, "INFO"],
       ["tool_schema", 9, "INFO"],
-      ["tool_error", 13, "WARN"],
-      ["error", 17, "ERROR"],
+      ["api_error", 17, "ERROR"],
     ] as const)(
       "should report %s at severity %i %s",
       async (eventName, severityNumber, severityText) => {
