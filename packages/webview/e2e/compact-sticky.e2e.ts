@@ -172,13 +172,39 @@ test.describe("compaction keeps pre-compact user messages reachable via the stic
 
     // The compact block still exists below the jump target (the transcript
     // keeps every summary block in order).
-    const compactVisible = await webviewPage.evaluate(() => {
-      const c = document.getElementById("messagesContainer") as HTMLElement;
-      const row = c.querySelector<HTMLElement>('[data-message-id="compact-1"]');
-      return row
-        ? row.getBoundingClientRect().top > c.getBoundingClientRect().top
-        : false;
-    });
-    expect(compactVisible).toBe(true);
+    //
+    // Measured as absolute offsets (top − container top + scrollTop), not as
+    // "is it mounted right now": the virtual list only mounts rows inside its
+    // overscan budget (600px), and the summary sits ~560px below the viewport
+    // bottom after the jump — within one font-metric wobble of the budget, so
+    // asserting on mount would really be asserting the overscan number. Scroll
+    // down until it mounts, then compare positions (scroll-safe: absolute
+    // offsets don't move with scroll).
+    const absoluteTop = (messageId: string) =>
+      webviewPage.evaluate((id) => {
+        const c = document.getElementById("messagesContainer") as HTMLElement;
+        const row = c.querySelector<HTMLElement>(`[data-message-id="${id}"]`);
+        return row
+          ? row.getBoundingClientRect().top -
+              c.getBoundingClientRect().top +
+              c.scrollTop
+          : null;
+      }, messageId);
+
+    const targetOffset = await absoluteTop(String(targetId));
+    expect(targetOffset).not.toBeNull();
+
+    for (let i = 0; i < 6; i++) {
+      if ((await absoluteTop("compact-1")) !== null) break;
+      await webviewPage.evaluate(() => {
+        const c = document.getElementById("messagesContainer") as HTMLElement;
+        c.scrollTop += c.clientHeight * 0.9;
+      });
+      await webviewPage.waitForTimeout(120);
+    }
+
+    const compactOffset = await absoluteTop("compact-1");
+    expect(compactOffset).not.toBeNull();
+    expect(compactOffset as number).toBeGreaterThan(targetOffset as number);
   });
 });
