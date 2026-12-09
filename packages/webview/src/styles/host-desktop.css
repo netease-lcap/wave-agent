@@ -2715,7 +2715,7 @@
    全局桥接（`--vscode-descriptionForeground: var(--cc-text-secondary)` 写进
    浅色块）会让浅色档**所有**吃该变量的地方一起变浅，实测连带 3 处控件从
    #606060 → #6C7076 后掉到 **4.44:1**（`.diff-view-option` 的「并排」「未提交
-   改动」12px·500、`.artifacts-segment-btn` 的「自定义视图」14px·500 —— 它们
+   改动」12px·500 —— 与同页其它列表一致。 它们
    压在 `--cc-fill` 灰面上，本来只是勉强过线）。那属于分段控件、不是空态，不在
    本轮范围内；要动应把它们换到 `--cc-text-regular`（#565A60），需另行确认。
    所以这里把桥接收在空态族本身（元素级声明，覆盖 :root 继承），影响面 = 空态
@@ -6301,78 +6301,6 @@
   outline-offset: 0;
 }
 
-/* ── 创作集左侧导航（aside.artifacts-nav）对齐侧栏会话行 ────────────────────
-   1022 预览评论：点 `aside.artifacts-nav`（「我发布的 / 共享给我的」），说「这里参考
-   `ul.desktop-session-items`（会话行）这里的圆角、hover选中状态、字体字号等」。
-   参照件 = `.desktop-session-item`（DesktopApp.css:343 + 本文件 751-784 的桌面档）：
-   r8 / 14px·lh22 / 选中不靠字重（400）/ hover #eef0f3（深 8% 白）/
-   选中 #ebedf0（深 12% 白）/ 选中项 hover 仍保持选中底。
-   创作集页当前 6px / 13px / 选中加粗 600 / hover 与选中都用 `rgba(127,127,127,.1|.16)`
-   （主题无关的灰），两套并存 —— 本轮把它们并到会话行那一套。
-
-   本轮（第 1 轮）只改四项（圆角 / hover / 选中 / 字号字重）：
-   - 盒高随字号一起收敛：原 padding 7px + 13px 字 = 32.5px 行高；改成 lh22 + padding 4px
-     = **30px**，与会话行逐值相同（否则 14px 字配 7px 内衬会鼓到 36px，比原来还高）。
-   第 2 轮她又逐条点名补齐三项残留（「内衬也跟会话行」「角标也按 12px」「文字色也按会话行」）：
-   - 文案左内衬 10 → **16px**（会话行文字墨迹左缘 = 行左 + 16，实测 x28）；
-   - 数量角标 11 → **12px**（skill「Desktop UI metadata has a 12px floor」也是这个下限）；
-   - 文字色改成会话行的值：浅 #1F2329（= --cc-text-primary）/ 深 **#E6E6E6**
-     （⚠️ 深色刻意写字面量：#E6E6E6 是 `.desktop-session-item` 自己的取值，
-     token --cc-text-primary 深色是 #E5E7E8，差 1~3/255；她要「按会话行」⇒ 取会话行的字面量）。
-   仍未动：行间距 2px（本来就与会话列表相同）、导航列宽 172px、hover 才出现的两个小按钮。
-   放在 host-desktop.css 而不是 ArtifactsPage.css：本页只在桌面端渲染，作用域写
-   `[data-host="desktop"]` 同样安全；另因该文件正被并行窗口改动，避免同文件冲突。 */
-[data-host="desktop"] .artifacts-nav-item {
-  padding: 4px 16px;
-  border-radius: 8px;
-  font-size: 14px;
-  line-height: 22px;
-  font-weight: 400;
-}
-
-/* 文字色跟会话行（浅 #1F2329 / 深 #E6E6E6）。base 是 `color: inherit`（继承到页面
-   注入的 #202020 / #E5E7E8），差一档。 */
-[data-host="desktop"][data-theme="light"] .artifacts-nav-item {
-  color: #1f2329;
-}
-[data-host="desktop"][data-theme="dark"] .artifacts-nav-item {
-  color: #e6e6e6;
-}
-
-/* 数量角标：11px → 12px（桌面端 12px 下限；仍保持它自己的 descriptionForeground 色，
-   计数字号与正文 14px 拉开一档）。 */
-[data-host="desktop"] .artifacts-nav-count {
-  font-size: 12px;
-}
-
-/* 选中态不再加粗（与会话行同口径：`.desktop-session-item--current .desktop-session-title`
-   在 0916 第 2 轮已定 regular）。base 的 600 靠这条同权重更高的选择器压掉。 */
-[data-host="desktop"] .artifacts-nav-item.is-active {
-  font-weight: 400;
-}
-
-[data-host="desktop"][data-theme="light"] .artifacts-nav-item:hover {
-  background: #eef0f3;
-}
-[data-host="desktop"][data-theme="dark"] .artifacts-nav-item:hover {
-  background: rgba(255, 255, 255, 0.08);
-}
-
-[data-host="desktop"][data-theme="light"] .artifacts-nav-item.is-active {
-  background: #ebedf0;
-}
-[data-host="desktop"][data-theme="dark"] .artifacts-nav-item.is-active {
-  background: rgba(255, 255, 255, 0.12);
-}
-
-/* 选中项 hover 保持选中底（不回落 hover 色），与会话行一致 */
-[data-host="desktop"][data-theme="light"] .artifacts-nav-item.is-active:hover {
-  background: #ebedf0;
-}
-[data-host="desktop"][data-theme="dark"] .artifacts-nav-item.is-active:hover {
-  background: rgba(255, 255, 255, 0.12);
-}
-
 /* ═══ 1022 评论（点 `div.artifacts-modal-header`「删除分类×」）：
    「这个删除弹窗用 skill 中删除弹窗的统一样式」═══
    契约出处 = codechat-desktop-skill `references/common-components.md:73-85`
@@ -6389,16 +6317,12 @@
    hover/active 只转字色，不加红色描边）· 省略分隔线两条（头部下、页脚上）·
    仅 [data-host="desktop"]，插件端保持 base 原样。
 
-   作用域 = 「确认键是危险键的两个弹窗」，靠确认键的 testid + class 圈定：
-   - 删除分类：`artifacts-category-confirm` + `.artifacts-danger-btn`；
+   作用域 = 「确认键是危险键的弹窗」，靠确认键的 testid + class 圈定：
    - 撤销发布：`artifacts-revoke-confirm` + `.artifacts-danger-btn`（1022 追加评论：
-     「撤销发布弹窗参考删除弹窗的样式」）。
-   新建/重命名分类虽有同名 `artifacts-category-confirm` 但走 `.artifacts-primary-btn`，
-   不在这条 `:is()` 里 —— 那三个弹窗走上面那条表单弹窗档。 */
+     「撤销发布弹窗参考删除弹窗的样式」）。 */
 
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-category-confirm"].artifacts-danger-btn),
     :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
   ) {
   box-sizing: border-box;
@@ -6420,7 +6344,6 @@
    右侧让出 28px 给关闭控件（契约 :80「reserve room for the close control」） */
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-category-confirm"].artifacts-danger-btn),
     :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-header {
@@ -6436,7 +6359,6 @@
 /* 描述：8px 接在标题下（body 的 padding-top 承担，不用 margin 以免叠加） */
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-category-confirm"].artifacts-danger-btn),
     :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-body {
@@ -6450,7 +6372,6 @@
    22（8 + 14）、描述↔页脚会变成 14（14 + 0）。清零后才是契约的 8 / 24。 */
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-category-confirm"].artifacts-danger-btn),
     :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-body
@@ -6466,10 +6387,7 @@
 [data-host="desktop"]
   .artifacts-modal:is(
     [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"],
-    [data-testid="artifacts-category-dialog"]:has(
-      [data-testid="artifacts-category-confirm"].artifacts-primary-btn
-    )
+    [data-testid="artifacts-share-dialog"]
   )
   .artifacts-modal-footer
   .artifacts-danger-link {
@@ -6491,10 +6409,7 @@
 [data-host="desktop"]
   .artifacts-modal:is(
     [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"],
-    [data-testid="artifacts-category-dialog"]:has(
-      [data-testid="artifacts-category-confirm"].artifacts-primary-btn
-    )
+    [data-testid="artifacts-share-dialog"]
   )
   .artifacts-modal-footer
   .artifacts-danger-link:hover {
@@ -6505,10 +6420,7 @@
 [data-host="desktop"]
   .artifacts-modal:is(
     [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"],
-    [data-testid="artifacts-category-dialog"]:has(
-      [data-testid="artifacts-category-confirm"].artifacts-primary-btn
-    )
+    [data-testid="artifacts-share-dialog"]
   )
   .artifacts-modal-footer
   .artifacts-danger-link:active {
@@ -6519,10 +6431,7 @@
 [data-host="desktop"]
   .artifacts-modal:is(
     [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"],
-    [data-testid="artifacts-category-dialog"]:has(
-      [data-testid="artifacts-category-confirm"].artifacts-primary-btn
-    )
+    [data-testid="artifacts-share-dialog"]
   )
   .artifacts-modal-footer
   .artifacts-danger-link:focus-visible {
@@ -6534,7 +6443,6 @@
    （1014 同款：24 图标在 20 盒里靠 flex 居中溢出，不能让它被压小） */
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-category-confirm"].artifacts-danger-btn),
     :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-close {
@@ -6558,7 +6466,6 @@
 }
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-category-confirm"].artifacts-danger-btn),
     :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-close::before {
@@ -6576,7 +6483,6 @@
 }
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-category-confirm"].artifacts-danger-btn),
     :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-close:hover {
@@ -6585,7 +6491,6 @@
 }
 [data-host="desktop"][data-theme="dark"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-category-confirm"].artifacts-danger-btn),
     :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-close:hover {
@@ -6593,7 +6498,6 @@
 }
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-category-confirm"].artifacts-danger-btn),
     :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-close:focus-visible {
@@ -6604,7 +6508,6 @@
 /* 页脚：24px 接在描述下（= 契约的容器 gap）、8px 按钮间隔、去掉上分隔线 */
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-category-confirm"].artifacts-danger-btn),
     :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-footer {
@@ -6616,14 +6519,12 @@
 /* 按钮：32 高 / r8 / 14-22 / 500 / 12px 横向内衬 / 宽度按内容 */
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-category-confirm"].artifacts-danger-btn),
     :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-footer
   .artifacts-secondary-btn,
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-category-confirm"].artifacts-danger-btn),
     :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-footer
@@ -6640,7 +6541,6 @@
 /* 取消 = 次级描边档（透明底 + border-light + 1 级字色），与 1014 完全同族 */
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-category-confirm"].artifacts-danger-btn),
     :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-footer
@@ -6651,7 +6551,6 @@
 }
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-category-confirm"].artifacts-danger-btn),
     :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-footer
@@ -6660,7 +6559,6 @@
 }
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-category-confirm"].artifacts-danger-btn),
     :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-footer
@@ -6669,7 +6567,6 @@
 }
 [data-host="desktop"][data-theme="dark"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-category-confirm"].artifacts-danger-btn),
     :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-footer
@@ -6678,7 +6575,6 @@
 }
 [data-host="desktop"][data-theme="dark"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-category-confirm"].artifacts-danger-btn),
     :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-footer
@@ -6690,7 +6586,6 @@
    不加装饰性红描边；焦点环走中性焦点色以与红字可区分 */
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-category-confirm"].artifacts-danger-btn),
     :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-footer
@@ -6701,7 +6596,6 @@
 }
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-category-confirm"].artifacts-danger-btn),
     :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-footer
@@ -6711,7 +6605,6 @@
 }
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-category-confirm"].artifacts-danger-btn),
     :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-footer
@@ -6721,14 +6614,12 @@
 }
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-category-confirm"].artifacts-danger-btn),
     :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-footer
   .artifacts-danger-btn:focus-visible,
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-category-confirm"].artifacts-danger-btn),
     :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-footer
@@ -6745,10 +6636,7 @@
    （PR #7 / `b7fc2c5`）。它与「Compact confirmation dialog」（:74-88，删除分类弹窗已落地）是**两个档**：
    表单档 560 宽 / 12-20 辅助文案，且明确「adds no button, file-picker, dashed-border treatment」。
 
-   作用域 = 三个表单弹窗共用一条 `:is()`：新建（`artifacts-new-dialog`）、分享（`artifacts-share-dialog`）、
-   新建/重命名分类（`artifacts-category-dialog` 且确认键是 `.artifacts-primary-btn`）。
-   第四个「删除分类分类弹窗」虽然也挂在 `artifacts-category-dialog` 上，但确认键是 `.artifacts-danger-btn`，
-   由上一条 `:has()` 圈走、走 compact confirmation 档，这里的 `:has(.artifacts-primary-btn)` 不含它。
+   作用域 = 两个表单弹窗共用一条 `:is()`：新建（`artifacts-new-dialog`）、分享（`artifacts-share-dialog`）。
 
    逐条落地（`:` 后为契约行号）：
    - 壳：560 + `max-width: calc(100vw - 32px)` · 24 内衬 · r12 `--cc-radius-lg` ·
@@ -6767,10 +6655,7 @@
 [data-host="desktop"]
   .artifacts-modal:is(
     [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"],
-    [data-testid="artifacts-category-dialog"]:has(
-      [data-testid="artifacts-category-confirm"].artifacts-primary-btn
-    )
+    [data-testid="artifacts-share-dialog"]
   ) {
   box-sizing: border-box;
   position: relative;
@@ -6789,16 +6674,6 @@
   color: var(--cc-text-primary, var(--vscode-foreground));
 }
 
-/* 单字段的分类弹窗（新建 / 重命名）：只有一颗输入框 + 一行提示，560 宽显得空；收到 compact 档的
-   440（1022 评论：「重命名弹窗尺寸太大了」→「新建分类弹窗也改」）。其余（r12 / 24 内衬 / 标题 16 /
-   控件 32 / 页脚 24）仍走上面表单档。
-   挑选的是 `<Modal size="compact">` 落下的 `data-size`，**不是** `aria-label`（= 弹窗标题文案）：
-   靠文案匹配时，标题一从「新建分类」改成「添加分类」，宽度就会静默漂回 560。删除确认共用同一个
-   `data-testid="artifacts-category-dialog"`，但它不传 size，所以仍走 560。 */
-[data-host="desktop"] .artifacts-modal[data-size="compact"] {
-  --cc-artifacts-form-dialog-width: 440px;
-}
-
 /* 「添加作品」类型选择：560 宽下两张卡各 ~250，7 条提示词逐行换行还装不下全文
    （设计师 2026-11-06 预览评论：「提示词展示不全，看看能不能调大」）。放宽到 800，
    两列各 ~370 可以完整展示；其余（24 内衬 / 标题 16 / 网格 8）仍走表单档。 */
@@ -6811,10 +6686,7 @@
 [data-host="desktop"]
   .artifacts-modal:is(
     [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"],
-    [data-testid="artifacts-category-dialog"]:has(
-      [data-testid="artifacts-category-confirm"].artifacts-primary-btn
-    )
+    [data-testid="artifacts-share-dialog"]
   )
   .artifacts-modal-header {
   padding: 0 28px 0 0;
@@ -6829,10 +6701,7 @@
 [data-host="desktop"]
   .artifacts-modal:is(
     [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"],
-    [data-testid="artifacts-category-dialog"]:has(
-      [data-testid="artifacts-category-confirm"].artifacts-primary-btn
-    )
+    [data-testid="artifacts-share-dialog"]
   )
   .artifacts-modal-body {
   padding: 20px 0 0;
@@ -6844,10 +6713,7 @@
 [data-host="desktop"]
   .artifacts-modal:is(
     [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"],
-    [data-testid="artifacts-category-dialog"]:has(
-      [data-testid="artifacts-category-confirm"].artifacts-primary-btn
-    )
+    [data-testid="artifacts-share-dialog"]
   )
   .artifacts-modal-body
   p {
@@ -6858,10 +6724,7 @@
 [data-host="desktop"]
   .artifacts-modal:is(
     [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"],
-    [data-testid="artifacts-category-dialog"]:has(
-      [data-testid="artifacts-category-confirm"].artifacts-primary-btn
-    )
+    [data-testid="artifacts-share-dialog"]
   )
   .artifacts-field {
   gap: 8px;
@@ -6874,10 +6737,7 @@
 [data-host="desktop"]
   .artifacts-modal:is(
     [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"],
-    [data-testid="artifacts-category-dialog"]:has(
-      [data-testid="artifacts-category-confirm"].artifacts-primary-btn
-    )
+    [data-testid="artifacts-share-dialog"]
   )
   .artifacts-form {
   gap: 16px;
@@ -6887,10 +6747,7 @@
 [data-host="desktop"]
   .artifacts-modal:is(
     [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"],
-    [data-testid="artifacts-category-dialog"]:has(
-      [data-testid="artifacts-category-confirm"].artifacts-primary-btn
-    )
+    [data-testid="artifacts-share-dialog"]
   )
   .artifacts-hint {
   font-size: var(--cc-font-size-sm, 12px);
@@ -6902,30 +6759,14 @@
 [data-host="desktop"]
   .artifacts-modal:is(
     [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"],
-    [data-testid="artifacts-category-dialog"]:has(
-      [data-testid="artifacts-category-confirm"].artifacts-primary-btn
-    )
+    [data-testid="artifacts-share-dialog"]
   )
   .artifacts-field
   + .artifacts-hint,
 [data-host="desktop"]
   .artifacts-modal:is(
     [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"],
-    [data-testid="artifacts-category-dialog"]:has(
-      [data-testid="artifacts-category-confirm"].artifacts-primary-btn
-    )
-  )
-  .artifacts-field-stack
-  + .artifacts-hint,
-[data-host="desktop"]
-  .artifacts-modal:is(
-    [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"],
-    [data-testid="artifacts-category-dialog"]:has(
-      [data-testid="artifacts-category-confirm"].artifacts-primary-btn
-    )
+    [data-testid="artifacts-share-dialog"]
   )
   .artifacts-fieldset
   + .artifacts-hint {
@@ -6936,10 +6777,7 @@
 [data-host="desktop"]
   .artifacts-modal:is(
     [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"],
-    [data-testid="artifacts-category-dialog"]:has(
-      [data-testid="artifacts-category-confirm"].artifacts-primary-btn
-    )
+    [data-testid="artifacts-share-dialog"]
   )
   .artifacts-template-grid {
   margin-top: 8px;
@@ -6948,10 +6786,7 @@
 [data-host="desktop"]
   .artifacts-modal:is(
     [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"],
-    [data-testid="artifacts-category-dialog"]:has(
-      [data-testid="artifacts-category-confirm"].artifacts-primary-btn
-    )
+    [data-testid="artifacts-share-dialog"]
   )
   .artifacts-template-name {
   font-size: var(--cc-font-size-md, 14px);
@@ -6961,10 +6796,7 @@
 [data-host="desktop"]
   .artifacts-modal:is(
     [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"],
-    [data-testid="artifacts-category-dialog"]:has(
-      [data-testid="artifacts-category-confirm"].artifacts-primary-btn
-    )
+    [data-testid="artifacts-share-dialog"]
   )
   .artifacts-template-desc {
   font-size: var(--cc-font-size-sm, 12px);
@@ -6977,10 +6809,7 @@
 [data-host="desktop"]
   .artifacts-modal:is(
     [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"],
-    [data-testid="artifacts-category-dialog"]:has(
-      [data-testid="artifacts-category-confirm"].artifacts-primary-btn
-    )
+    [data-testid="artifacts-share-dialog"]
   )
   .artifacts-share-title {
   font-size: var(--cc-font-size-md, 14px);
@@ -6991,10 +6820,7 @@
 [data-host="desktop"]
   .artifacts-modal:is(
     [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"],
-    [data-testid="artifacts-category-dialog"]:has(
-      [data-testid="artifacts-category-confirm"].artifacts-primary-btn
-    )
+    [data-testid="artifacts-share-dialog"]
   )
   .artifacts-fieldset
   legend {
@@ -7008,10 +6834,7 @@
 [data-host="desktop"]
   .artifacts-modal:is(
     [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"],
-    [data-testid="artifacts-category-dialog"]:has(
-      [data-testid="artifacts-category-confirm"].artifacts-primary-btn
-    )
+    [data-testid="artifacts-share-dialog"]
   )
   .artifacts-radio {
   gap: 8px;
@@ -7022,10 +6845,7 @@
 [data-host="desktop"]
   .artifacts-modal:is(
     [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"],
-    [data-testid="artifacts-category-dialog"]:has(
-      [data-testid="artifacts-category-confirm"].artifacts-primary-btn
-    )
+    [data-testid="artifacts-share-dialog"]
   )
   .artifacts-member-row {
   font-size: var(--cc-font-size-md, 14px);
@@ -7036,10 +6856,7 @@
 [data-host="desktop"]
   .artifacts-modal:is(
     [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"],
-    [data-testid="artifacts-category-dialog"]:has(
-      [data-testid="artifacts-category-confirm"].artifacts-primary-btn
-    )
+    [data-testid="artifacts-share-dialog"]
   )
   .artifacts-modal-footer {
   padding: 24px 0 0;
@@ -7052,10 +6869,7 @@
 [data-host="desktop"]
   .artifacts-modal:is(
     [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"],
-    [data-testid="artifacts-category-dialog"]:has(
-      [data-testid="artifacts-category-confirm"].artifacts-primary-btn
-    )
+    [data-testid="artifacts-share-dialog"]
   )
   .artifacts-modal-close {
   position: absolute;
@@ -7080,10 +6894,7 @@
 [data-host="desktop"]
   .artifacts-modal:is(
     [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"],
-    [data-testid="artifacts-category-dialog"]:has(
-      [data-testid="artifacts-category-confirm"].artifacts-primary-btn
-    )
+    [data-testid="artifacts-share-dialog"]
   )
   .artifacts-modal-close::before {
   content: "";
@@ -7101,10 +6912,7 @@
 [data-host="desktop"]
   .artifacts-modal:is(
     [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"],
-    [data-testid="artifacts-category-dialog"]:has(
-      [data-testid="artifacts-category-confirm"].artifacts-primary-btn
-    )
+    [data-testid="artifacts-share-dialog"]
   )
   .artifacts-modal-close:hover {
   background-color: var(--cc-fill-hover, #eef0f3);
@@ -7114,10 +6922,7 @@
 [data-host="desktop"][data-theme="dark"]
   .artifacts-modal:is(
     [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"],
-    [data-testid="artifacts-category-dialog"]:has(
-      [data-testid="artifacts-category-confirm"].artifacts-primary-btn
-    )
+    [data-testid="artifacts-share-dialog"]
   )
   .artifacts-modal-close:hover {
   background-color: rgba(255, 255, 255, 0.08);
@@ -7126,10 +6931,7 @@
 [data-host="desktop"]
   .artifacts-modal:is(
     [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"],
-    [data-testid="artifacts-category-dialog"]:has(
-      [data-testid="artifacts-category-confirm"].artifacts-primary-btn
-    )
+    [data-testid="artifacts-share-dialog"]
   )
   .artifacts-modal-close:focus-visible {
   outline: 2px solid var(--cc-border-focus, #2f5edb);

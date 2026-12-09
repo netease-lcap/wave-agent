@@ -1,6 +1,6 @@
 /**
  * 创作集整页（desktop 独有）。顶栏沿用整页壳类（`.desktop-page-*`），这里只写
- * 内容区与表格/弹层/侧栏分类。列宽按需求文档 v1.19 的复刻口径：发布人 220、
+ * 内容区与表格/弹层。列宽按需求文档 v1.19 的复刻口径：发布人 220、
  * 最近发布时间 170、分享给 255、操作自适应，文件名列吸收剩余宽度。
  */
 
@@ -112,215 +112,8 @@
   flex: 0 0 auto;
 }
 
-/* 视图开关（辅助功能，不占主位）：图标 + 当前视图名 + caret 的线型次键。
-   设计师 2026-11-06：「视图是一个辅助功能，而不是主 tab」。
-
-   1113 评论（`button.artifacts-view-btn`「自定义视图」——「结合 skill 检查这个下拉
-   是否符合规范并优化」「选择器再按规范优化」）：盒与字按契约 select 触发器收口 ——
-   32 高 / 14px·22px / r8 / **左右各 8px 内衬**（common-components.md「Desktop select
-   trigger and menu composition」：文字从内缘 8px 起、尾图标墨迹右内衬 8px；按钮契约
-   的 12px 内衬是纯文字动作键的口径，这颗是选择器）。
-
-   2026-11-13 评论（锚在本键「默认视图」）「选择器在选中态状的时候颜色还是不对，再参考下」
-   —— 她指的参照件是设置页下拉 `[data-testid=settings-select-language]`「中文」，同批已
-   同批收口的设置页下拉走的是同一套。改前的三态是「普通按钮」语言：
-   静止透明底 + `--vscode-panel-border` 浅边，hover 铺一层 `--cc-fill-hover` 灰，展开再
-   加深成 `--cc-fill-pressed` —— 展开态于是变成一块**带浅边的灰块**，看着像「被按住的
-   按钮」，而参照件是「字段底 + 一行深描边」：浅色 灰底 #E7E9ED/边 #E4E7ED ↔ 白底
-   #FFFFFF/边 #565A60；深色 灰底 #393E41/边 #34393C ↔ #1B1D1E/边 #A0A5A8。
-   契约 §Desktop form field colors and focus 三档 + 「Hover changes only border color,
-   not field background」+ §Desktop select trigger「While the popup is expanded, retain
-   the trigger's focus/active border」「Do not confuse an open trigger with a permanently
-   selected menu option」⇒ 三态一律改走 `--cc-field-*`（= 设置页下拉同一族），
-   只换颜色，几何（110×32 / r8 / 内衬 0 8px）与三角一律不动。 */
-.artifacts-view-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 32px;
-  padding: 0 8px;
-  border: 1px solid var(--cc-field-border, #c5c9ce);
-  border-radius: 8px;
-  background: var(--cc-field-bg, #fff);
-  color: var(--cc-text-primary, var(--vscode-foreground));
-  font-size: 14px;
-  line-height: 22px;
-  cursor: pointer;
-}
-
-/* hover：只换描边、不动底色（契约原句「Hover changes only border color」）——
-   改前是铺 `--cc-fill-hover` 灰底、描边不动，与参照件正好相反。 */
-.artifacts-view-btn:hover {
-  border-color: var(--cc-field-border-hover, #6c7076);
-}
-
-/* 展开（选择器的「选中/激活」态）：底回字段底、描边换 focus 档
-   （浅 #565A60 / 深 #A0A5A8）。写在 hover 之后，同特异性靠顺序压过 hover 的描边 ——
-   展开且鼠标仍停在键上时，按契约是 focus/expanded 优先。 */
-.artifacts-view-btn[aria-expanded="true"] {
-  background: var(--cc-field-bg, #fff);
-  border-color: var(--cc-field-border-focus, #565a60);
-}
-
-/* 键盘焦点 —— 这一档上一轮漏了（2026-11-13 补）：改前没有任何规则，浏览器给的是
-   默认焦点环 `outline: auto 1px` rgb(0,95,204)，那圈蓝不属于 token 族，还在 r8 盒
-   外面又套一层圆角，看起来像「这个键没被收口过」。契约 §Input fields：「Focus uses a
-   1px border/outline aligned with the existing edge … no layout shift」⇒ 就地换描边色，
-   与设置页下拉 `.settings-select-trigger` 同一条字段焦点档（浅 #565A60 / 深 #A0A5A8）；**不用**本页图标键那颗 2px 内收环
-   （`.artifacts-header-icon-btn`）—— 那是图标键的配方，这颗是选择器（select trigger）。
-   写在 hover / 展开之后：同特异性 (0,2,0) 时焦点态压过 hover 那条描边；底色只由静止
-   那条（字段底）管，hover / 展开 / 焦点都不动它。展开中被 Tab 进来同样保持这一档（契约
-   「Expanded select + option focus → trigger retains field-border-focus」）。 */
-.artifacts-view-btn:focus-visible {
-  border-color: var(--cc-field-border-focus, #565a60);
-  outline: none;
-}
-
-.artifacts-view-icon {
-  width: 16px;
-  height: 16px;
-  flex: 0 0 auto;
-}
-
-.artifacts-view-label {
-  white-space: nowrap;
-}
-
-/* 下箭头（1113 评论 `svg.artifacts-view-caret`「这个三角也太小了」）：原来复用自绘
-   的 `ChevronDownIcon`，12px 盒里墨迹像素实测只有 4.0×2.5。按契约 §Desktop select trigger
-   「Reuse the current CC downward-chevron vector (not a Unicode triangle)：visible
-   artwork approximately 8×4.5px」换成官方矢量 —— 画法同本页 `select` 的箭头：**元素盒 = 墨迹盒 8×4.5**，mask 取 16×16 矢量正中的同一窗口，盒子不再
-   含字形透明边。右内衬随按钮的 8px 对称内衬走（= 契约的「右内衬 8px」）。
-
-   2026-11-13「三角上翻颜色什么都不对」：
-   - 颜色：去掉原来的 `opacity: .7` —— icon 契约要求图形「Use `currentColor` so hover,
-     active, disabled, and danger states follow the control token」；`.7` 把控件字色
-     整层压灰（浅色档 #202020 合成为 #636363，on #FFF 只有 6.02:1；深色档 #E5E7E8
-     合成为 #A5A7A8，7.75:1），比旁边 14px 文字弱一档，控件状态也带不动它。现在纯
-     `currentColor`，实测浅色 15.78:1 / 深色 15.02:1。
-   - 上翻：展开时 `rotate(180deg)`，120ms ease 过渡；`prefers-reduced-motion` 关掉。 */
-.artifacts-view-caret {
-  width: 8px;
-  height: 4.5px;
-  flex: 0 0 auto;
-  background: currentColor;
-  transition: transform 120ms ease;
-  -webkit-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'><g transform='translate(0,16) scale(1,-1)'><path d='M7.99977 7.22354L5.17108 10.0522C4.91078 10.3125 4.48875 10.3125 4.22844 10.0522C3.96813 9.79192 3.96812 9.36988 4.22843 9.10957L7.29266 6.04533C7.68318 5.65481 8.31635 5.65481 8.70687 6.04534L11.7711 9.10957C12.0314 9.36988 12.0314 9.79192 11.7711 10.0522C11.5108 10.3125 11.0888 10.3125 10.8285 10.0522L7.99977 7.22354Z' fill='%23000'/></g></svg>")
-    center / 16px 16px no-repeat;
-  mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'><g transform='translate(0,16) scale(1,-1)'><path d='M7.99977 7.22354L5.17108 10.0522C4.91078 10.3125 4.48875 10.3125 4.22844 10.0522C3.96813 9.79192 3.96812 9.36988 4.22843 9.10957L7.29266 6.04533C7.68318 5.65481 8.31635 5.65481 8.70687 6.04534L11.7711 9.10957C12.0314 9.36988 12.0314 9.79192 11.7711 10.0522C11.5108 10.3125 11.0888 10.3125 10.8285 10.0522L7.99977 7.22354Z' fill='%23000'/></g></svg>")
-    center / 16px 16px no-repeat;
-}
-
-/* 三角墨色 —— 她 2026-11-13「按照规范统一，三角也要改」+ 追加「选中以后，就算鼠标
-   移开也不变色」：与同批收口的设置页下拉三角走同一条两档模型（那一支是设计师连裁
-   四轮的成品）：
-     · 静止 = `--cc-text-secondary`（浅 #6C7076）/ `--cc-text-placeholder`（深 #858B8F）
-       —— 同一个中性梯度上比正文各退一格，对字段底 4.98:1 / 4.90:1，两主题弱化程度对齐；
-       三角是装饰符号，退到「看得见但不抢文字」的浓度；
-     · hover **与展开（选中/激活）** = `--vscode-input-foreground`（= `--cc-field-text`）
-       提到正文档。展开档单独写了 `[aria-expanded="true"]`：菜单打开后指针会移到选项上，
-       触发键的 `:hover` 随之失效 —— 只写 hover 的话三角会在打开的一瞬间「退回去」，
-       而展开是比悬停更强的状态，不能比悬停更弱（她原话「选中以后，就算鼠标移开也不变色」）。
-       关闭后 `aria-expanded` 消失，回到静止档。
-     · 键盘焦点不动墨色（底色/描边由字段焦点档表达）。
-   改前是纯 `currentColor`：三态恒等于按钮字色 #1F2329 / #E5E7E8，三角与 14px 文字同浓，
-   在字段家里比参照件重一档。非桌面宿主不接管，仍由上面那条 `currentColor` 走宿主外观。 */
-[data-host="desktop"] .artifacts-view-caret {
-  color: var(--cc-text-secondary, #6c7076);
-}
-
-[data-host="desktop"][data-theme="dark"] .artifacts-view-caret {
-  color: var(--cc-text-placeholder, #858b8f);
-}
-
-[data-host="desktop"] .artifacts-view-btn:hover .artifacts-view-caret,
-[data-host="desktop"]
-  .artifacts-view-btn[aria-expanded="true"]
-  .artifacts-view-caret {
-  color: var(--vscode-input-foreground, var(--cc-field-text));
-}
-
-/* 展开时三角上翻，指向「菜单就在下面」。 */
-.artifacts-view-btn[aria-expanded="true"] .artifacts-view-caret {
-  transform: rotate(180deg);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .artifacts-view-caret {
-    transition: none;
-  }
-}
-
-/* 菜单项带上各自视图的图标（设计师 2026-11-06：两颗图标要能区分视图，
-   下拉里把两档并排摆出来，含义才学得会）。图标 + 文字。
-
-   只覆盖布局相关的两条：共享的 `.desktop-session-menu-item` 默认两端对齐，
-   这里改成「图标—文字」贴左；行高补契约的单行项 14/22（1113 评论：共享皮肤
-   只给了 `min-height:28px`，行高停在 `normal`）。 */
-.artifacts-view-menu-item {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 8px;
-  line-height: 22px;
-}
-
-/* 常态字色接 `--cc-text-regular`（design-system.md 的 token 表：「Ordinary labels and
-   options」，浅 #565A60 / 深 #C4C7C9）。host 层给整个菜单族写死的是 #565a60 / 深色
-   #9a9ea5 —— 浅色恰好等于 token 值（不变），深色 #9A9EA5 比 token 低两档：深色菜单底
-   #232526 上只有 5.72:1，换成 token 后 9.06:1，与浅色档 6.94:1 的轻重才对齐。
-
-   选择器带上 `[role="menuitemradio"][aria-checked]`（0,4,0）才压得过 host 层给整族
-   写的深色常态色（0,3,0）；只认 `aria-checked="false"`，选中项仍由下面那条
-   selection 规则给 1 级字色；`:not(:hover)` 再抬一档，让 hover 面与深色 hover 字色
-   （host 写的 #ffffff）照常生效，不被常态色顶掉。 */
-[data-host="desktop"]
-  .artifacts-view-menu-item[role="menuitemradio"][aria-checked="false"]:not(
-    :hover
-  ) {
-  color: var(--cc-text-regular, #565a60);
-}
-
-/* 选中项（`menuitemradio` 的当前档）：契约 selection = fill-pressed 底 + 1 级字色，
-   字重不变。改前只有右侧一个 ✓，底和字色跟未选中项一模一样 —— 鼠标划过另一项时
-   （hover = fill-hover + 1 级字）反而比当前选中的更强，层级是倒的。选择器多带
-   `[role]` + `[aria-checked]` 两个属性，才压得过 host 层给整族菜单项写的常态色与
-   深色 hover 面（菜单是 portal 到 body 的，拿不到页内的祖先类）。
-
-   她 2026-11-13「选中的 ✓ 那一拿掉」：✓ 已删（`.artifacts-view-menu-check` 整条
-   规则一并移除），选中与否只由这块底色与 1 级字色表达。 */
-[data-host="desktop"]
-  .artifacts-view-menu-item[role="menuitemradio"][aria-checked="true"],
-[data-host="desktop"]
-  .artifacts-view-menu-item[role="menuitemradio"][aria-checked="true"]:hover {
-  background: var(--cc-fill-pressed, #e7e9ed);
-  color: var(--cc-text-primary, #1f2329);
-}
-
-.artifacts-view-menu-icon {
-  width: 16px;
-  height: 16px;
-  flex: 0 0 auto;
-}
-
-/* 菜单图标（desktop）：icon 契约默认 utility 16px、`currentColor`；host 层给整族写的是
-   `svg { 15px }`（0,2,1），这里带 `[data-host]` + 祖先项类名抬到 (0,3,1)。
-   原来的 `opacity: .85` 一并去掉 —— 那是「淡化图标」的临时手段，图标与文字同用
-   `currentColor` 才对（icon.md：hover / active / disabled / danger 都跟控件色走），
-   淡化后图标比同级文字弱一档，选中项还得单写一条 opacity:1 去补。 */
-[data-host="desktop"] .artifacts-view-menu-item .artifacts-view-menu-icon {
-  width: 16px;
-  height: 16px;
-}
-
-.artifacts-view-menu-label {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-/* ── 主 tab 行：当前视图下的分组 / 分类，横向独占一行 ─────────────────────
-   设计师 2026-11-06：「主 tab 应该是每个视图下的分类 tab」。原来那列 172px
-   的竖排分类栏（.artifacts-nav）随本改动删除，表格因此占满整宽。 */
+/* ── 主 tab 行：我发布的 / 共享给我的，横向独占一行 ─────────────────────
+   原来那列 172px 的竖排分类栏（.artifacts-nav）已删除，表格因此占满整宽。 */
 .artifacts-tabs-row {
   display: flex;
   align-items: center;
@@ -337,11 +130,7 @@
   align-items: center;
   gap: 2px;
   /* 严格吃掉 tab 行剩下的宽度（左右两侧的 16px gap 因此恒定），内容超了由
-     自己横向滚动，不把右侧的搜索 / 刷新 / 添加挤出自己的格子。
-     1113 评论（「这块区域不能和搜索重合，不然添加无法操作」）前这里是默认的
-     `0 1 auto`：超长分类名把 strip 的基准宽度撑到内容宽，末尾那颗「＋」跟着
-     被推到搜索框底下；`flex: 1 1 0` + 参考预览面板 tab 条的「＋」搬移
-     （见 ArtifactsPage.tsx 的 `categoryAddPinned`）两层兜住。 */
+     自己横向滚动，不把右侧的搜索 / 刷新挤出自己的格子。 */
   flex: 1 1 0;
   min-width: 0;
   overflow-x: auto;
@@ -357,10 +146,7 @@
   align-items: center;
   gap: 6px;
   height: 30px;
-  /* 与预览面板 tab 同档的封顶宽度（`.desktop-panel-tab` 的 max-width: 140px）：
-     分类名再长也只占一颗 tab 的常规宽度，多出来的字走省略号，tab 行因此总能
-     排完、不靠把「＋」挤到行外来「装下」。没有这条时一个 32 字的分类名就能占
-     327px，整行溢出 46px。 */
+  /* 与预览面板 tab 同档的封顶宽度（`.desktop-panel-tab` 的 max-width: 140px）。 */
   max-width: 140px;
   padding: 0 10px;
   border: none;
@@ -377,15 +163,6 @@
   flex: 0 0 auto;
 }
 
-/* 分类名的省略号（tab 有 max-width 之后才轮得到它生效）。`min-width: 0` 让这颗
-   flex item 允许窄于内容的最小宽度，否则文字会溢到右内衬上、压住「⋯」。 */
-.artifacts-tab-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .artifacts-tab:hover {
   color: var(--vscode-foreground);
   background: rgba(127, 127, 127, 0.1);
@@ -397,99 +174,6 @@
      字重保持 400 —— 与 `.desktop-panel-tab.active` 逐字同一条表达式，
      选中只靠底色表达，不靠加粗（原 rgba(127,127,127,.22) + 600 比页签重两档）。 */
   background: color-mix(in srgb, var(--vscode-foreground) 10%, transparent);
-}
-
-.artifacts-tab-item {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  flex: 0 0 auto;
-}
-
-/* 「⋯」贴着 tab 内部右端（绝对定位，不参与 tab 之间的排版），tab 常驻右内衬
-   给它留位：hover 时它淡入，不挤动相邻 tab。内衬 30 = 2（贴右缘的偏移）+
-   24（按钮盒）+ 4（文字到按钮盒的间距，与页签 label→关闭按钮同值）。 */
-.artifacts-tab-item .artifacts-tab {
-  padding-right: 30px;
-}
-
-/* 分类 tab 的「⋯」：一律只在 hover 时淡入（选中的 tab 也不常显，避免整行
-   挂满图标），键盘聚焦、菜单展开期间保持可见（会话行
-   `.desktop-session-more-btn` 同款 24×24、r6）。 */
-.artifacts-tab-more {
-  position: absolute;
-  top: 50%;
-  right: 2px;
-  transform: translateY(-50%);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border: none;
-  border-radius: 6px;
-  background: none;
-  color: var(--vscode-descriptionForeground);
-  opacity: 0;
-  pointer-events: none;
-  cursor: pointer;
-  transition:
-    opacity 0.12s ease,
-    color 0.12s ease;
-}
-
-.artifacts-tab-item:hover .artifacts-tab-more,
-.artifacts-tab-more:focus-visible,
-.artifacts-tab-more[aria-expanded="true"] {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-/* 交互态：只提字色，不给底（设计师 2026-11-13「更多图标的交互状态（不要背景）」）。
-   侧栏会话行那颗是「浅底 + 字色」两件套，这里按她的口径去掉背景这一件。 */
-.artifacts-tab-more:hover {
-  color: var(--vscode-foreground);
-}
-
-/* 与侧栏会话行 `.desktop-session-more-icon` 同一颗官方矢量、同一档 16×16
-   （设计师 2026-11-13「更多图标可以和左侧导航用同一个更多图标」）。 */
-.artifacts-tab-more-icon {
-  width: 16px;
-  height: 16px;
-}
-
-/* 「+ 新建分类」放在分类 tab 行末尾（自定义视图才出现）。 */
-.artifacts-tab-add {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  margin-left: 2px;
-  padding: 0;
-  border: none;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--vscode-descriptionForeground);
-  cursor: pointer;
-  flex: 0 0 auto;
-}
-
-.artifacts-tab-add:hover {
-  color: var(--vscode-foreground);
-  background: rgba(127, 127, 127, 0.12);
-}
-
-/* 溢出后搬到滚动区外（tabs 与右侧动作键之间）：行里已经有 16px gap，不再叠
-   那颗为紧跟 tab 而写的 2px 内缩。 */
-.artifacts-tab-add--pinned {
-  margin-left: 0;
-}
-
-.artifacts-tab-add-icon {
-  width: 14px;
-  height: 14px;
 }
 
 .artifacts-tabs-actions {
@@ -537,14 +221,6 @@
   background: var(--vscode-panel-background, #ffffff);
 }
 
-.artifacts-col-check {
-  width: 36px;
-  /* 勾选框的键盘焦点环是「2px outline + 2px offset」，比 16px 的盒子外扩 4px；
-     td 默认 overflow: hidden 会把环在地格内边处切掉。这一格只有控件、没有
-     文字需要省略，放出去不影响别处。 */
-  overflow: visible;
-}
-
 /* 窗口窄到放不下五列时会横向滚动：把文件名称列钉在左侧、操作列钉在右侧，
  * 两条锚点都不会被滚出视野（真机在 1280 宽窗口里看到过名称列被裁）。 */
 .artifacts-col-name {
@@ -587,43 +263,6 @@
 
 .artifacts-col-share {
   width: 13%;
-}
-
-/* 「所属分类」（设计师 2026-11-06）：只在自定义视图的「全部」里出现，
-   插在「分享给」与「操作」之间。默认视图与分类 tab 仍是五列，
-   所以新增的这一列只在这张表的 `.artifacts-table--with-category` 变体里
-   切走 11%（从文件名称 / 发布人 / 时间 / 分享给 里各让几格），
-   其余形态的列宽一个像素都不动 —— 操作列的 26% 也保持不变
-   （三个文字按钮要在同一行放下，见 `.artifacts-col-actions` 注释）。
-   发布人留 18%：实测 16% 时 `alice@example.com` 会被截掉 11px，
-   17% 起「邮箱全长 +（我）」才放得下。 */
-.artifacts-col-category {
-  width: 11%;
-}
-
-.artifacts-table--with-category .artifacts-col-name {
-  width: 21%;
-}
-
-.artifacts-table--with-category .artifacts-col-owner {
-  width: 18%;
-}
-
-.artifacts-table--with-category .artifacts-col-time {
-  /* 12% 在 1100px 窗口里只有 78px 内容宽：表头「最近发布时间」(84px) 和
-     「11-05 00:40」(79px) 都会溢出。13% 才有余量。 */
-  width: 13%;
-}
-
-.artifacts-table--with-category .artifacts-col-share {
-  width: 11%;
-}
-
-.artifacts-category-name {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* 操作列三个文字按钮（复制链接 / 在浏览器中打开 / 分享）要在一行里放下，
@@ -890,8 +529,7 @@ html[data-host="desktop"][data-theme="dark"] .artifacts-file-icon {
   border-radius: 0;
   background: transparent;
   color: inherit;
-  /* 原本 11px（比正文小两档）。1023 评论要求表格内统一 14px ⇒ 与单元格正文同档；
-     1440 下默认视图占 222/240px、勾选视图占 222/227px，仍单行放得下。 */
+  /* 原本 11px（比正文小两档）。1023 评论要求表格内统一 14px ⇒ 与单元格正文同档。 */
   font-size: 14px;
   cursor: pointer;
 }
@@ -914,8 +552,8 @@ html[data-host="desktop"][data-theme="dark"] .artifacts-file-icon {
 
 /* 1023 评论（点 `td.artifacts-col-actions`「复制链接 / 在浏览器中打开 / 分享」）：
    「在操作不能完整显示时，希望展示三个点的图标，然后点开后下拉显示全部的操作」。
-   宽窗口三颗文字照旧并排；列放不下时换成这颗 24×24 的「⋯」（几何同同页分类行的
-   `.artifacts-nav-more`），动作进下拉菜单。判定交给组件：`.artifacts-actions-measure`
+   宽窗口三颗文字照旧并排；列放不下时换成这颗 24×24 的「⋯」，动作进下拉菜单。
+   判定交给组件：`.artifacts-actions-measure`
    是与按钮同字号同内衬的不可见镜像，`offsetWidth` = 三颗按钮的自然宽度，
    与单元格内容盒宽度比出「会不会被挤掉」。 */
 .artifacts-actions-measure {
@@ -1025,7 +663,7 @@ html[data-host="desktop"][data-theme="dark"] .artifacts-file-icon {
   background: var(--cc-fill-pressed, var(--cc-fill-hover));
 }
 
-/* 1119 评论（点 `button.artifacts-secondary-btn`「修改分类」）：「参考按钮规范，
+/* 1119 评论（点 `button.artifacts-secondary-btn` 禁用态）：「参考按钮规范，
    检查按钮样式，特别是禁用态，并优化」。
    改前是**整颗 `opacity: .6`**，把字色/描边一起混到页面上：实测浅色合成
    #797B7F（4.25:1）、深色 #909293（5.98:1）—— 两端都不落在任何一档 token 上，
@@ -1063,9 +701,8 @@ html[data-host="desktop"][data-theme="dark"] .artifacts-file-icon {
   color: #ffffff;
 }
 
-/* 1030 评论（`div.artifacts-header-left`「新建分类 / 刷新」）：「新建分类和刷新
-   改成图标的形式，hover 显示 tooltip 提示」—— 当时照同页
-   `[data-host="desktop"] .artifacts-nav-more` 的透明图标键配方：24×24 / r6 / 图标 16。
+/* 1030 评论（`div.artifacts-header-left`「刷新」）：「改成图标的形式，hover 显示
+   tooltip 提示」—— 透明图标键配方：24×24 / r6 / 图标 16。
 
    1119 评论（点 `button.artifacts-header-icon-btn`「刷新」）：「这个按钮宽高尺寸参考
    前面的搜索表单，加一个边框线，交互样式参考线形按钮」—— 由「透明无边的 24 方键」
@@ -1380,9 +1017,7 @@ html[data-host="desktop"][data-theme="dark"] .artifacts-file-icon {
 }
 
 /* 1023 评论（她：「label.artifacts-field「查看者版本…」这里表单也更新样式」）：
-   这个 label 族在创作集里有两处，全用同一个 `.artifacts-field` ⇒ 一处改、两处同变：
-     ① 分享弹层「查看者版本」select ② 分类重命名/新建弹层「名称」input
-   （2026-11-06 起分类删除弹层不再有「移入」select，文件改为自动移出。）
+   这个 label 族在创作集里只剩分享弹层「查看者版本」select 一处。
    取值改走 skill「Desktop form field colors and focus」的**共享字段映射**
    `--cc-field-*`（host-desktop.css 根级声明，与设置页、侧栏搜索、页头搜索同一份），
    不再读宿主注入的 `--vscode-input-*`：
@@ -1464,7 +1099,9 @@ html[data-host="desktop"][data-theme="dark"] .artifacts-file-icon {
   font-size: 14px;
 }
 
-[data-host="desktop"] .artifacts-field .settings-select-trigger:hover:not(:focus) {
+[data-host="desktop"]
+  .artifacts-field
+  .settings-select-trigger:hover:not(:focus) {
   border-color: var(--cc-field-border-hover, var(--cc-field-border));
 }
 
@@ -1620,21 +1257,6 @@ html[data-host="desktop"][data-theme="dark"] .artifacts-file-icon {
 .artifacts-hint {
   font-size: 12px;
   color: var(--vscode-descriptionForeground, #8c8f94);
-}
-
-/* 字段 + 错误行一组（1023 评论：她「改创作集『重命名分类』」）：组内 4px，与说明行的
-   8px / 弹层 12px 拉开层级；错误出现时说明行被顶掉，同一位置只留一条 12px 说明。
-   量法与会话重命名弹窗同口径：字段底 → 错误行盒顶 4px（墨迹 5px）。 */
-.artifacts-field-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-/* 错误行与它顶掉的那条说明同一行高（12/20），换上去不跳版；只限本弹层的这个组，
-   其它地方的 `.artifacts-form-error`（分享弹层保存失败 / 列表加载失败）保持原样。 */
-.artifacts-field-stack .artifacts-form-error {
-  line-height: 20px;
 }
 
 .artifacts-share-title {
@@ -1808,56 +1430,6 @@ html[data-host="desktop"][data-theme="dark"] .artifacts-file-icon {
   stroke-width: 2.1;
 }
 
-/* 表格多选列（「自定义」视图的全选 + 行选）。设计师 2026-10-23：「创作集表格的
-   批量多选可以开始改」⇒ 与上面的成员多选同一套契约（skill
-   `references/common-components.md` §Choice controls「Desktop Radio and Checkbox」），
-   只是这一格没有文字，label 里只装指示器：
-     可见盒 16×16 / 圆角 4px / 未选中 1px 描边（浅 --cc-text-secondary #6C7076、
-     深 --cc-text-placeholder #858B8F）/ 选中实心 --cc-action-primary + 勾
-     （勾色 --cc-action-primary-text，线宽 Light 1.7 / Dark 2.1）/ 键盘
-     focus-visible 出 2px outline + 2px offset。
-   位置：原生控件原先是 `margin: 3px 3px 3px 4px`，盒左缘落在「格内衬 8 + 4 = 12px」；
-   这里沿用同一个 4px 左边距，盒子**左缘逐像素不动**。改前 13×13 → 改后 16×16，
-   所以右缘与上下缘各外扩 1.5px；列宽（36px 内容）与行高（45px）不变。 */
-.artifacts-table-check {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
-  margin-left: 4px;
-  cursor: pointer;
-}
-
-/* 原生 input 视觉隐藏成 16×16 透明命中层，压在指示器上：鼠标/自动化点它即命中
-   控件，label 语义与空格键切换都不变。 */
-.artifacts-table-check input {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  width: 16px;
-  height: 16px;
-  margin: 0;
-  padding: 0;
-  opacity: 0;
-  cursor: pointer;
-}
-
-.artifacts-table-check input:checked + .artifacts-checkbox-indicator {
-  border-color: var(--cc-action-primary, #1f2329);
-  background: var(--cc-action-primary, #1f2329);
-}
-
-.artifacts-table-check input:checked + .artifacts-checkbox-indicator svg {
-  opacity: 1;
-}
-
-.artifacts-table-check input:focus-visible + .artifacts-checkbox-indicator {
-  outline: 2px solid var(--cc-action-primary, #1f2329);
-  outline-offset: 2px;
-}
-
 .artifacts-member-empty,
 .artifacts-member-error {
   display: flex;
@@ -1906,7 +1478,7 @@ html[data-host="desktop"][data-theme="dark"] .artifacts-file-icon {
   white-space: normal;
 }
 
-/* 页面内轻提示（链接已复制 / 分类保存 / 撤销发布…）。
+/* 页面内轻提示（链接已复制 / 撤销发布 / 已重命名…）。
    设计师 2026-10-23 预览评论：点 `div.artifacts-toast`「链接已复制」——
    「复制链接成功的提示应该出现在顶部用绿色的成功提示」。
    改前：右下角固定（right/bottom 24）、深色半透明底 rgba(32,35,40,.92) + 白字、
@@ -1921,7 +1493,7 @@ html[data-host="desktop"][data-theme="dark"] .artifacts-file-icon {
        颜色**不单独承载语义**——组件前置 16px 描边圆图标（勾 / ×）；
      动效 = 从 -12px 垂直落下 + 淡入 0.18s（transform 用 translate(-50%, …)，
        因为 X 的一半位移负责水平居中，不能再被动画覆盖掉）；
-     层级 = 2100，高过模态遮罩（弹窗里的「分类保存失败」也要压在遮罩上）。
+     层级 = 2100，高过模态遮罩（弹窗里的错误提示也要压在遮罩上）。
    本页是 desktop 独占（ChatApp 里 `isDesktop ? <ArtifactsPage/> : null`），
    故直接改 base 类，不需要 `[data-host]` 前缀。 */
 .artifacts-toast {

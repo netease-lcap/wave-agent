@@ -86,7 +86,6 @@ import {
   ConfigStore,
   NOTIFICATION_CHANNELS,
   isNotificationLevelFor,
-  type ArtifactCategoryRecord,
   type DesktopConfigData,
   type SessionIndexEntry,
   type ThemeSource,
@@ -2476,11 +2475,6 @@ export class DesktopHost {
         error: error instanceof Error ? error.message : String(error),
       };
     }
-  }
-
-  /** 创作集分类按账号隔离（spec：本机数据、按账号命名空间）。 */
-  private artifactAccountKey(): string {
-    return this.accountCache.get(this.currentHost)?.user?.email ?? "local";
   }
 
   // ------------------------------------------------------------------
@@ -7241,52 +7235,6 @@ export class DesktopHost {
           this.showToast({
             message: "请先在左侧选择文件夹，再添加作品",
             type: "info",
-          });
-        }
-        break;
-      }
-
-      case "desktopArtifactCategoriesGet": {
-        try {
-          const record = this.configStore.getArtifactCategories(
-            this.artifactAccountKey(),
-          );
-          this.postMessage({
-            command: "desktopArtifactCategories",
-            requestId: msg.requestId,
-            categories: record.categories,
-            assignments: record.assignments,
-          });
-        } catch (error) {
-          this.postMessage({
-            command: "desktopArtifactCategories",
-            requestId: msg.requestId,
-            categories: [],
-            assignments: {},
-            error: error instanceof Error ? error.message : String(error),
-          });
-        }
-        break;
-      }
-
-      case "desktopArtifactCategoriesSave": {
-        try {
-          this.configStore.setArtifactCategories(this.artifactAccountKey(), {
-            categories:
-              (msg.categories as ArtifactCategoryRecord["categories"]) ?? [],
-            assignments: (msg.assignments as Record<string, string>) ?? {},
-          });
-          this.postMessage({
-            command: "desktopArtifactCategoriesSaved",
-            requestId: msg.requestId,
-            ok: true,
-          });
-        } catch (error) {
-          this.postMessage({
-            command: "desktopArtifactCategoriesSaved",
-            requestId: msg.requestId,
-            ok: false,
-            error: error instanceof Error ? error.message : String(error),
           });
         }
         break;

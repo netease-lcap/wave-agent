@@ -2058,32 +2058,6 @@ export interface DesktopArtifactRevokeMessage extends HostToWebviewMessageBase {
   notFound?: boolean;
 }
 
-/** 一个自定义分类（本机存储，按账号隔离）。 */
-export interface ArtifactCategory {
-  id: string;
-  name: string;
-}
-
-/** 分类与本机归属读取结果（`desktopArtifactCategoriesGet`）。 */
-export interface DesktopArtifactCategoriesMessage
-  extends HostToWebviewMessageBase {
-  command: "desktopArtifactCategories";
-  requestId: string;
-  categories: ArtifactCategory[];
-  /** slug → 分类 id（一个文件最多一个分类）。 */
-  assignments: Record<string, string>;
-  error?: string;
-}
-
-/** 分类归属写入结果（`desktopArtifactCategoriesSave`）。 */
-export interface DesktopArtifactCategoriesSavedMessage
-  extends HostToWebviewMessageBase {
-  command: "desktopArtifactCategoriesSaved";
-  requestId: string;
-  ok: boolean;
-  error?: string;
-}
-
 // ---- Contract gaps (commands hosts really send / the webview really
 // consumes, previously missing from the union). Registered so the fixtures
 // package stays the single authoritative contract (先例坑：新 host→webview
@@ -2363,9 +2337,7 @@ export type HostToWebviewMessage =
   | DesktopArtifactShareViewMessage
   | DesktopArtifactShareSaveMessage
   | DesktopArtifactMembersMessage
-  | DesktopArtifactRevokeMessage
-  | DesktopArtifactCategoriesMessage
-  | DesktopArtifactCategoriesSavedMessage;
+  | DesktopArtifactRevokeMessage;
 
 /**
  * Reply-to 消息归属键注册表（契约锁，见文件头部「归属契约」）。
@@ -2466,8 +2438,6 @@ type ReplyAttribution = {
   desktopArtifactShareSave: "requestId";
   desktopArtifactMembersSearch: "requestId";
   desktopArtifactRevoke: "requestId";
-  desktopArtifactCategories: "requestId";
-  desktopArtifactCategoriesSaved: "requestId";
   // 远控页「新建会话」的最近目录：弹窗每打开一次问一次，晚到的旧回复不得盖掉
   // 新的一次（列表本身很短，这里只要求归属键在）。
   recentWorkdirsResponse: "requestId";
@@ -2562,8 +2532,6 @@ export const replyAttributionLocked = {
   desktopArtifactShareSave: true,
   desktopArtifactMembersSearch: true,
   desktopArtifactRevoke: true,
-  desktopArtifactCategories: true,
-  desktopArtifactCategoriesSaved: true,
   recentWorkdirsResponse: true,
   imagePreviewResponse: true,
   workflowAgentActivity: true,
