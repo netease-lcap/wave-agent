@@ -277,19 +277,31 @@ describe("对话信息栏 · 环境卡", () => {
     expect(primary?.getAttribute("title")).toBe(branch);
   });
 
-  it("远端会话不出现 Worktree 标注：工作树在远端，不在这张卡的口径里", () => {
+  it("远端会话照样出现 Worktree 标注：title 是那台机器上的绝对路径", () => {
+    const worktree = "/home/build/.wave/worktrees/feat-rail";
     render(
       <EnvironmentCard
-        workdir="/home/dev/wave-agent"
+        workdir="/home/build/wave-agent"
         hostKind="ssh"
         hostLabel="build-01"
-        worktree="/home/dev/.wave/worktrees/feat-rail"
+        worktree={worktree}
         branch="feat-rail"
       />,
     );
 
+    // 主机行不变：只回答在哪台机器上，不拼工作树名。
     expect(primaryOf("environment-row-place")?.textContent).toBe("build-01");
-    expect(screen.queryByTestId("environment-worktree-badge")).toBeNull();
+    // 远端与本机同一档（spec 场景 7）：分支行尾照样有这枚标注。
+    const badge = screen.getByTestId("environment-worktree-badge");
+    expect(badge.textContent).toBe("Worktree");
+    expect(badge.getAttribute("title")).toBe(worktree);
+    expect(primaryOf("environment-row-branch")?.textContent).toBe("feat-rail");
+    // 文件夹行仍是**起点目录**，不是工作树。
+    expect(
+      screen
+        .getByTestId("environment-row-directory")
+        .querySelector(".session-rail-env-row-text")?.textContent,
+    ).toBe("wave-agent");
   });
 
   it("目录为空且没有任何其它字段时整卡不渲染", () => {
