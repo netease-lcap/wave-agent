@@ -152,6 +152,34 @@ export interface SessionIndexEntry {
 }
 
 /**
+ * A worktree directory the user asked us to delete, but that did not go away
+ * (spec desktop-sessions.md「删除 worktree 会话失败后的自动回收」).
+ *
+ * It lives beside the session index rather than inside it on purpose: the same
+ * delete flow removes the index entry, so this record is the only thing left on
+ * disk that still names the leftover. `state: "removing"` is the write-ahead
+ * intent — written before the attempt, so a record still in that state at
+ * startup means the app quit or crashed mid-flight and the outcome is unknown
+ * (not "failed", and not "succeeded").
+ */
+export interface PendingWorktreeRemoval {
+  /** Host the directory lives on ('local' or an ssh config host name). */
+  host: string;
+  path: string;
+  branch: string;
+  repoRoot: string;
+  hookBased?: boolean;
+  state: "removing" | "failed";
+  /** When the user confirmed the delete — the intent is written at that moment. */
+  startedAt: number;
+  /** Failed attempts so far (0 while the first one is still in flight). */
+  attempts: number;
+  lastError?: string;
+  /** Backoff: no retry before this instant. Absent = due on the next sweep. */
+  nextAttemptAt?: number;
+}
+
+/**
  * 创作集分类的本机存储（一个账号一份）。
  *
  * 分类是**本机数据**而不是服务端模型（spec desktop-artifacts.md「非功能需求 /
@@ -179,6 +207,12 @@ interface StoreData {
   /** Disk form: WorkdirRef, or legacy plain strings migrated to {host:'local', path} on load. */
   recentWorkdirs: Array<string | WorkdirRef>;
   sessions: SessionIndexEntry[];
+  /**
+   * Worktree directories a delete asked for but did not get (spec
+   * desktop-sessions.md「删除 worktree 会话失败后的自动回收」). Kept beside the
+   * session index — see `PendingWorktreeRemoval`.
+   */
+  pendingWorktreeRemovals: PendingWorktreeRemoval[];
   /**
    * Saved SSH connections — the picker's host list (spec desktop-remote.md
    * 场景 1/5). Entries live here (not in `~/.ssh/config`, which the app never
@@ -244,6 +278,10 @@ export class ConfigStore {
                     : s.lastActiveAt,
               }))
           : [],
+        // 坏条目跳过、其余照常可用（spec 场景 9「单条顽固记录不得拖垮其它记录」）。
+        pendingWorktreeRemovals: sanitizePendingWorktreeRemovals(
+          parsed.pendingWorktreeRemovals,
+        ),
         // 分类是本机数据：读不出来就按空集合处理，不影响其它字段。
         artifactCategories:
           parsed.artifactCategories &&
@@ -265,6 +303,7 @@ export class ConfigStore {
         notificationDrawAttention: DEFAULT_NOTIFICATION_DRAW_ATTENTION,
         recentWorkdirs: [],
         sessions: [],
+        pendingWorktreeRemovals: [],
         artifactCategories: {},
         sshConnections: [],
         sshConnectionsMigrated: false,
@@ -533,6 +572,70 @@ export class ConfigStore {
     this.save();
     return removed;
   }
+
+  // ── Worktree removal ledger (spec desktop-sessions.md「删除 worktree 会话失败后的自动回收」) ──
+
+  listPendingWorktreeRemovals(): PendingWorktreeRemoval[] {
+    return this.data.pendingWorktreeRemovals.map((entry) => ({
+      ...entry,
+    }));
+  }
+
+  /**
+   * Write-ahead intent: called **before** the removal is attempted, so a quit
+   * mid-flight leaves a record instead of a directory nothing names. Re-writing
+   * the same target restarts it (a fresh delete of the same path wins over a
+   * stale failure).
+   */
+  beginPendingWorktreeRemoval(entry: {
+    host: string;
+    path: string;
+    branch: string;
+    repoRoot: string;
+    hookBased?: boolean;
+  }): void {
+    const next = normalizePendingWorktreeRemoval({
+      ...entry,
+      state: "removing",
+      startedAt: Date.now(),
+      attempts: 0,
+    });
+    this.data.pendingWorktreeRemovals =
+      this.data.pendingWorktreeRemovals.filter(
+        (existing) => !samePendingRemoval(existing, next),
+      );
+    this.data.pendingWorktreeRemovals.push(next);
+    this.save();
+  }
+
+  /** Record one failed attempt and hold the record back until `nextAttemptAt`. */
+  failPendingWorktreeRemoval(
+    host: string,
+    worktreePath: string,
+    lastError: string,
+    retryAfterMs: number,
+  ): void {
+    const entry = this.data.pendingWorktreeRemovals.find((existing) =>
+      samePendingRemoval(existing, { host, path: worktreePath }),
+    );
+    if (!entry) return;
+    entry.state = "failed";
+    entry.attempts += 1;
+    entry.lastError = lastError;
+    entry.nextAttemptAt = Date.now() + retryAfterMs;
+    this.save();
+  }
+
+  /** The directory is gone (or the user no longer has that session) — drop the record. */
+  dropPendingWorktreeRemoval(host: string, worktreePath: string): void {
+    const before = this.data.pendingWorktreeRemovals.length;
+    this.data.pendingWorktreeRemovals =
+      this.data.pendingWorktreeRemovals.filter(
+        (existing) =>
+          !samePendingRemoval(existing, { host, path: worktreePath }),
+      );
+    if (this.data.pendingWorktreeRemovals.length !== before) this.save();
+  }
 }
 
 /** Accepts either disk form; returns null for malformed entries. */
@@ -603,6 +706,83 @@ function normalizeSessionEntry(entry: SessionIndexEntry): SessionIndexEntry {
         }
       : entry.worktree,
   };
+}
+
+/**
+ * Drop malformed ledger entries instead of losing the whole ledger (same rule as
+ * the SSH connection list): one corrupt record must not make every other
+ * leftover disappear. Entries that name the same (host, path) collapse into the
+ * last one — that pair is the identity a record is looked up and dropped by.
+ */
+function sanitizePendingWorktreeRemovals(
+  value: unknown,
+): PendingWorktreeRemoval[] {
+  if (!Array.isArray(value)) return [];
+  const out: PendingWorktreeRemoval[] = [];
+  for (const raw of value) {
+    if (typeof raw !== "object" || raw === null) continue;
+    const entry = raw as Partial<PendingWorktreeRemoval>;
+    if (
+      typeof entry.host !== "string" ||
+      typeof entry.path !== "string" ||
+      typeof entry.branch !== "string" ||
+      typeof entry.repoRoot !== "string"
+    ) {
+      continue;
+    }
+    const normalized = normalizePendingWorktreeRemoval({
+      host: entry.host || LOCAL_HOST,
+      path: entry.path,
+      branch: entry.branch,
+      repoRoot: entry.repoRoot,
+      ...(entry.hookBased === true ? { hookBased: true } : {}),
+      // Anything but an explicit "failed" is the write-ahead state: unknown
+      // outcome is treated as "the previous attempt never reported back".
+      state: entry.state === "failed" ? "failed" : "removing",
+      startedAt: typeof entry.startedAt === "number" ? entry.startedAt : 0,
+      attempts: typeof entry.attempts === "number" ? entry.attempts : 0,
+      ...(typeof entry.lastError === "string"
+        ? { lastError: entry.lastError }
+        : {}),
+      ...(typeof entry.nextAttemptAt === "number"
+        ? { nextAttemptAt: entry.nextAttemptAt }
+        : {}),
+    });
+    const idx = out.findIndex((existing) =>
+      samePendingRemoval(existing, normalized),
+    );
+    if (idx >= 0) out[idx] = normalized;
+    else out.push(normalized);
+  }
+  return out;
+}
+
+/**
+ * Same shape as `normalizeSessionEntry`: only the local host's Windows
+ * spellings are unified, so the paths the ledger hands back to git are exactly
+ * the ones it was given.
+ */
+function normalizePendingWorktreeRemoval(
+  entry: PendingWorktreeRemoval,
+): PendingWorktreeRemoval {
+  if (entry.host !== LOCAL_HOST) return entry;
+  return {
+    ...entry,
+    path: normalizeLocalPath(entry.path),
+    repoRoot: normalizeLocalPath(entry.repoRoot),
+  };
+}
+
+/** Ledger identity: (host, path). Two records naming one directory are one record. */
+function samePendingRemoval(
+  a: { host: string; path: string },
+  b: { host: string; path: string },
+): boolean {
+  const host = a.host || LOCAL_HOST;
+  if (host !== (b.host || LOCAL_HOST)) return false;
+  const pathOf = (p: string) =>
+    host === LOCAL_HOST ? normalizeLocalPath(p) : p;
+  return pathOf(a.path) === pathOf(b.path);
 }
 
 /**

@@ -778,3 +778,121 @@ describe("ConfigStore", () => {
     expect(store.getNotificationLevels()).toEqual(ALL_BANNER);
   });
 });
+
+/**
+ * 待清理 worktree 账本（spec desktop-sessions.md「删除 worktree 会话失败后的自动回收」）。
+ * 记录与会话索引分开存放，这里逐条钉住身份、状态迁移与落盘。
+ */
+describe("ConfigStore worktree removal ledger", () => {
+  const target = {
+    host: "local",
+    path: "/mock-repo/.wave/worktrees/wt-a",
+    branch: "worktree-wt-a",
+    repoRoot: "/mock-repo",
+  };
+
+  it("records the write-ahead intent as 清理中 with no attempts yet", () => {
+    const store = new ConfigStore(STORE_PATH);
+    store.beginPendingWorktreeRemoval(target);
+
+    expect(store.listPendingWorktreeRemovals()).toEqual([
+      expect.objectContaining({
+        path: target.path,
+        branch: target.branch,
+        repoRoot: target.repoRoot,
+        state: "removing",
+        attempts: 0,
+      }),
+    ]);
+  });
+
+  it("is keyed by (host, path): re-deleting the same target keeps one record", () => {
+    const store = new ConfigStore(STORE_PATH);
+    store.beginPendingWorktreeRemoval(target);
+    store.beginPendingWorktreeRemoval(target);
+
+    expect(store.listPendingWorktreeRemovals()).toHaveLength(1);
+  });
+
+  it("counts a failed attempt, keeps the reason and holds the record back", () => {
+    const store = new ConfigStore(STORE_PATH);
+    store.beginPendingWorktreeRemoval(target);
+
+    store.failPendingWorktreeRemoval(
+      "local",
+      target.path,
+      "目录仍在磁盘上",
+      1000,
+    );
+
+    const [record] = store.listPendingWorktreeRemovals();
+    expect(record.state).toBe("failed");
+    expect(record.attempts).toBe(1);
+    expect(record.lastError).toBe("目录仍在磁盘上");
+    expect(record.nextAttemptAt).toBeGreaterThan(Date.now() + 500);
+  });
+
+  it("ignores a failure for a target it does not know", () => {
+    const store = new ConfigStore(STORE_PATH);
+    store.failPendingWorktreeRemoval("local", "/nowhere", "boom", 1000);
+    expect(store.listPendingWorktreeRemovals()).toEqual([]);
+  });
+
+  it("drops the record once the directory is gone", () => {
+    const store = new ConfigStore(STORE_PATH);
+    store.beginPendingWorktreeRemoval(target);
+    store.dropPendingWorktreeRemoval("local", target.path);
+    expect(store.listPendingWorktreeRemovals()).toEqual([]);
+  });
+
+  it("survives a reload, and skips malformed entries instead of losing the ledger", () => {
+    const store = new ConfigStore(STORE_PATH);
+    store.beginPendingWorktreeRemoval(target);
+    store.failPendingWorktreeRemoval("local", target.path, "占用", 1000);
+
+    const onDisk = JSON.parse(h.files.get(STORE_PATH) ?? "{}");
+    // 落点是 wave-desktop.json 的顶层键（与会话索引同级）。
+    expect(onDisk.pendingWorktreeRemovals).toHaveLength(1);
+    h.files.set(
+      STORE_PATH,
+      JSON.stringify({
+        ...onDisk,
+        pendingWorktreeRemovals: [
+          ...onDisk.pendingWorktreeRemovals,
+          null,
+          { host: "local" },
+          { host: "local", path: 5, branch: "b", repoRoot: "r" },
+        ],
+      }),
+    );
+
+    const reloaded = new ConfigStore(STORE_PATH);
+    const records = reloaded.listPendingWorktreeRemovals();
+    expect(records).toHaveLength(1);
+    expect(records[0]).toEqual(
+      expect.objectContaining({
+        state: "failed",
+        attempts: 1,
+        lastError: "占用",
+      }),
+    );
+  });
+
+  it("keeps a remote host's path exactly as given", () => {
+    const store = new ConfigStore(STORE_PATH);
+    store.beginPendingWorktreeRemoval({
+      host: "devbox",
+      path: "/home/u/repo/.wave/worktrees/wt-b",
+      branch: "worktree-wt-b",
+      repoRoot: "/home/u/repo",
+    });
+
+    const reloaded = new ConfigStore(STORE_PATH);
+    expect(reloaded.listPendingWorktreeRemovals()).toEqual([
+      expect.objectContaining({
+        host: "devbox",
+        path: "/home/u/repo/.wave/worktrees/wt-b",
+      }),
+    ]);
+  });
+});
