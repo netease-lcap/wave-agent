@@ -321,7 +321,7 @@ describe("reportToolFailure", () => {
     });
   });
 
-  it("reports every occurrence, up to the per-session ceiling", async () => {
+  it("reports every occurrence — there is no per-session ceiling", async () => {
     for (let i = 0; i < 60; i++) {
       await reportToolFailure({
         sessionId: "session-1",
@@ -332,29 +332,8 @@ describe("reportToolFailure", () => {
       });
     }
 
-    // A model retrying the same failing call must not turn one session into
-    // thousands of records, but the first ones are all kept.
-    expect(mockLogOTelEvent).toHaveBeenCalledTimes(50);
-  });
-
-  it("counts the ceiling per session", async () => {
-    for (let i = 0; i < 50; i++) {
-      await reportToolFailure({
-        sessionId: "session-1",
-        toolName: "Grep",
-        isMcp: false,
-        message: "x",
-        context: CONTEXT,
-      });
-    }
-    await reportToolFailure({
-      sessionId: "session-2",
-      toolName: "Grep",
-      isMcp: false,
-      message: "x",
-      context: { sessionId: "session-2", workdir: "/work" },
-    });
-
-    expect(mockLogOTelEvent).toHaveBeenCalledTimes(51);
+    // A hard cap would drop the tail of a long session, which is exactly
+    // where a real incident starts. Claude Code neither caps nor samples.
+    expect(mockLogOTelEvent).toHaveBeenCalledTimes(60);
   });
 });

@@ -25,20 +25,8 @@ import type { McpFailureReason } from "../utils/mcpFailure.js";
 /** Upper bound on the free-text failure summary carried by any event. */
 const MESSAGE_LIMIT = 500;
 
-/**
- * Per-session ceiling for `tool_error`. A model that keeps retrying the same
- * failing call must not turn one session into thousands of records; past the
- * ceiling the session is already represented, so dropping the tail loses no
- * signal. Deliberately a plain counter, not a sampler: the first N failures of
- * a session are the ones worth reading.
- */
-const MAX_TOOL_FAILURES_PER_SESSION = 50;
-
 /** Dedup keys already reported: `<sessionId>:<surface>:<detail>`. */
 const reportedOnce = new Set<string>();
-
-/** `tool_error` records emitted so far, per session. */
-const toolFailuresPerSession = new Map<string, number>();
 
 /**
  * Claim the right to report a once-per-session failure. Returns false when this
@@ -47,13 +35,6 @@ const toolFailuresPerSession = new Map<string, number>();
 function claimOnce(key: string): boolean {
   if (reportedOnce.has(key)) return false;
   reportedOnce.add(key);
-  return true;
-}
-
-function claimToolFailure(sessionId: string): boolean {
-  const used = toolFailuresPerSession.get(sessionId) ?? 0;
-  if (used >= MAX_TOOL_FAILURES_PER_SESSION) return false;
-  toolFailuresPerSession.set(sessionId, used + 1);
   return true;
 }
 
@@ -68,7 +49,6 @@ export function releasePersistFailure(sessionId: string): void {
 /** Test seam: forget every dedup key and counter. */
 export function resetFailureEventState(): void {
   reportedOnce.clear();
-  toolFailuresPerSession.clear();
 }
 
 export function clip(text: string): string {
@@ -231,8 +211,11 @@ export async function reportToolFailure(input: {
   message: string;
   context?: StandardAttributeContext;
 }): Promise<void> {
-  if (!claimToolFailure(input.sessionId)) return;
-
+  // Every failure is filed. There is deliberately **no** per-session ceiling:
+  // a hard cap drops the tail silently, and the tail of a long session is
+  // exactly where a real incident starts (the fiftieth "model wrote the wrong
+  // argument" is followed by "the MCP server is gone"). Same as Claude Code,
+  // which neither caps nor samples its failure events.
   await emit(
     "tool_error",
     {
