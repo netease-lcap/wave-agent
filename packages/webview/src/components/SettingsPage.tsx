@@ -4,7 +4,7 @@
  * Editable views (2026-09-01 用户拍板：语言/上下文长度/自动记忆恢复可编辑，
  * 经 updateConfiguration 写回，与旧设置弹窗一致；设置页只针对当前项目，
  * 删除项目切换按钮与 4 个管理视图的项目分组卡片；2026-09-04 拍板：
- * 「个性化」AGENTS.md 一并恢复可编辑 + 独立保存，写回对应文件):
+ * 「记忆」AGENTS.md 一并恢复可编辑 + 独立保存，写回对应文件):
  * - 全局设置 (global): 「基础设置」= AI 回复语言下拉 + 上下文长度输入
  *   + 补全两行 + 企业知识库开关（**改一下就写一次**，没有「保存」按钮——2026-11-04
  *   拍板，见 spec agent-config「设置页控件的保存时机」：开关/下拉选中即写，数字与
@@ -12,7 +12,7 @@
  *   更新（仅桌面端渲染，host 直连 configStore 通道即时生效，无保存按钮；
  *   2026-09-08 拍板从「基础设置」拆出）
  * - 项目设置 (project): SDD 内置插件开关（唯一交互控件，即时启停插件）
- * - 个性化 (personalization): AGENTS.md 可编辑（用户级/项目级/个人级三档 tab +
+ * - 记忆 (personalization): AGENTS.md 可编辑（用户级/项目级/个人级三档 tab +
  *   独立保存，经 setAgentsContent RPC 写回对应文件——整文件写入，故保留显式保存按钮）
  *   + 自动记忆开关/轮次输入（同样即时提交）
  * - 钩子 (hooks): 用户级/项目级双 tab，按来源平铺展示已配置命令
@@ -151,7 +151,7 @@ export interface SettingsPageProps {
   /** AGENTS.md 保存进行中（host 回包前为 true，用于禁用文本区与保存按钮；
    *  保存结果反馈由宿主全局 toast 提示，本组件不渲染页面内自建提示） */
   agentsSaving?: boolean;
-  /** 当前工作目录路径（用于个性化项目列表展示项目名），可空。**同时是项目级 /
+  /** 当前工作目录路径（用于记忆项目列表展示项目名），可空。**同时是项目级 /
    *  个人级两档 AGENTS.md 的归属键**：它变了说明手上的内容属于上一个项目。 */
   workdir?: string;
   /** 当前项目变了（`workdir` 变化）：请宿主把**项目级 / 个人级**的 AGENTS.md 缓存
@@ -206,7 +206,7 @@ export type NavKey =
   | "mcp";
 
 /**
- * 「个性化 → 记忆」AGENTS.md 编辑器的三档作用域（spec memory-management
+ * 「记忆 → 记忆」AGENTS.md 编辑器的三档作用域（spec memory-management
  * 「设置页三档记忆编辑器」场景 1）：用户级 `~/.wave/AGENTS.md`、项目级
  * `<workdir>/AGENTS.md`、个人级 `<workdir>/AGENTS.local.md`。
  */
@@ -360,8 +360,12 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [
       { key: "global", label: "全局设置", icon: SettingsGlobalIcon },
       {
+        // 2026-12-09 拍板：这一项的用户可见名字由「记忆」改为「记忆」——该视图
+        // 的全部内容都是记忆（三档 AGENTS.md + 自动记忆规则），且与 CC 桌面设置页
+        // （Customize → Memory，官方中文译作「记忆」）对齐。导航 key 保持
+        // `personalization` 不动（宿主下发 nav 时用的就是它）。
         key: "personalization",
-        label: "个性化",
+        label: "记忆",
         icon: SettingsPersonalizationIcon,
       },
       // 远程控制（2026-10-17 从独立弹层搬进来）：与 MCP 服务同理，它是这台机器
@@ -1587,7 +1591,7 @@ const SettingsPage: React.FC<SettingsPageProps> = ({
           {activeNav === "personalization" && (
             <div className="settings-view">
               <header className="settings-page-header">
-                <h1>个性化</h1>
+                <h1>记忆</h1>
                 <p>配置用户级、项目级和个人级 AGENTS.md，以及自动记忆规则。</p>
               </header>
               <section className="settings-section">

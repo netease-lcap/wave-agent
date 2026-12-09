@@ -476,7 +476,7 @@ export default {
               link: "/desktop#_6-1-账户卡片与设置入口",
             },
             { text: "6.2 全局设置", link: "/desktop#_6-2-全局设置" },
-            { text: "6.3 个性化", link: "/desktop#_6-3-个性化" },
+            { text: "6.3 记忆", link: "/desktop#_6-3-记忆" },
             { text: "6.4 项目设置", link: "/desktop#_6-4-项目设置" },
             {
               text: "6.5 技能、子代理、钩子与 MCP 服务",

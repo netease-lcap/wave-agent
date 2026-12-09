@@ -79,6 +79,15 @@ export const HOST_SLASH_COMMANDS: readonly HostSlashCommandSpec[] = [
     runOnSelect: true,
     surfaces: GUIS,
   },
+  {
+    // 记忆的编辑面在设置页（左导航「记忆」）：三档 AGENTS.md 编辑器 + 自动记忆
+    // 规则。它与 `/mcp` `/agents` 同族——「打开某个管理界面」，不是会话内动作，
+    // 所以远控页不列（那一页没有设置页）。
+    id: "memory",
+    description: "编辑记忆文件（AGENTS.md）",
+    runOnSelect: true,
+    surfaces: GUIS,
+  },
 
   // ── 页面也能执行的：背后是会话内的方法，不需要编辑器与文件系统 ──
   {

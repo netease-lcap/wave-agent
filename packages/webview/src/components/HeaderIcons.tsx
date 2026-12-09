@@ -1581,7 +1581,7 @@ export const SettingsGlobalIcon: React.FC<IconProps> = ({
   </svg>
 );
 
-/** 设置-个性化（settings-personalization.svg）：齿轮 + 加号 */
+/** 设置-记忆（settings-personalization.svg）：齿轮 + 加号 */
 export const SettingsPersonalizationIcon: React.FC<IconProps> = ({
   className = "header-icon",
 }) => (

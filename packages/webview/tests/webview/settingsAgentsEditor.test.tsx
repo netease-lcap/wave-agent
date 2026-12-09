@@ -7,7 +7,7 @@ import type { AgentsScope } from "../../src/components/SettingsPage";
 import type { AgentsReadState } from "../../src/utils/agentsReadState";
 
 /**
- * SettingsPage「个性化」AGENTS.md 编辑器（用户级/项目级/个人级可编辑 + 独立保存）。
+ * SettingsPage「记忆」AGENTS.md 编辑器（用户级/项目级/个人级可编辑 + 独立保存）。
  * 2026-09-04 产品拍板由只读展示恢复可编辑（PM bug 3466367350195712）：
  * - 文本区去除硬编码 readOnly，onChange 更新当前作用域草稿；
  * - 各作用域独立「保存用户级/项目级/个人级配置」按钮 → onSaveAgentsContent(scope, content)；
@@ -77,7 +77,7 @@ function renderPersonalization(options?: {
   return { onSaveAgentsContent, onLoadAgentsContent, props, readState, utils };
 }
 
-describe("SettingsPage「个性化」AGENTS.md 编辑器可编辑 + 独立保存", () => {
+describe("SettingsPage「记忆」AGENTS.md 编辑器可编辑 + 独立保存", () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
@@ -261,7 +261,7 @@ describe("SettingsPage「个性化」AGENTS.md 编辑器可编辑 + 独立保存
  * <workdir>/AGENTS.local.md。切 tab 只换编辑器绑定（不触发保存），个人级另有一行
  * .gitignore 静态提示。
  */
-describe("SettingsPage「个性化」三档记忆编辑器（含个人级 AGENTS.local.md）", () => {
+describe("SettingsPage「记忆」三档记忆编辑器（含个人级 AGENTS.local.md）", () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
@@ -478,7 +478,7 @@ describe("SettingsPage「个性化」三档记忆编辑器（含个人级 AGENTS
  * 现在可写性由「内容已加载 + 读状态」决定：只有 `readable && (hash 是字符串 或
  * exists === false)` 才允许编辑与保存，保存时把 hash 作为 `expectedHash` 发出去。
  */
-describe("SettingsPage「个性化」AGENTS.md 并发保护与读状态", () => {
+describe("SettingsPage「记忆」AGENTS.md 并发保护与读状态", () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });

@@ -147,7 +147,7 @@ describe("设置页 · 远程控制选项卡", () => {
     const labels = Array.from(nav.querySelectorAll(".settings-nav-item")).map(
       (item) => (item.textContent ?? "").trim(),
     );
-    expect(labels.slice(0, 3)).toEqual(["全局设置", "个性化", "远程控制"]);
+    expect(labels.slice(0, 3)).toEqual(["全局设置", "记忆", "远程控制"]);
 
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "远程控制" }));

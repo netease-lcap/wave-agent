@@ -1123,7 +1123,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     null,
   );
   const agentsConflictTokenRef = useRef(0);
-  // AGENTS.md 保存进行中（设置「个性化」视图）：点击保存置 pending，host 回发
+  // AGENTS.md 保存进行中（设置「记忆」视图）：点击保存置 pending，host 回发
   // agentsContentSaved 后落定以复位按钮/文本区禁用；保存结果 toast 由宿主发出。
   const [agentsSaving, setAgentsSaving] = useState(false);
   // 该实例是否占据窗口最左侧（其顶栏需承载「侧边栏收起 → 展开按钮 + 红绿灯让
@@ -4013,7 +4013,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
         break;
       }
       case "agentsContentResponse":
-        // AGENTS.md editor contents (settings 个性化 view). Requested by the
+        // AGENTS.md editor contents (settings 记忆 view). Requested by the
         // settings page (root instance only), so replies are untagged — the
         // pane guard below would drop them in a split-view pane, which is
         // correct: panes never render the settings page.
@@ -5005,6 +5005,13 @@ export const ChatApp: React.FC<ChatAppProps> = ({
         handleOpenSettings("hooks");
         return;
       }
+      if (interceptHostLocalCommand && trimmedText === "/memory") {
+        // 记忆的编辑面在设置页左导航「记忆」（三档 AGENTS.md + 自动记忆规则），
+        // 所以这条与 /agents /skills /hooks 同一范式：唤起设置页并选中该视图
+        // （spec memory-management.md「`/memory` 唤起设置页的记忆视图」）。
+        handleOpenSettings("personalization");
+        return;
+      }
       // `/rewind`：检查点由宿主回（远端的 shim 转发 `listRewindCheckpoints`）。
       // 选中一条之后与消息上的回滚按钮走**同一个**确认框（`pendingRewindId`）。
       if (trimmedText === "/rewind") {
@@ -5262,7 +5269,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     dispatch({ type: "HIDE_DIALOG" });
   }, []);
 
-  // 设置页提交用户偏好（全局设置 / 个性化）：**没有保存按钮**，每个控件改动时
+  // 设置页提交用户偏好（全局设置 / 记忆）：**没有保存按钮**，每个控件改动时
   // 自己提交自己那一键，这里只负责转发 updateConfiguration。失败回执
   // （configurationError）由设置页用于回滚；成功/失败 toast 由宿主全局提示，
   // 设置页不渲染页面内反馈（见 spec agent-config「设置页控件的保存时机」与
@@ -5277,7 +5284,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     [vscode],
   );
 
-  // 设置「个性化」AGENTS.md 编辑器保存：经 setAgentsContent RPC 写回文件（用户级
+  // 设置「记忆」AGENTS.md 编辑器保存：经 setAgentsContent RPC 写回文件（用户级
   // ~/.wave/AGENTS.md / 项目级 <workdir>/AGENTS.md / 个人级
   // <workdir>/AGENTS.local.md），host 回发 agentsContentSaved 复位 agentsSaving
   // （成功/失败 toast 由宿主在回发时一并发出）。除用户级外（项目级 / 个人级）都

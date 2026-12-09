@@ -1,12 +1,12 @@
 /**
- * 桌面端多项目切换：「项目设置 / 个性化」显示的是**当前聚焦项目**，而不是
+ * 桌面端多项目切换：「项目设置 / 记忆」显示的是**当前聚焦项目**，而不是
  * recents 头部或上一个项目的旧快照。
  *
  * 迁移自 `e2e/desktop-project-switch-settings.e2e.ts`。出处：
  *  - PR #2155 桌面「项目设置 → SDD 开关」不随聚焦会话的项目切换（host 已按聚焦
  *    pane 回包，但 webview 归属守卫用 effectiveWorkdir = recents 头优先，把正确
  *    回包当过期丢弃、SettingsPage 继续信任上一项目快照）。
- *  - PR #2152 桌面「个性化 → 项目级 AGENTS.md」只显示第一个项目的值（编辑器缓存
+ *  - PR #2152 桌面「记忆 → 项目级 AGENTS.md」只显示第一个项目的值（编辑器缓存
  *    不按 workdir 键控、只随首次加载填充且从不失效 → 每次打开重读当前项目）。
  *
  * 关键：`host.workdir`（`desktopWorkdirState.workdir`）是「当前聚焦项目」的权威
@@ -297,13 +297,13 @@ describe("桌面多项目切换：项目设置 / AGENTS.md 跟随聚焦项目", 
       });
   });
 
-  it("个性化 → 项目级 AGENTS.md：关闭重开设置后按当前项目重读，不残留上一项目内容", async () => {
+  it("记忆 → 项目级 AGENTS.md：关闭重开设置后按当前项目重读，不残留上一项目内容", async () => {
     await page.viewport(1280, 800);
     const vscode = await setupFocusedOnA();
 
     // 第一次打开：项目 A。项目级 tab 请求 A 的文件
     await openSettings();
-    await clickNavItem("个性化");
+    await clickNavItem("记忆");
     await userEvent.click(screen.getByRole("tab", { name: "项目级" }));
 
     await expect
@@ -329,7 +329,7 @@ describe("桌面多项目切换：项目设置 / AGENTS.md 跟随聚焦项目", 
     const mark = sentCommands(vscode).length;
 
     await openSettings();
-    await clickNavItem("个性化");
+    await clickNavItem("记忆");
     await userEvent.click(screen.getByRole("tab", { name: "项目级" }));
 
     // 重开后按当前项目 B 请求，workdir 归属键必须是 B

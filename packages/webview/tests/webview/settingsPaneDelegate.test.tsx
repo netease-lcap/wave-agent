@@ -123,6 +123,8 @@ describe("desktop pane 布局斜杠命令打开设置页", () => {
     ["/agents", "subagents"],
     ["/skills", "skills"],
     ["/mcp", "mcp"],
+    // 记忆的编辑面就是设置页「记忆」视图（导航 key 仍是 personalization）。
+    ["/memory", "personalization"],
   ])("%s 委托根实例并携带 nav=%s", async (command, nav) => {
     const onOpenSettingsFromPane = vi.fn();
     render(

@@ -667,7 +667,7 @@ describe("SettingsPage「代码补全 / 补全模型」两行（spec ui/code-com
 
     // 切到别的视图再回到全局设置：重读一次（与「项目设置」进视图重读同一模式，
     // 宿主回包不构成触发源，否则 fetch→reply→fetch 死循环）。
-    fireEvent.click(screen.getByRole("button", { name: "个性化" }));
+    fireEvent.click(screen.getByRole("button", { name: "记忆" }));
     fireEvent.click(screen.getByRole("button", { name: "全局设置" }));
 
     expect(onLoadConfiguredModels).toHaveBeenCalledTimes(2);
@@ -754,7 +754,7 @@ describe("SettingsPage 补全两行的宿主门禁（spec ui/code-completion.md 
     expect(onLoadConfiguredModels).not.toHaveBeenCalled();
 
     // 切换视图再回来也不拉：门禁与「进视图重读」是同一个 effect 内的两个条件
-    fireEvent.click(screen.getByRole("button", { name: "个性化" }));
+    fireEvent.click(screen.getByRole("button", { name: "记忆" }));
     fireEvent.click(screen.getByRole("button", { name: "全局设置" }));
 
     expect(onLoadConfiguredModels).not.toHaveBeenCalled();

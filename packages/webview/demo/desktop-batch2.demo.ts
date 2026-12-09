@@ -11,7 +11,7 @@ import { screenshotWebp } from "../e2e/utils/screenshot.js";
  * 各自对应的 e2e 文件）。改行为去改那边。
  *
  * Batch 2 desktop features (spec desktop-account.md 设置页面/上下文
- * 用量/账户卡片): screenshots for the settings full-page (全局设置 / 个性化),
+ * 用量/账户卡片): screenshots for the settings full-page (全局设置 / 记忆),
  * context usage indicator, and account card (plan usage + API quota). The shared
  * webview bundle must be rebuilt first (node esbuild.config.mjs) or these
  * shots capture the old UI.
@@ -170,8 +170,8 @@ test.describe("Desktop batch 2 feature screenshots", () => {
       "../../docs/public/screenshots/desktop-settings-global.webp",
     );
 
-    // 4. 设置页 - 个性化：AGENTS.md 编辑器 + 自动记忆规则。
-    await webviewPage.getByRole("button", { name: "个性化" }).click();
+    // 4. 设置页 - 记忆：AGENTS.md 编辑器 + 自动记忆规则。
+    await webviewPage.getByRole("button", { name: "记忆" }).click();
     await screenshotWebp(
       webviewPage,
       "../../docs/public/screenshots/desktop-settings-personalization.webp",

@@ -128,7 +128,7 @@ test.describe("设置页 MCP 服务选项卡 Demo", () => {
 });
 
 /**
- * 「全局设置」「个性化」选项卡的插件端侧画面（vsce.md 画廊「配置管理」）：两者由
+ * 「全局设置」「记忆」选项卡的插件端侧画面（vsce.md 画廊「配置管理」）：两者由
  * 共享 webview 渲染，桌面端只是多一个「桌面端设置」区块（插件端侧不渲染）。
  */
 
@@ -167,7 +167,7 @@ test.describe("设置页全局设置选项卡 Demo", () => {
   });
 });
 
-test.describe("设置页个性化选项卡 Demo", () => {
+test.describe("设置页记忆选项卡 Demo", () => {
   test("should show AGENTS.md editor and auto-memory rules", async ({
     webviewPage,
   }) => {

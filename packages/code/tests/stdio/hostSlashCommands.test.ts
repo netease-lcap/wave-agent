@@ -25,12 +25,12 @@ function idsForAllSurfaces(): string[] {
   return HOST_SLASH_COMMANDS.map((command) => command.id);
 }
 
-test("每个入口拿到的正是它那份表：桌面 21 / VS Code 20 / JB 19 / 远控页 11", () => {
+test("每个入口拿到的正是它那份表：桌面 22 / VS Code 21 / JB 20 / 远控页 11", () => {
   // 数字是**能力盘点**，不是排版偏好：改动这张表就要连带确认对应入口真的能执行
   // 新加的那条（见下面的对齐用例），否则就是把一条点了没反应的行塞给用户。
-  expect(idsFor("desktop")).toHaveLength(21);
-  expect(idsFor("vscode")).toHaveLength(20);
-  expect(idsFor("jetbrains")).toHaveLength(19);
+  expect(idsFor("desktop")).toHaveLength(22);
+  expect(idsFor("vscode")).toHaveLength(21);
+  expect(idsFor("jetbrains")).toHaveLength(20);
   // 10 条，但**前台 CLI 承接时会少一条**（`/resume`，宿主在回包前自己删）：
   // 表的 `surfaces` 是入口的上限，宿主再收窄（commands/slash-commands.md 场景 4）。
   expect(idsFor("remote-page")).toHaveLength(11);
@@ -105,6 +105,8 @@ test("远控页只拿页面上真能执行的那 11 条，界面类的一条都�
     "skills",
     "hooks",
     "plan",
+    // "/memory" 打开的是设置页的记忆视图，远控页同样没有承载它的界面。
+    "memory",
   ]) {
     expect(idsFor("remote-page")).not.toContain(id);
   }
