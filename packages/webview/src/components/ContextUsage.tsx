@@ -9,7 +9,6 @@ import {
 } from "../utils/contextCategories";
 import {
   describeContextUsage,
-  formatAutoCompactRemaining,
   type ContextUsageView,
 } from "../utils/contextUsage";
 
@@ -18,7 +17,9 @@ import {
  * `presentation: "ring" | "inline"`）：
  *
  * - `ring`：输入框底栏那枚 12–14px 的小环（点它开 `/context` 浮层）；
- * - `inline`：对话信息栏「上下文」卡的正文（分段条 + tokens 行 + 图例 + 压缩）。
+ * - `inline`：对话信息栏「上下文」卡的正文（分段条 + 图例 + 压缩）。卡头的
+ *   「百分比 / 已用 / 窗口」那条数字行不在这一层：它由 `ContextCard` 画在卡头的
+ *   第二行上，这样折叠时也看得到，正文里就不用再重复一行 tokens（spec 场景 7）。
  *
  * 百分比、tokens 写法、阈值分档全部来自 `utils/contextUsage` 的同一份视图 ——
  * 两个位置读的是同一个 `percent`，所以不会像此前那样一个 `ceil`、一个 `round`，
@@ -61,7 +62,7 @@ export interface ContextUsageInlineProps {
   percent?: number;
   tokens?: number;
   window?: number;
-  /** 宿主那份构成报告；缺省 = 只画单色条 + tokens 行（spec 场景 78）。 */
+  /** 宿主那份构成报告；缺省 = 只画单色条（tokens 在卡头数字行，spec 场景 78）。 */
   breakdown?: ContextBreakdown;
   /** 「压缩对话」：与敲 `/compact`（不带附加指令）发的是同一条请求。 */
   onCompact?: () => void;
@@ -175,12 +176,6 @@ const ContextUsageInline: React.FC<ContextUsageInlineProps> = ({
   const rows = segmented
     ? legendRows(breakdown.categories, breakdown.contextWindow)
     : [];
-  // 「离自动压缩还有 N」按上面 tokens 行**同一个已用数**算；阈值只来自构成报告，
-  // 所以取不到报告时这一行不出现（不写 0，也不自己造阈值）。
-  const autoCompactLabel = formatAutoCompactRemaining(
-    view.tokens ?? breakdown?.usedTokens,
-    breakdown?.autoCompactThreshold,
-  );
   return (
     <>
       {segmented ? (
@@ -219,22 +214,10 @@ const ContextUsageInline: React.FC<ContextUsageInlineProps> = ({
           />
         </div>
       )}
-      {view.tokensLabel !== null && (
-        <div
-          className="session-rail-context-tokens"
-          data-testid="session-rail-context-tokens"
-        >
-          {view.tokensLabel}
-        </div>
-      )}
-      {autoCompactLabel !== null && (
-        <div
-          className="session-rail-context-auto-compact"
-          data-testid="session-rail-context-auto-compact"
-        >
-          {autoCompactLabel}
-        </div>
-      )}
+      {/* tokens 不在这里画：卡头第二行已经有「42% 已用 · 12.3k / 200k」，同一个数
+          不在一张卡里出现两遍（spec 场景 7）。「离自动压缩还有 N」那一行也**没有**：
+          CC 桌面端的 rail 卡里本来就没有它（那句话属于输入框区域的提示，见 spec
+          场景 14），我方曾照 CLI 的口径加过一行，2026-12-13 现场核对后撤掉。 */}
       {rows.length > 0 && (
         <div
           className="session-rail-context-legend"

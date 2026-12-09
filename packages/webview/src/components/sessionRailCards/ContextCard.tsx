@@ -16,10 +16,15 @@ import "../../styles/sessionRailCards/context.css";
  * 那一档（卡留着、正文换一行灰字）。正文是 `ContextUsage` 的
  * `presentation="inline"` —— 与输入框底栏那枚环是**同一个组件**的另一种摆放（照
  * CC 桌面端的 `presentation: "ring" | "inline"`），百分比取整、tokens 写法、75/90
- * 分档都读 `utils/contextUsage` 的同一份视图。卡头那行摘要也从同一处取词，所以卡头
- * 与正文永远说同一个数。
+ * 分档都读 `utils/contextUsage` 的同一份视图。卡头数字行那两段也从同一处取词，所以
+ * 卡头与正文永远说同一个数。
  *
- * 卡头只写百分比文字，**不**再配一枚迷你用量指示器 —— 正文那条说的就是同一个数。
+ * 卡头是**两行**（spec 场景 7）：第一行只有标题与折叠开关、右端留给「⋯」；第二行左端
+ * 写百分比（`42% 已用`）、右端写 `12.3k / 200k`，两端对齐。这条数字行是只读信息，
+ * 不属于折叠开关的热区，但**只在展开态渲染**：折叠后卡头只剩第一行，数字行跟正文一起
+ * 收掉（CC 折叠态的卡头摘要本来是从正文 DOM 里刮的，正文不渲染就刮不到）。
+ * 卡头**不**另配迷你用量指示器 —— 同一个百分比正文那条已经画了；tokens 也只在这条
+ * 数字行出现一处，正文不再重复一行「已用 / 窗口」。
  * 构成明细只到「分类一行」—— 逐条清单在 `/context` 浮层，280 宽里摊开清单会把这张
  * 卡变成一张吃满整列的清单卡（见规格「非目标」）。分类的名字与颜色都取自
  * `utils/contextCategories`，与浮层同一套。
@@ -32,12 +37,13 @@ import "../../styles/sessionRailCards/context.css";
  * 明细的箭头（同日裁定「CC 没有我们也不要有」）。
  *
  * 卡片自己不取数，只画调用方给的数：用量来自宿主推送的那一份（百分比、条、tokens
- * 行同一来源），构成报告由调用方另取（缺了就退回单色条，见场景 79；「离自动压缩还有
- * N」那一行也只在有报告时出现 —— 阈值只在报告里）。
+ * 同一来源），构成报告由调用方另取（缺了就退回单色条，见场景 79）。卡里**没有**
+ * 「离自动压缩还有 N」这一行（场景 14）：CC 的 rail 卡里也没有它，那句话属于输入框
+ * 区域的提示；「离压缩还有多远」要看绝对 token 数时走 `/context` 浮层。
  *
  * 用量还不知道时（宿主一次都没推过，或推来的就是 0 —— 压缩刚收尾就是这一档），
- * 卡片**不消失**，只把正文换成一行灰字（spec 场景 46/88）：卡头不写百分比，不画条、
- * 不画图例、不画 tokens 行，也不挂「压缩对话」。落成「卡消失几秒再回来」时，列里
+ * 卡片**不消失**，只把正文换成一行灰字（spec 场景 46/88）：卡头不写百分比（第二行
+ * 那条数字行整行不渲染，右端的 tokens 一起走），不画条、不画图例，也不挂「压缩对话」。落成「卡消失几秒再回来」时，列里
  * 下面那几张卡会跟着上下跳一次（2026-12-02 现场反馈）；而 0 照数字画又是一张
  * 「0% 已用」的假卡 —— 两头都不对，只有换文案这一条路。空会话看不到这张卡是因为
  * 整列在新对话页不出现（场景 55），不是这张卡自己躲起来。
@@ -55,7 +61,7 @@ export interface ContextCardProps extends SessionRailCardSlots {
   usedPercent?: number; // 0–100
   usedTokens?: number;
   windowTokens?: number;
-  /** 宿主算好的构成报告；缺省 = 只画单色用量条 + tokens 行（场景 79）。 */
+  /** 宿主算好的构成报告；缺省 = 只画单色用量条（tokens 仍在卡头数字行，场景 79）。 */
   breakdown?: ContextBreakdown;
   /**
    * 这一轮还在进行（生成 / 压缩中）：用量未知时那行灰字改说「下一次响应后显示新的
@@ -114,13 +120,23 @@ export const ContextCard: React.FC<ContextCardProps> = ({
       onMoveUp={onMoveUp}
       onMoveDown={onMoveDown}
       title="上下文"
-      // 卡头只写百分比，**不**再配一枚迷你用量条：正文那条说的就是同一件事，卡头
-      // 再来一枚只是把同一个百分比画两遍。折叠态也不靠它 —— 那一行字本来就留在卡头上。
-      // 文字色按 75/90 分档（与环上那颗数字同一套阈值）。
-      summary={
-        <span className={`session-rail-context-summary is-${view.level}`}>
-          {view.summaryLabel}
-        </span>
+      // 卡头第二行（spec 场景 7）：左百分比、右「已用 / 窗口」，两段同一行两端对齐。
+      // 它是只读信息、不跟折叠走（折叠态也在），所以只写在 `detail` 这一行里，正文
+      // 不再重复一行 tokens。文字色按 75/90 分档（与环上那颗数字同一套阈值）。
+      detail={
+        <>
+          <span className={`session-rail-context-summary is-${view.level}`}>
+            {view.summaryLabel}
+          </span>
+          {view.tokensLabel !== null && (
+            <span
+              className="session-rail-context-tokens"
+              data-testid="session-rail-context-tokens"
+            >
+              {view.tokensLabel}
+            </span>
+          )}
+        </>
       }
     >
       <ContextUsage

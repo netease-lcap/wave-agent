@@ -38,6 +38,15 @@
   background-color: var(--vscode-errorForeground, #f48771);
 }
 
+/* 卡头数字行左端（spec 场景 7）：与右端同一行；列只有 280 宽，宽了先省这一段，
+   别挤掉右端那个读数。 */
+.session-rail-context-summary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .session-rail-context-summary.is-warning {
   color: var(--vscode-list-warningForeground, #e5ba7d);
 }
@@ -46,32 +55,18 @@
   color: var(--vscode-errorForeground, #f48771);
 }
 
+/* 卡头数字行右端的「已用 / 窗口」（spec 场景 7）：紧凑写法（`12.3k / 200k`），
+   千分位留给 /context 浮层那份精确读数。字号/行高跟随 `.session-rail-card-detail`
+   那一行，这里不再另定一档。 */
 .session-rail-context-tokens {
-  font-size: 12px;
-  line-height: 20px;
-  color: var(--vscode-descriptionForeground, #999);
+  flex: 0 0 auto;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
-/* 「离自动压缩还有 N」（spec 场景 97）：tokens 行下面那一行小字。压缩阈值只以
-   绝对 token 数出现（不折算第二个百分比，见 core/message-compact.md），所以这一行
-   是「还剩多少 token」，不是「还剩百分之几」。取不到构成报告（= 没有阈值）时整行
-   不出现，不留占位。 */
-.session-rail-context-auto-compact {
-  font-size: 11px;
-  line-height: 16px;
-  color: var(--vscode-descriptionForeground, #999);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* 卡头只有百分比文字，没有第二枚用量指示器：正文那条说的就是同一件事（曾经
-   照 CC 在卡头配过一枚 24×10 的迷你胶囊，展开态与正文重复，已删）。 */
+/* 卡头数字行是两个数（左百分比、右已用 / 窗口），没有第二枚用量指示器：同一个
+   百分比正文那条说的就是同一件事（曾经照 CC 在卡头配过一枚 24×10 的迷你胶囊，
+   展开态与正文重复，已删）。 */
 
 /* 分段条的一段：按 tokens 分到的宽度，颜色随分类（与 /context 浮层同源）。 */
 .session-rail-context-segment {

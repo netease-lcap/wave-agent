@@ -42,7 +42,7 @@ function category(
 }
 
 describe("上下文卡", () => {
-  it("卡头只写百分比文字，正文是那条用量条（不画第二枚用量指示器）", () => {
+  it("卡头写百分比、正文是那条用量条（不画第二枚用量指示器）", () => {
     render(
       <ContextCard usedPercent={42} usedTokens={12345} windowTokens={200000} />,
     );
@@ -51,7 +51,7 @@ describe("上下文卡", () => {
     expect(within(card).getByText("上下文")).toBeInTheDocument();
     expect(card).toHaveTextContent("42%");
 
-    // 卡头不再有第二枚用量指示器：下面那条说的就是同一个数，卡头再画一枚只是
+    // 卡头不再有第二枚用量指示器：正文那条说的就是同一个数，卡头再画一枚只是
     // 把 42% 表达两遍（曾经照 CC 在卡头配过一枚迷你胶囊，已删）。
     expect(screen.queryByTestId("session-rail-context-pill-fill")).toBeNull();
 
@@ -63,7 +63,7 @@ describe("上下文卡", () => {
     ).toBe("42%");
   });
 
-  it("tokens 行写紧凑写法而不是千分位（场景 82）", () => {
+  it("卡头数字行右端写紧凑写法而不是千分位（场景 82）", () => {
     render(
       <ContextCard usedPercent={42} usedTokens={12345} windowTokens={200000} />,
     );
@@ -72,6 +72,51 @@ describe("上下文卡", () => {
     expect(screen.getByTestId("session-rail-context-tokens")).toHaveTextContent(
       "12.3k / 200k",
     );
+  });
+
+  it("卡头是两行：数字行在卡头、正文不再重复同一个数（场景 7）", () => {
+    render(
+      <ContextCard usedPercent={42} usedTokens={12345} windowTokens={200000} />,
+    );
+
+    const card = screen.getByTestId("session-rail-card-context");
+    // 第二行：左百分比、右已用 / 窗口，两段同一行（两端对齐由 CSS 兜）。
+    const detail = card.querySelector(".session-rail-card-detail");
+    expect(
+      detail?.querySelector(".session-rail-context-summary"),
+    ).toHaveTextContent("42% 已用");
+    expect(
+      detail?.querySelector(".session-rail-context-tokens"),
+    ).toHaveTextContent("12.3k / 200k");
+    // 数字行在卡头、不在正文里 —— 正文不重复同一个数。
+    expect(
+      card.querySelector(
+        ".session-rail-card-body .session-rail-context-summary",
+      ),
+    ).toBeNull();
+    expect(
+      card.querySelector(
+        ".session-rail-card-body .session-rail-context-tokens",
+      ),
+    ).toBeNull();
+  });
+
+  it("折叠只收正文：卡头第二行一起收掉，只剩标题行（场景 7）", () => {
+    render(
+      <ContextCard usedPercent={42} usedTokens={12345} windowTokens={200000} />,
+    );
+
+    const card = screen.getByTestId("session-rail-card-context");
+    const toggle = card.querySelector(".session-rail-card-toggle");
+    expect(toggle).not.toBeNull();
+    fireEvent.click(toggle as HTMLElement);
+
+    expect(card.querySelector(".session-rail-card-body")).toBeNull();
+    // 折叠态卡头没有数字行 —— 与 CC 桌面端一致（它折叠态的卡头文案是从正文 DOM
+    // 刮的，正文不渲染就刮不到），所以这里两个数一起消失。
+    expect(card.querySelector(".session-rail-card-detail")).toBeNull();
+    expect(screen.queryByTestId("session-rail-context-tokens")).toBeNull();
+    expect(card).not.toHaveTextContent("42% 已用");
   });
 
   it("用量还没推过来时卡片仍在：卡头不写百分比，正文只留一行灰字（场景 46）", () => {
@@ -83,6 +128,8 @@ describe("上下文卡", () => {
     expect(within(card).getByText("上下文")).toBeInTheDocument();
     expect(card).not.toHaveTextContent("%");
     expect(screen.queryByTestId("session-rail-context-meter")).toBeNull();
+    // 卡头第二条数字行整行不渲染（连右端的 tokens 一起走），不是「只留左端」。
+    expect(card.querySelector(".session-rail-card-detail")).toBeNull();
     expect(screen.queryByTestId("session-rail-context-tokens")).toBeNull();
     expect(screen.queryByTestId("session-rail-context-legend")).toBeNull();
     expect(screen.getByTestId("session-rail-context-hint")).toHaveTextContent(
@@ -158,9 +205,9 @@ describe("上下文卡", () => {
     ).toBeInTheDocument();
   });
 
-  it("缺 tokens / window（老宿主只发 percent）时不画 tokens 行，百分比照常", () => {
+  it("缺 tokens / window（老宿主只发 percent）时数字行只剩百分比那一端", () => {
     // 向后兼容的那一档：老宿主、以及只有百分比的用量重放，都给不出 tokens。
-    // 缺字段是「这一份没说」，不是 0 —— 不画那一行，也不写「0 / 0」。
+    // 缺字段是「这一份没说」，不是 0 —— 右端不出现，也不写「0 / 0」。
     render(<ContextCard usedPercent={42} />);
 
     const card = screen.getByTestId("session-rail-card-context");
@@ -238,7 +285,7 @@ describe("上下文卡", () => {
     expect(other).toHaveTextContent("2k");
   });
 
-  it("构成报告取不到时退回单色条 + tokens 行，不报错也不整卡消失（场景 79）", () => {
+  it("构成报告取不到时退回单色条（tokens 仍在卡头数字行），不报错也不整卡消失（场景 79）", () => {
     render(
       <ContextCard usedPercent={42} usedTokens={12345} windowTokens={200000} />,
     );
