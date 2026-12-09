@@ -114,7 +114,6 @@ import {
   initializeTelemetry,
   flushTelemetry,
 } from "./telemetry/instrumentation.js";
-import { logOTelEvent } from "./telemetry/events.js";
 import {
   recordCompletionOutcome,
   recordNextEditOutcome,
@@ -1844,23 +1843,14 @@ export class Agent {
       this.logger?.warn("Telemetry initialization failed:", error);
     }
 
-    // Log session_start event
+    // The session count is a metric, not an event: Claude Code's customer leg
+    // has no `session_start` either. The two fields that event carried go with
+    // it — `model` is on every `api_error` / `tool_result` record already, and
+    // the workdir is a host path, which is the one thing telemetry never gets.
     try {
-      const modelConfig = this.getModelConfig();
-      const sessionContext = this.telemetryContext;
-      if (modelConfig.model) {
-        await logOTelEvent(
-          "session_start",
-          {
-            model: modelConfig.model,
-            workdir: this.workdir,
-          },
-          sessionContext,
-        ).catch(() => {}); // Non-blocking
-      }
-      recordSession(sessionContext);
+      recordSession(this.telemetryContext);
     } catch {
-      // Model not configured yet - will be available after SSO login
+      // Telemetry not initialized for this host — nothing to record.
     }
 
     // Plugin MODS: compile and instantiate now that InitializationService has
@@ -2343,20 +2333,13 @@ export class Agent {
     // when it ends" rule rests on.
     this.aiManager.releaseReplContext();
 
-    // Log session_end event and flush telemetry. Only a flush: the providers are
-    // process-scoped, and tearing them down here would silence the other agents
-    // sharing this process (the daemon hosts every session at once).
-    await logOTelEvent(
-      "session_end",
-      {
-        duration: String(
-          Math.round((Date.now() - this.sessionStartTime) / 1000),
-        ),
-        totalTokens: String(this.messageManager.getLatestTotalTokens()),
-        exitReason: "destroy",
-      },
-      this.telemetryContext,
-    ).catch(() => {});
+    // Flush telemetry, and only flush it: the providers are process-scoped, and
+    // tearing them down here would silence the other agents sharing this process
+    // (the daemon hosts every session at once).
+    //
+    // There is no `session_end` event to go with it. Claude Code's customer leg
+    // has none — a session's length and its token total are metrics there, and
+    // the exit reason is a question only a local log can answer.
 
     // Record whatever active time is still open for this session before its
     // metrics are flushed, and drop its activity state so a resident daemon

@@ -62,7 +62,6 @@ import {
   releasePersistFailure,
   reportPersistFailure,
 } from "../telemetry/failureEvents.js";
-import { entrypointOf } from "../telemetry/entrypoint.js";
 
 import { Container } from "../utils/container.js";
 import { toModSessionMessages } from "./modManager.js";
@@ -805,24 +804,18 @@ export class MessageManager {
         await this.reAppendSessionMetadata();
       }
     } catch (error) {
-      logger?.error("Failed to save session:", error);
-      // A failure the user can feel (messages stop being persisted) that used
-      // to exist only in this machine's log file (spec `enterprise/
-      // opentelemetry.md`「可感知失败的覆盖」).
+      // A failed transcript write surfaces in exactly one place: this machine's
+      // log, at most once per session until a write succeeds again (spec
+      // `enterprise/opentelemetry.md`「可感知的失败里，只有工具执行有遥测出口」).
+      // It has no telemetry event of its own.
       //
-      // The workdir reported is the one this write actually used, not the
+      // The workdir logged is the one this write actually used, not the
       // session's opening directory: when the two disagree, that disagreement
-      // *is* the failure being diagnosed, so recording the stable one would
-      // hide it.
-      void reportPersistFailure({
+      // *is* the failure being diagnosed.
+      reportPersistFailure({
         error,
         sessionId: this.sessionId,
         workdir: this.workdir,
-        context: {
-          sessionId: this.sessionId,
-          workdir: this.workdir,
-          entrypoint: entrypointOf(this.container),
-        },
       });
     }
   }

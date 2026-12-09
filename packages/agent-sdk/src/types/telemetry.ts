@@ -98,15 +98,20 @@ export interface TelemetryConfig {
   shutdownTimeoutMs: number;
 }
 
-/** Event names for OTel structured logging */
+/**
+ * Event names for OTel structured logging.
+ *
+ * The set is Claude Code's own list, and only it: `compaction` / `api_error` /
+ * `system_prompt` / `tool_decision` / `tool_result` / `user_prompt` are the
+ * events its customers receive. Anything Wave invented on top — the session
+ * bookends, a per-tool schema event — is gone rather than renamed: a dashboard
+ * written against Claude Code has to work unchanged, and an extra event name
+ * is something that dashboard has no rule for.
+ */
 export type OTelEventName =
-  | "session_start"
-  | "session_end"
   | "user_prompt"
   | "tool_decision"
-  | "tool_error"
   | "tool_result"
   | "compaction"
-  | "error"
-  | "system_prompt"
-  | "tool_schema";
+  | "api_error"
+  | "system_prompt";

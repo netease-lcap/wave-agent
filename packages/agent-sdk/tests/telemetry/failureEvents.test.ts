@@ -1,339 +1,205 @@
+import path from "node:path";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const { mockLogOTelEvent, mockLstat } = vi.hoisted(() => ({
-  mockLogOTelEvent: vi.fn(),
-  mockLstat: vi.fn(),
-}));
+const { mockLogOTelEvent, mockLoggerError, mockLoggerWarn } = vi.hoisted(
+  () => ({
+    mockLogOTelEvent: vi.fn(),
+    mockLoggerError: vi.fn(),
+    mockLoggerWarn: vi.fn(),
+  }),
+);
 
+// Nothing here may reach an exporter: these two surfaces have no telemetry
+// event of their own (spec `enterprise/opentelemetry.md`「可感知的失败里，只有工具
+// 执行有遥测出口」). The mock is what makes that a testable claim.
 vi.mock("../../src/telemetry/events.js", () => ({
   logOTelEvent: mockLogOTelEvent,
 }));
 
-// The directory's real shape is the thing under test, so it is mocked rather
-// than read from disk (a real path is a different shape on every machine).
-vi.mock("node:fs/promises", () => ({ lstat: mockLstat }));
+vi.mock("../../src/utils/globalLogger.js", () => ({
+  logger: { error: mockLoggerError, warn: mockLoggerWarn },
+}));
 
 import {
   releasePersistFailure,
   reportMcpConnectionFailure,
   reportPersistFailure,
-  reportToolCrash,
-  reportToolFailure,
   resetFailureEventState,
 } from "../../src/telemetry/failureEvents.js";
 
-const CONTEXT = { sessionId: "session-1", workdir: "/work" };
-
-/** The attributes of the n-th reported event. */
-function attrsOf(call = 0): Record<string, string | undefined> {
-  return mockLogOTelEvent.mock.calls[call][1];
-}
+const WORKDIR = path.resolve("/fake", "project");
 
 beforeEach(() => {
   mockLogOTelEvent.mockReset();
-  mockLogOTelEvent.mockResolvedValue(undefined);
-  mockLstat.mockReset();
-  mockLstat.mockResolvedValue({ isSymbolicLink: () => false });
+  mockLoggerError.mockReset();
+  mockLoggerWarn.mockReset();
   resetFailureEventState();
 });
 
 describe("reportPersistFailure", () => {
-  it("reports a persistence failure as a closed-set category", async () => {
-    await reportPersistFailure({
+  it("logs the failure locally instead of reporting it", () => {
+    reportPersistFailure({
       error: new Error("Session file not found: abc"),
       sessionId: "session-1",
-      workdir: "/work",
-      context: CONTEXT,
+      workdir: WORKDIR,
     });
 
-    expect(mockLogOTelEvent).toHaveBeenCalledTimes(1);
-    expect(mockLogOTelEvent.mock.calls[0][0]).toBe("error");
-    expect(attrsOf()).toMatchObject({
-      "error.category": "persist",
-      error_type: "Error",
-      message: "Session file not found: abc",
+    expect(mockLogOTelEvent).not.toHaveBeenCalled();
+    expect(mockLoggerError).toHaveBeenCalledTimes(1);
+    expect(mockLoggerError.mock.calls[0][0]).toBe("Transcript write failed");
+    expect(mockLoggerError.mock.calls[0][1]).toEqual({
+      workdir: WORKDIR,
+      error: "Session file not found: abc",
     });
-    expect(mockLogOTelEvent.mock.calls[0][2]).toBe(CONTEXT);
   });
 
-  it("reports a session's failure once, however many tool steps fail", async () => {
+  it("logs a session's failure once, however many tool steps fail", () => {
     for (let i = 0; i < 20; i++) {
-      await reportPersistFailure({
+      reportPersistFailure({
         error: new Error("Session file not found: abc"),
         sessionId: "session-1",
-        workdir: "/work",
-        context: CONTEXT,
+        workdir: WORKDIR,
       });
     }
 
-    expect(mockLogOTelEvent).toHaveBeenCalledTimes(1);
+    expect(mockLoggerError).toHaveBeenCalledTimes(1);
   });
 
-  it("reports again after the transcript becomes writable", async () => {
+  it("logs again after the transcript becomes writable", () => {
     const fail = () =>
       reportPersistFailure({
         error: new Error("Session file not found: abc"),
         sessionId: "session-1",
-        workdir: "/work",
-        context: CONTEXT,
+        workdir: WORKDIR,
       });
 
-    await fail();
+    fail();
     releasePersistFailure("session-1");
-    await fail();
+    fail();
 
-    expect(mockLogOTelEvent).toHaveBeenCalledTimes(2);
+    expect(mockLoggerError).toHaveBeenCalledTimes(2);
   });
 
-  it("dedupes per session, not per process", async () => {
-    await reportPersistFailure({
+  it("dedupes per session, not per process", () => {
+    reportPersistFailure({
       error: new Error("Session file not found: a"),
       sessionId: "session-1",
-      workdir: "/work",
-      context: CONTEXT,
+      workdir: WORKDIR,
     });
-    await reportPersistFailure({
+    reportPersistFailure({
       error: new Error("Session file not found: b"),
       sessionId: "session-2",
-      workdir: "/work",
-      context: { sessionId: "session-2", workdir: "/work" },
+      workdir: WORKDIR,
     });
 
-    expect(mockLogOTelEvent).toHaveBeenCalledTimes(2);
+    expect(mockLoggerError).toHaveBeenCalledTimes(2);
   });
 
-  it("carries the directory shape instead of the path", async () => {
-    await reportPersistFailure({
+  it("logs the directory the write used, not a hashed shape", () => {
+    reportPersistFailure({
       error: new Error("Session file not found: abc"),
       sessionId: "session-1",
-      workdir: "/work",
-      context: CONTEXT,
+      workdir: WORKDIR,
     });
 
-    const attrs = attrsOf();
-    expect(attrs["workdir.hash"]).toMatch(/^[0-9a-f]{12}$/);
-    // The literal path must never reach an exporter.
-    expect(JSON.stringify(attrs)).not.toContain("/work");
-    expect(attrs["workdir.is_symlink"]).toBe("false");
+    expect(mockLoggerError.mock.calls[0][1].workdir).toBe(WORKDIR);
   });
 
-  it("reports whether the directory is a symlink", async () => {
-    mockLstat.mockResolvedValue({ isSymbolicLink: () => true });
-
-    await reportPersistFailure({
-      error: new Error("Session file not found: abc"),
-      sessionId: "session-1",
-      workdir: "/work",
-      context: CONTEXT,
-    });
-
-    expect(attrsOf()["workdir.is_symlink"]).toBe("true");
-  });
-
-  it("still reports when the directory cannot even be stat'ed", async () => {
-    mockLstat.mockRejectedValue(new Error("ENOENT"));
-
-    await reportPersistFailure({
-      error: new Error("Session file not found: abc"),
-      sessionId: "session-1",
-      workdir: "/work",
-      context: CONTEXT,
-    });
-
-    expect(mockLogOTelEvent).toHaveBeenCalledTimes(1);
-    expect(attrsOf()["workdir.is_symlink"]).toBe("unknown");
-  });
-
-  it("clips an oversized failure summary", async () => {
-    await reportPersistFailure({
+  it("clips an oversized failure summary", () => {
+    reportPersistFailure({
       error: new Error("x".repeat(5000)),
       sessionId: "session-1",
-      workdir: "/work",
-      context: CONTEXT,
+      workdir: WORKDIR,
     });
 
-    const message = attrsOf().message ?? "";
+    const message = mockLoggerError.mock.calls[0][1].error ?? "";
     expect(message.length).toBeLessThan(600);
     expect(message.endsWith("…")).toBe(true);
   });
 });
 
 describe("reportMcpConnectionFailure", () => {
-  it("reports an unreachable server once per session", async () => {
+  it("warns once per server per session", () => {
     for (let i = 0; i < 5; i++) {
-      await reportMcpConnectionFailure({
+      reportMcpConnectionFailure({
         sessionId: "session-1",
         serverName: "github",
         phase: "lazy",
         reason: "spawn",
-        context: CONTEXT,
       });
     }
 
-    expect(mockLogOTelEvent).toHaveBeenCalledTimes(1);
-    expect(attrsOf()).toMatchObject({
-      "error.category": "mcp",
-      mcp_server_name: "github",
-      mcp_phase: "lazy",
+    expect(mockLogOTelEvent).not.toHaveBeenCalled();
+    expect(mockLoggerWarn).toHaveBeenCalledTimes(1);
+    expect(mockLoggerWarn.mock.calls[0][0]).toBe(
+      "MCP server failed to connect",
+    );
+    expect(mockLoggerWarn.mock.calls[0][1]).toMatchObject({
+      serverName: "github",
+      phase: "lazy",
+      reason: "spawn",
     });
   });
 
-  it("keeps a separate report per server", async () => {
-    await reportMcpConnectionFailure({
+  it("keeps a separate line per server", () => {
+    reportMcpConnectionFailure({
       sessionId: "session-1",
       serverName: "github",
       phase: "initialize",
       reason: "spawn",
-      context: CONTEXT,
     });
-    await reportMcpConnectionFailure({
+    reportMcpConnectionFailure({
       sessionId: "session-1",
       serverName: "jira",
       phase: "initialize",
       reason: "spawn",
-      context: CONTEXT,
     });
 
-    expect(mockLogOTelEvent).toHaveBeenCalledTimes(2);
+    expect(mockLoggerWarn).toHaveBeenCalledTimes(2);
   });
 
-  it("reports a config failure as its own surface", async () => {
-    await reportMcpConnectionFailure({
-      error: new Error("Unexpected token in JSON"),
-      sessionId: "session-1",
-      serverName: "mcp.json",
-      phase: "config",
-      reason: "config",
-      message: "Unexpected token in JSON",
-      context: CONTEXT,
-    });
-
-    expect(attrsOf()).toMatchObject({
-      "error.category": "mcp",
-      mcp_phase: "config",
-      mcp_failure_reason: "config",
-      message: "Unexpected token in JSON",
-    });
-  });
-
-  it("files the reason as its own attribute, so a report is diagnosable", async () => {
-    await reportMcpConnectionFailure({
-      error: new Error("spawn npx ENOENT"),
-      sessionId: "session-1",
-      serverName: "github",
-      phase: "initialize",
-      reason: "spawn",
-      // What the dial site hands over: already stripped of paths and URLs.
-      message: "spawn npx ENOENT",
-      context: CONTEXT,
-    });
-
-    expect(attrsOf()).toMatchObject({
-      error_type: "Error",
-      "error.category": "mcp",
-      mcp_failure_reason: "spawn",
-      message: "spawn npx ENOENT",
-    });
-  });
-
-  it("never falls back to the raw error text", async () => {
-    // The summary is the caller's job (`sanitizeMcpFailureMessage`: only it
-    // knows the workdir). A report with an error but no summary must not leak
-    // the message verbatim.
-    await reportMcpConnectionFailure({
+  it("keeps the raw message — the local log is the last resort", () => {
+    reportMcpConnectionFailure({
       error: new Error("ENOENT: open '/Users/someone/secret/.mcp.json'"),
       sessionId: "session-1",
       serverName: "github",
       phase: "initialize",
       reason: "spawn",
-      context: CONTEXT,
     });
 
-    expect(attrsOf().message).not.toContain("/Users/someone/secret");
+    expect(mockLoggerWarn.mock.calls[0][1].error).toContain(
+      "/Users/someone/secret",
+    );
   });
 
-  it("falls back to a sentence naming the reason when no error came along", async () => {
-    await reportMcpConnectionFailure({
+  it("warns without an error field when no error came along", () => {
+    reportMcpConnectionFailure({
       sessionId: "session-1",
       serverName: "github",
       phase: "initialize",
       reason: "auth",
-      context: CONTEXT,
     });
 
-    expect(attrsOf()).toMatchObject({
-      error_type: "Unknown",
-      mcp_failure_reason: "auth",
-      message: "MCP server github failed to connect (auth)",
+    expect(mockLoggerWarn.mock.calls[0][1]).toMatchObject({
+      serverName: "github",
+      reason: "auth",
+      error: undefined,
     });
   });
-});
 
-describe("reportToolCrash", () => {
-  it("files a thrown tool as an ERROR-severity event", async () => {
-    await reportToolCrash({
-      error: new TypeError("plugin blew up"),
+  it("files the reason as its own field, so a line is diagnosable", () => {
+    reportMcpConnectionFailure({
+      error: new Error("Unexpected token in JSON"),
       sessionId: "session-1",
-      toolName: "Bash",
-      isMcp: false,
-      context: CONTEXT,
+      serverName: "mcp.json",
+      phase: "config",
+      reason: "config",
     });
 
-    expect(mockLogOTelEvent.mock.calls[0][0]).toBe("error");
-    expect(attrsOf()).toMatchObject({
-      "error.category": "tool",
-      error_type: "TypeError",
-      tool_name: "Bash",
-      is_mcp: "false",
+    expect(mockLoggerWarn.mock.calls[0][1]).toMatchObject({
+      serverName: "mcp.json",
+      phase: "config",
+      reason: "config",
     });
-  });
-
-  it("files one crash per tool per session", async () => {
-    for (let i = 0; i < 3; i++) {
-      await reportToolCrash({
-        error: new Error("boom"),
-        sessionId: "session-1",
-        toolName: "Bash",
-        isMcp: false,
-        context: CONTEXT,
-      });
-    }
-
-    expect(mockLogOTelEvent).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe("reportToolFailure", () => {
-  it("files a reported failure as WARN tool_error, not as error", async () => {
-    await reportToolFailure({
-      sessionId: "session-1",
-      toolName: "Grep",
-      isMcp: false,
-      message: "exit code 1",
-      context: CONTEXT,
-    });
-
-    expect(mockLogOTelEvent.mock.calls[0][0]).toBe("tool_error");
-    expect(attrsOf()).toMatchObject({
-      "error.category": "tool",
-      message: "exit code 1",
-      tool_name: "Grep",
-    });
-  });
-
-  it("reports every occurrence — there is no per-session ceiling", async () => {
-    for (let i = 0; i < 60; i++) {
-      await reportToolFailure({
-        sessionId: "session-1",
-        toolName: "Grep",
-        isMcp: false,
-        message: "exit code 1",
-        context: CONTEXT,
-      });
-    }
-
-    // A hard cap would drop the tail of a long session, which is exactly
-    // where a real incident starts. Claude Code neither caps nor samples.
-    expect(mockLogOTelEvent).toHaveBeenCalledTimes(60);
   });
 });

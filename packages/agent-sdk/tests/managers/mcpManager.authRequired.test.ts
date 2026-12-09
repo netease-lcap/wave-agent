@@ -183,10 +183,6 @@ describe("MCP server that needs authorization", () => {
       serverName: "plane",
       reason: "auth_required",
     });
-    // The URL carries a one-time state value: telemetry gets the reason, never
-    // the URL.
-    expect(report.message).not.toContain(AUTHORIZATION_URL);
-    expect(report.message).not.toContain("state=abc123");
   });
 
   it("stays a plain auth failure when the credentials themselves were refused", async () => {

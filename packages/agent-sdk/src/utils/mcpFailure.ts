@@ -87,9 +87,6 @@ export class McpConfigError extends Error {
   }
 }
 
-/** Upper bound on the failure summary handed to telemetry. */
-export const MCP_FAILURE_MESSAGE_LIMIT = 200;
-
 /** Spawn failures `cross-spawn` reports through `error.code`. */
 const SPAWN_ERROR_CODES = new Set(["ENOENT", "EACCES", "EPERM"]);
 
@@ -228,71 +225,4 @@ export function classifyMcpFailure(
   // `listTools()` was reported as "list_tools", so the dial could not tell an
   // account that needs a login from a server that broke while listing its tools.
   return stage === "list_tools" ? "list_tools" : "other";
-}
-
-/**
- * Turn an error into a one-line summary that carries no customer paths and no
- * credentials.
- *
- * Kept deliberately crude — a regex, not a parser — because it runs on an
- * arbitrary string:
- *
- * 1. Newlines collapse, so a multi-line HTTP body stays one attribute.
- * 2. The session workdir is replaced by `<workdir>` and the home directory by
- *    `~`. The dial's own cwd is a plain path with no diagnostic value in it.
- * 3. URLs keep scheme/host/path: userinfo and the query string are where tokens
- *    live (`?access_token=…`, `https://user:pass@host`).
- * 4. `Bearer …` tokens are masked, in case a server echoed a header back.
- * 5. The result is truncated. The full original stays in the local log
- *    (`logger?.error` at the dial site) — telemetry is not the place to debug
- *    from.
- */
-export function sanitizeMcpFailureMessage(
-  error: unknown,
-  options: { workdir?: string; homeDir?: string } = {},
-): string {
-  let text = messageOf(error).replace(/\s+/g, " ").trim();
-
-  for (const [value, placeholder] of [
-    [options.workdir, "<workdir>"],
-    [options.homeDir, "~"],
-  ] as const) {
-    if (!value || value.length < 2) continue;
-    // The same directory may reach us with either separator, in either
-    // direction: a config written on one platform and read on another, or (on
-    // Windows) a POSIX-style home like `/tmp` joined by `path.win32` into
-    // `\tmp`. Matching only the value's own spelling would leak the path into
-    // telemetry in exactly those cases.
-    const forms = new Set([
-      value,
-      value.replace(/\\/g, "/"),
-      value.replace(/\//g, "\\"),
-    ]);
-    for (const form of forms) {
-      if (form.length < 2) continue;
-      text = text.split(form).join(placeholder);
-    }
-  }
-
-  text = text.replace(/[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+/gi, redactUrl);
-  text = text.replace(/(bearer\s+)[A-Za-z0-9._~+/=-]+/gi, "$1<redacted>");
-
-  return text.length <= MCP_FAILURE_MESSAGE_LIMIT
-    ? text
-    : `${text.slice(0, MCP_FAILURE_MESSAGE_LIMIT)}…`;
-}
-
-/** Drop userinfo, query and fragment; keep enough of the URL to recognise it. */
-function redactUrl(raw: string): string {
-  try {
-    const url = new URL(raw);
-    return `${url.origin}${url.pathname}`;
-  } catch {
-    // Not a URL the platform understands. Still strip the parts that carry
-    // credentials rather than passing them through untouched.
-    return raw
-      .replace(/\/\/[^/@]*@/, "//<redacted>@")
-      .split("?")[0]
-      .split("#")[0];
-  }
 }

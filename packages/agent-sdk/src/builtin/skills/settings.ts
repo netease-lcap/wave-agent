@@ -90,7 +90,7 @@ Wave runs two independent OTLP pipelines: the **first-party** one (this machine'
 | \`OTEL_EXPORTER_OTLP_ENDPOINT\` | Enables your own OTLP exporter (metrics + logs) and names the collector. | - (off) |
 | \`OTEL_EXPORTER_OTLP_PROTOCOL\` | Exporter protocol, e.g. \`http/protobuf\`. | OTLP default |
 | \`OTEL_EXPORTER_OTLP_HEADERS\` | Static export headers as \`key=value\` pairs separated by commas. Use \`otelHeadersHelper\` instead when the credential rotates. | - |
-| \`OTEL_LOG_USER_PROMPTS\` | Include user prompt text in exported events. | \`false\` |
+| \`OTEL_LOG_USER_PROMPTS\` | Include user prompt text in exported events; when off, the field is reported as \`<REDACTED>\`. | \`false\` |
 | \`OTEL_LOG_TOOL_CONTENT\` | Include tool input/output content in exported events. | \`false\` |
 | \`OTEL_METRICS_INCLUDE_SESSION_ID\` | Add the session id to metric attributes. | \`true\` |
 | \`OTEL_METRICS_INCLUDE_RESOURCE_ATTRIBUTES\` | Add resource attributes to metrics. | \`true\` |

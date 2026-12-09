@@ -1,8 +1,4 @@
 import type { ToolContext, ToolPlugin, ToolResult } from "../tools/types.js";
-import {
-  reportToolCrash,
-  reportToolFailure,
-} from "../telemetry/failureEvents.js";
 import { reportToolResult } from "../telemetry/toolResults.js";
 import type { ToolErrorType } from "../telemetry/toolResults.js";
 import type { StandardAttributeContext } from "../telemetry/attributes.js";
@@ -276,11 +272,10 @@ function recordShellActivity(
 }
 
 /**
- * Tool results already filed as a crash.
+ * Tool results whose tool could not run at all (it threw, or it does not exist).
  *
- * `execute` files every reported failure (`success: false`) as a WARN
- * `tool_error`; without this marker one thrown tool would produce both an
- * `error` and a `tool_error` for the same failure.
+ * Only the `error_type` of the single `tool_result` record depends on it — the
+ * catch-all bucket instead of "the model wrote bad arguments".
  */
 const crashReported = new WeakSet<object>();
 
@@ -800,29 +795,19 @@ class ToolManager {
       toolUseId: context.toolCallId ?? "",
       durationMs: Date.now() - startedAt,
     });
-    // A failure the tool *reported* (`success: false`) is ordinary operation:
-    // wrong arguments, a rejected permission, a command that never started. It
-    // goes out as WARN `tool_error`, never as `error` (spec:
-    // `enterprise/opentelemetry.md`「可感知失败的覆盖」). Results already filed
-    // as a crash are skipped — same failure, one record. A shell command that
-    // exited non-zero is not one of these: since spec `core/bash-tools.md`
-    // 「退出码不是工具成败」 it reports `success: true`, so it is not a
-    // `tool_error` either — the code is in `data.exitCode`.
     const telemetry = this.failureTelemetry(context);
     const isMcp = this.mcpManager.isMcpTool(name);
-    if (!result.success && !crashReported.has(result) && telemetry) {
-      void reportToolFailure({
-        sessionId: telemetry.sessionId,
-        toolName: name,
-        isMcp,
-        message: result.error || result.content || "Tool reported failure",
-        context: telemetry.context,
-      });
-    }
+    // Every failure the model can see is filed **once**, as the record below with
+    // `success = "false"` — a crash or a missing tool included. There is no
+    // second, error-tier event for a failed tool (spec:
+    // `enterprise/opentelemetry.md`「可感知的失败里，只有工具执行有遥测出口」).
+    // A shell command that exited non-zero is not a failure at all: since spec
+    // `core/bash-tools.md`「退出码不是工具成败」 it reports `success: true`, so
+    // the code in `data.exitCode` is all there is.
+    //
     // 逐次调用流水（spec「工具调用的逐次结果记录」）：一次调用一条，成功也发。
     // 只有失败流的话，日志能证明「有失败」，却算不出成功率 —— 分母在这条上。
-    // 两条同时发是有意的：tool_error 是 WARN 告警口径，这条是 INFO 流水，
-    // 消费方不同，与 CC 的「客户腿 + 第一方腿」同形。
+    // 上游 CC 的客户腿也是这一个出口，失败与成功同表。
     //
     // 用户取消的那一轮不发：中断有自己的信号，塞进 error_type 只会让「哪种
     // 技术故障最多」多出一个不是故障的值。成功返回的照发 —— 那一轮是被取消的，
@@ -938,10 +923,6 @@ class ToolManager {
   }
 
   /**
-   * File a tool that could not run at all. The result is marked so `execute`
-   * does not also file it as a reported failure.
-   */
-  /**
    * 这份脚本里的下一次调用是第几跳。
    *
    * 外层脚本返回时由 `execute` 清掉这个 id：一次脚本执行一份计数，下一份
@@ -953,22 +934,14 @@ class ToolManager {
     return used;
   }
 
-  private reportCrash(
-    name: string,
-    error: unknown,
-    result: ToolResult,
-    context: ToolContext,
-  ): void {
+  /**
+   * Mark a result as "the tool could not run at all": it threw, or there is no
+   * such tool. Only the `error_type` of its record depends on this
+   * (`tool_other_error` vs `tool_expected_error`) — the record itself is filed
+   * once, by `execute`.
+   */
+  private markCrash(result: ToolResult): void {
     crashReported.add(result);
-    const telemetry = this.failureTelemetry(context);
-    if (!telemetry) return;
-    void reportToolCrash({
-      error,
-      sessionId: telemetry.sessionId,
-      toolName: name,
-      isMcp: this.mcpManager.isMcpTool(name),
-      context: telemetry.context,
-    });
   }
 
   /**
@@ -1215,7 +1188,7 @@ class ToolManager {
             content: "",
             error: message,
           };
-          this.reportCrash(name, error, failure, context);
+          this.markCrash(failure);
           return failure;
         }
       };
@@ -1309,7 +1282,7 @@ class ToolManager {
             error: message,
           });
           result = { success: false, content: "", error: message };
-          this.reportCrash(name, error, result, context);
+          this.markCrash(result);
         }
         return result;
       };
@@ -1481,13 +1454,14 @@ class ToolManager {
 
     logger?.warn("Tool not found", { toolName: name });
     // A tool that does not exist is a registration/config fault, not the model
-    // getting something wrong — it belongs in the ERROR series.
+    // getting something wrong — `markCrash` keeps it out of the "the model wrote
+    // bad arguments" bucket.
     const missing: ToolResult = {
       success: false,
       content: "",
       error: `Tool '${name}' not found`,
     };
-    this.reportCrash(name, new Error(missing.error), missing, context);
+    this.markCrash(missing);
     return missing;
   }
 

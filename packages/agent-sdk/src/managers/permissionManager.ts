@@ -23,6 +23,7 @@ import {
 } from "../types/permissions.js";
 import type { Logger } from "../types/index.js";
 import { entrypointOf } from "../telemetry/entrypoint.js";
+import { logOTelEvent } from "../telemetry/events.js";
 import { beginUserWait, endUserWait } from "../telemetry/activity.js";
 import {
   recordCodeEditDecision,
@@ -861,6 +862,31 @@ export class PermissionManager {
       },
       this.telemetryContext(),
     );
+
+    // `tool_decision`（spec `enterprise/opentelemetry.md`「可感知的失败里，
+    // 只有工具执行有遥测出口」）：权限这一层的结论单独成一条记录，取值
+    // `accept` / `reject` 与字段名都是 Claude Code 的。放在这个唯一收口里，
+    // 规则、模式、没人能答、用户点了拒绝四条路径才不会各漏一条。
+    //
+    // 同一个 `tool_use` 只报一次：重试会再走一遍 `checkPermission`，而这时
+    // `permissionDecisions` 里已经有它的结论（CC 用同一张 `toolDecisions` 表
+    // 去重）。失败记录里也带 `decision_source` / `decision_type`，两条记的是
+    // 同一件事的不同侧面 —— 这条说「谁说不」，那条说「这次调用成没成」。
+    if (
+      context.toolCallId &&
+      !this.permissionDecisions.has(context.toolCallId)
+    ) {
+      logOTelEvent(
+        "tool_decision",
+        {
+          decision: decision.behavior === "allow" ? "accept" : "reject",
+          source: source ?? "unknown",
+          tool_name: context.toolName,
+          tool_use_id: context.toolCallId,
+        },
+        this.telemetryContext(),
+      ).catch(() => {}); // Non-blocking
+    }
 
     // 影子事件 `classic.PermissionDenied`（spec「影子事件」）：判定落到 deny
     // 之后报一次。放在这个唯一收口里而不是每条拒绝分支上 —— 规则、模式、没人能

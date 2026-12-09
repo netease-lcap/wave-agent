@@ -1272,6 +1272,7 @@ export class AIManager {
     // ecosystem/plugin-mods.md「轮次内外的事件」).
     const tokensBefore = estimateContextTokens(messagesToCompact);
     const trigger = options.trigger ?? "manual";
+    const compactionStartedAt = Date.now();
 
     // Circuit breaker: skip if already compacting
     if (this.isCompacting) {
@@ -1468,12 +1469,21 @@ export class AIManager {
       resetContentEventState();
 
       // 10. Log OTEL event
+      // Claude Code's compaction record, field for field. The two counts come
+      // from the same estimator the auto-compaction threshold uses, so a
+      // dashboard and the client agree on what "before" means — the previous
+      // pair reported the message *count* under a name that says tokens, and a
+      // hard-coded "1" for the count afterwards.
       logOTelEvent(
         "compaction",
         {
-          beforeTokens: String(messagesToCompact.length),
-          afterTokens: "1",
-          model: compactModel,
+          trigger,
+          success: "true",
+          duration_ms: String(Date.now() - compactionStartedAt),
+          pre_tokens: String(tokensBefore),
+          post_tokens: String(
+            estimateContextTokens(this.messageManager.getMessages()),
+          ),
         },
         {
           sessionId: sessionIdAtStart,
@@ -2964,6 +2974,10 @@ ${question}`;
           "user_prompt",
           {
             prompt_length: String(userPromptText.length),
+            // Sent either way: when `OTEL_LOG_USER_PROMPTS` is off the gate in
+            // `events.ts` replaces the text with `<REDACTED>`, which is how a
+            // consumer tells "withheld" from "this event has no prompt".
+            prompt: userPromptText,
           },
           this.telemetryContext,
         ).catch(() => {}); // Non-blocking
@@ -3367,17 +3381,17 @@ ${question}`;
             };
           }
 
-          // Content-level events (opt-in): the system prompt and tool schemas,
-          // deduped by hash inside — a no-op unless OTEL_LOG_TOOL_CONTENT is on.
+          // Content-level event (opt-in): the system prompt, deduped by hash
+          // inside — a no-op unless OTEL_LOG_TOOL_CONTENT is on. The tool
+          // schemas are no longer reported: `tool_schema` is not one of Claude
+          // Code's event names, and the schemas themselves travel in the
+          // request a collector can already see.
           logRequestContentEvents(
             {
               systemPrompt:
                 typeof callAgentOptions.systemPrompt === "string"
                   ? callAgentOptions.systemPrompt
                   : undefined,
-              toolsSchema: callAgentOptions.tools
-                ? JSON.stringify(callAgentOptions.tools)
-                : undefined,
             },
             this.telemetryContext,
           ).catch(() => {}); // Non-blocking
@@ -3737,22 +3751,37 @@ ${question}`;
           if (!turnAborted) {
             // 中断不算故障，也不进影子事件：用户按 Esc 收尾的一轮发
             // `classic.Stop`（`turn.complete` 带 `isAborted`），不发 StopFailure。
+            const kind = classifyError(error);
             turnError = {
-              kind: classifyError(error),
+              kind,
               message: error instanceof Error ? error.message : String(error),
             };
-            logOTelEvent(
-              "error",
-              {
-                error_type:
-                  error instanceof Error ? error.constructor.name : "Unknown",
-                // 闭集类别：客户端自抛的错误 error_type 恒为 "Error"，只有类别能
-                // 当监控侧的维度用。
-                "error.category": classifyError(error),
-                message: error instanceof Error ? error.message : String(error),
-              },
-              this.telemetryContext,
-            ).catch(() => {}); // Non-blocking
+            // 配置类失败（未选模型、拿不到凭据）在 CC 那边没走出客户端就结束了，
+            // 所以没有 `api_error`；我方同样不发（spec 同上「配置类失败不上报」）。
+            //
+            // 其余失败：事件名与字段面逐字对齐 Claude Code 的 api_error（spec:
+            // `enterprise/opentelemetry.md`「事件级别与上游 API 失败的可监控性」）：
+            // 事件名不叫 error，也没有自创的闭集分类；分类交给上游给的
+            // status_code 与错误文本。拿不到的 attempt / speed / duration_ms
+            // 一律不带 —— 宁缺，不造恒值。
+            if (kind !== "config") {
+              const failure = error as { status?: unknown } | undefined;
+              logOTelEvent(
+                "api_error",
+                {
+                  model: this.getModelConfig().model ?? "unknown",
+                  error:
+                    error instanceof Error
+                      ? `${error.name}: ${error.message}`
+                      : String(error),
+                  status_code:
+                    typeof failure?.status === "number"
+                      ? String(failure.status)
+                      : undefined,
+                },
+                this.telemetryContext,
+              ).catch(() => {}); // Non-blocking
+            }
           }
 
           // Finalize any streaming text/reasoning blocks so the UI stops ticking
