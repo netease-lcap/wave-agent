@@ -331,7 +331,7 @@ order: 30
 - `error.category` 闭集扩三档：`persist`、`mcp`、`tool`（其余取值不变）。
 - MCP 连接失败额外带 `mcp_failure_reason`（闭集，与 `error.category` 同级同口径）与 `mcp_phase`（`initialize` / `lazy` / `config`）。`mcp_failure_reason` 取值为 `spawn`（可执行文件起不来：ENOENT / EACCES）、`timeout`（已有的计时器超时，不是我们新加的连接超时）、`auth`（401 / 403，凭据被拒、重试无用）、`auth_required`（这次拨号真的拿到了授权地址、等用户登录，有可执行的动作）、`auth_unavailable`（这台机器开不出 OAuth 回调端口：授权在本地根本发起不了，用户需要钉端口或改用静态凭据，不是服务器拒绝——与 `auth_required` 分开，否则"授权失败激增"的告警会指向错误的一方；判定与文案见 `docs/specs/ecosystem/mcp.md` 场景 18）、`protocol`（协议版本不兼容、初始化回执非法、JSON-RPC 错误）、`closed`（握手完成前通道就被关闭——最常见的是服务器进程拉起后立刻退出：参数错、缺环境变量、启动即崩）、`config`（配置非法：未知 type、缺 command/url、URL 解析失败、配置文件不可读或 JSON 坏）、`list_tools`（握上手了但取工具失败）、`other`。没有尝试连接的拨号（见下一条）不产生这个属性——它只出现在真的失败的记录上。**不追求 Claude Code 那套 40 值词表**：够区分"命令不存在""令牌被拒""配置写错"即可。
 - MCP 失败的 `message` 是**脱敏摘要**而不是底层原文：去掉会话工作目录前缀（换成 `<workdir>`）与用户主目录（换成 `~`）、剥掉 URL 的 userinfo 与 query/hash（保留 scheme/host/path）、掩掉 `Bearer …` 令牌、折叠换行并截断。判据是"能不能据此排障"，不是"原文长什么样"：完整原文只留在本机日志里。
-- `tool_error` 事件带 `tool_name`、`tool_source`（`builtin` / `mcp` / `skill`）、`is_mcp`、`message`（截断，长度有上限）。
+- `tool_error` 事件带 `tool_name`、`is_mcp`、`error.category`（`tool`）与 `message`（截断，长度有上限）。**不带 `tool_source`**：CC 没有这个维度，是不是 MCP 用 `is_mcp` 区分即可，不另造。
 - 持久化失败额外带工作目录的**形态**而非完整路径：路径的哈希（同一目录可去重、不泄露客户内部路径）+ 是否为符号链接。这两项正是判定「目录编码是否漂移」所需的全部信息。
 - 三条身份维度沿用既有标准属性（`user.id` / `user.email`、`session.id`、`app.entrypoint`、`service.version`），不新增。
 
@@ -363,7 +363,7 @@ order: 30
 
 作为按客户反馈排障的维护者，我希望**每一次工具调用**都留一条遥测记录、而不只是失败的那些，以便日志侧能分辨「模型根本没调」「调了但失败」「调了且成功但结果不对」，并按工具算成功率。
 
-**为什么现在要补**：`tool_error` 只在失败时发、每会话 50 条上限，成功调用零记录——日志侧因此只能证明「有失败」，算不出成功率。Claude Code 的口径是把每次工具调用发成一条 `claude_code.tool_result` 日志记录（成功 `success="true"`，失败 `success="false"` 并带 `error_type`），失败另有第一方事件与 span 属性；两条腿各管各的消费方，互不替代。
+**为什么现在要补**：`tool_error` 只在失败时发，成功调用零记录——日志侧因此只能证明「有失败」，算不出成功率。Claude Code 的口径是把每次工具调用发成一条 `claude_code.tool_result` 日志记录（成功 `success="true"`，失败 `success="false"` 并带 `error_type`），失败另有第一方事件与 span 属性；两条腿各管各的消费方，互不替代。
 
 **属性面**（逐字对齐 Claude Code 的 `claude_code.tool_result`，不自创分类维度）：
 
@@ -380,7 +380,9 @@ order: 30
 
 **用户取消不发 `tool_result`**：与 Claude Code 的 `tengu_tool_use_interrupted` 同形——中断有自己的信号，不塞进 `tool_result` 的 `error_type`。
 
-**`tool_error` 不合并进来**：两者的消费方不同——`tool_error` 是 WARN 级失败信号（告警口径、每会话 50 条上限），`tool_result` 是 INFO 级调用流水（全量）。一次失败会同时产生两条。
+**`tool_error` 不合并进来**：两者的消费方不同——`tool_error` 是 WARN 级失败信号（告警口径），`tool_result` 是 INFO 级调用流水。一次失败会同时产生两条。
+
+**两条都无会话上限**：不设「每会话最多 N 条」的计数器。硬顶会静默丢掉尾巴，而长会话的尾部恰恰是事故开始的地方（第 50 条还可能是「模型参数写错」，第 51 条之后才是「MCP server 挂了」），丢掉的又正好是最该被看见的那段。
 
 **量级**：无会话上限、无采样（与 Claude Code 相同）。这是现有事件面里量最大的一类，按全量发；量级问题由导出器侧（批量、采样）解决，不在采集点丢。
 
