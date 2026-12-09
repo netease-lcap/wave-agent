@@ -553,6 +553,71 @@ describe("对话信息栏 · 工作树会话的环境卡", () => {
       "Worktree",
     );
   });
+
+  /**
+   * 同一张卡、同一个会话形态，只是绑在 SSH 主机上（spec 场景 7，2026-12-15 改
+   * 口径）：远端建工作树本来就是产品既有路径，工作树路径由那台机器的 CLI 报回，
+   * 渲染端不再按 `hostKind` 分档 —— 早先这里会整枚标注消失，只剩分支名。
+   */
+  it("绑在 SSH 主机上时照样有这枚标注，title 是远端的绝对路径", async () => {
+    renderDesktopApp();
+    bootDesktopInSession({ workdir: REPO });
+    act(() =>
+      sendCommand("desktopWorkdirState", {
+        workdir: REPO,
+        host: "ssh:build-01",
+        hosts: ["ssh:build-01"],
+        hostOptions: [
+          { id: "local", label: "本地", kind: "local" },
+          { id: "ssh:build-01", label: "build-01", kind: "ssh" },
+        ],
+        recentWorkdirs: [REPO],
+      }),
+    );
+    act(() =>
+      sendHostMessage(
+        fixtures.desktopPanes({
+          panes: [
+            {
+              paneId: "pane-1",
+              sessionId: "s1",
+              row: 0,
+              host: "ssh:build-01",
+              hostLabel: "build-01",
+              width: 1,
+              sessionCwd: WORKTREE,
+              workspaceRoot: WORKTREE,
+              repoRoot: REPO,
+            },
+          ],
+          focusedPaneId: "pane-1",
+        }),
+      ),
+    );
+    act(() =>
+      sendCommand("setInitialState", {
+        messages: [FIRST_USER_MESSAGE],
+        paneId: "pane-1",
+      }),
+    );
+    act(() =>
+      sendCommand("desktopGitBranches", {
+        workdir: WORKTREE,
+        paneId: "pane-1",
+        result: { branches: ["feat-rail", "main"], current: "feat-rail" },
+      }),
+    );
+    await twoFrames();
+
+    // 主机行仍是宿主给的名字，不拼工作树名。
+    expect(primaryOf("environment-row-place")).toBe("build-01");
+    // 文件夹行仍是起点目录（主仓），工作树只作分支行尾那枚标注。
+    expect(primaryOf("environment-row-directory")).toBe("wave-agent");
+    expect(primaryOf("environment-row-branch")).toBe("feat-rail");
+    expect(
+      screen.getByTestId("environment-worktree-badge").getAttribute("title"),
+    ).toBe(WORKTREE);
+  });
 });
 
 /**

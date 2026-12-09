@@ -54,9 +54,12 @@ export interface EnvironmentCardProps extends SessionRailCardSlots {
   /** 主机的显示名（Ubuntu (WSL)、SSH 主机名），ssh / wsl 时展示。 */
   hostLabel?: string;
   /**
-   * 工作树的绝对路径（本地会话被 EnterWorktree 换过工作根、还没换回来时才有）。
+   * 工作树的绝对路径（会话被 EnterWorktree 换过工作根、还没换回来时给；勾
+   * worktree 新建 / 恢复的会话起手就在里面）。
    * 给了就在分支行尾多一枚 `Worktree` 标注，路径本身只进 title —— 不再单独占一行。
-   * 远端会话的工作树在远端，不在这张卡的口径里。
+   * 会话绑在 SSH / WSL 主机上时照样给（路径是**那台机器上**的绝对路径，由远端 CLI
+   * 经 RPC 报回）：远端同样能勾 worktree 新建、`EnterWorktree` 也在那台机器上跑，
+   * 所以这里不按 `hostKind` 分档（spec desktop-session-rail.md 场景 7）。
    */
   worktree?: string;
   branch?: string;
@@ -156,9 +159,9 @@ export const EnvironmentCard: React.FC<EnvironmentCardProps> = ({
   // 空字符串按「没给」处理：宿主拿不到值时常常给 ""，照原样渲染会留下一条空行。
   const path = workdir.trim();
   const branchName = branch?.trim() || undefined;
-  // 工作树只在本地会话里露（远端会话的工作树不在本机）。
-  const worktreePath =
-    hostKind === "local" ? worktree?.trim() || undefined : undefined;
+  // 工作树不分本机 / 远端：远端的路径由那台机器的 CLI 报回，与本机的在卡里一样读
+  // （文件夹行的起点目录本来就是远端路径）。空字符串照样按「没给」处理。
+  const worktreePath = worktree?.trim() || undefined;
   const hasDirectory = path.length > 0;
   const hasWorktree = worktreePath !== undefined;
 
