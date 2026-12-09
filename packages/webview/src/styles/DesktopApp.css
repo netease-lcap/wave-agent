@@ -200,11 +200,10 @@
   gap: 8px;
   /* 固定行：新对话与插件市场入口共用本行制，任一形态下都不被压缩/随列表滚走 */
   flex-shrink: 0;
-  /* Vertical spacing only — the 6px side insets moved to the tooltip anchor
-     span (.desktop-sidebar-new-chat-tooltip) so the button can stretch to
-     the full row (width:100%) and its hover background covers it. <button>
-     elements shrink-fit their content even with display:flex, so an explicit
-     width is required. */
+  /* Vertical spacing only — the button stretches to the full row
+     (width:100%) so its hover background covers it. <button> elements
+     shrink-fit their content even with display:flex, so an explicit width is
+     required. */
   margin: 4px 0;
   width: 100%;
   /* 0908 第 3 轮：新对话与对话/设置选项统一高 30 / r8 */
@@ -227,6 +226,27 @@
   width: 16px;
   height: 16px;
   flex-shrink: 0;
+}
+
+/* 行右端的快捷键（spec desktop-sessions.md 场景 25，形态对齐 CC 桌面端
+   shared-18-B81GVIH5.js:1514 的 `Shortcut variant="text"`）：纯文字、无键帽边框，
+   常态透明、行 hover 才淡入。盒子常占（opacity 而非 display），hover 时图标与
+   文案零位移；`margin-left: auto` 把键位顶到行右端，与行内 8px 内衬齐边。
+   键盘聚焦时**不**显示：CC 的行内快捷键同样只有 group-hover、没有 focus 变体
+   （卷 A shared-18-B81GVIH5.js:1514），键盘用户从按钮的 aria-keyshortcuts 拿到
+   键位，所以这里不补 :focus-visible 规则。 */
+.desktop-sidebar-shortcut {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--cc-text-placeholder);
+  opacity: 0;
+  transition: opacity 0.1s ease;
+}
+.desktop-sidebar-new-chat:hover .desktop-sidebar-shortcut {
+  opacity: 1;
 }
 
 /* 高亮态打开期间不套悬停底色：否则鼠标停在入口上时淡红底被悬停底色盖掉
@@ -397,9 +417,8 @@ html[data-theme="dark"] .desktop-sidebar-new-chat.is-active {
    24×24、圆角 6、透明底与 hover 底都复用 `.desktop-sidebar-more-btn`（同一族
    图标按钮，含主题化 hover 与图标提亮），这里只把它 20×20 的加号收进 16 的
    图标框，与组头文件夹 / chevron 同框。 */
-.desktop-session-group-titlebar .desktop-session-group-new-tooltip {
+.desktop-session-group-titlebar .desktop-session-group-new {
   flex: 0 0 auto;
-  display: flex;
 }
 .desktop-session-group-new {
   opacity: 0;
@@ -411,9 +430,7 @@ html[data-theme="dark"] .desktop-sidebar-new-chat.is-active {
 }
 .desktop-session-group-titlebar:hover .desktop-session-group-new,
 .desktop-session-group-new:focus-visible,
-.desktop-session-group-header:focus-visible
-  ~ .desktop-session-group-new-tooltip
-  .desktop-session-group-new {
+.desktop-session-group-header:focus-visible ~ .desktop-session-group-new {
   opacity: 1;
 }
 
@@ -827,28 +844,25 @@ html[data-theme="dark"] .desktop-session-status-slot {
   );
 }
 
-/* Drag-or-Cmd/Ctrl hint tooltip (Tooltip.tsx): the tooltip positions against
-   the row's hover-highlight container (the li, passed via Tooltip anchorRef),
-   so the hint starts at the row's visual right edge. This wrapper span only
-   carries the row content + hover events; it must grow to fill the row for the
-   title's ellipsis, overriding .tooltip-container's flex-shrink:0
-   (DesktopApp.css loads after Tooltip.css, so this class wins the cascade). */
+/* 会话行气泡的锚点容器（Tooltip.tsx）：气泡按行的 hover 高亮容器（li，经 Tooltip
+   的 anchorRef）定位，所以提示从行的右缘起算。这层 wrapper 只承载行内容与 hover
+   事件，必须撑满整行、标题才省略得出来 —— 覆盖 .tooltip-container 的
+   flex-shrink:0（DesktopApp.css 后于 Tooltip.css 加载，因此这条类赢层叠）。
+   气泡只在标题真被省略时才弹（见 Tooltip 的 truncatedRef），与这层布局无关。 */
 .desktop-session-item-tooltip {
   flex: 1 1 0%;
   min-width: 0;
 }
 
-/* New-chat hint tooltip: the tooltip positions against the button itself (its
-   hover-highlight container, passed via Tooltip anchorRef) — same row-edge x
-   as the session-item tooltips. This wrapper span defaults to inline-flex and
-   shrink-fits the button; block-level makes it fill the row so the button's
-   hover background spans the full sidebar width (same inset as session items).
-   No side padding: the button's own 8px insets align its icon with codechat's
-   sidebar-tool-button (icon left edge = sidebar 12px + 8px). The two selectors
-   beat .tooltip-container's single-class rule regardless of bundled CSS order. */
-.desktop-sidebar .desktop-sidebar-new-chat-tooltip {
-  display: block;
-  padding: 0;
+/* 气泡宽度：Tooltip 的 multiline 档封顶 360px（比侧栏 260 还宽），中等长度的标题
+   仍是一条横条。会话名补的是行内被淡出的标题，宽度跟侧栏同量级才读得顺 ⇒ 收到
+   240，长标题折 2–3 行。气泡虽是 `position: fixed`，但没有开 portal，DOM 上仍是
+   本 wrapper 的后代，所以这里用后代选择器只改会话行这一处，其它气泡不变。 */
+.desktop-session-item-tooltip .tooltip-box {
+  /* webview 没有全局 box-sizing 重置，不显式写就是 content-box：240 只算内容，
+     加上 8px 内衬 ×2 与 1px 边框，气泡实际边界宽 258，比侧栏还宽。 */
+  box-sizing: border-box;
+  max-width: 240px;
 }
 
 .desktop-session-item-main {

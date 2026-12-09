@@ -84,8 +84,12 @@ const GroupChevron: React.FC<{ expanded: boolean }> = ({ expanded }) => (
 const FadeLabel: React.FC<{
   className: string;
   children: React.ReactNode;
-}> = ({ className, children }) => {
-  const ref = useRef<HTMLSpanElement>(null);
+  /** 把内部 span 交出去：会话行要在弹气泡前判「标题是否真被省略」（见 Tooltip
+   *  的 truncatedRef）。不传就自己持有。 */
+  labelRef?: RefObject<HTMLSpanElement>;
+}> = ({ className, children, labelRef }) => {
+  const innerRef = useRef<HTMLSpanElement>(null);
+  const ref = labelRef ?? innerRef;
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -105,7 +109,7 @@ const FadeLabel: React.FC<{
       resize.disconnect();
       mutation.disconnect();
     };
-  }, []);
+  }, [ref]);
   return (
     <span ref={ref} className={className}>
       {children}
@@ -443,10 +447,10 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
     );
   });
 
-  // Tooltip anchors live on the hover-highlight containers themselves (li for
-  // session rows, the button for 新对话), so both hints start at the row's
-  // visual right edge. Per-session ref objects are created lazily and reused
-  // across renders — a fresh object per render would re-attach the refs.
+  // Session-row tooltips anchor on the hover-highlight containers themselves
+  // (the li), so the hint starts at the row's visual right edge. Per-session
+  // ref objects are created lazily and reused across renders — a fresh object
+  // per render would re-attach the refs.
   const sessionAnchorsRef = useRef(new Map<string, RefObject<HTMLLIElement>>());
   const getAnchorRef = (sessionId: string) => {
     let anchor = sessionAnchorsRef.current.get(sessionId);
@@ -456,8 +460,19 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
     }
     return anchor;
   };
-  const newChatAnchorRef = useRef<HTMLButtonElement | null>(null);
-  const searchAnchorRef = useRef<HTMLButtonElement | null>(null);
+  // Per-row 标题节点的 refs（同款 lazy map）：气泡只在标题真被省略时才弹，
+  // 判据要量这个 span 的 scrollWidth / clientWidth。
+  const sessionTitleRefs = useRef(
+    new Map<string, RefObject<HTMLSpanElement>>(),
+  );
+  const getTitleRef = (sessionId: string) => {
+    let titleRef = sessionTitleRefs.current.get(sessionId);
+    if (!titleRef) {
+      titleRef = { current: null };
+      sessionTitleRefs.current.set(sessionId, titleRef);
+    }
+    return titleRef;
+  };
   // Per-row 更多 trigger refs (same lazy-map pattern as the tooltip anchors).
   const moreBtnAnchorsRef = useRef(
     new Map<string, RefObject<HTMLButtonElement>>(),
@@ -626,13 +641,25 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
           so the hint starts at the row's right edge (position="right", offset
           8px). The wrapper span only carries the row content + hover events.
           The delete button stays a sibling so hovering it shows its own
-          "删除会话" title instead of the drag hint.
+          "删除会话" title instead of the session name.
+          The hint carries the session name (spec desktop-sessions.md scenario
+          24) — the row fades a long title out, so hovering is how you read it
+          whole. Dragging the row into the chat area still opens it side by
+          side; that just no longer advertises itself here.
+          Only a title that is actually faded out gets a hint (scenario 24):
+          `truncatedRef` measures the title span, so hovering a short row
+          shows nothing at all — same as CC desktop, where the tooltip
+          content is undefined unless the label overflows.
         */}
         <Tooltip
-          text="拖拽可并排打开"
+          text={session.title || "新对话"}
           position="right"
+          // 行本身会把长标题淡出，气泡是读全名的唯一去处 ⇒ 折行显示，
+          // 否则气泡自己也被省略号截断，等于什么都没补（Tooltip 默认单行 nowrap）。
+          multiline
           className="desktop-session-item-tooltip"
           anchorRef={getAnchorRef(session.sessionId)}
+          truncatedRef={getTitleRef(session.sessionId)}
         >
           <button
             type="button"
@@ -647,7 +674,10 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
               to the row's right-end 24px slot (Figma 13656:5470), rendered as a
               sibling after this button.
             */}
-            <FadeLabel className="desktop-session-title">
+            <FadeLabel
+              className="desktop-session-title"
+              labelRef={getTitleRef(session.sessionId)}
+            >
               {session.title || "新对话"}
             </FadeLabel>
             {/*
@@ -794,18 +824,17 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
   // 「收起侧边栏」按钮：有窗口行（macOS 真机 + 原型预览）时随红绿灯坐进窗口行；
   // Windows/Linux 真机仍放品牌行右侧图标组。真机窗口行整行为 drag 区，按钮需
   // 单独 -webkit-app-region: no-drag 才能点击（见 DesktopApp.css）。
+  // 图标按钮不套悬浮气泡（spec desktop-sessions.md 场景 25）：含义交给 aria-label。
   const collapseButton = (
-    <Tooltip text="收起侧边栏" position="bottom">
-      <button
-        type="button"
-        className="desktop-sidebar-more-btn"
-        onClick={() => setSidebarCollapsed(true)}
-        data-testid="desktop-sidebar-collapse"
-        aria-label="收起侧边栏"
-      >
-        <CollapseIcon />
-      </button>
-    </Tooltip>
+    <button
+      type="button"
+      className="desktop-sidebar-more-btn"
+      onClick={() => setSidebarCollapsed(true)}
+      data-testid="desktop-sidebar-collapse"
+      aria-label="收起侧边栏"
+    >
+      <CollapseIcon />
+    </button>
   );
 
   return (
@@ -851,43 +880,44 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
           行距由容器的 gap 一处定义（见 host-desktop.css 的 .desktop-sidebar-nav），
           每颗自己不带纵向 margin —— 不再靠「谁紧挨着谁」的相邻选择器拼间距。 */}
       <div className="desktop-sidebar-nav">
-        <Tooltip
-          text={isMacPlatform() ? "新对话（Cmd+N）" : "新对话（Ctrl+N）"}
-          position="right"
-          className="desktop-sidebar-new-chat-tooltip"
-          anchorRef={newChatAnchorRef}
+        <button
+          className="desktop-sidebar-new-chat"
+          onClick={onNewSession}
+          // 新对话在会话运行（streaming）期间也可用 — 多会话并行，旧会话在后台继续生成（FR-031）。
+          // 初始态（尚无已激活 workdir/会话）同样可用：目录由宿主按「最近打开」或空白态自行决定（spec 场景 20）。
+          // 键位的可访问来源挂在这里：行内 kbd 只是视觉（aria-hidden），读屏靠
+          // 这条拿到绑定（对齐 CC 桌面端 —— 它的行内快捷键同样 aria-hidden、
+          // 绑定放在行上）。值按 WAI-ARIA 规范写名字，CC 那边塞的是字形 ⌘N。
+          aria-keyshortcuts={isMacPlatform() ? "Meta+N" : "Control+N"}
+          data-testid="desktop-new-session"
         >
-          <button
-            ref={newChatAnchorRef}
-            className="desktop-sidebar-new-chat"
-            onClick={onNewSession}
-            // 新对话在会话运行（streaming）期间也可用 — 多会话并行，旧会话在后台继续生成（FR-031）。
-            // 初始态（尚无已激活 workdir/会话）同样可用：目录由宿主按「最近打开」或空白态自行决定（spec 场景 20）。
-            data-testid="desktop-new-session"
-          >
-            <NewSessionIcon className="" />
-            <span>新对话</span>
-          </button>
-        </Tooltip>
-        {/* 搜索入口（spec desktop/desktop-search-palette.md 故事 3 场景 9）。
-          快捷键走悬停提示、不写在行尾 —— 与本仓「新对话」同一套规范。锚点 span
-          沿用同一 class，宽度与左右内衬才和新对话对齐。 */}
-        <Tooltip
-          text={isMacPlatform() ? "搜索（Cmd+K）" : "搜索（Ctrl+K）"}
-          position="right"
-          className="desktop-sidebar-new-chat-tooltip"
-          anchorRef={searchAnchorRef}
+          <NewSessionIcon className="" />
+          <span>新对话</span>
+          {/* 快捷键照 CC 桌面端的行形态（spec desktop-sessions.md 场景 25）：行内
+              三段、纯文字不带键帽边框、常态透明由行 hover 淡入；不再用悬浮气泡。 */}
+          {/* 视觉层：读屏不听这段（绑定在按钮的 aria-keyshortcuts 上）。 */}
+          <kbd className="desktop-sidebar-shortcut" aria-hidden="true">
+            {isMacPlatform() ? "⌘N" : "Ctrl+N"}
+          </kbd>
+        </button>
+        {/* 搜索入口（spec desktop/desktop-search-palette.md 故事 3 场景 9）：与
+            「新对话」同一形态 —— 悬停时行右端才浮出快捷键。 */}
+        <button
+          className="desktop-sidebar-new-chat"
+          onClick={onOpenSearch}
+          // 键位的可访问来源挂在这里：行内 kbd 只是视觉（aria-hidden），读屏靠
+          // 这条拿到绑定（对齐 CC 桌面端 —— 它的行内快捷键同样 aria-hidden、
+          // 绑定放在行上）。值按 WAI-ARIA 规范写名字，CC 那边塞的是字形 ⌘N。
+          aria-keyshortcuts={isMacPlatform() ? "Meta+K" : "Control+K"}
+          data-testid="desktop-sidebar-search"
         >
-          <button
-            ref={searchAnchorRef}
-            className="desktop-sidebar-new-chat"
-            onClick={onOpenSearch}
-            data-testid="desktop-sidebar-search"
-          >
-            <SearchIcon className="" />
-            <span>搜索</span>
-          </button>
-        </Tooltip>
+          <SearchIcon className="" />
+          <span>搜索</span>
+          {/* 视觉层：读屏不听这段（绑定在按钮的 aria-keyshortcuts 上）。 */}
+          <kbd className="desktop-sidebar-shortcut" aria-hidden="true">
+            {isMacPlatform() ? "⌘K" : "Ctrl+K"}
+          </kbd>
+        </button>
         {onTogglePluginMarket && (
           // 不套 Tooltip：入口自带可见文字「插件市场」，悬浮气泡只是重复同一句话。
           <button
@@ -1001,23 +1031,17 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
                     按钮才只在方向键内到达）。分组已被宿主判定「目录缺失」时不
                     渲染：点下去只会在建会话时失败（场景 5）。 */}
                 {onNewSessionInWorkdir && !groupFolderMissing && (
-                  <Tooltip
-                    text="新建对话"
-                    position="right"
-                    className="desktop-session-group-new-tooltip"
+                  <button
+                    type="button"
+                    className="desktop-sidebar-more-btn desktop-session-group-new"
+                    onClick={() =>
+                      onNewSessionInWorkdir(group.workdir, group.host)
+                    }
+                    aria-label={`在 ${dirName(group.workdir)} 新建对话`}
+                    data-testid={`desktop-session-group-new-${groupKey(group)}`}
                   >
-                    <button
-                      type="button"
-                      className="desktop-sidebar-more-btn desktop-session-group-new"
-                      onClick={() =>
-                        onNewSessionInWorkdir(group.workdir, group.host)
-                      }
-                      aria-label={`在 ${dirName(group.workdir)} 新建对话`}
-                      data-testid={`desktop-session-group-new-${groupKey(group)}`}
-                    >
-                      <PlusIcon className="" />
-                    </button>
-                  </Tooltip>
+                    <PlusIcon className="" />
+                  </button>
                 )}
               </div>
               {expanded &&
