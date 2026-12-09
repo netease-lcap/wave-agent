@@ -51,17 +51,10 @@ describe("Bash Permission Fix", () => {
       ).toBeInTheDocument();
     });
 
-    // 放宽档（「是，且不再询问：<前缀>」）收在主按钮右侧的「更多允许选项」菜单里
-    // （spec「确认操作面板按钮布局」场景 4），先点开 ▾ 才拿得到这一项。
-    await act(async () => {
-      fireEvent.click(
-        document.querySelector(
-          '[data-testid="confirmation-more-toggle"]',
-        ) as HTMLElement,
-      );
-    });
+    // 放宽档（「是，且不再询问：<前缀>」）平铺在操作条里（spec「确认操作面板按钮布局」
+    // 场景 4），不需要先点开任何菜单。
     const autoButton = Array.from(
-      document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
+      document.querySelectorAll<HTMLButtonElement>(".confirmation-btn-auto"),
     ).find((b) => b.textContent?.includes(`不再询问：${suggestedPrefix}`))!;
     expect(autoButton).toBeInTheDocument();
     expect(autoButton).toHaveTextContent(`不再询问：${suggestedPrefix}`);

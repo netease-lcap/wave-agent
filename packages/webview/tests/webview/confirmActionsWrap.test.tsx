@@ -1,7 +1,7 @@
 /**
- * 确认操作栏的宽度行为（spec ui/confirm-ui.md「确认操作面板按钮布局」场景 1 / 9）：
- * 允许侧收成「主按钮 + ▾」一个单元之后，操作条在宽档与窄档（460）都只有一行、右
- * 对齐、标签完整可读 —— 折行只留作极端窄的兜底，不再是 bash 卡的常态。
+ * 确认操作栏的宽度行为（spec ui/confirm-ui.md「确认操作面板按钮布局」场景 1 / 7）：
+ * 放宽档平铺在操作条上（不再收进 ▾ 菜单），所以宽档是一行、窄档（460）允许折行——
+ * 折行是 2026-12-09 回滚 ▾ 时明确接受的代价，判据是「换行、不截断、行内靠右」。
  *
  * 迁移自 `e2e/confirm-actions-wrap.e2e.ts`：布局是算出来的，本套件跑在真
  * Chromium 里，窗口宽度用 `page.viewport` 直接给。
@@ -85,17 +85,15 @@ function openBashConfirmation(first: boolean) {
   });
 }
 
-/** 操作条上的全部按键：三颗 .confirmation-btn + 主按钮右侧的 ▾。 */
+/** 操作条上的全部按键（放宽档平铺，不再有 ▾）。 */
 function measureBar(): BtnBox[] {
   const bar = document.querySelector(".confirmation-actions");
   if (!bar) throw new Error("action bar not found");
-  return Array.from(
-    bar.querySelectorAll(".confirmation-btn, .confirmation-more-btn"),
-  ).map((button) => {
+  return Array.from(bar.querySelectorAll(".confirmation-btn")).map((button) => {
     const rect = button.getBoundingClientRect();
     const span = button.querySelector(".btn-text");
     return {
-      label: span?.textContent ?? "更多允许选项",
+      label: span?.textContent ?? "",
       left: rect.left,
       right: rect.right,
       top: rect.top,
@@ -106,40 +104,64 @@ function measureBar(): BtnBox[] {
   });
 }
 
-function expectSingleRightAlignedRow(boxes: BtnBox[]) {
-  // 操作条永远单行（spec 场景 9）：按中线分组。
-  const centers = boxes.map((box) => Math.round(box.center));
-  expect(Math.max(...centers) - Math.min(...centers)).toBeLessThanOrEqual(2);
-  // 右对齐：最右那颗就是右边缘（▾ 收尾，主按钮的右下角让给它）。
-  const maxRight = Math.max(...boxes.map((box) => box.right));
-  expect(Math.abs(boxes[boxes.length - 1]!.right - maxRight)).toBeLessThan(2);
-  // 标签完整可读（不被省略号截断）。
-  for (const box of boxes) expect(box.clipped, box.label).toBe(false);
+/**
+ * 按垂直中线分组：同一行的按钮中线相同（折行时形成第二组）。
+ * 用中线而不是顶边 —— 「提供反馈」是 24px 的静音档，比 32px 的其它按钮矮，
+ * 靠 align-items: center 居中之后顶边天然差 4px。
+ */
+function rowsOf(boxes: BtnBox[]): BtnBox[][] {
+  const rows: BtnBox[][] = [];
+  for (const box of boxes) {
+    const row = rows.find((r) => Math.abs(r[0]!.center - box.center) <= 2);
+    if (row) row.push(box);
+    else rows.push([box]);
+  }
+  return rows;
 }
 
 describe("确认操作栏宽度行为", () => {
-  it("宽对话框下是单行：拒绝 / 批准并继续 / ▾", async () => {
+  it("宽对话框下是单行：提供反馈 / 放宽档 / 批准并继续", async () => {
     await page.viewport(1000, 800);
     openBashConfirmation(true);
     const boxes = measureBar();
     expect(boxes.map((box) => box.label)).toEqual([
-      "拒绝",
+      "提供反馈",
+      "是，并跳过权限确认",
+      "是，且在此工作目录下不再询问此命令",
       "批准并继续",
-      "更多允许选项",
     ]);
-    expectSingleRightAlignedRow(boxes);
-    // 放宽档全在 ▾ 的菜单里，操作条上没有第二类「是…」按钮。
+    // 宽档仍是一行（spec 场景 1）：所有按钮的垂直中线对齐。
+    expect(rowsOf(boxes)).toHaveLength(1);
+    // 右对齐：最右那颗就是右边缘。
+    const maxRight = Math.max(...boxes.map((box) => box.right));
+    expect(Math.abs(boxes[boxes.length - 1]!.right - maxRight)).toBeLessThan(2);
+    // 标签完整可读（不被省略号截断）。
+    for (const box of boxes) expect(box.clipped, box.label).toBe(false);
+    // 操作条上没有 ▾，也没有「拒绝」。
     expect(
-      document.querySelectorAll(".confirmation-actions .confirmation-btn-auto")
-        .length,
-    ).toBe(0);
+      document.querySelector('[data-testid="confirmation-more-toggle"]'),
+    ).toBeNull();
+    expect(
+      document.querySelector(".confirmation-actions .confirmation-btn-reject"),
+    ).toBeNull();
   });
 
-  it("窄宽度（460）下也不折行、不截断", async () => {
+  it("窄宽度（460）下折行、每行靠右、标签不截断", async () => {
     await page.viewport(460, 700);
     openBashConfirmation(false);
     const boxes = measureBar();
-    expect(boxes).toHaveLength(3);
-    expectSingleRightAlignedRow(boxes);
+    expect(boxes).toHaveLength(4);
+    // 折行是明确接受的代价（spec 场景 7）：这是与宽档的差别所在。
+    const rows = rowsOf(boxes);
+    expect(rows.length).toBeGreaterThan(1);
+    // 每一行都靠右对齐（flex-wrap + justify-content: flex-end）。
+    for (const row of rows) {
+      const rowMaxRight = Math.max(...row.map((box) => box.right));
+      expect(Math.abs(row[row.length - 1]!.right - rowMaxRight)).toBeLessThan(
+        2,
+      );
+    }
+    // 折行不等于截断：四颗按钮的文字仍然完整。
+    for (const box of boxes) expect(box.clipped, box.label).toBe(false);
   });
 });
