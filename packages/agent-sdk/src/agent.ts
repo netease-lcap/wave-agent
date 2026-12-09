@@ -1951,6 +1951,10 @@ export class Agent {
    * @param options.upToMessageId - 「从这条消息 Fork」的切点（spec
    *        `ui/message-actions.md`）：只复制到这条消息**所在那一轮结束**为止。
    *        不给就从末尾派生，即 CLI 的 `/branch`。
+   * @param options.workdir - 派生会话落在哪个目录。缺省是本会话的会话起点；宿主
+   *        为它另建了一棵 worktree 时由宿主指定（spec `commands/branch-command.md`
+   *        「派生不继承源会话的 worktree 归属」）——派生会话的转录头与随后的
+   *        restore 都按它走，于是归属记在新树上，源会话那棵一字不动。
    * @param options.mode - 派生之后当前这条会话怎么办（spec `ui/message-actions.md`
    *        故事 3 场景 8）。`"switch"`（默认）：复制完切过去，本会话正在跑一轮时
    *        放弃并返回 null（`/clear`、`/rewind` 同一口径，也是 `/branch` 的既有
@@ -1966,6 +1970,7 @@ export class Agent {
     options?: {
       upToMessageId?: string;
       mode?: "switch" | "interrupt" | "detach";
+      workdir?: string;
     },
   ): Promise<{ sessionId: string; title: string } | null> {
     const mode = options?.mode ?? "switch";
@@ -1990,8 +1995,9 @@ export class Agent {
 
     const sourceSessionId = this.sessionId;
     // 会话起点（SessionWorkdir），不是「会动的」那个目录：派生会话要落在同一条
-    // 会话所属的项目里，而不是 agent 最后一次 `cd` 到的地方。
-    const workdir = this.sessionWorkdir;
+    // 会话所属的项目里，而不是 agent 最后一次 `cd` 到的地方。宿主另建了工作树时
+    // 以它为准（见 `options.workdir`）。
+    const workdir = options?.workdir ?? this.sessionWorkdir;
 
     const requestedName = (name ?? "").trim();
     const title =
@@ -2025,6 +2031,22 @@ export class Agent {
     // 各个 manager 也从这里起跟着新 id 走。
     await this.restoreSession(newSessionId, { workdir });
     return { sessionId: newSessionId, title };
+  }
+
+  /**
+   * 往本会话的上下文里追加一条**用户看不见**的提醒（模型下一轮能看到）。
+   *
+   * 与 SessionStart 的 `additionalContext` 走同一条通道（`addMetaMessageIfAbsent`
+   * + `wrapInSystemReminder`）：同一段文本只出现一次，所以宿主重复下发也安全。
+   * 用作派生会话的现场说明（spec `commands/branch-command.md`「派生会话知道自己在
+   * 哪棵工作树上」）——这些话属于事实注入，不是给人看的提示。
+   *
+   * @returns 是否真的追加了一条（同一段文本已在上下文里时为 false）。
+   */
+  public addSystemReminder(text: string): boolean {
+    return this.messageManager.addMetaMessageIfAbsent(
+      wrapInSystemReminder(text),
+    );
   }
 
   /** Shared wiring for the InteractionService entry points. */

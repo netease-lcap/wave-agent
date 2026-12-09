@@ -49,6 +49,10 @@ import {
   searchFiles,
   generateRandomName,
   getDefaultRemoteBranch,
+  // 派生会话要不要另建工作树，取决于这个仓库的 worktree 是不是 hook 托管的
+  // （spec commands/branch-command.md 场景 4）。
+  hasWorktreeCreateHook,
+  loadMergedWaveConfig,
   PromptHistoryManager,
   AuthService,
   PluginCore,
@@ -134,6 +138,7 @@ import {
   removeWorktree,
   worktreeCreationBranch,
   type DerivedWorktree,
+  type WorktreeSession,
 } from "../utils/worktree.js";
 import { logger } from "../utils/logger.js";
 import {
@@ -540,6 +545,7 @@ export class AgentBridge {
           p.upToMessageId as string | undefined,
           sessionId,
           p.mode as "switch" | "interrupt" | "detach" | undefined,
+          p.workdir as string | undefined,
         );
       case "rewindToMessage":
         return this.rewindToMessage(p.messageId as string, sessionId);
@@ -2670,25 +2676,125 @@ export class AgentBridge {
     upToMessageId: string | undefined,
     sessionId?: string,
     mode?: "switch" | "interrupt" | "detach",
+    workdir?: string,
   ): Promise<{ sessionId: string; title: string } | null> {
     const entry = this.requireSession(sessionId);
     const effective = mode ?? "detach";
-    const created = await entry.agent.branchSession(undefined, {
-      upToMessageId,
-      mode: effective,
-    });
+    // 派生会话要有自己的工作树吗（spec `commands/branch-command.md`「派生不继承
+    // 源会话的 worktree 归属」）：`detach` 是派生会话与源会话**同时活着**的那档，
+    // 共用一棵树时删哪一条都会带走另一条的目录与临时分支，所以必须另建；单槽位
+    // 宿主的 `switch` / `interrupt` 换绑后源会话不再运行，沿用原树即可。宿主
+    // 自己建好树并指定了 `workdir` 时以宿主为准。
+    const forkWorktree =
+      workdir === undefined && effective === "detach"
+        ? await this.createForkWorktree(
+            entry.createdWorkdir,
+            entry.createdWorktreeBranch,
+          )
+        : undefined;
+    // 树是给派生会话建的：派生没成（空对话、复制失败、新会话起不来）就把它连同
+    // 临时分支删掉，别在 git 里留一条没有会话认领的检出不归任何会话。
+    const rollback = async (): Promise<void> => {
+      if (!forkWorktree) return;
+      if (await removeWorktree(forkWorktree.session).catch(() => false)) return;
+      logger.warn(
+        `Fork rollback left the worktree behind: path=${forkWorktree.session.path}`,
+      );
+    };
+
+    let created: { sessionId: string; title: string } | null;
+    try {
+      created = await entry.agent.branchSession(undefined, {
+        upToMessageId,
+        mode: effective,
+        ...(forkWorktree ? { workdir: forkWorktree.session.path } : {}),
+      });
+    } catch (error) {
+      await rollback();
+      throw error;
+    }
     if (!created || effective !== "detach") {
+      await rollback();
       return created;
     }
     // `detach` 只写了磁盘上的新转录，还没有人承载它。用「按 id 重挂一条已有会话」
     // 同一条路把它建成注册表里的一等公民：SessionStart（resume）照常触发，之后的
     // 读写都能按新 id 找到它；原 entry 一个字段都不动。
-    await this.initialize({
-      ...entry.storedConfig,
-      workdir: entry.createdWorkdir,
-      restoreSessionId: created.sessionId,
-    });
+    try {
+      await this.initialize({
+        ...entry.storedConfig,
+        workdir: workdir ?? forkWorktree?.session.path ?? entry.createdWorkdir,
+        // 新会话在新树上，worktreeName 必须跟着换：它进的是工作树作用域与清理
+        // 计划，沿用父会话的名字会让作用域指向一个不存在的路径。
+        worktreeName:
+          forkWorktree?.session.name ?? entry.storedConfig.worktreeName,
+        isNewWorktree: forkWorktree ? false : entry.storedConfig.isNewWorktree,
+        restoreSessionId: created.sessionId,
+      });
+    } catch (error) {
+      // 派生会话没起来：连它在注册表里的半成品条目一起收掉，再删树。
+      this.sessions.delete(created.sessionId);
+      await rollback();
+      throw error;
+    }
+    if (forkWorktree) {
+      // 派生会话得知道自己在哪棵树上：源会话工作树里未提交的改动不在它这儿，
+      // 而模型很容易默认「我刚才改的文件还在」。这条只进上下文、不打扰用户
+      // （spec commands/branch-command.md 场景 7：派生会话知道自己在哪棵树上）。
+      this.requireSession(created.sessionId).agent.addSystemReminder(
+        `This conversation was forked from another session into a new git worktree ` +
+          `at ${forkWorktree.session.path} (branch ${forkWorktree.session.branch}), ` +
+          `cut from ${forkWorktree.baseBranch ?? "the source session's branch"} at fork time. ` +
+          "Commits that existed then are here; uncommitted changes in the source " +
+          "session's working tree are not. Verify a file is actually changed here " +
+          "before building on it, and ask the user before bringing those edits over.",
+      );
+    }
     return created;
+  }
+
+  /**
+   * 为派生会话新建一棵工作树（`detach` 档专用）。
+   *
+   * 判据是**会话起点**（`createdWorkdir`，不随 `cd` 变）是不是链接 git worktree：
+   * 是才归它所有，才谈得上为派生再建一棵。基准取它**创建时**所在的分支（
+   * `createdWorktreeBranch`，回落到路径布局推出 `worktree-<name>`），于是派生
+   * 会话带着源会话已提交的进展起步；源会话工作树里未提交的改动不搬（spec 明记）。
+   *
+   * `WorktreeCreate` hook 托管的仓库不建：那个 hook 只在人新建的会话里跑，派生
+   * 不该替用户执行它，直接拒绝并说明（对齐 Claude Code）。
+   */
+  private async createForkWorktree(
+    createdWorkdir: string,
+    createdWorktreeBranch: string | undefined,
+  ): Promise<{ session: WorktreeSession; baseBranch?: string } | undefined> {
+    const worktree = deriveWorktreeInfo(createdWorkdir);
+    if (!worktree) return undefined;
+    const config = loadMergedWaveConfig(worktree.repoRoot);
+    if (worktree.hookBased || hasWorktreeCreateHook(config?.hooks)) {
+      throw new RpcError(
+        PROTOCOL_INTERNAL_ERROR,
+        "这个仓库的 worktree 由 WorktreeCreate hook 管理：派生不会替你执行它。" +
+          "请在主工作区新开一个会话来继续，或先把这条会话退出 worktree。",
+      );
+    }
+    const baseBranch =
+      createdWorktreeBranch ?? worktreeCreationBranch(worktree) ?? undefined;
+    try {
+      const session = await createWorktree(
+        generateRandomName(),
+        worktree.repoRoot,
+        {
+          baseBranch,
+        },
+      );
+      return { session, baseBranch };
+    } catch (error) {
+      throw new RpcError(
+        PROTOCOL_INTERNAL_ERROR,
+        `派生会话创建 worktree 失败：${(error as Error).message}`,
+      );
+    }
   }
 
   private async rewindToMessage(

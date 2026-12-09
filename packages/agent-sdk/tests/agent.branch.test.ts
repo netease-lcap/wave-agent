@@ -1,7 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import * as fs from "fs/promises";
+import * as path from "path";
 import { Agent } from "../src/agent.js";
 import { branchSessionTranscript } from "../src/services/session.js";
+import type { Message } from "../src/types/index.js";
 
 vi.mock("fs/promises");
 vi.mock("../src/services/session.js", async (importOriginal) => {
@@ -17,7 +19,9 @@ vi.mock("../src/services/session.js", async (importOriginal) => {
   };
 });
 
-const WORKDIR = "/test/workdir";
+const WORKDIR = path.resolve("/test/workdir");
+/** 宿主为派生会话另建的那棵工作树（spec commands/branch-command.md）。 */
+const FORK_WORKDIR = path.resolve("/test/fork-worktree");
 
 /**
  * 直达引擎内部：`isLoading` 是`AIManager`的状态，这里只需要能摆成「正在跑一轮」，
@@ -55,6 +59,11 @@ describe("/branch 派生之后当前会话怎么办（spec ui/message-actions.md
     });
     activeAgent = agent;
     const internals = agent as unknown as Internals;
+    // 把桩装上前先留一份真的读法：`addSystemReminder` 这类要按真实消息列表断言的
+    // 用例靠它，否则只能读到那条假消息。
+    const realGetMessages = internals.messageManager.getMessages.bind(
+      internals.messageManager,
+    ) as () => Message[];
     // 空对话那条闸门之外的分支才走得到，所以先摆一条消息。
     internals.messageManager.getMessages = () => [{ id: "u1" }];
     internals.messageManager.saveSession = vi.fn(async () => {});
@@ -63,7 +72,7 @@ describe("/branch 派生之后当前会话怎么办（spec ui/message-actions.md
       .spyOn(agent, "restoreSession")
       .mockResolvedValue(undefined);
     const abort = vi.spyOn(agent, "abortMessage").mockImplementation(() => {});
-    return { agent, internals, restore, abort };
+    return { agent, internals, restore, abort, realGetMessages };
   }
 
   it("`switch`（默认）：正在跑一轮时什么都不做，连转录都不复制", async () => {
@@ -122,6 +131,64 @@ describe("/branch 派生之后当前会话怎么办（spec ui/message-actions.md
     // 自己另开一路承载新会话）。
     expect(restore).not.toHaveBeenCalled();
     expect(abort).not.toHaveBeenCalled();
+  });
+
+  it("`workdir`：派生会话的转录头与随后的 restore 都落到宿主给的那棵树上", async () => {
+    const { agent, internals, restore } = await setup(false);
+
+    const created = await agent.branchSession(undefined, {
+      mode: "switch",
+      workdir: FORK_WORKDIR,
+    });
+
+    expect(created).not.toBeNull();
+    // 第 3 个参数就是 `branchSessionTranscript` 用的 workdir —— 派生会话的转录头
+    // 按它写（归属记在新树上，源会话那棵一字不动）。
+    expect(vi.mocked(branchSessionTranscript).mock.calls[0][2]).toBe(
+      FORK_WORKDIR,
+    );
+    expect(restore).toHaveBeenCalledWith(expect.any(String), {
+      workdir: FORK_WORKDIR,
+    });
+    expect(internals.aiManager.isLoading).toBe(false);
+  });
+
+  it("`workdir` + `detach`：只把目录交给新转录，当前会话照样不换绑", async () => {
+    const { agent, restore } = await setup(false);
+
+    await agent.branchSession(undefined, {
+      mode: "detach",
+      workdir: FORK_WORKDIR,
+    });
+
+    expect(vi.mocked(branchSessionTranscript).mock.calls[0][2]).toBe(
+      FORK_WORKDIR,
+    );
+    expect(restore).not.toHaveBeenCalled();
+  });
+
+  it("不给 `workdir` 时仍用会话起点（老行为不变）", async () => {
+    const { agent } = await setup(false);
+
+    await agent.branchSession(undefined, { mode: "detach" });
+
+    expect(vi.mocked(branchSessionTranscript).mock.calls[0][2]).toBe(WORKDIR);
+  });
+
+  it("`addSystemReminder`：写一条用户看不见的提醒，同一段文本不叠加", async () => {
+    const { agent, realGetMessages } = await setup(false);
+
+    expect(agent.addSystemReminder("派生提醒 PROBE")).toBe(true);
+    // 同一段文本再发一次不再追加（宿主重挂/重发都安全）。
+    expect(agent.addSystemReminder("派生提醒 PROBE")).toBe(false);
+
+    const metas = realGetMessages().filter(
+      (m) => m.role === "user" && m.isMeta === true,
+    );
+    expect(metas).toHaveLength(1);
+    // 走的是 SessionStart `additionalContext` 同一条通道：包在 system-reminder 里。
+    expect(JSON.stringify(metas[0])).toContain("派生提醒 PROBE");
+    expect(JSON.stringify(metas[0])).toContain("system-reminder");
   });
 
   it("空对话三档一样：返回 null，什么都不做", async () => {
