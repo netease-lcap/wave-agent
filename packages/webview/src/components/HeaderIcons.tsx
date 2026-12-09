@@ -207,6 +207,41 @@ export const PlusIcon: React.FC<IconProps> = ({
   </svg>
 );
 
+/** 「添加」加号（16 网格）。2026-12-09 设计师预览评论（侧栏分组头「新建对话」与面板
+ *  页签「新建面板」两颗）：「检查这两个添加按钮的线条粗细是否符合规范，感觉可以小
+ *  一点粗一点」——旧版是 20 / 32 画板的实心加号，缩到 16 盒后墨迹 12.0、等效描边
+ *  1.34（线宽 : 墨迹 = 0.11），在一整排 16px 图标里偏大偏细。这版按图标族口径重画：
+ *  16 网格、stroke 1.4、round cap/join、currentColor；墨迹收到 10.0（路径 3.7→12.3，
+ *  加描边 1.4 后外沿正好 10.0），线宽 : 墨迹升到 0.14 —— 小一号，也更实。
+ *  只换字形：按钮盒（24×24）、图标盒（16×16）、间距一律不动。 */
+export const PlusAddIcon: React.FC<IconProps> = ({
+  className = "header-icon",
+}) => (
+  <svg
+    width={16}
+    height={16}
+    viewBox="0 0 16 16"
+    fill="none"
+    className={className}
+    aria-hidden="true"
+  >
+    <path
+      d="M8 3.7V12.3"
+      stroke="currentColor"
+      strokeWidth={1.4}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+    <path
+      d="M3.7 8H12.3"
+      stroke="currentColor"
+      strokeWidth={1.4}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+);
+
 // Composer "/" 快捷指令按钮 — Figma composer-settings（圆角方块 + 斜线，
 // Subtract + Line 325，20×20 viewBox，glyph 16×16 居中），fill #4E5969。
 export const SlashBoxIcon: React.FC<IconProps> = ({

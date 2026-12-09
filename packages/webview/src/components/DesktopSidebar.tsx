@@ -8,7 +8,7 @@ import { AccountCard, type AccountCardAccount } from "./AccountCard";
 import { CodewaveLogo } from "./CodewaveLogo";
 import {
   NewSessionIcon,
-  PlusIcon,
+  PlusAddIcon,
   CollapseIcon,
   MoreIcon,
   QueueTrashIcon,
@@ -1042,7 +1042,7 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
                     aria-label={`在 ${dirName(group.workdir)} 新建对话`}
                     data-testid={`desktop-session-group-new-${groupKey(group)}`}
                   >
-                    <PlusIcon className="" />
+                    <PlusAddIcon className="" />
                   </button>
                 )}
               </div>
