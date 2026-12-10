@@ -4,14 +4,6 @@ import type { PermissionDecision } from "wave-agent-sdk";
 /** The single-select-only "Other" row appended after the real options. */
 export const OTHER_OPTION_LABEL = "Other";
 
-/**
- * 预览题「只写了备注、一个选项都没选」时答案位上的哨兵值（与 CC 2.1.327 的
- * `"(notes only)"` 同形，webview 用同一个字符串）。备注本身就算一份有效答案，
- * 这里给模型一个明确的「未选选项」标记，而不是空串 —— 空串读起来像「答了但
- * 内容为空」（spec `ask-user-tool.md`「选项预览与备注」场景 9 / 10）。
- */
-export const NOTES_ONLY_ANSWER = "(notes only)";
-
 export interface QuestionOption {
   label: string;
   description?: string;
@@ -28,7 +20,7 @@ export interface QuestionLike {
 /**
  * Whether this question switches to the side-by-side preview layout: single
  * select only, and only when at least one option carries a non-blank preview
- * (spec `ask-user-tool.md`「选项预览与备注」场景 1 / 12).
+ * (spec `ask-user-tool.md`「选项预览」场景 1 / 12).
  */
 export const isPreviewQuestion = (q: {
   options: QuestionOption[];
@@ -39,27 +31,27 @@ export const isPreviewQuestion = (q: {
     (o) => typeof o.preview === "string" && o.preview.trim() !== "",
   );
 
-/** Options the user can navigate: real options, plus "Other" when not previewing. */
-const navigableOptions = (q: QuestionLike): QuestionOption[] =>
-  isPreviewQuestion(q)
-    ? q.options
-    : [...q.options, { label: OTHER_OPTION_LABEL }];
+/**
+ * Options the user can navigate: the real options plus the always-present
+ * "Other" row. Preview questions keep it too — it is the answer channel for
+ * "none of these", and the preview panel just shows a placeholder while it is
+ * focused (spec `ask-user-tool.md`「预览态与「其他」的关系」).
+ */
+const navigableOptions = (q: QuestionLike): QuestionOption[] => [
+  ...q.options,
+  { label: OTHER_OPTION_LABEL },
+];
 
 /**
  * Per-question buffers restored when navigating to a question for the first time.
- * The starting focus depends on the question type: a preview question starts
- * with **nothing** focused (`-1`), because Enter there only submits the focused
- * option — with nothing focused it submits the notes (or nothing at all), which
- * is what CC 2.1.327 does. A plain list keeps its first row focused, so Enter
- * still answers the first option without touching an arrow key.
+ * Every question (preview or not) starts with its first row focused, so Enter
+ * answers the first option without touching an arrow key.
  */
-export const initialQuestionState = (q?: QuestionLike): QuestionSavedState => ({
-  selectedOptionIndex: q && isPreviewQuestion(q) ? -1 : 0,
+export const initialQuestionState = (): QuestionSavedState => ({
+  selectedOptionIndex: 0,
   selectedOptionIndices: new Set<number>(),
   otherText: "",
   otherCursorPosition: 0,
-  notesText: "",
-  notesCursorPosition: 0,
 });
 
 export interface QuestionSavedState {
@@ -67,8 +59,6 @@ export interface QuestionSavedState {
   selectedOptionIndices: Set<number>;
   otherText: string;
   otherCursorPosition: number;
-  notesText: string;
-  notesCursorPosition: number;
 }
 
 export interface QuestionState {
@@ -78,11 +68,6 @@ export interface QuestionState {
   userAnswers: Record<string, string>;
   otherText: string;
   otherCursorPosition: number;
-  /** Free-text notes on a preview question, sent back as annotations. */
-  notesText: string;
-  notesCursorPosition: number;
-  /** Whether keystrokes currently go into the notes field (preview only). */
-  isEditingNotes: boolean;
   savedStates: Record<number, QuestionSavedState>;
   decision: PermissionDecision | null;
 }
@@ -135,62 +120,36 @@ function answerFromBuffers(
     }
     answer = selectedLabels.join(", ");
   } else if (
-    // The last row is "Other" only when the question is not in preview mode —
-    // a preview question's last row is a real option.
-    !isPreviewQuestion(q) &&
-    s.selectedOptionIndex === options.length - 1
+    // The last row is always the "Other" row — preview questions included.
+    s.selectedOptionIndex ===
+    options.length - 1
   ) {
     answer = s.otherText.trim();
   } else {
     answer = options[s.selectedOptionIndex]?.label ?? "";
   }
-  if (answer) return answer;
-  // Notes alone are a valid answer on a preview question: the sentinel tells the
-  // model "nothing picked" instead of looking like an empty answer (spec
-  // 「选项预览与备注」场景 9 / 10).
-  return isPreviewQuestion(q) && s.notesText.trim() ? NOTES_ONLY_ANSWER : "";
-}
-
-/**
- * Collect per-question notes (indexed by question) from the live buffer plus
- * the states saved when switching questions.
- */
-function collectNotes(state: QuestionState): Record<number, string> {
-  const notes: Record<number, string> = {};
-  for (const [idxStr, s] of Object.entries(state.savedStates)) {
-    if (s.notesText.trim()) notes[parseInt(idxStr, 10)] = s.notesText.trim();
-  }
-  if (state.notesText.trim()) {
-    notes[state.currentQuestionIndex] = state.notesText.trim();
-  }
-  return notes;
+  return answer;
 }
 
 /**
  * Build the confirmation message body: `{ answers, annotations? }`. Annotations
- * carry the full preview text of the selected option plus the user's notes —
- * the model wrote the previews, so it needs them back to reason about what the
- * user actually compared (spec「选项预览与备注」场景 10).
- * `annotations` is omitted entirely when no preview question produced one,
- * which keeps old hosts (that only understand a bare answers map) working
- * unchanged.
+ * carry the full preview text of the selected option — the model wrote the
+ * previews, so it needs them back to reason about what the user actually
+ * compared (spec「选项预览」场景 10). `annotations` is omitted entirely when no
+ * preview question produced one, which keeps old hosts (that only understand a
+ * bare answers map) working unchanged.
  */
 function buildDecisionMessage(
   questions: QuestionLike[],
   answers: Record<string, string>,
-  notes: Record<number, string>,
 ): string {
-  const annotations: Record<string, { preview?: string; notes?: string }> = {};
-  questions.forEach((q, index) => {
+  const annotations: Record<string, { preview?: string }> = {};
+  questions.forEach((q) => {
     if (!isPreviewQuestion(q)) return;
     const selected = q.options.find((o) => o.label === answers[q.question]);
     const preview =
       typeof selected?.preview === "string" ? selected.preview : "";
-    const note = notes[index];
-    const entry: { preview?: string; notes?: string } = {};
-    if (preview.trim()) entry.preview = preview;
-    if (note) entry.notes = note;
-    if (Object.keys(entry).length > 0) annotations[q.question] = entry;
+    if (preview.trim()) annotations[q.question] = { preview };
   });
   return JSON.stringify({
     answers,
@@ -204,17 +163,14 @@ const currentSave = (state: QuestionState): QuestionSavedState => ({
   selectedOptionIndices: state.selectedOptionIndices,
   otherText: state.otherText,
   otherCursorPosition: state.otherCursorPosition,
-  notesText: state.notesText,
-  notesCursorPosition: state.notesCursorPosition,
 });
 
 /**
  * Answer the current question: record it, then either advance to the next one
- * or, on the last question, emit the decision. Unanswered questions no longer
- * block the submission — the last question's Enter submits whatever was
- * answered and omits the rest (spec「多问题循环轮播」场景 8 / 10). Every other
- * question keeps the old feel: Enter with nothing answerable is a no-op, so the
- * user can still walk the questionnaire forward one question at a time.
+ * or, on the last question, emit the decision. The decision only goes out once
+ * every question has an answer — Enter with something unanswered is a no-op
+ * (spec「多问题循环轮播」场景 7 / 10). "None of these" is the always-present
+ * "Other" row, not an empty answer.
  */
 function commitAnswer(
   state: QuestionState,
@@ -227,29 +183,24 @@ function commitAnswer(
     [state.currentQuestionIndex]: currentSave(state),
   };
   const answer = answerFromBuffers(cq, currentSave(state), options);
-  const isLastQuestion = state.currentQuestionIndex >= questions.length - 1;
-  if (!answer && !isLastQuestion) return state;
+  if (!answer) return state;
 
-  const userAnswers = answer
-    ? { ...state.userAnswers, [cq.question]: answer }
-    : state.userAnswers;
+  const userAnswers = { ...state.userAnswers, [cq.question]: answer };
+  const isLastQuestion = state.currentQuestionIndex >= questions.length - 1;
 
   if (!isLastQuestion) {
     const nextIndex = state.currentQuestionIndex + 1;
-    const nextState =
-      savedStates[nextIndex] || initialQuestionState(questions[nextIndex]);
+    const nextState = savedStates[nextIndex] || initialQuestionState();
     return {
       ...state,
       currentQuestionIndex: nextIndex,
       ...nextState,
-      isEditingNotes: false,
       userAnswers,
       savedStates,
     };
   }
 
-  // 未答且无备注的题在结果里整条省略：空串不算答案（spec「多问题循环轮播」
-  // 场景 8）。
+  // 每题都得有答案才提交：未答的题不许被「跳过」带过去。
   const finalAnswers: Record<string, string> = {};
   for (const [key, value] of Object.entries(userAnswers)) {
     if (value) finalAnswers[key] = value;
@@ -262,17 +213,15 @@ function commitAnswer(
       if (a) finalAnswers[q.question] = a;
     }
   }
+  if (questions.some((q) => !finalAnswers[q.question])) return state;
+
   return {
     ...state,
     userAnswers: finalAnswers,
     savedStates,
     decision: {
       behavior: "allow",
-      message: buildDecisionMessage(
-        questions,
-        finalAnswers,
-        collectNotes({ ...state, savedStates }),
-      ),
+      message: buildDecisionMessage(questions, finalAnswers),
     },
   };
 }
@@ -317,18 +266,13 @@ export function questionReducer(
           selectedOptionIndices: state.selectedOptionIndices,
           otherText: state.otherText,
           otherCursorPosition: state.otherCursorPosition,
-          notesText: state.notesText,
-          notesCursorPosition: state.notesCursorPosition,
         },
       };
-      const nextState =
-        savedStates[nextIndex] ||
-        initialQuestionState(action.questions[nextIndex]);
+      const nextState = savedStates[nextIndex] || initialQuestionState();
       return {
         ...state,
         currentQuestionIndex: nextIndex,
         ...nextState,
-        isEditingNotes: false,
         savedStates,
       };
     }
@@ -389,62 +333,6 @@ export function questionReducer(
       const options = navigableOptions(currentQuestion);
       const isMultiSelect = currentQuestion.multiSelect;
 
-      // Notes editing takes every keystroke: it is a text field, so only Enter
-      // and Esc leave it (matching Claude Code's CLI preview view).
-      if (state.isEditingNotes) {
-        if (key.return || key.escape) {
-          return { ...state, isEditingNotes: false };
-        }
-        if (key.leftArrow) {
-          return {
-            ...state,
-            notesCursorPosition: Math.max(0, state.notesCursorPosition - 1),
-          };
-        }
-        if (key.rightArrow) {
-          return {
-            ...state,
-            notesCursorPosition: Math.min(
-              state.notesText.length,
-              state.notesCursorPosition + 1,
-            ),
-          };
-        }
-        if (key.backspace || key.delete) {
-          if (state.notesCursorPosition === 0) return state;
-          return {
-            ...state,
-            notesText:
-              state.notesText.slice(0, state.notesCursorPosition - 1) +
-              state.notesText.slice(state.notesCursorPosition),
-            notesCursorPosition: state.notesCursorPosition - 1,
-          };
-        }
-        if (input && !key.ctrl && !key.meta) {
-          const sanitized = input.replace(/\r\n?|\n/g, " ");
-          return {
-            ...state,
-            notesText:
-              state.notesText.slice(0, state.notesCursorPosition) +
-              sanitized +
-              state.notesText.slice(state.notesCursorPosition),
-            notesCursorPosition: state.notesCursorPosition + sanitized.length,
-          };
-        }
-        return state;
-      }
-
-      // `n` opens the notes field on a preview question. Every other letter is
-      // inert here, so it cannot collide with navigation.
-      if (
-        input === "n" &&
-        !key.ctrl &&
-        !key.meta &&
-        isPreviewQuestion(currentQuestion)
-      ) {
-        return { ...state, isEditingNotes: true };
-      }
-
       if (key.return) {
         return commitAnswer(state, questions, currentQuestion, options);
       }
@@ -490,23 +378,18 @@ export function questionReducer(
           ...state.savedStates,
           [state.currentQuestionIndex]: currentSave(state),
         };
-        const nextState =
-          savedStates[nextIndex] || initialQuestionState(questions[nextIndex]);
+        const nextState = savedStates[nextIndex] || initialQuestionState();
         return {
           ...state,
           currentQuestionIndex: nextIndex,
           ...nextState,
-          isEditingNotes: false,
           savedStates,
         };
       }
 
-      // Text editing on the "Other" row. Preview questions have no Other row,
-      // so their last row is a plain option and never enters this branch.
-      if (
-        !isPreviewQuestion(currentQuestion) &&
-        state.selectedOptionIndex === options.length - 1
-      ) {
+      // Text editing on the "Other" row (the last row of every question,
+      // preview questions included).
+      if (state.selectedOptionIndex === options.length - 1) {
         if (key.leftArrow) {
           return {
             ...state,

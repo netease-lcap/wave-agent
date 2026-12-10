@@ -2,16 +2,14 @@ import { describe, it, expect } from "vitest";
 import type { Key } from "ink";
 import {
   initialQuestionState,
-  NOTES_ONLY_ANSWER,
   questionReducer,
   type QuestionAction,
   type QuestionState,
 } from "../../src/reducers/questionReducer.js";
 
 /**
- * Starting state of a plain (non-preview) list: its first row is focused, so
- * Enter answers it without touching an arrow key. Preview questions start at
- * `-1` instead — see `initialQuestionState`.
+ * Starting state: every question (preview or not) has its first row focused, so
+ * Enter answers it without touching an arrow key — see `initialQuestionState`.
  */
 const initialState: QuestionState = {
   currentQuestionIndex: 0,
@@ -20,20 +18,14 @@ const initialState: QuestionState = {
   userAnswers: {},
   otherText: "",
   otherCursorPosition: 0,
-  notesText: "",
-  notesCursorPosition: 0,
-  isEditingNotes: false,
   savedStates: {},
   decision: null,
 };
 
-/** The same state for a preview question: nothing is focused yet. */
+/** The same state for a preview question. */
 const previewInitialState: QuestionState = {
   ...initialState,
-  ...initialQuestionState({
-    question: "Which layout?",
-    options: [{ label: "A", preview: "```\n+---+\n```" }],
-  }),
+  ...initialQuestionState(),
 };
 
 const mockQuestions = [
@@ -146,8 +138,6 @@ describe("questionReducer", () => {
             selectedOptionIndices: new Set<number>(),
             otherText: "",
             otherCursorPosition: 0,
-            notesText: "",
-            notesCursorPosition: 0,
           },
         },
       };
@@ -196,7 +186,7 @@ describe("questionReducer", () => {
       expect(result).toBe(initialState);
     });
 
-    it("should start a never-visited preview question with nothing focused", () => {
+    it("should start a never-visited preview question with its first row focused", () => {
       const questions = [
         { question: "Q1", options: [{ label: "A" }] },
         { question: "Q2", options: [{ label: "B", preview: "预览 B" }] },
@@ -207,7 +197,7 @@ describe("questionReducer", () => {
         questions,
       });
       expect(result.currentQuestionIndex).toBe(1);
-      expect(result.selectedOptionIndex).toBe(-1);
+      expect(result.selectedOptionIndex).toBe(0);
     });
 
     it("should keep the focus the user left on an already visited question", () => {
@@ -449,8 +439,6 @@ describe("questionReducer", () => {
             selectedOptionIndices: new Set<number>(),
             otherText: "",
             otherCursorPosition: 0,
-            notesText: "",
-            notesCursorPosition: 0,
           },
         },
       };
@@ -531,9 +519,9 @@ describe("questionReducer", () => {
       });
     });
 
-    it("submits from the last question even when an earlier one is unanswered", () => {
-      // Start at Q2, answer Q2, but Q1 was never answered: the submission is no
-      // longer blocked, the unanswered question is simply left out.
+    it("does not submit while an earlier question is still unanswered", () => {
+      // Start at Q2, answer Q2, but Q1 was never answered: the decision must not
+      // go out — missing answers are no longer silently dropped.
       const state: QuestionState = {
         ...initialState,
         currentQuestionIndex: 1,
@@ -547,13 +535,10 @@ describe("questionReducer", () => {
         isMultiSelect: false,
         questions: mockQuestions,
       });
-      expect(result.decision).toEqual({
-        behavior: "allow",
-        message: JSON.stringify({ answers: { Q2: "C" } }),
-      });
+      expect(result.decision).toBeNull();
     });
 
-    it("submits the last question with nothing answered at all", () => {
+    it("does not submit the last question when nothing is answered", () => {
       const questions = [{ question: "Q1", options: [{ label: "A" }] }];
       const state: QuestionState = {
         ...initialState,
@@ -566,13 +551,10 @@ describe("questionReducer", () => {
         isMultiSelect: false,
         questions,
       });
-      expect(result.decision).toEqual({
-        behavior: "allow",
-        message: JSON.stringify({ answers: {} }),
-      });
+      expect(result.decision).toBeNull();
     });
 
-    it("omits a multi-select question where nothing was checked", () => {
+    it("does not submit a multi-select question where nothing was checked", () => {
       const questions = [
         { question: "Q1", options: [{ label: "A" }], multiSelect: true },
       ];
@@ -583,10 +565,7 @@ describe("questionReducer", () => {
         isMultiSelect: true,
         questions,
       });
-      expect(result.decision).toEqual({
-        behavior: "allow",
-        message: JSON.stringify({ answers: {} }),
-      });
+      expect(result.decision).toBeNull();
     });
   });
 
@@ -628,11 +607,8 @@ describe("questionReducer", () => {
         questions,
       });
 
-    it("starts with nothing focused, and either arrow key focuses the first option", () => {
-      expect(previewInitialState.selectedOptionIndex).toBe(-1);
-      expect(
-        press(previewInitialState, "", { downArrow: true }).selectedOptionIndex,
-      ).toBe(0);
+    it("starts with the first option focused", () => {
+      expect(previewInitialState.selectedOptionIndex).toBe(0);
       expect(
         press(previewInitialState, "", { upArrow: true }).selectedOptionIndex,
       ).toBe(0);
@@ -643,104 +619,45 @@ describe("questionReducer", () => {
       const questions: Questions = [
         { question: "Q1", options: [{ label: "A" }, { label: "B" }] },
       ];
-      expect(initialQuestionState(questions[0]).selectedOptionIndex).toBe(0);
+      expect(initialQuestionState().selectedOptionIndex).toBe(0);
       const result = press(initialState, "", { return: true }, questions);
       expect(JSON.parse(result.decision!.message!)).toEqual({
         answers: { Q1: "A" },
       });
     });
 
-    it("starts a never-visited preview question with nothing focused when tabbing", () => {
+    it("starts a never-visited preview question with its first row focused when tabbing", () => {
       const questions: Questions = [
         { question: "Q1", options: [{ label: "A" }] },
         { question: "Q2", options: [{ label: "B", preview: "预览 B" }] },
       ];
       const state = press(initialState, "", { tab: true }, questions);
       expect(state.currentQuestionIndex).toBe(1);
-      expect(state.selectedOptionIndex).toBe(-1);
+      expect(state.selectedOptionIndex).toBe(0);
     });
 
-    it("stops at the last real option instead of an Other row", () => {
-      const focused = press(previewInitialState, "", { downArrow: true });
-      expect(focused.selectedOptionIndex).toBe(0);
-      const last = press(focused, "", { downArrow: true });
-      expect(last.selectedOptionIndex).toBe(1);
-      const past = press(last, "", { downArrow: true });
-      expect(past.selectedOptionIndex).toBe(1);
+    it("stops at the Other row (preview questions keep it too)", () => {
+      // previewQuestions has two options, so Other is the third row.
+      const onB = press(previewInitialState, "", { downArrow: true });
+      const onOther = press(onB, "", { downArrow: true });
+      expect(onOther.selectedOptionIndex).toBe(2);
+      const past = press(onOther, "", { downArrow: true });
+      expect(past.selectedOptionIndex).toBe(2);
     });
 
     it("submits the focused option with its preview as an annotation", () => {
-      const focused = press(previewInitialState, "", { downArrow: true });
-      const result = press(focused, "", { return: true });
+      const result = press(previewInitialState, "", { return: true });
       expect(JSON.parse(result.decision!.message!)).toEqual({
         answers: { "Which layout?": "A" },
         annotations: { "Which layout?": { preview: optionPreviewA } },
       });
     });
 
-    it("submits an empty answers map when nothing is focused and no notes were typed", () => {
-      const result = press(previewInitialState, "", { return: true });
-      expect(JSON.parse(result.decision!.message!)).toEqual({ answers: {} });
-    });
-
-    it("submits the notes alone as the (notes only) sentinel", () => {
-      let state = press(previewInitialState, "n", {});
-      expect(state.isEditingNotes).toBe(true);
-      state = press(state, "only notes", {});
-      // Enter leaves the notes field, the next one submits.
-      state = press(state, "", { return: true });
-      expect(state.decision).toBeNull();
-      state = press(state, "", { return: true });
-      expect(JSON.parse(state.decision!.message!)).toEqual({
-        answers: { "Which layout?": NOTES_ONLY_ANSWER },
-        annotations: { "Which layout?": { notes: "only notes" } },
-      });
-    });
-
-    it("treats the notes alone as an answer when advancing to the next question", () => {
-      const questions: Questions = [
-        ...previewQuestions,
-        { question: "After", options: [{ label: "X" }] },
-      ];
-      let state = press(previewInitialState, "n", {}, questions);
-      state = press(state, "just notes", {}, questions);
-      state = press(state, "", { return: true }, questions); // leave notes
-      state = press(state, "", { return: true }, questions); // advance
-      expect(state.currentQuestionIndex).toBe(1);
-      expect(state.userAnswers["Which layout?"]).toBe(NOTES_ONLY_ANSWER);
-    });
-
-    it("collects notes typed after pressing n and sends them with the answer", () => {
-      let state = press(previewInitialState, "", { downArrow: true });
-      state = press(state, "n", {});
-      expect(state.isEditingNotes).toBe(true);
-
-      state = press(state, "wider", {});
-      expect(state.notesText).toBe("wider");
-      // Enter leaves the notes field, it does not submit the question yet.
-      state = press(state, "", { return: true });
-      expect(state.isEditingNotes).toBe(false);
-      expect(state.decision).toBeNull();
-
-      state = press(state, "", { return: true });
-      expect(JSON.parse(state.decision!.message!)).toEqual({
-        answers: { "Which layout?": "A" },
-        annotations: {
-          "Which layout?": { preview: optionPreviewA, notes: "wider" },
-        },
-      });
-    });
-
-    it("leaves the notes field on Esc without cancelling", () => {
-      const state = press(press(previewInitialState, "n", {}), "", {
-        escape: true,
-      });
-      expect(state.isEditingNotes).toBe(false);
-    });
-
-    it("ignores n on a question whose options carry no preview", () => {
-      const result = press(initialState, "n", {}, mockQuestions);
-      expect(result.isEditingNotes).toBe(false);
+    it("does not submit while the focused Other row is empty", () => {
+      const onB = press(previewInitialState, "", { downArrow: true });
+      const onOther = press(onB, "", { downArrow: true });
+      const result = press(onOther, "", { return: true });
+      expect(result.decision).toBeNull();
     });
 
     it("keeps the Other row when every preview is blank", () => {

@@ -83,14 +83,6 @@ const optionPreview = (option: { preview?: string }): string =>
   typeof option.preview === "string" ? option.preview : "";
 
 /**
- * 预览态「只写了备注、一个选项都没选」时答案位置上的哨兵值（与 CC 2.1.327 的
- * `"(notes only)"` 同形）。备注本身就算一份有效答案，这里给模型一个明确的
- * 「未选选项」标记，而不是空串 —— 空串读起来像「答了但内容为空」
- * （spec `ask-user-tool.md`「选项预览与备注」场景 9 / 10）。
- */
-const NOTES_ONLY_ANSWER = "(notes only)";
-
-/**
  * Whether this question switches to the preview layout: single-select only, and
  * only when at least one option carries a non-blank preview. A question whose
  * previews are all empty/whitespace stays a plain list (spec
@@ -271,8 +263,6 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
   // 走而不是跟着选中走 —— 用户要在没定下来之前就来回比较。切题时重置为该题
   // 默认聚焦项。
   const [previewFocusIndex, setPreviewFocusIndex] = useState(0);
-  // 预览态下「其他」被一行备注取代，按题干存（与 otherInputs 同构，切题不丢）。
-  const [notesInputs, setNotesInputs] = useState<Record<string, string>>({});
 
   // 「提供反馈」= 带反馈的拒绝：shell / Write / Edit / MCP / 计划审批卡都有这一颗
   // （#3383 之前的形态，2026-12-09 回滚回来）。点开换成一格意见输入，提交时把意见
@@ -595,6 +585,39 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
     ],
   );
 
+  const isQuestionAnswered = useCallback(
+    (index: number): boolean => {
+      if (confirmation.toolName !== ASK_USER_QUESTION_TOOL_NAME) return true;
+      const questions = (
+        confirmation.toolInput as unknown as AskUserQuestionInput
+      ).questions;
+      const q = questions[index];
+      if (!q) return true;
+      const answer = answers[q.question];
+      const other = otherInputs[q.question];
+      if (q.multiSelect) {
+        return (
+          (Array.isArray(answer) && answer.length > 0) ||
+          (otherSelected[q.question] && !!other && !!other.trim())
+        );
+      }
+      return (
+        !!(answer && answer !== "__other__") ||
+        (answer === "__other__" && !!other && !!other.trim())
+      );
+    },
+    [confirmation, answers, otherInputs, otherSelected],
+  );
+
+  /** 未答题数：唯一用途是「未答完 ⇒ 主按钮禁用」（场景 7），口径与进度条一致。 */
+  const unansweredCount = useCallback((): number => {
+    if (confirmation.toolName !== ASK_USER_QUESTION_TOOL_NAME) return 0;
+    const questions = (
+      confirmation.toolInput as unknown as AskUserQuestionInput
+    ).questions;
+    return questions.filter((_, i) => !isQuestionAnswered(i)).length;
+  }, [confirmation, isQuestionAnswered]);
+
   const handleConfirm = useCallback(() => {
     restoreFocus();
     if (confirmation.toolName === ENTER_PLAN_MODE_TOOL_NAME) {
@@ -619,10 +642,11 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
         behavior: "allow",
       });
     } else if (confirmation.toolName === ASK_USER_QUESTION_TOOL_NAME) {
+      // 未答完不提交（场景 7）：主按钮已禁用，这里兜住 Enter / 点击两条路径。
+      if (unansweredCount() > 0) return;
       // Combine selected options and "Other" inputs
       const finalAnswers: Record<string, string | string[]> = { ...answers };
-      const annotations: Record<string, { preview?: string; notes?: string }> =
-        {};
+      const annotations: Record<string, { preview?: string }> = {};
       const questions = (
         confirmation.toolInput as unknown as AskUserQuestionInput
       ).questions;
@@ -641,7 +665,8 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
           ) {
             finalAnswers[qKey] = [...current, otherVal];
           }
-          // 一个都没勾 = 没答：整条省略，别把空数组当答案交给模型。
+          // 兜底（上面的闸门已挡住未答完的提交）：一个都没勾 = 没答，整条省略，
+          // 别把空数组当答案交给模型。
           const merged = (finalAnswers[qKey] as string[]) || [];
           if (merged.length === 0) delete finalAnswers[qKey];
         } else if (finalAnswers[qKey] === "__other__") {
@@ -655,28 +680,15 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
           }
         }
 
-        // 预览态：把选中项的预览全文与备注随答案一起回传，模型拿到的不是一个
-        // 光秃秃的标签（ask-user-tool.md「选项预览与备注」场景 9 / 10）。空预览 /
-        // 空备注不进 annotations，避免给模型塞无内容的骨架。
+        // 预览态：把选中项的预览全文随答案一起回传，模型拿到的不是一个光秃秃的
+        // 标签（ask-user-tool.md「选项预览」场景 10）。空预览不进 annotations；选
+        // 「其他」时没有预览可带，答案就是用户输入的文本。
         if (!questionHasPreview(q)) return;
-        const notes = (notesInputs[qKey] || "").trim();
         const answer = finalAnswers[qKey];
         const label = typeof answer === "string" ? answer : "";
         const selected = q.options.find((o) => o.label === label);
-        // 备注本身就是一种有效答案：没选选项、只写了备注时答案位置写哨兵值，
-        // 备注进 annotations。
-        if (!selected && !label && notes) {
-          finalAnswers[qKey] = NOTES_ONLY_ANSWER;
-          annotations[qKey] = { notes };
-          return;
-        }
         const preview = selected ? optionPreview(selected) : "";
-        if (preview.trim() || notes) {
-          annotations[qKey] = {
-            ...(preview.trim() ? { preview } : {}),
-            ...(notes ? { notes } : {}),
-          };
-        }
+        if (preview.trim()) annotations[qKey] = { preview };
       });
 
       onConfirm(confirmation.confirmationId, {
@@ -695,8 +707,8 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
     answers,
     otherInputs,
     otherSelected,
-    notesInputs,
     restoreFocus,
+    unansweredCount,
   ]);
 
   const handleAutoConfirm = useCallback(() => {
@@ -821,9 +833,11 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
     // 预览态：单选 + 至少一个选项带非空白 preview。多选题目一律忽略 preview
     // （ask-user-tool.md「选项预览与备注」场景 1）。
     const isPreviewQuestion = questionHasPreview(q);
-    // 预览跟焦点走 —— 用户还没选定就要能来回比较（场景 6）。
+    // 预览跟焦点走 —— 用户还没选定就要能来回比较（场景 6）。焦点落在「其他」
+    // 上时 previewFocusIndex 指向 `options.length`，这里取到 undefined ⇒ 空串，
+    // 面板走「这个选项没有预览」占位，不再沿用上一个选项的预览。
     const activePreview = isPreviewQuestion
-      ? optionPreview(q.options[previewFocusIndex] ?? q.options[0])
+      ? optionPreview(q.options[previewFocusIndex] ?? {})
       : "";
     // 面板高度上限按整题最长预览算（同一题内换选项不高不矮），见 previewPanelLines。
     const previewLines = isPreviewQuestion ? previewPanelLines(q) : 0;
@@ -899,8 +913,8 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
                   }
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
-                      // Enter 与「提交回答」等价（按钮恒可点，未答完也提交，
-                      // 未答的题整条省略），但不改变选中状态（不把 Enter 当作
+                      // Enter 与「提交回答」等价（未答完不提交，闸门在
+                      // handleConfirm），但不改变选中状态（不把 Enter 当作
                       // 选中键）。
                       e.preventDefault();
                       handleConfirm();
@@ -960,114 +974,123 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
                   )}
                 </label>
               ))}
-              {!isPreviewQuestion &&
-                (() => {
-                  const isOtherChecked = q.multiSelect
-                    ? !!otherSelected[q.question]
-                    : answers[q.question] === "__other__";
-                  return (
-                    <label
-                      data-option-index="other"
-                      className={`option-item other-option ${
-                        isOtherChecked ? "selected" : ""
-                      }`}
-                      tabIndex={0}
-                      onKeyDown={(e) => {
-                        // The Other textarea stopPropagation's its own keys, so
-                        // keydown here always originates from the label itself.
-                        if (e.key === "Enter") {
-                          // Enter 与「提交回答」等价（与普通选项一致，未答完也
-                          // 提交），不负责选中「其他」。
-                          e.preventDefault();
-                          handleConfirm();
-                        } else if (e.key === " ") {
-                          e.preventDefault();
-                          if (q.multiSelect) {
-                            setOtherSelected((prev) => ({
-                              ...prev,
-                              [q.question]: !prev[q.question],
-                            }));
-                          } else {
-                            setAnswers((prev) => ({
-                              ...prev,
-                              [q.question]: "__other__",
-                            }));
-                          }
+              {(() => {
+                const isOtherChecked = q.multiSelect
+                  ? !!otherSelected[q.question]
+                  : answers[q.question] === "__other__";
+                return (
+                  <label
+                    data-option-index="other"
+                    className={`option-item other-option ${
+                      isOtherChecked ? "selected" : ""
+                    }`}
+                    tabIndex={0}
+                    // 预览题也保留「其他」；焦点落到它上面时预览面板显示占位
+                    // （「其他」没有 preview），见 ask-user-tool.md「预览态与
+                    // 『其他』的关系」。
+                    onFocus={
+                      isPreviewQuestion
+                        ? () => setPreviewFocusIndex(q.options.length)
+                        : undefined
+                    }
+                    onMouseEnter={
+                      isPreviewQuestion
+                        ? () => setPreviewFocusIndex(q.options.length)
+                        : undefined
+                    }
+                    onKeyDown={(e) => {
+                      // The Other textarea stopPropagation's its own keys, so
+                      // keydown here always originates from the label itself.
+                      if (e.key === "Enter") {
+                        // Enter 与「提交回答」等价（与普通选项一致，未答完
+                        // 不提交），不负责选中「其他」。
+                        e.preventDefault();
+                        handleConfirm();
+                      } else if (e.key === " ") {
+                        e.preventDefault();
+                        if (q.multiSelect) {
+                          setOtherSelected((prev) => ({
+                            ...prev,
+                            [q.question]: !prev[q.question],
+                          }));
+                        } else {
+                          setAnswers((prev) => ({
+                            ...prev,
+                            [q.question]: "__other__",
+                          }));
+                        }
+                      }
+                    }}
+                  >
+                    <input
+                      type={q.multiSelect ? "checkbox" : "radio"}
+                      name={`question-${currentQuestionIndex}`}
+                      className="option-input-hidden"
+                      tabIndex={-1}
+                      checked={isOtherChecked}
+                      onChange={(e) => {
+                        if (q.multiSelect) {
+                          setOtherSelected((prev) => ({
+                            ...prev,
+                            [q.question]: e.target.checked,
+                          }));
+                        } else {
+                          setAnswers((prev) => ({
+                            ...prev,
+                            [q.question]: "__other__",
+                          }));
                         }
                       }}
-                    >
-                      <input
-                        type={q.multiSelect ? "checkbox" : "radio"}
-                        name={`question-${currentQuestionIndex}`}
-                        className="option-input-hidden"
-                        tabIndex={-1}
-                        checked={isOtherChecked}
-                        onChange={(e) => {
-                          if (q.multiSelect) {
-                            setOtherSelected((prev) => ({
-                              ...prev,
-                              [q.question]: e.target.checked,
-                            }));
-                          } else {
-                            setAnswers((prev) => ({
-                              ...prev,
-                              [q.question]: "__other__",
-                            }));
-                          }
-                        }}
-                      />
-                      <div className="option-row">
-                        <div className="option-indicator">
-                          <OptionIndicator
-                            multiSelect={!!q.multiSelect}
-                            checked={isOtherChecked}
-                          />
-                        </div>
-                        <div className="option-label">其他</div>
+                    />
+                    <div className="option-row">
+                      <div className="option-indicator">
+                        <OptionIndicator
+                          multiSelect={!!q.multiSelect}
+                          checked={isOtherChecked}
+                        />
                       </div>
-                      {isOtherChecked ? (
-                        <div className="option-other-body">
-                          <textarea
-                            className="other-text-input"
-                            placeholder="输入自定义回答..."
-                            value={otherInputs[q.question] || ""}
-                            ref={otherInputRef}
-                            onChange={(e) => {
-                              handleOtherInputChange(
-                                q.question,
-                                e.target.value,
-                              );
-                            }}
-                            onKeyDown={(e) => {
-                              // Inside the textarea every key is text editing;
-                              // keep it from reaching dialog-level shortcuts
-                              // (matches Claude's IDE/desktop AskUserQuestion).
-                              if (!e.metaKey && !e.ctrlKey) e.stopPropagation();
-                              if (e.key === "Enter" && !e.shiftKey) {
-                                if (e.nativeEvent.isComposing) return;
-                                e.preventDefault();
-                                // Enter 与「提交回答」等价：未答的题不阻塞提交
-                                // （整条省略），它也从不让输入框跳到下一题（见
-                                //「多问题循环轮播」spec）。
-                                const applyBtn =
-                                  dialogRef.current?.querySelector<HTMLButtonElement>(
-                                    ".confirmation-btn-apply",
-                                  );
-                                if (applyBtn && !applyBtn.disabled) {
-                                  applyBtn.click();
-                                }
+                      <div className="option-label">其他</div>
+                    </div>
+                    {isOtherChecked ? (
+                      <div className="option-other-body">
+                        <textarea
+                          className="other-text-input"
+                          placeholder="输入自定义回答..."
+                          value={otherInputs[q.question] || ""}
+                          ref={otherInputRef}
+                          onChange={(e) => {
+                            handleOtherInputChange(q.question, e.target.value);
+                          }}
+                          onKeyDown={(e) => {
+                            // Inside the textarea every key is text editing;
+                            // keep it from reaching dialog-level shortcuts
+                            // (matches Claude's IDE/desktop AskUserQuestion).
+                            if (!e.metaKey && !e.ctrlKey) e.stopPropagation();
+                            if (e.key === "Enter" && !e.shiftKey) {
+                              if (e.nativeEvent.isComposing) return;
+                              e.preventDefault();
+                              // Enter 与「提交回答」等价：主按钮未答完时禁用，
+                              // 这里跟着不提交（下方已判 disabled）。它也从不让
+                              // 输入框跳到下一题（见「多问题循环轮播」spec）。
+                              const applyBtn =
+                                dialogRef.current?.querySelector<HTMLButtonElement>(
+                                  ".confirmation-btn-apply",
+                                );
+                              if (applyBtn && !applyBtn.disabled) {
+                                applyBtn.click();
                               }
-                            }}
-                          />
-                        </div>
-                      ) : (
-                        <div className="option-description">
-                          输入自定义回答...
-                        </div>
-                      )}
-                    </label>
-                  );
-                })()}
+                            }
+                          }}
+                        />
+                      </div>
+                    ) : (
+                      <div className="option-description">
+                        输入自定义回答...
+                      </div>
+                    )}
+                  </label>
+                );
+              })()}
             </div>
             {isPreviewQuestion && (
               <div
@@ -1096,39 +1119,6 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
               </div>
             )}
           </div>
-          {isPreviewQuestion && (
-            <div className="option-notes">
-              <div className="option-notes-label">备注</div>
-              <textarea
-                className="other-text-input"
-                placeholder="可选，补充说明..."
-                aria-label="备注"
-                value={notesInputs[q.question] || ""}
-                onChange={(e) =>
-                  setNotesInputs((prev) => ({
-                    ...prev,
-                    [q.question]: e.target.value,
-                  }))
-                }
-                onKeyDown={(e) => {
-                  // 与「其他」输入框同一套按键语义：内部按键不冒泡到弹窗级
-                  // 快捷键，Enter 与「提交回答」等价（未答的题不阻塞提交）。
-                  if (!e.metaKey && !e.ctrlKey) e.stopPropagation();
-                  if (e.key === "Enter" && !e.shiftKey) {
-                    if (e.nativeEvent.isComposing) return;
-                    e.preventDefault();
-                    const applyBtn =
-                      dialogRef.current?.querySelector<HTMLButtonElement>(
-                        ".confirmation-btn-apply",
-                      );
-                    if (applyBtn && !applyBtn.disabled) {
-                      applyBtn.click();
-                    }
-                  }
-                }}
-              />
-            </div>
-          )}
         </div>
       </div>
     );
@@ -1146,8 +1136,10 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
     ).questions;
     if (!questions || questions.length === 0) return null;
     const multi = questions.length > 1;
-    // 未答不再禁用主按钮，改由按钮旁这行提示表达（场景 7）。
-    const unanswered = unansweredCount();
+    // 未答完时主按钮禁用（场景 7）：「其他」回来之后「以上都不是」有了出口，
+    // 不再需要「未答也能提交」那把逃生梯。禁用的状态本身就说清了差什么，
+    // 不再另挂「还有 N 题未答」旁注。
+    const canSubmit = unansweredCount() === 0;
     return (
       <div className="question-navigation">
         {multi && (
@@ -1182,63 +1174,16 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
           type="button"
           className="confirmation-btn confirmation-btn-apply"
           onClick={handleConfirm}
+          disabled={!canSubmit}
         >
           <span className="btn-text">
             提交回答
             <span className="btn-enter-hint">⏎</span>
           </span>
         </button>
-        {/* 排在按钮簇之后：三按钮保持等宽相邻，提示只是贴在主按钮右侧的旁注
-            （不可聚焦，不影响 Tab 顺序）。 */}
-        {unanswered > 0 && (
-          <span
-            className="question-navigation-hint"
-            data-testid="question-navigation-hint"
-          >
-            还有 {unanswered} 题未答
-          </span>
-        )}
       </div>
     );
   };
-
-  const isQuestionAnswered = useCallback(
-    (index: number): boolean => {
-      if (confirmation.toolName !== ASK_USER_QUESTION_TOOL_NAME) return true;
-      const questions = (
-        confirmation.toolInput as unknown as AskUserQuestionInput
-      ).questions;
-      const q = questions[index];
-      if (!q) return true;
-      const answer = answers[q.question];
-      const other = otherInputs[q.question];
-      if (q.multiSelect) {
-        return (
-          (Array.isArray(answer) && answer.length > 0) ||
-          (otherSelected[q.question] && !!other && !!other.trim())
-        );
-      }
-      // 预览态下备注也是一份有效答案：只写备注、没选选项同样算答过
-      // （ask-user-tool.md「选项预览与备注」场景 9）。
-      if (questionHasPreview(q) && !!notesInputs[q.question]?.trim()) {
-        return true;
-      }
-      return (
-        !!(answer && answer !== "__other__") ||
-        (answer === "__other__" && !!other && !!other.trim())
-      );
-    },
-    [confirmation, answers, otherInputs, otherSelected, notesInputs],
-  );
-
-  /** 未答题数：底部「还有 N 题未答」提示用，口径与进度条 / 提交完全一致。 */
-  const unansweredCount = useCallback((): number => {
-    if (confirmation.toolName !== ASK_USER_QUESTION_TOOL_NAME) return 0;
-    const questions = (
-      confirmation.toolInput as unknown as AskUserQuestionInput
-    ).questions;
-    return questions.filter((_, i) => !isQuestionAnswered(i)).length;
-  }, [confirmation, isQuestionAnswered]);
 
   // 放宽档：顺序与旧操作条一致——跳过权限确认 → 允许本会话编辑某目录 →
   // 「是，且不再询问…」→「批准并自动接受后续修改」。它们**直接平铺在操作条里**

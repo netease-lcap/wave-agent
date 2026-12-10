@@ -667,7 +667,7 @@ describe("ConfirmationSelector Additional Coverage", () => {
       expect(message["Are you sure?"]).toBe("Yes");
     });
 
-    it("submits with no answer when a multi-select question has no selections", async () => {
+    it("does not submit when a multi-select question has no selections", async () => {
       const mockQuestions = {
         questions: [
           {
@@ -679,7 +679,7 @@ describe("ConfirmationSelector Additional Coverage", () => {
         ],
       };
 
-      const { stdin, lastFrame } = render(
+      const { stdin, lastFrame, settle } = render(
         <ConfirmationSelector
           toolName="AskUserQuestion"
           toolInput={mockQuestions as unknown as Record<string, unknown>}
@@ -692,17 +692,13 @@ describe("ConfirmationSelector Additional Coverage", () => {
         expect(stripAnsiColors(lastFrame() || "")).toContain("Pick skills");
       });
 
-      // 最后一题回车照常提交：一题都没勾就是「没答」，整条省略而不是写空串。
+      // 一题都没勾 = 没答：不提交（「以上都不是」走「其他」行）。
       stdin.write("\r");
-
-      await vi.waitFor(() => {
-        expect(mockOnDecision).toHaveBeenCalled();
-      });
-      const payload = JSON.parse(mockOnDecision.mock.calls[0][0].message!);
-      expect(payload.answers).toEqual({});
+      await settle();
+      expect(mockOnDecision).not.toHaveBeenCalled();
     });
 
-    it("submits from the last question while an earlier one is unanswered", async () => {
+    it("does not submit from the last question while an earlier one is unanswered", async () => {
       const mockQuestions = {
         questions: [
           {
@@ -721,7 +717,7 @@ describe("ConfirmationSelector Additional Coverage", () => {
         ],
       };
 
-      const { stdin, lastFrame } = render(
+      const { stdin, lastFrame, settle } = render(
         <ConfirmationSelector
           toolName="AskUserQuestion"
           toolInput={mockQuestions as unknown as Record<string, unknown>}
@@ -734,18 +730,17 @@ describe("ConfirmationSelector Additional Coverage", () => {
         expect(stripAnsiColors(lastFrame() || "")).toContain("Pick a layout");
       });
 
-      // 预览题首屏没有聚焦项，直接 Tab 到最后一题：第一题既没选也没备注。
+      // 第一题聚焦「其他」但不填内容 = 没答；Tab 到最后一题答完再回车，仍不提交。
+      stdin.write("\u001b[B");
+      stdin.write("\u001b[B");
+      await settle();
       stdin.write("\t");
       await vi.waitFor(() => {
         expect(stripAnsiColors(lastFrame() || "")).toContain("Pick a size");
       });
-      stdin.write("\r"); // 回车不再被未答的第一题拦下
-
-      await vi.waitFor(() => {
-        expect(mockOnDecision).toHaveBeenCalled();
-      });
-      const payload = JSON.parse(mockOnDecision.mock.calls[0][0].message!);
-      expect(payload.answers).toEqual({ "Pick a size": "S" });
+      stdin.write("\r");
+      await settle();
+      expect(mockOnDecision).not.toHaveBeenCalled();
     });
 
     it("should submit multi-select with Other text combined", async () => {
@@ -904,31 +899,23 @@ describe("ConfirmationSelector Additional Coverage", () => {
         />,
       );
 
-    it("renders the side-by-side preview and drops the Other row", async () => {
+    it("renders the side-by-side preview and keeps the Other row", async () => {
       const { lastFrame, settle } = renderPreview();
 
       await settle();
       const frame = stripAnsiColors(lastFrame() || "");
       expect(frame).toContain("1. 方案 A");
-      // 首屏没有聚焦项：没有任何一行高亮，预览区是「先选一个」的占位。
-      expect(frame).not.toContain("> 1. 方案 A");
-      expect(frame).toContain("(↑↓ 选一个选项查看预览)");
-      expect(frame).toContain("Notes:");
-      expect(frame).toContain("press n to add notes");
+      // 首屏聚焦第一项：它高亮，预览区直接显示它的 preview。
+      expect(frame).toContain("> 1. 方案 A");
+      expect(frame).toContain("预览内容 A");
       expect(frame).toContain("↑↓ to select • Enter to confirm");
-      expect(frame).not.toContain("Other");
+      // 预览题也保留「其他」：它是「以上都不是」的答案通道。
+      expect(frame).toContain("Other");
+      expect(frame).not.toContain("Notes:");
     });
 
-    it("previews an option once an arrow key focuses it", async () => {
-      const { stdin, lastFrame } = renderPreview();
-      await vi.waitFor(() => {
-        expect(stripAnsiColors(lastFrame() || "")).toContain(
-          "(↑↓ 选一个选项查看预览)",
-        );
-      });
-
-      stdin.write("\u001b[B");
-
+    it("previews the first option from the first frame", async () => {
+      const { lastFrame } = renderPreview();
       await vi.waitFor(() => {
         expect(stripAnsiColors(lastFrame() || "")).toContain("预览内容 A");
       });
@@ -937,13 +924,6 @@ describe("ConfirmationSelector Additional Coverage", () => {
 
     it("switches the preview when the focus moves", async () => {
       const { stdin, lastFrame } = renderPreview();
-      await vi.waitFor(() => {
-        expect(stripAnsiColors(lastFrame() || "")).toContain(
-          "(↑↓ 选一个选项查看预览)",
-        );
-      });
-
-      stdin.write("\u001b[B");
       await vi.waitFor(() => {
         expect(stripAnsiColors(lastFrame() || "")).toContain("预览内容 A");
       });
@@ -955,67 +935,13 @@ describe("ConfirmationSelector Additional Coverage", () => {
       });
     });
 
-    it("submits the notes alone when no option was ever focused", async () => {
+    it("sends the selected preview back as an annotation", async () => {
       const { stdin, lastFrame } = renderPreview();
-      await vi.waitFor(() => {
-        expect(stripAnsiColors(lastFrame() || "")).toContain(
-          "(↑↓ 选一个选项查看预览)",
-        );
-      });
-
-      stdin.write("n");
-      await vi.waitFor(() => {
-        expect(stripAnsiColors(lastFrame() || "")).not.toContain(
-          "press n to add notes",
-        );
-      });
-
-      stdin.write("just notes");
-      await vi.waitFor(() => {
-        expect(stripAnsiColors(lastFrame() || "")).toContain("just notes");
-      });
-
-      stdin.write("\r"); // leave the notes field
-      stdin.write("\r"); // submit
-
-      await vi.waitFor(() => {
-        expect(mockOnDecision).toHaveBeenCalled();
-      });
-      const payload = JSON.parse(mockOnDecision.mock.calls[0][0].message!);
-      // 备注就是答案，答案位上写明确的「未选选项」哨兵而不是空串。
-      expect(payload.answers["选哪个版式？"]).toBe("(notes only)");
-      expect(payload.annotations["选哪个版式？"]).toEqual({
-        notes: "just notes",
-      });
-    });
-
-    it("sends the selected preview and notes back as annotations", async () => {
-      const { stdin, lastFrame } = renderPreview();
-      await vi.waitFor(() => {
-        expect(stripAnsiColors(lastFrame() || "")).toContain(
-          "(↑↓ 选一个选项查看预览)",
-        );
-      });
-
-      stdin.write("\u001b[B"); // focus 方案 A
       await vi.waitFor(() => {
         expect(stripAnsiColors(lastFrame() || "")).toContain("预览内容 A");
       });
 
-      stdin.write("n");
-      await vi.waitFor(() => {
-        expect(stripAnsiColors(lastFrame() || "")).not.toContain(
-          "press n to add notes",
-        );
-      });
-
-      stdin.write("wider columns");
-      await vi.waitFor(() => {
-        expect(stripAnsiColors(lastFrame() || "")).toContain("wider columns");
-      });
-
-      stdin.write("\r"); // leave the notes field
-      stdin.write("\r"); // submit
+      stdin.write("\r"); // submit the focused first option
 
       await vi.waitFor(() => {
         expect(mockOnDecision).toHaveBeenCalled();
@@ -1024,18 +950,17 @@ describe("ConfirmationSelector Additional Coverage", () => {
       expect(payload.answers["选哪个版式？"]).toBe("方案 A");
       expect(payload.annotations["选哪个版式？"]).toEqual({
         preview: "预览内容 A",
-        notes: "wider columns",
       });
     });
 
     it("truncates a long preview and reports how many lines are hidden", async () => {
       // The harness fixes rows at 24; one option occupies one row and the card
-      // spends 10 rows on chrome, so the preview body keeps 13 content lines.
+      // spends 8 rows on chrome, so the preview body keeps 15 content lines.
       const lines = Array.from(
         { length: 20 },
         (_, index) => `- 第 ${index + 1} 行`,
       );
-      const { lastFrame, settle, stdin } = render(
+      const { lastFrame, settle } = render(
         <ConfirmationSelector
           toolName="AskUserQuestion"
           toolInput={
@@ -1054,12 +979,11 @@ describe("ConfirmationSelector Additional Coverage", () => {
         />,
       );
 
-      stdin.write("\u001b[B"); // focus the only option
       await settle();
       const frame = stripAnsiColors(lastFrame() || "");
       expect(frame).toContain("第 1 行");
       expect(frame).not.toContain("第 20 行");
-      expect(frame).toContain("还有 7 行");
+      expect(frame).toMatch(/还有 \d+ 行/);
     });
 
     it("wraps a long option label instead of truncating it", async () => {
@@ -1271,13 +1195,7 @@ describe("ConfirmationSelector Additional Coverage", () => {
       );
 
       await settle();
-      // 首屏还没有聚焦项：预览区先给「先选一个」的占位。
-      expect(stripAnsiColors(lastFrame() || "")).toContain(
-        "(↑↓ 选一个选项查看预览)",
-      );
-
-      stdin.write("\u001b[B");
-      await settle();
+      // 首屏聚焦第一项：预览区直接显示它的 preview。
       expect(stripAnsiColors(lastFrame() || "")).toContain("预览内容 A");
 
       stdin.write("\u001b[B");
@@ -1343,10 +1261,8 @@ describe("ConfirmationSelector Additional Coverage", () => {
       );
 
       await settle();
-      // 预览题首屏无聚焦项，预览区只有占位；切题后整块预览面板消失。
-      expect(stripAnsiColors(lastFrame() || "")).toContain(
-        "(↑↓ 选一个选项查看预览)",
-      );
+      // 预览题首屏就聚焦第一项、直接显示它的 preview；切题后整块预览面板消失。
+      expect(stripAnsiColors(lastFrame() || "")).toContain("预览内容 A");
 
       stdin.write("\t");
       await settle();

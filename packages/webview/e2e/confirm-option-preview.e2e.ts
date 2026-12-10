@@ -153,10 +153,9 @@ async function measure(page: import("@playwright/test").Page) {
       // 断点量的容器：.question-item（= 卡片内宽，CSS 里 container-type 挂它）
       container: geom(".question-item"),
       card: geom(".confirmation-dialog-inner"),
-      notes: geom(".option-notes"),
+      actions: geom(".question-navigation"),
       reachBottom,
       previewText: previewEl?.textContent ?? "",
-      notesVisible: !!document.querySelector(".option-notes"),
       otherVisible: !!document.querySelector(".other-option"),
     };
   });
@@ -212,12 +211,11 @@ test.describe("AskUserQuestion option preview", () => {
     expect(wide.list!.right).toBeLessThanOrEqual(wide.preview!.left + 1);
     expect(wide.preview!.width).toBeGreaterThan(0);
     expect(wide.list!.clientHeight).toBeGreaterThanOrEqual(OPTION_MIN_HEIGHT);
-    // 预览态下没有「其他」，备注常驻
-    expect(wide.otherVisible).toBe(false);
-    expect(wide.notesVisible).toBe(true);
-    // 预览自己滚（面板高度被容器夹住），不许溢出盖到备注行上、也不许把弹窗
-    // 撑破 —— 长预览按内容高度长出去时，正是这两条先坏。
-    expect(wide.preview!.bottom).toBeLessThanOrEqual(wide.notes!.top);
+    // 预览态也保留「其他」（答案通道），备注输入已移除。
+    expect(wide.otherVisible).toBe(true);
+    // 预览自己滚（面板高度被容器夹住），不许溢出盖到底部按钮栏上、也不许把
+    // 弹窗撑破 —— 长预览按内容高度长出去时，正是这两条先坏。
+    expect(wide.preview!.bottom).toBeLessThanOrEqual(wide.actions!.top);
     expect(wide.card!.scrollHeight).toBe(wide.card!.clientHeight);
 
     await webviewPage.setViewportSize(NARROW);
@@ -231,15 +229,13 @@ test.describe("AskUserQuestion option preview", () => {
     expect(narrow.preview!.top).toBeGreaterThanOrEqual(narrow.list!.bottom - 1);
     expect(narrow.preview!.width).toBeGreaterThan(0);
     expect(narrow.list!.clientHeight).toBeGreaterThanOrEqual(OPTION_MIN_HEIGHT);
-    expect(narrow.preview!.bottom).toBeLessThanOrEqual(narrow.notes!.top);
+    expect(narrow.preview!.bottom).toBeLessThanOrEqual(narrow.actions!.top);
     expect(narrow.card!.scrollHeight).toBe(narrow.card!.clientHeight);
     // 半行裁切是「按比例切高度」的产物（早前窄档选项区固定拿 45%，第二个选项的
-    // 底部越过列表盒 33px，看着像被预览面板盖住）。堆叠档让选项列表走自然高度，
-    // 两行选项都要完整可见、列表自己一格都不滚（1px 的分数取整同上）。
-    expect(narrow.optionsFullyVisible).toEqual([true, true]);
-    expect(narrow.list!.scrollHeight).toBeLessThanOrEqual(
-      narrow.list!.clientHeight + 1,
-    );
+    // 底部越过列表盒 33px，看着像被预览面板盖住）。堆叠档让选项列表走自然高度、
+    // 超出 30vh 时在列表内部滚，但每一行都不被裁成半行：两个真实选项一屏内完整
+    // 可见，第三行「其他」滚一下就到（预览面板也保留了自己那一份高度）。
+    expect(narrow.optionsFullyVisible.slice(0, 2)).toEqual([true, true]);
   });
 
   test("scrolls the long preview on its own and keeps a whole option visible", async ({
@@ -360,7 +356,6 @@ test.describe("AskUserQuestion option preview", () => {
     expect(lines).toBeGreaterThan(40);
     const capOf = (viewport: { height: number }, ratio: number) =>
       Math.min(lines * 18 + 20, viewport.height * ratio);
-    const cardCap = Math.min(WIDE.height * 0.7, 560);
 
     // 40 行长预览在焦点上：面板停在上限处、内容在面板内滚。
     const longFocus = await measure(webviewPage);
@@ -369,12 +364,12 @@ test.describe("AskUserQuestion option preview", () => {
     expect(longFocus.preview!.scrollHeight).toBeGreaterThan(
       longFocus.preview!.clientHeight,
     );
-    // 卡片跟内容走：旧封顶（`min(70vh, 560px)`）会把它钉在 560，现在内容多高就
-    // 多高 —— 这一档实测**高于** 560，正是「上限已放开」的直接证据；同时不出现
-    // 卡内滚动（高度就是「题干 + 选项 + 有上限的面板 + 备注」）。
-    expect(longFocus.card!.height).toBeGreaterThan(cardCap);
+    // 卡片跟内容走：高度就是「题干 + 选项 + 有上限的面板 + 底部按钮栏」，
+    // 不出现卡内滚动（旧封顶 `min(70vh, 560px)` 会把它钉住并让卡内滚起来）。
     expect(longFocus.card!.scrollHeight).toBe(longFocus.card!.clientHeight);
-    expect(longFocus.preview!.bottom).toBeLessThanOrEqual(longFocus.notes!.top);
+    expect(longFocus.preview!.bottom).toBeLessThanOrEqual(
+      longFocus.actions!.top,
+    );
 
     // 焦点切到只有几行的短预览：上限按**整题最长那条**算，所以面板高度不变、
     // 卡片也不变 —— 长 → 短预览不会让整张卡片突然塌下去（spec 场景 2）。
@@ -389,7 +384,7 @@ test.describe("AskUserQuestion option preview", () => {
     );
     expect(shortFocus.card!.height).toBeCloseTo(longFocus.card!.height, 0);
     expect(shortFocus.preview!.bottom).toBeLessThanOrEqual(
-      shortFocus.notes!.top,
+      shortFocus.actions!.top,
     );
 
     // 堆叠档同一套口径：面板仍被同一上限夹住，换选项高度同样不变，选项一行都不裁。
@@ -403,9 +398,9 @@ test.describe("AskUserQuestion option preview", () => {
     expect(stackedLong.preview!.height).toBeLessThanOrEqual(
       capOf(NARROW, 0.35) + 1,
     );
-    expect(stackedLong.optionsFullyVisible).toEqual([true, true]);
+    expect(stackedLong.optionsFullyVisible.slice(0, 2)).toEqual([true, true]);
     expect(stackedLong.preview!.bottom).toBeLessThanOrEqual(
-      stackedLong.notes!.top,
+      stackedLong.actions!.top,
     );
 
     await webviewPage.locator('.option-item[data-option-index="1"]').focus();
@@ -417,9 +412,9 @@ test.describe("AskUserQuestion option preview", () => {
       stackedLong.preview!.height,
       0,
     );
-    expect(stackedShort.optionsFullyVisible).toEqual([true, true]);
+    expect(stackedShort.optionsFullyVisible.slice(0, 2)).toEqual([true, true]);
     expect(stackedShort.preview!.bottom).toBeLessThanOrEqual(
-      stackedShort.notes!.top,
+      stackedShort.actions!.top,
     );
   });
 });
