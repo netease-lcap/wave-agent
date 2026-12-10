@@ -3608,7 +3608,8 @@ test("listPlugins fills in the fields a sparse plugin entry omits", async () => 
     plugins: Array<Record<string, unknown>>;
   };
 
-  // mergedEnabled 里没有该插件的 false 记录 → 视为启用（与配置合并语义一致）
+  // mergedEnabled 里没有这个插件的记录 → 与加载器同源的口径就是「没启用」
+  // （spec ecosystem/plugin A-019：加载器只在值为 true 时装载，列表不能更宽松）
   expect(result.plugins[0]).toEqual({
     id: "my-plugin@official",
     name: "my-plugin",
@@ -3617,8 +3618,9 @@ test("listPlugins fills in the fields a sparse plugin entry omits", async () => 
     installed: false,
     version: undefined,
     latestVersion: undefined,
-    enabled: true,
+    enabled: false,
     scope: undefined,
+    managed: undefined,
   });
 });
 

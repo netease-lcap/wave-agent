@@ -3898,8 +3898,14 @@ export class AgentBridge {
           installed: p.installed,
           version: p.version,
           latestVersion: p.latestVersion,
-          enabled: mergedEnabled[pluginId] !== false,
+          // 启停态与加载同源（spec ecosystem/plugin A-019）：加载器只在值为 true 时
+          // 装载，列表就不能用「不是 false」这种更宽松的口径，否则会出现「开关显示
+          // 开、实际没装载」。
+          enabled: mergedEnabled[pluginId] === true,
           scope: p.scope,
+          // 托管下发的键（A-024 / A-026）：webview 据此把启用开关置灰并给出原因，
+          // 不再自己猜「有没有被组织管」。
+          managed: p.managed,
         };
       }),
     };

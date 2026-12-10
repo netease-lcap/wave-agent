@@ -1600,6 +1600,14 @@
   line-height: 20px;
 }
 
+/* 「已停用」小字（spec ecosystem/plugin A-019）：关闭态的呈现必须落到文字上，
+   不靠开关颜色独自承载。归辅助档 12/20，与描述同档。 */
+.settings-plugin-off {
+  color: var(--vscode-descriptionForeground);
+  font-size: 12px;
+  line-height: 20px;
+}
+
 .settings-plugin-actions {
   display: flex;
   align-items: center;

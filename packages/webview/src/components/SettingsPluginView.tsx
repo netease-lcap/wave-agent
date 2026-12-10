@@ -503,6 +503,67 @@ const SettingsPluginView: React.FC<SettingsPluginViewProps> = ({ vscode }) => {
     />
   );
 
+  /**
+   * 启停只写当前作用域那一层的 enabledPlugins（spec ecosystem/plugin A-025），与
+   * 安装记录、安装产物无关——关闭只停止加载，卸载仍走 A-015。落盘后由宿主刷新列表
+   * 并置一次「待应用」信号，真正换装仍由用户点「立即重新加载」或敲 /reload-plugins。
+   */
+  const handleTogglePluginEnabled = (plugin: PluginInfo, next: boolean) => {
+    // 托管锁定（A-026）：置灰只挡住真实点击——程序化触发仍会走到 onChange，锁定
+    // 语义不能只靠 input 的 disabled 属性。
+    if (plugin.managed === true) return;
+    // 两条命令分开写死字面量：契约审计（scripts/audit-webview-commands.mjs）只认
+    // `command: "X"` 字面量，三元式写法的命令在宿主侧会被判成「死注册」。
+    if (next) {
+      vscode?.postMessage({
+        command: "enablePlugin",
+        pluginId: plugin.id,
+        scope: plugin.scope,
+      });
+    } else {
+      vscode?.postMessage({
+        command: "disablePlugin",
+        pluginId: plugin.id,
+        scope: plugin.scope,
+      });
+    }
+  };
+
+  /**
+   * 行内启用开关（spec A-019 / A-026）：只在**已安装**行出现——未安装的插件没有
+   * 启用态可言。托管配置锁定（A-026）时置灰，原因走与作用域下拉同一套气泡
+   * （A-020，不用原生 title）；未锁定时**不带**气泡，开关本身的语义已足够自明。
+   */
+  const renderEnabledSwitch = (plugin: PluginInfo) => {
+    // 宿主恒下发布尔（agentBridge 已按「值为 true」归一，spec A-019）；undefined
+    // 只可能来自旧版宿主，按「开」呈现——否则整列已安装插件会一起误报「已停用」。
+    const enabled = plugin.enabled !== false;
+    const locked = plugin.managed === true;
+    const reason = locked
+      ? enabled
+        ? "由组织管理，不能在此关闭"
+        : "由组织管理，不能在此启用"
+      : undefined;
+    const control = (
+      <label className="settings-switch settings-switch-small">
+        <input
+          type="checkbox"
+          aria-label={reason ?? (enabled ? "停用插件" : "启用插件")}
+          checked={enabled}
+          disabled={locked}
+          onChange={() => handleTogglePluginEnabled(plugin, !enabled)}
+        />
+        <span className="settings-switch-slider" />
+      </label>
+    );
+    if (reason === undefined) return control;
+    return (
+      <Tooltip text={reason} position="bottom">
+        {control}
+      </Tooltip>
+    );
+  };
+
   const renderPlugin = (plugin: PluginInfo) => {
     const version = pluginVersion(plugin);
     const updatable = version?.updatable === true;
@@ -545,6 +606,10 @@ const SettingsPluginView: React.FC<SettingsPluginViewProps> = ({ vscode }) => {
                 </span>
               )
             )}
+            {/* 关闭态必须用文字写出来（spec A-019）：不靠开关颜色独自承载 */}
+            {plugin.installed && plugin.enabled === false && (
+              <span className="settings-plugin-off">已停用</span>
+            )}
             {updatable && (
               <span className="settings-plugin-update-badge">可更新</span>
             )}
@@ -554,6 +619,9 @@ const SettingsPluginView: React.FC<SettingsPluginViewProps> = ({ vscode }) => {
           )}
         </div>
         <div className="settings-plugin-actions">
+          {/* 启用开关（spec 场景 8/24）：放在作用域下拉左侧，最右端留给主操作；
+              关掉只停止加载，不影响「已安装」与作用域（A-019 / A-025） */}
+          {plugin.installed && renderEnabledSwitch(plugin)}
           {plugin.installed && (
             // 作用域气泡（spec 场景 22）：语义由 aria-label 与气泡承载，不再用原生
             // `title`——两者并存会同时弹系统提示与自定义气泡。文案只有一行，但仍要
