@@ -1,5 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import type { McpServerStatus, Task, VsCodeApi } from "../types";
+import type {
+  McpServerScope,
+  McpServerStatus,
+  Task,
+  VsCodeApi,
+} from "../types";
 import { useHostMessage } from "./useHostMessage";
 
 /**
@@ -73,6 +78,14 @@ export function sessionRailProgress(tasks: Task[]): SessionRailTaskItem[] {
 export interface SessionRailConnector {
   name: string;
   status: "connected" | "connecting" | "auth" | "failed" | "disabled";
+  /**
+   * 来源档（用户级 / 项目级 / 插件），取值与设置页三个 Tab 同一口径。
+   *
+   * 卡里点一行要落到这台服务器**自己**那个 Tab（spec ecosystem/mcp.md 场景
+   * 36）：一律落用户级会让「点 plant 的 MCP 行」变成一次白跑。缺失按
+   * `project` 判 —— 与设置页列表分组同一条回退（`s.scope ?? "project"`）。
+   */
+  scope?: McpServerScope;
   toolCount?: number;
 }
 
@@ -137,9 +150,21 @@ export function useSessionRailConnectors(
     vscode.postMessage({ command: "getMcpServers" });
   }, [enabled, vscode]);
 
+  return sessionRailConnectors(servers);
+}
+
+/**
+ * `getMcpServers` 的服务器列表 → 连接器卡的行（纯映射，取数归 hook）。
+ *
+ * 来源档原样透传（含 `undefined`）：回退口径归设置页，卡里不自造一个。
+ */
+export function sessionRailConnectors(
+  servers: McpServerStatus[],
+): SessionRailConnector[] {
   return servers.map((server) => ({
     name: server.name,
     status: connectorStatus(server),
+    ...(server.scope === undefined ? {} : { scope: server.scope }),
     ...(server.toolCount === undefined ? {} : { toolCount: server.toolCount }),
   }));
 }

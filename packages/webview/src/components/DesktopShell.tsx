@@ -18,6 +18,7 @@ import type {
   VsCodeApi,
 } from "../types";
 import type { NavKey } from "./SettingsPage";
+import type { McpSettingsFocus } from "../types";
 import { DesktopSearchPalette } from "./DesktopSearchPalette";
 import { withDraftGuard } from "../utils/fileDraftGuard";
 import {
@@ -48,7 +49,7 @@ interface DesktopShellProps {
    * `onOpenSettingsFromPane`) so /config、/agents、/skills、/mcp 在 pane 内
    * 也能打开设置页并选中对应选项卡（spec agent-config.md 场景 5）。
    */
-  onOpenSettings: (nav?: NavKey) => void;
+  onOpenSettings: (nav?: NavKey, mcpFocus?: McpSettingsFocus) => void;
   onOpenEnterpriseConsole: () => void;
   onOpenHelpDocs: () => void;
   onLogin: () => void;

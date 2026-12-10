@@ -750,7 +750,9 @@ vi.mock("../src/main/exportSessionArchive", () => sessionArchiveMock);
 
 // PortForwardManager spawns real `ssh -N -L` processes — stub it entirely and
 // assert the wiring (messages in, forwarded results out, session-scoped teardown).
-vi.mock("../src/main/portForward", () => {
+vi.mock("../src/main/portForward", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../src/main/portForward")>();
   class MockPortForwardManager {
     acquire = vi.fn(async () => ({
       url: "http://127.0.0.1:5173/app",
@@ -759,8 +761,17 @@ vi.mock("../src/main/portForward", () => {
     releaseSession = vi.fn();
     dispose = vi.fn();
     forwardAuthCallback = vi.fn();
+    forwardMcpCallback = vi.fn(async (_host: string, url: string) => ({
+      url,
+      originalUrl: url,
+    }));
   }
-  return { PortForwardManager: MockPortForwardManager };
+  return {
+    // The ssh spawner stays stubbed (real ssh -N -L processes); the URL parser
+    // is pure, so the real one keeps the routing assertions honest.
+    ...actual,
+    PortForwardManager: MockPortForwardManager,
+  };
 });
 
 // HtmlPreviewServer opens real loopback listeners — stub it here; the class
@@ -15705,6 +15716,7 @@ describe("remote preview port forwarding", () => {
       releaseSession: ReturnType<typeof vi.fn>;
       dispose: ReturnType<typeof vi.fn>;
       forwardAuthCallback: ReturnType<typeof vi.fn>;
+      forwardMcpCallback: ReturnType<typeof vi.fn>;
     };
   };
 
@@ -15909,6 +15921,98 @@ describe("remote preview port forwarding", () => {
 
     await vi.waitFor(() => expect(fwd.forwardAuthCallback).toHaveBeenCalled());
     await vi.waitFor(() => expect(shell.openExternal).not.toHaveBeenCalled());
+  });
+
+  // MCP 授权页（spec ecosystem/mcp.md 场景 37）：回调监听在**远端** 127.0.0.1，
+  // 本机浏览器够不到 —— 先把回调端口经 SSH 转出来，再把**原样**的地址交给浏览器
+  // （redirect_uri 就是 DCR 注册的那个串，远端回调服务器还按 Host 头校验它）。
+  const mcpAuthUrl =
+    "https://as.example.com/authorize?client_id=wave&state=abc" +
+    "&redirect_uri=http%3A%2F%2F127.0.0.1%3A41234%2Fcallback";
+
+  async function selectRemoteHostForMcp() {
+    seedSshConfig("Host prod\n  HostName 10.0.0.1\n");
+    const created = createHost();
+    await created.host.handleWebviewMessage({
+      command: "desktopSelectHost",
+      host: "prod",
+    });
+    return created;
+  }
+
+  it("remote MCP authorization forwards the callback port, URL opened unchanged", async () => {
+    const { host } = await selectRemoteHostForMcp();
+    const fwd = (host as unknown as HostWithFwd).portForwardManager;
+
+    await host.handleWebviewMessage({
+      command: "openExternal",
+      kind: "mcp-auth",
+      serverName: "plane",
+      url: mcpAuthUrl,
+    });
+
+    expect(fwd.forwardMcpCallback).toHaveBeenCalledWith("prod", mcpAuthUrl);
+    expect(shell.openExternal).toHaveBeenCalledWith(mcpAuthUrl);
+  });
+
+  it("a callback port that cannot be forwarded is reported to the row, not opened", async () => {
+    const { host, sent } = await selectRemoteHostForMcp();
+    const fwd = (host as unknown as HostWithFwd).portForwardManager;
+    const failure =
+      "本机 41234 端口已被占用，无法把授权回调转发到这里；可在这一行改用粘贴回调完成授权";
+    fwd.forwardMcpCallback.mockRejectedValueOnce(new Error(failure));
+
+    await host.handleWebviewMessage({
+      command: "openExternal",
+      kind: "mcp-auth",
+      serverName: "plane",
+      url: mcpAuthUrl,
+    });
+
+    expect(shell.openExternal).not.toHaveBeenCalled();
+    // 那一行据此立刻展开粘贴框，不用等满 5 分钟（场景 37 / 31）。
+    // `url` 是 webview 侧的过期判据（重新授权换了地址时旧回复要丢掉）：漏发它
+    // 会让每一句失败都被当成过期回复丢掉，而两边测试都还是绿的。
+    expect(sent("mcpAuthForwardFailed")).toEqual([
+      expect.objectContaining({
+        command: "mcpAuthForwardFailed",
+        serverName: "plane",
+        url: mcpAuthUrl,
+        error: failure,
+      }),
+    ]);
+  });
+
+  it("a local session opens an MCP authorization URL without a tunnel", async () => {
+    const { host } = createHost();
+    const fwd = (host as unknown as HostWithFwd).portForwardManager;
+
+    await host.handleWebviewMessage({
+      command: "openExternal",
+      kind: "mcp-auth",
+      serverName: "plane",
+      url: mcpAuthUrl,
+    });
+
+    expect(fwd.forwardMcpCallback).not.toHaveBeenCalled();
+    expect(shell.openExternal).toHaveBeenCalledWith(mcpAuthUrl);
+  });
+
+  it("a remote URL with no loopback callback is opened as-is", async () => {
+    const { host } = await selectRemoteHostForMcp();
+    const fwd = (host as unknown as HostWithFwd).portForwardManager;
+
+    await host.handleWebviewMessage({
+      command: "openExternal",
+      kind: "mcp-auth",
+      serverName: "plane",
+      url: "https://as.example.com/authorize?client_id=wave&state=abc",
+    });
+
+    expect(fwd.forwardMcpCallback).not.toHaveBeenCalled();
+    expect(shell.openExternal).toHaveBeenCalledWith(
+      "https://as.example.com/authorize?client_id=wave&state=abc",
+    );
   });
 });
 

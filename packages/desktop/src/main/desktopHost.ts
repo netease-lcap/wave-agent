@@ -177,7 +177,11 @@ import {
   type CloneDeepLink,
 } from "./deepLink";
 import { TerminalManager } from "./terminal";
-import { PortForwardManager, type AuthCallbackForward } from "./portForward";
+import {
+  PortForwardManager,
+  mcpAuthorizationCallbackPort,
+  type AuthCallbackForward,
+} from "./portForward";
 import { HtmlPreviewServer } from "./htmlPreviewServer";
 import { AutoUpdaterService } from "./updateAutoUpdater";
 import { normalizeReleaseNotes, type ReleaseNoteEntry } from "./releaseNotes";
@@ -8229,6 +8233,27 @@ export class DesktopHost {
 
       case "openExternal": {
         const url = msg.url as string;
+        // MCP 授权页（设置页那一行带 `kind: "mcp-auth"` 的打开请求）：远端会话
+        // 的回调监听在**远端** 127.0.0.1 上，本机浏览器够不到，得先经 SSH 把
+        // 回调端口转出来再打开（spec ecosystem/mcp.md 场景 37）。本机 / WSL 会话
+        // 以及没有回环回调的地址照旧直接交给系统浏览器。
+        if (msg.kind === "mcp-auth" && typeof url === "string") {
+          // 同样的 scheme 门禁，别让这条分支成为绕过白名单的第二条打开路径。
+          if (!/^https?:/.test(url)) {
+            console.warn(
+              "[DesktopHost] Refused to open MCP authorization URL with unexpected scheme:",
+              url,
+            );
+            this.reportExternalOpenFailure("链接无效");
+            break;
+          }
+          await this.openMcpAuthorizationUrl(
+            pid,
+            url,
+            typeof msg.serverName === "string" ? msg.serverName : undefined,
+          );
+          break;
+        }
         if (url && /^(https?|mailto):/.test(url)) {
           try {
             await shell.openExternal(url);
@@ -10595,6 +10620,56 @@ export class DesktopHost {
       this.pushSystemMessage(
         `登录回调端口转发失败：${error instanceof Error ? error.message : String(error)}`,
       );
+    }
+  }
+
+  /**
+   * Hand an MCP authorization page to the system browser (spec ecosystem/mcp.md
+   * 场景 37).
+   *
+   * On an ssh host the authorization callback server listens on the REMOTE
+   * 127.0.0.1, which this machine's browser cannot reach — so the callback port
+   * is forwarded over ssh **first**, and only then is the page opened. The URL
+   * is opened unchanged: the loopback port is part of what the authorization
+   * server registered and what the remote callback server checks its Host
+   * header against (see PortForwardManager.forwardMcpCallback).
+   *
+   * When the forward cannot be established (local port taken, ssh refused) the
+   * row is told — it switches to its paste box instead of waiting out the
+   * 5-minute window for a callback that cannot arrive.
+   */
+  private async openMcpAuthorizationUrl(
+    paneId: string | undefined,
+    url: string,
+    serverName: string | undefined,
+  ): Promise<void> {
+    const host = this.hostForPane(paneId);
+    const needsForward =
+      host !== LOCAL_HOST &&
+      !isWslHost(host) &&
+      mcpAuthorizationCallbackPort(url) !== undefined;
+    if (needsForward) {
+      try {
+        await this.portForwardManager.forwardMcpCallback(host, url);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        console.error("[DesktopHost] MCP 授权回调端口转发失败:", error);
+        this.pushSystemMessage(`授权页没能打开：${message}`);
+        this.postMessage({
+          command: "mcpAuthForwardFailed",
+          paneId,
+          serverName,
+          // 带上这次没能打开的地址：那一行据此丢掉「针对上一条授权」的迟到回复。
+          url,
+          error: message,
+        });
+        return;
+      }
+    }
+    try {
+      await shell.openExternal(url);
+    } catch (error) {
+      this.reportExternalOpenFailure(error);
     }
   }
 

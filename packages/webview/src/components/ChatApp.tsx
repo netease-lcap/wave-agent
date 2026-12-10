@@ -117,6 +117,7 @@ import type {
   DevServerCandidate,
   DevServerEntry,
   DevServerLogLine,
+  McpSettingsFocus,
 } from "../types";
 import {
   EXIT_PLAN_MODE_TOOL_NAME,
@@ -1011,6 +1012,10 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   // /skills → skills）。desktop 每次打开都会重挂载 SettingsPage，此值经
   // initialNav 传入；插件端由 openSettings message 的 nav 走 host 下发。
   const [settingsNav, setSettingsNav] = useState<NavKey>("global");
+  // 设置页「MCP 服务」的落点上下文：从会话侧栏连接器卡那一行点进来时带服务器名
+  // 与来源档，设置页据此选中对应 Tab 并描一下那一行（spec ecosystem/mcp.md 场景
+  // 36）。其余入口置空 = 老落点（用户级 Tab 顶部）。
+  const [mcpSettingsFocus, setMcpSettingsFocus] = useState<McpSettingsFocus>();
   // 设置页「新建/编辑」预填的 AI 对话框提示词（desktop 关设置页后写入输入框；
   // 见 handlePrefillPrompt）。无 pane 单布局 targetPaneId 为空、由本实例 effect
   // 直接写本地输入框；pane 布局（FR-032）targetPaneId = 点击瞬间的 focused pane，
@@ -4486,14 +4491,14 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   }, [vscode]);
 
   const handleOpenSettings = useCallback(
-    (nav?: NavKey) => {
+    (nav?: NavKey, mcpFocus?: McpSettingsFocus) => {
       if (isDesktop) {
         if (paneId !== undefined && onOpenSettingsFromPane) {
           // Pane layout (single or split, spec agent-config.md 场景 5): this
           // instance only renders its chat container — the full-page settings
           // live on the root instance's DesktopShell. Delegate so /config、
           // /agents、/skills、/mcp 在任一对话（含发过消息的）都能打开设置页。
-          onOpenSettingsFromPane(nav);
+          onOpenSettingsFromPane(nav, mcpFocus);
           return;
         }
         // Batch 2: desktop opens the settings full-page (spec 场景 1). Load the
@@ -4519,6 +4524,9 @@ export const ChatApp: React.FC<ChatAppProps> = ({
         setAgentsSaving(false);
         setSettingsOpen(true);
         if (nav) setSettingsNav(nav);
+        // 只有「MCP 服务」有落点上下文；别的视图带进来的一律丢掉，免得下次从
+        // 侧栏点进 MCP 却沿用上一次那台服务器的 Tab。
+        setMcpSettingsFocus(nav === "mcp" ? mcpFocus : undefined);
         vscode.postMessage({ command: "getConfiguration" });
         return;
       }
@@ -8000,6 +8008,8 @@ export const ChatApp: React.FC<ChatAppProps> = ({
       }}
       configurationError={state.configurationError}
       initialNav={settingsNav}
+      mcpFocus={mcpSettingsFocus}
+      onMcpFocusConsumed={() => setMcpSettingsFocus(undefined)}
       vscode={vscode}
       projectSettings={state.projectSettings}
       projectSettingsWorkdir={state.projectSettingsWorkdir}
@@ -8327,8 +8337,12 @@ export const ChatApp: React.FC<ChatAppProps> = ({
       key="connectors"
       servers={sessionRailConnectors}
       // 点卡里那一行 → 设置页的「MCP 服务」一节（spec 场景 26）：授权 / 重连 /
-      // 连接断开都在那儿，卡里只当入口，不自己做动作。
-      onOpenMcpSettings={() => handleOpenSettings("mcp")}
+      // 连接断开都在那儿，卡里只当入口，不自己做动作。带上被点的这一行 ——
+      // 设置页据此直接选中它的来源 Tab 并描一下那一行（ecosystem/mcp.md 场景 36），
+      // 不然一路落在「用户级 MCP」，服务器在别的 Tab 里就等于点了没反应。
+      onOpenMcpSettings={(server) =>
+        handleOpenSettings("mcp", { name: server.name, scope: server.scope })
+      }
     />,
   ];
   const chatContainer = (

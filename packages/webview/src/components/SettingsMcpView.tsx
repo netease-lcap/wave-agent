@@ -14,7 +14,7 @@
  */
 
 import React, { useState } from "react";
-import { McpServerStatus } from "../types";
+import { McpServerStatus, type McpServerScope } from "../types";
 import { useHostMessage } from "../utils/useHostMessage";
 import { useSettingsList } from "../utils/useSettingsList";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -38,12 +38,22 @@ export interface SettingsMcpViewProps {
   /** 关闭设置页并预填 AI 对话框提示词；编辑操作附带 openFile（配置文件路径）——
    *  desktop 在会话视图右侧文件面板打开该文件；插件端由 host 用自身编辑器打开。 */
   onPrefillPrompt?: (prompt: string, openFile?: string) => void;
+  /**
+   * 进来时该选中哪个来源 Tab —— 从「某台服务器」的入口进来才有值（会话侧栏的
+   * 连接器卡那一行，spec ecosystem/mcp.md 场景 36）。缺省落用户级：`/mcp` 与
+   * 设置页导航这类不带服务器上下文的入口行为不变。
+   */
+  initialScope?: McpServerScope;
+  /** 同一个入口带下来的服务器名：进来自动滚到这一行并短暂描边。 */
+  focusServer?: string;
 }
 
 const SettingsMcpView: React.FC<SettingsMcpViewProps> = ({
   vscode,
   workdir,
   onPrefillPrompt,
+  initialScope,
+  focusServer,
 }) => {
   const {
     items: mcpServers,
@@ -63,7 +73,9 @@ const SettingsMcpView: React.FC<SettingsMcpViewProps> = ({
     pickItems: (message) => message.servers || [],
     onResponse: () => setMcpConnecting({}),
   });
-  const [activeTab, setActiveTab] = useState<string>(TABS[0].key);
+  const [activeTab, setActiveTab] = useState<string>(
+    initialScope ?? TABS[0].key,
+  );
   const [mcpConnecting, setMcpConnecting] = useState<Record<string, boolean>>(
     {},
   );
@@ -193,6 +205,7 @@ const SettingsMcpView: React.FC<SettingsMcpViewProps> = ({
       vscode={vscode}
       connecting={!!mcpConnecting[server.name]}
       isEditable={isEditable}
+      focused={server.name === focusServer}
       trustedHosts={trustedHosts}
       onTrustHost={(hostname) =>
         setTrustedHosts((prev) =>

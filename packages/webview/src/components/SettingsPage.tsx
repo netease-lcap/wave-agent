@@ -166,6 +166,18 @@ export interface SettingsPageProps {
   onResetProjectAgentsContent?: () => void;
   /** 初始选中的导航项（/agents → subagents、/skills → skills 斜杠命令唤起时由外层传入） */
   initialNav?: NavKey;
+  /**
+   * 带到「MCP 服务」视图的服务器上下文 —— 从「某台服务器」的入口进来才有值
+   * （会话侧栏连接器卡那一行，spec ecosystem/mcp.md 场景 36）。`scope` 缺失按
+   * `project` 判，与列表分组同一条回退。缺省 = 老落点（用户级 Tab 顶部）。
+   */
+  mcpFocus?: McpSettingsFocus;
+  /**
+   * 上面那份落点已经用掉了：请宿主清掉它。不清的话，用户从「MCP 服务」切到别的
+   * 一节再切回来，视图会按**上一台服务器**重放 Tab 与描边 —— 那已经不是「带着某台
+   * 服务器进来」，而是页内导航（spec ecosystem/mcp.md 场景 36 第二句）。
+   */
+  onMcpFocusConsumed?: () => void;
   /** Host 消息桥，供「子代理」「技能」选项卡请求数据 */
   vscode?: { postMessage: (msg: unknown) => void };
   /** 项目级设置（.wave/settings.json 合并后的 enabledPlugins），「项目设置」视图使用 */
@@ -193,6 +205,8 @@ export interface SettingsPageProps {
    *  不传本回调，下拉退化为「只有当前值」）。 */
   onLoadConfiguredModels?: () => void;
 }
+
+import type { McpSettingsFocus } from "../types";
 
 export type NavKey =
   | "global"
@@ -437,6 +451,8 @@ const SettingsPage: React.FC<SettingsPageProps> = ({
   workdir,
   onResetProjectAgentsContent,
   initialNav,
+  mcpFocus,
+  onMcpFocusConsumed,
   vscode,
   projectSettings,
   projectSettingsWorkdir,
@@ -462,6 +478,19 @@ const SettingsPage: React.FC<SettingsPageProps> = ({
     setSyncedNav(initialNav);
     if (initialNav) setActiveNav(initialNav);
   }
+
+  // 「带某台服务器进来」的落点是一次性的上下文，但它得**活到那一行到达**：这一节
+  // 的列表是挂载后才 getMcpServers 拿回来的，首帧一条行都没有，而场景 36 要求
+  // 把那一行滚进视口并描边（spec ecosystem/mcp.md）。所以消费它的时机是「用户
+  // 离开这一节」——再挂着它，页内切回来就会按上一台服务器重放 Tab 与描边，那已经
+  // 不是「带着某台服务器进来」了。
+  const consumedMcpFocus = useRef(false);
+  useEffect(() => {
+    if (!mcpFocus || consumedMcpFocus.current) return;
+    if (activeNav === "mcp") return;
+    consumedMcpFocus.current = true;
+    onMcpFocusConsumed?.();
+  }, [activeNav, mcpFocus, onMcpFocusConsumed]);
 
   // 用户偏好草稿（configurationData 回填后同步）。`""` = 未设置（settings.json
   // 里没有该键）——此时控件显示系统默认（占位符 /「未设置（默认：中文）」项），
@@ -1801,6 +1830,10 @@ const SettingsPage: React.FC<SettingsPageProps> = ({
               vscode={vscode}
               workdir={workdir}
               onPrefillPrompt={onPrefillPrompt}
+              initialScope={
+                mcpFocus ? (mcpFocus.scope ?? "project") : undefined
+              }
+              focusServer={mcpFocus?.name}
             />
           )}
         </main>
