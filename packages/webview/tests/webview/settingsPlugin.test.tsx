@@ -1785,3 +1785,112 @@ describe("设置页导航里的「插件市场」项按宿主区分", () => {
     expect(navEntry("插件市场")).not.toBeNull();
   });
 });
+
+describe("插件行的启用开关（spec ecosystem/plugin A-019 / A-025 / A-026）", () => {
+  /** 已安装插件的最小夹具：开关只读 enabled / managed 与作用域，其余字段与判定无关 */
+  const plugin = (over: Record<string, unknown> = {}) => ({
+    id: "x@wave-plugins-official",
+    name: "X",
+    description: "x",
+    marketplace: "wave-plugins-official",
+    installed: true,
+    version: "1.0.0",
+    latestVersion: "1.0.0",
+    scope: "project",
+    enabled: true,
+    ...over,
+  });
+
+  async function mountWith(plugins: unknown[]) {
+    const utils = renderPluginView();
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: {
+            command: "listMarketplacesResponse",
+            marketplaces: MARKETPLACES,
+          },
+        }),
+      );
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: {
+            command: "listPluginsResponse",
+            plugins,
+            anchorWorkdir: ANCHOR_WORKDIR,
+          },
+        }),
+      );
+    });
+    return utils;
+  }
+
+  const toggleOf = (name: string) =>
+    screen.getByRole("checkbox", { name }) as HTMLInputElement;
+
+  it("已启用的已安装行：开关为开，关掉时发 disablePlugin（带当前作用域）", async () => {
+    const { vscode } = await mountWith([plugin()]);
+    const toggle = toggleOf("停用插件");
+    expect(toggle.checked).toBe(true);
+    expect(toggle.disabled).toBe(false);
+
+    await act(async () => {
+      fireEvent.click(toggle);
+    });
+    expect(vscode.postMessage).toHaveBeenCalledWith({
+      command: "disablePlugin",
+      pluginId: "x@wave-plugins-official",
+      scope: "project",
+    });
+  });
+
+  it("已停用的已安装行：小字「已停用」+ 开关为关，打开时发 enablePlugin", async () => {
+    const { vscode } = await mountWith([plugin({ enabled: false })]);
+    expect(screen.getByText("已停用")).toBeInTheDocument();
+    const toggle = toggleOf("启用插件");
+    expect(toggle.checked).toBe(false);
+
+    await act(async () => {
+      fireEvent.click(toggle);
+    });
+    expect(vscode.postMessage).toHaveBeenCalledWith({
+      command: "enablePlugin",
+      pluginId: "x@wave-plugins-official",
+      scope: "project",
+    });
+  });
+
+  it("托管强制启用：开关置灰、原因写进 aria-label，点击不发送任何命令", async () => {
+    const { vscode } = await mountWith([plugin({ managed: true })]);
+    const toggle = toggleOf("由组织管理，不能在此关闭");
+    expect(toggle.disabled).toBe(true);
+    expect(toggle.checked).toBe(true);
+
+    await act(async () => {
+      fireEvent.click(toggle);
+    });
+    // 「点了不产生任何写入」：断言命令本身，而不是消息条数（宿主侧可能有与本次
+    // 交互无关的列表刷新请求）
+    const commands = vscode.postMessage.mock.calls.map(
+      (call) => (call[0] as { command?: string }).command,
+    );
+    expect(commands).not.toContain("disablePlugin");
+    expect(commands).not.toContain("enablePlugin");
+    // 锁定态不显示「已停用」——它仍是开着的（A-026）
+    expect(screen.queryByText("已停用")).toBeNull();
+  });
+
+  it("托管强制禁用：开关为关且置灰，原因是「不能在此启用」", async () => {
+    await mountWith([plugin({ managed: true, enabled: false })]);
+    const toggle = toggleOf("由组织管理，不能在此启用");
+    expect(toggle.disabled).toBe(true);
+    expect(toggle.checked).toBe(false);
+  });
+
+  it("未安装行不渲染开关（没有启用态可言）", async () => {
+    await mountWith([
+      plugin({ installed: false, scope: undefined, enabled: undefined }),
+    ]);
+    expect(screen.queryByRole("checkbox")).toBeNull();
+  });
+});

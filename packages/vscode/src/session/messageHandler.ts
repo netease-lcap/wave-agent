@@ -977,6 +977,23 @@ export class MessageHandler {
             }）`,
         );
         break;
+      // 启停（spec ecosystem/plugin A-025）：只写当前作用域那一层的 enabledPlugins，
+      // 不动安装记录——「关掉」与「卸载」是两个动作。成功后刷新列表**只**给一句
+      // 「待应用」提示，不给结果文案（与桌面端口径一致：原型未定义启停的结果文案）。
+      case "enablePlugin":
+        await this.handleSettingsPluginToggle(
+          msg.pluginId as string,
+          msg.scope as Scope | undefined,
+          true,
+        );
+        break;
+      case "disablePlugin":
+        await this.handleSettingsPluginToggle(
+          msg.pluginId as string,
+          msg.scope as Scope | undefined,
+          false,
+        );
+        break;
       case "uninstallPlugin":
         await this.applyPluginChange(
           () =>
@@ -1454,6 +1471,30 @@ export class MessageHandler {
     } catch (error) {
       console.error("修改项目设置失败:", error);
       vscode.window.showErrorMessage("修改项目设置失败: " + error);
+    }
+  }
+
+  /**
+   * 插件行的启用开关（spec ecosystem/plugin A-025）：写当前作用域那一层的
+   * `enabledPlugins`，安装记录与缓存目录不动。成功后刷新设置页列表，只提示
+   * 「待应用」——启停没有结果文案（原型未定义，桌面端同口径）。
+   */
+  private async handleSettingsPluginToggle(
+    pluginId: string,
+    scope: Scope | undefined,
+    enabled: boolean,
+  ): Promise<void> {
+    try {
+      if (enabled) {
+        await this.pluginService.enablePlugin(pluginId, scope);
+      } else {
+        await this.pluginService.disablePlugin(pluginId, scope);
+      }
+      await this.handleSettingsListPlugins();
+      vscode.window.showInformationMessage(PLUGIN_CHANGE_PENDING_MESSAGE);
+    } catch (error) {
+      console.error("启停插件失败:", error);
+      vscode.window.showErrorMessage(`启停插件失败: ${error}`);
     }
   }
 
