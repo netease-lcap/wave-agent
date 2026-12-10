@@ -2792,8 +2792,17 @@ export class DesktopHost {
       },
       onMcpServersChange: (servers: McpServerStatus[]) => {
         const paneId = paneIdOf();
+        // 归属会话取自**推这份状态的 agent**，不是当前 pane 的那一条：切会话的瞬间
+        // 两者可能不是同一个，按 pane 现取会把旧 agent 的状态记到新会话头上（spec
+        // desktop/desktop-session-rail.md 场景 27–29）。
+        const sessionId = agentRef.sessionId;
         if (paneId)
-          this.postMessage({ command: "mcpServersUpdate", paneId, servers });
+          this.postMessage({
+            command: "mcpServersUpdate",
+            paneId,
+            ...(sessionId ? { sessionId } : {}),
+            servers,
+          });
       },
       onModPanelUpdate: (payload: ModPanelUpdatePayload) => {
         // 插件 mod 面板的**元信息**（spec ecosystem/plugin-mods.md「架构约束」）：
@@ -7401,9 +7410,13 @@ export class DesktopHost {
       case "getMcpServers": {
         const paneAgent = this.agentForPane(pid);
         const servers = paneAgent ? await paneAgent.getMcpServers() : [];
+        // 带上这份列表的**归属会话**（spec desktop/desktop-session-rail.md 场景
+        // 27–29）：webview 按会话存、渲染期只读当前会话那一格。数据与身份同源
+        // （都取自 paneAgent），所以这条回包即使晚到也不会被错标成新会话的。
         this.postMessage({
           command: "mcpServersResponse",
           paneId: pid,
+          ...(paneAgent?.sessionId ? { sessionId: paneAgent.sessionId } : {}),
           servers,
         });
         break;

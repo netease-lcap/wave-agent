@@ -1,4 +1,4 @@
-import type { PanelTab } from "../types";
+import type { McpServerStatus, PanelTab } from "../types";
 import type { ContextBreakdown } from "wave-agent-sdk/types";
 
 /** Shared panel-slot default width (also the fresh-group default below). */
@@ -113,6 +113,23 @@ export interface ContextBreakdownSnapshot {
   breakdown: ContextBreakdown;
 }
 
+/**
+ * 连接器卡（MCP 服务器状态）在这条会话上的一份快照（spec
+ * desktop/desktop-session-rail.md 场景 27–29）。
+ *
+ * 为什么按会话存：MCP 集合是**会话维度**的 —— 项目级 MCP 读
+ * `<会话起点目录>/.mcp.json`（`mcpManager` 的 `scope: "project"`），同一台主机上
+ * 不同项目目录、不同工作树的会话本来就不同；而同一台主机上换个会话看起来「什么都没
+ * 变」，所以按主机判会把它当成没切。归属单位与会话同级：切到哪条读哪条那一格，切回
+ * 看过的会话先看它自己那份，会话被删时随快照一起失效。
+ *
+ * 缺省 = 这条会话还没取到过 —— 连接器卡走「没有内容」那一档（整卡不渲染），不是
+ * 「零个连接器」。
+ */
+export interface McpServersSnapshot {
+  servers: McpServerStatus[];
+}
+
 /** 单个会话的 UI 状态快照。新字段按「折叠状态（80db706b）/ 预览 URL（#2049）
  *  的先例」直接加在这里——声明即纳入快照/恢复/失效的全套机制。 */
 export interface SessionUiState {
@@ -182,6 +199,11 @@ export interface SessionUiState {
    * 条，不是「用了 0%」。取数失败**不写**这里（保留上一次那份，见场景 86）。
    */
   contextBreakdown?: ContextBreakdownSnapshot;
+  /**
+   * 连接器卡的 MCP 服务器列表（场景 27–29）。缺省 = 这条会话还没取到过；宿主推来
+   * 的 `mcpServersUpdate` 也落在它所属会话的这一格上（不是「最后收到的那一份」）。
+   */
+  mcpServers?: McpServersSnapshot;
 }
 
 export type SessionUiKey = string;

@@ -6,6 +6,7 @@ import type {
   VsCodeApi,
 } from "../types";
 import { useHostMessage } from "./useHostMessage";
+import { sessionUi } from "./sessionUiStore";
 
 /**
  * 对话信息栏里各张卡的数据派生（spec desktop-session-rail.md）。
@@ -120,17 +121,37 @@ export function connectorStatus(
 }
 
 /**
- * 连接器卡：既有的 `getMcpServers` 回包（设置页「MCP 服务」用的同一条命令）。
+ * 连接器卡：既有的 `getMcpServers` 回包 + `mcpServersUpdate` 推送（设置页「MCP
+ * 服务」用的同一条命令）。
  *
- * 只在列显示时问一次，之后靠 `mcpServersUpdate` 跟随 —— 状态变化由宿主推，
- * 这里不轮询。
+ * 数据按**会话**归属，不按主机、也不是「最后收到的那一份」（spec
+ * desktop/desktop-session-rail.md 场景 27–29）：MCP 集合本来就是会话维度的 ——
+ * 项目级 MCP 读 `<会话起点目录>/.mcp.json`，同一台主机上不同项目目录、不同工作树
+ * 的会话各不相同。所以回包与推送都带 `sessionId`，落进会话快照（`sessionUi`），
+ * 这里只读**当前会话**那一格：
+ * - 切到一条还没取过的会话：读不到 → 空数组 → 整张卡不渲染，绝不拿上一条会话的
+ *   列表顶位；
+ * - 切回一条取过的会话：直接读快照，不等一次往返；
+ * - 分屏两个 pane：两条会话各占一格，互相写不到对方那份。
+ *
+ * 宿主没带 `sessionId`（插件端的老形态 / 远控页）时一律丢弃 —— 那批宿主也没有这
+ * 根列，收了只会让「这条数据属于谁」重新变成猜。
  */
 export function useSessionRailConnectors(
+  sessionId: string | undefined,
   enabled: boolean,
   vscode: VsCodeApi | undefined,
 ): SessionRailConnector[] {
-  const [servers, setServers] = useState<McpServerStatus[]>([]);
-  const askedRef = useRef(false);
+  // 刚收到的那一份（可能属于任何一条会话）：渲染期按 sessionId 比对，不匹配就不
+  // 用它 —— 与上下文卡「刚取到的那份优先、其次读快照」同一套写法，不在 effect 里
+  // 清 state（那会多出一帧「先空一下再填」）。
+  const [latest, setLatest] = useState<{
+    sessionId: string;
+    servers: McpServerStatus[];
+  } | null>(null);
+  // 在飞的取数：同一条会话不重复问（回包一到就清掉，失败也算 —— 下一次重新进屏
+  // 会再问一次）。
+  const inFlightRef = useRef(new Set<string>());
 
   useHostMessage((message) => {
     if (
@@ -139,17 +160,36 @@ export function useSessionRailConnectors(
     ) {
       return;
     }
-    // 字段名与设置页同源（`pickItems: (m) => m.servers || []`），单源取数。
-    const list = message.servers as McpServerStatus[] | undefined;
-    if (Array.isArray(list)) setServers(list);
+    const owner = message.sessionId;
+    const list = message.servers;
+    // 字段名与设置页同源（`pickItems: (m) => m.servers || []`），单源取数；
+    // 没有归属的列表不落地（见上面那条）。同时把在飞标记全清掉：这条回复只可能
+    // 是刚才那一问的应答，不清的话这条会话的取数名额被占住，切走再切回也不会再问。
+    if (typeof owner !== "string" || !Array.isArray(list)) {
+      inFlightRef.current.clear();
+      return;
+    }
+    const servers = list as McpServerStatus[];
+    inFlightRef.current.delete(owner);
+    sessionUi.patch(owner, { mcpServers: { servers } });
+    setLatest({ sessionId: owner, servers });
   });
 
   useEffect(() => {
-    if (!enabled || vscode === undefined || askedRef.current) return;
-    askedRef.current = true;
+    if (!enabled || vscode === undefined || sessionId === undefined) return;
+    // 这条会话已经有一份（回包到过、或宿主推过）就不再问。
+    if (sessionUi.get(sessionId)?.mcpServers !== undefined) return;
+    if (inFlightRef.current.has(sessionId)) return;
+    inFlightRef.current.add(sessionId);
     vscode.postMessage({ command: "getMcpServers" });
-  }, [enabled, vscode]);
+  }, [enabled, sessionId, vscode, latest]);
 
+  const servers =
+    latest !== null && latest.sessionId === sessionId
+      ? latest.servers
+      : sessionId === undefined
+        ? []
+        : (sessionUi.get(sessionId)?.mcpServers?.servers ?? []);
   return sessionRailConnectors(servers);
 }
 

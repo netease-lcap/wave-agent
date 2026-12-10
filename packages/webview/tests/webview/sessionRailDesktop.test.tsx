@@ -242,6 +242,20 @@ describe("对话信息栏 · 七张卡在真桌面布局里", () => {
       workdir: "/Users/dev/projects/wave-agent",
       messages: [fileTouched],
     });
+    // 连接器卡按会话归属（spec desktop-session-rail.md 场景 27–29）：这条会话要有
+    // 自己的 id，宿主回包/推送才认得出这份 MCP 列表是谁的。
+    act(() =>
+      sendCommand("updateCurrentSession", {
+        session: {
+          id: "s1",
+          sessionType: "main",
+          workdir: "/tmp/test",
+          createdAt: new Date(),
+          lastActiveAt: new Date(),
+          latestTotalTokens: 0,
+        },
+      }),
+    );
     act(() =>
       sendCommand("configuredModels", {
         models: [],
@@ -268,6 +282,7 @@ describe("对话信息栏 · 七张卡在真桌面布局里", () => {
     );
     act(() =>
       sendCommand("mcpServersResponse", {
+        sessionId: "s1",
         servers: [{ name: "filesystem", status: "connected", toolCount: 3 }],
       }),
     );
@@ -666,7 +681,22 @@ describe("对话信息栏 · 取数只由画出这一列的实例发起", () => 
   it("分屏常驻时窗口级取数只发一次，root 实例一条都不发", async () => {
     await page.viewport(2100, 900);
     const { vscode } = renderDesktopApp();
+    // 连接器卡的取数按会话发起（spec 场景 27–29）：没有会话 id 的 pane 不会问
+    // getMcpServers，这里给它一条会话，才谈得上「只取一次」。
     bootDesktopInSession({});
+    // 同上一套：连接器卡按会话归属，没有会话 id 的 pane 不会问 getMcpServers。
+    act(() =>
+      sendCommand("updateCurrentSession", {
+        session: {
+          id: "s1",
+          sessionType: "main",
+          workdir: "/tmp/test",
+          createdAt: new Date(),
+          lastActiveAt: new Date(),
+          latestTotalTokens: 0,
+        },
+      }),
+    );
     act(() => sendCommand("contextUsage", { percent: 42 }));
     await twoFrames();
 
@@ -1118,6 +1148,100 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
       document.querySelectorAll(".session-rail-context-segment"),
     ).toHaveLength(4);
     expect(screen.queryByTestId("session-rail-context-updated")).toBeNull();
+  });
+
+  it("切换会话不串台：上一条会话的 MCP 服务器不画到这一条上，切回来它自己那份还在（场景 27/28）", async () => {
+    await page.viewport(2100, 900);
+    const { vscode } = renderDesktopApp();
+    bootDesktopInSession({});
+    switchToSession("s1", ["s1", "s2"]);
+    act(() => sendCommand("contextUsage", { percent: 14 }));
+    await twoFrames();
+
+    // 宿主回了 s1 那一份：归属（sessionId）随回包一起下来。
+    act(() =>
+      sendHostMessage({
+        command: "mcpServersResponse",
+        sessionId: "s1",
+        servers: [
+          { name: "alpha", status: "connected" },
+          { name: "beta", status: "connected" },
+        ],
+      }),
+    );
+    await twoFrames();
+    expect(screen.getByTestId("connectors-row-0")).toHaveTextContent("alpha");
+
+    // 切到 s2：它还没取过 —— 宁可整张卡不出现，也不把 s1 的 alpha/beta 贴过来。
+    switchToSession("s2", ["s1", "s2"]);
+    await twoFrames();
+    expect(screen.queryByTestId("session-rail-card-connectors")).toBeNull();
+    expect(screen.queryByTestId("connectors-row-0")).toBeNull();
+
+    // s2 自己那份到了：卡里是它那台。
+    act(() =>
+      sendHostMessage({
+        command: "mcpServersResponse",
+        sessionId: "s2",
+        servers: [{ name: "gamma", status: "connected" }],
+      }),
+    );
+    await twoFrames();
+    expect(screen.getByTestId("connectors-row-0")).toHaveTextContent("gamma");
+
+    // 切回 s1：直接读它自己存着的那份，不再问宿主一次。
+    const askedBefore = sentCommands(vscode).filter(
+      (message) => message.command === "getMcpServers",
+    ).length;
+    switchToSession("s1", ["s1", "s2"]);
+    await twoFrames();
+    expect(screen.getByTestId("connectors-row-0")).toHaveTextContent("alpha");
+    expect(
+      sentCommands(vscode).filter(
+        (message) => message.command === "getMcpServers",
+      ).length,
+    ).toBe(askedBefore);
+  });
+
+  it("别的会话的 MCP 推送落到它自己那一格：当前会话的卡不变，切过去时直接用它（场景 28/29）", async () => {
+    await page.viewport(2100, 900);
+    const { vscode } = renderDesktopApp();
+    bootDesktopInSession({});
+    switchToSession("s1", ["s1", "s2"]);
+    act(() => sendCommand("contextUsage", { percent: 14 }));
+    await twoFrames();
+    act(() =>
+      sendHostMessage({
+        command: "mcpServersResponse",
+        sessionId: "s1",
+        servers: [{ name: "alpha", status: "connected" }],
+      }),
+    );
+    await twoFrames();
+
+    // s2 在别处变了（分屏另一边的会话）：s1 的卡一个字都不变。
+    act(() =>
+      sendHostMessage({
+        command: "mcpServersUpdate",
+        sessionId: "s2",
+        servers: [{ name: "delta", status: "connected" }],
+      }),
+    );
+    await twoFrames();
+    expect(screen.getByTestId("connectors-row-0")).toHaveTextContent("alpha");
+
+    // 切到 s2：它已经有一份（就是刚才那条推送），立刻显示，不必再问宿主。
+    const before = sentCommands(vscode).filter(
+      (message) => message.command === "getMcpServers",
+    ).length;
+    switchToSession("s2", ["s1", "s2"]);
+    await twoFrames();
+    expect(screen.getByTestId("connectors-row-0")).toHaveTextContent("delta");
+    expect(
+      sentCommands(vscode).filter(
+        (message) => message.command === "getMcpServers",
+      ).length,
+    ).toBe(before);
   });
 
   it("这一轮刷新失败时保留手上那份报告，卡里也不出现错误文案（场景 86）", async () => {
