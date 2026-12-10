@@ -425,7 +425,7 @@ describe("PluginCore", () => {
      available / not_available），不是「一律锁死」——只有 required 才钉死启用状态；
      auto_install 装好之后成员仍可自行停用，这就是「用户可以关掉企业下发的插件」。 */
   describe("managed plugins (four-tier preferences)", () => {
-    /** 直接替托管层声明偏好（键 = `<插件>@<市场>`） */
+    /** 直接替托管层声明安装策略（键 = `<插件>@<市场>`，即下发的 pluginInstallPreferences） */
     const managedPreferences = (
       map: Record<
         string,
@@ -433,6 +433,27 @@ describe("PluginCore", () => {
       >,
     ) =>
       mockConfigurationService.getManagedPluginPreferences.mockReturnValue(map);
+
+    /** 托管层的另一条通道：布尔开关（与本机同值域，旧下发只有这一条） */
+    const managedEnabled = (map: Record<string, boolean>) =>
+      mockConfigurationService.getManagedEnabledPlugins.mockReturnValue(map);
+
+    it("boolean entry pins the switch exactly like the pre-four-tier client did", async () => {
+      // 旧下发（只有 `enabledPlugins`，没有安装策略）必须**行为不变**：true 钉开、
+      // false 钉关，两个方向都不能动。想让成员能自己关，管理员改用 `auto_install`。
+      managedEnabled({ "test-plugin@market": true, "other@market": false });
+      givenInstalledLocally();
+
+      await expect(
+        pluginCore.disablePlugin("test-plugin@market"),
+      ).rejects.toThrow(/managed by your organization/);
+      await expect(pluginCore.enablePlugin("other@market")).rejects.toThrow(
+        /managed by your organization/,
+      );
+      await expect(
+        pluginCore.uninstallPlugin("test-plugin@market"),
+      ).rejects.toThrow(/managed by your organization/);
+    });
 
     /** 一个「已装在本机」的托管插件：卸载/停用都应落在这个 scope 上 */
     const givenInstalledLocally = () => {

@@ -227,7 +227,9 @@ describe("ConfigurationService", () => {
         models: { "deepseek-flash": {}, "glm-5": {} },
         env: { WAVE_MODEL: "deepseek-flash" },
         permissions: { allow: ["Bash(git status)"] },
-        enabledPlugins: { "sdd@builtin": "auto_install" },
+        // 托管层与本机同值域（布尔）；四档策略走另一条通道 pluginInstallPreferences
+        enabledPlugins: { "sdd@builtin": true },
+        pluginInstallPreferences: { "pinned@builtin": "required" },
       });
 
       const result = await configService.loadMergedConfiguration(tempDir);
