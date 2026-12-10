@@ -30,10 +30,17 @@ describe("EnterPlanMode Confirmation Dialog", () => {
     expect(applyBtn).toBeInTheDocument();
     expect(applyBtn).toHaveTextContent("批准并继续");
 
-    // Verify "不，现在开始实现" button exists
-    const rejectBtn = document.querySelector(".confirmation-btn-reject");
+    // Verify "不，现在开始实现" button exists。它与右上角那颗关闭键都是否决、走同一个
+    // handler，但计划卡上两者同时存在，所以各有自己的 testid —— 共用一个 id 会让按
+    // testid 定位的调用方（demo / e2e）在 strict mode 下命中两个元素。
+    const rejectBtn = document.querySelector(
+      '[data-testid="confirmation-reject"]',
+    );
     expect(rejectBtn).toBeInTheDocument();
     expect(rejectBtn).toHaveTextContent("不，现在开始实现");
+    expect(
+      document.querySelectorAll('[data-testid="confirmation-dismiss"]'),
+    ).toHaveLength(1);
   });
 
   it('should NOT show "批准并自动接受后续修改" button for EnterPlanMode', async () => {
@@ -111,7 +118,9 @@ describe("EnterPlanMode Confirmation Dialog", () => {
     // Click "不，现在开始实现"
     await act(async () => {
       fireEvent.click(
-        document.querySelector(".confirmation-btn-reject") as HTMLElement,
+        document.querySelector(
+          '[data-testid="confirmation-reject"]',
+        ) as HTMLElement,
       );
     });
 

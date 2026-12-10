@@ -1356,7 +1356,10 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
                     （原来为了「卡在消息流里、叉读起来像删消息」把它挪成「拒绝」，
                     该取舍已撤回）。`confirmation-dismiss` 现在由头部那颗承载。
                     Esc（焦点在卡内）仍等价。EnterPlanMode 有自己的语义化否决
-                    （「不，现在开始实现」），不受这条影响。 */}
+                    （「不，现在开始实现」），不受这条影响。
+                    两颗都是否决、也走同一个 handler，但**不共用 testid**：计划卡上
+                    它们同时存在，共用一个 id 会让按 testid 定位的 demo / e2e 在
+                    strict mode 下命中两个元素（2026-12-10 排查 Pages 部署红）。 */}
 
                 {/* 「提供反馈」：否决侧的第二条路——右上角的叉是「关掉、本轮中止」，
                   这颗是把意见交回模型、只拒这一次工具调用（shell / Write / Edit /
@@ -1391,7 +1394,7 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
                 {confirmation.toolName === ENTER_PLAN_MODE_TOOL_NAME && (
                   <button
                     className="confirmation-btn confirmation-btn-reject"
-                    data-testid="confirmation-dismiss"
+                    data-testid="confirmation-reject"
                     onClick={handleReject}
                   >
                     <span className="btn-text">不，现在开始实现</span>
