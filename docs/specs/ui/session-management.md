@@ -240,13 +240,13 @@ order: 10
 5. **假设**会话已重命名，**当**它继续追加消息时，**则**必须按「窗口收敛」把标题维持在列表尾窗之内：每次成功追加消息后累计本次写入的字节数，累计达到 32 KB（列表尾窗 65536 字节的一半）就触发一次重追加。阈值取窗口一半、判重也只扫窗口一半（见下两条约束），两处半窗合起来才使「标题到 EOF 距离 < 64 KB 尾窗」成立，**不依赖「某个收尾时机恰好到来」**；只靠收尾时机时，长会话中途被硬杀（未走 `destroy()`）就无法读回标题，Claude Code 2.1.x 正是用这条机制补上该窗口（`bytesSinceMetadataReAppend >= LITE_READ_BUF_SIZE / 2`）。
 
    同时，**当**出现下列任一「会话收尾 / 会话接续」时机时，**则**若该会话存在自定义标题，无论是否达到上述阈值都必须把它重新追加到文件末尾：
-   1. **正常退出**：`Agent.destroy()` 收尾时，且必须在 `saveSession()` 之后独立成步（`saveSession()` 无新消息会提前 return，挂在其内部会被跳过）。对应 Claude Code 的 `registerCleanup`（`sessionStorage.ts:458`）。
-   2. **压缩结束**：`compactMessagesAndUpdateSession` 追加完压缩块之后。一个挂点同时覆盖手动 `/compact` 与请求前自动压缩两条入口（二者共用 `aiManager.compactConversation`）。对应 Claude Code 的 `compact.ts:711` 与 `:1057` 两处。
-   3. **接管恢复**：`restoreSession` 成功加载目标会话之后。对应 Claude Code 的 `adoptResumedSessionFile`（`sessionStorage.ts:1533`）——让标题在恢复的当下就回到 EOF，而不是等这次会话再退出；没有这一步，「恢复一个标题已滑出尾窗的旧会话」在列表里仍看不到标题。
+   1. **正常退出**：`Agent.destroy()` 收尾时，且必须在 `saveSession()` 之后独立成步（`saveSession()` 无新消息会提前 return，挂在其内部会被跳过）。对应 Claude Code 的 `registerCleanup`。
+   2. **压缩结束**：`compactMessagesAndUpdateSession` 追加完压缩块之后。一个挂点同时覆盖手动 `/compact` 与请求前自动压缩两条入口（二者共用 `aiManager.compactConversation`）。对应 Claude Code 的同类两处挂点。
+   3. **接管恢复**：`restoreSession` 成功加载目标会话之后。对应 Claude Code 的 `adoptResumedSessionFile`——让标题在恢复的当下就回到 EOF，而不是等这次会话再退出；没有这一步，「恢复一个标题已滑出尾窗的旧会话」在列表里仍看不到标题。
    4. **切换会话（切走）**：`restoreSession` 保存并结束当前会话的那一步（`interactionService.ts` 发 `SessionEnd("resume")` 的同点）——语义等同该会话的收尾。
    5. **`/rewind` 之后**：`rewriteSessionFile` 是整文件重写、只序列化消息，会**物理丢掉**末尾的 `custom-title` 保留条目，重写后必须补回标题。wave 独有——Claude Code 的 rewind 是 checkpoint 式、不重写转录文件。（同一处还会丢掉 metadata header，那是与标题无关的既有缺陷，本轮只补标题，header 的丢失另行跟踪，见边界情况。）
 
-   不做「首次物化」时机（Claude Code 的 `sessionStorage.ts:983`）：CC 在该点补写的是 `mode` / `agentSetting` 这类「启动期已确定、文件尚未创建」的字段，而 wave 的自定义标题在 `renameSession` 时就立即写盘，不存在「内存有、盘上无」的窗口；将来新增启动期字段时再补。也不做 `/clear`：它生成新的会话 ID，标题属于旧会话、不应继承。
+   不做「首次物化」时机（Claude Code 会在那时补写）：CC 在该点补写的是 `mode` / `agentSetting` 这类「启动期已确定、文件尚未创建」的字段，而 wave 的自定义标题在 `renameSession` 时就立即写盘，不存在「内存有、盘上无」的窗口；将来新增启动期字段时再补。也不做 `/clear`：它生成新的会话 ID，标题属于旧会话、不应继承。
 
    上述所有重追加（阈值触发与收尾时机）还必须满足两条通用约束：
    - **写前判重，且只扫半窗**：追加前先逆序扫文件末尾 32 KB（= 尾窗一半），若其中已有 `custom-title` 条目则**跳过、不追加**——列表此刻读到的就是它，再写一条只会让行数随触发次数线性增长（对齐 Claude Code `planReAppendSessionMetadata`：逆序累计字节到 `vE / 2` 就停，再按 `entries.filter` 去掉已存在者）。扫描范围取半窗而不是整窗是这条约束的**必要条件**：若按 64 KB 判重，一条距尾 32–64 KB 的标题会被判成「已在窗口内」而跳过，下一次阈值再涨 32 KB 就真的滑出窗口（实测按整窗判重时标题距尾曾达 67.8 KB，超过 64 KB 尾窗；改成半窗后 120 KB 长跑最大距尾 30.9 KB）。
@@ -324,7 +324,7 @@ order: 10
 - **GUI 选择器不提供 fork**：选中即继续该会话本身，不复制为新会话（`--fork-session` 类语义不在本轮）。
 - **保留条目是 SDK 私有契约，读取侧必须逐个入口跳过**：会话 JSONL 里除「带 `timestamp` 的真实消息」之外的行都是保留条目。全量读取、末条消息、尾窗 token 扫描、首条消息提取每个入口都必须跳过全部保留类型——漏一处就会把条目当成消息（`lastActiveAt` 变成 Invalid Date、列表排序错乱，且不会有任何报错）。
 - **重追加按窗口收敛触发，残留窗口只有 32KB（刻意取舍）**：自定义标题落到文件末尾的时机分两层——①改名时（追加到当时 EOF）；②**累计追加满 32KB 时**（尾窗一半，主触发）；③正常退出（`Agent.destroy()`）；④压缩结束；⑤接管恢复（`restoreSession` 加载完成后）；⑥`/rewind` 重写后（完整清单与理由见验收场景 5）。②保证标题与 EOF 的距离恒小于 64KB 尾窗，故**正常使用时标题不会滑出**：其它宿主（另一终端 `wave -r`、GUI `/resume`）随时列出该会话都能读到。残留窗口只剩「距上次重追加已追加 <32KB 且进程被硬杀」这一种，此时列表回退为「首条用户消息截断」，持有该会话的宿主不受影响（标题在内存），该会话下次被恢复 / 压缩 / 正常退出即自愈。代价是每 32KB 多一次尾窗读（阈值半窗 + 判重半窗两条共同保证距离不越窗），且写前判重保证不再重复追加同值条目（对齐 Claude Code 2.1.x 的 `bytesSinceMetadataReAppend` 阈值 + `planReAppendSessionMetadata` 的半窗判重）。
-- **不做列表侧 head 兜底（刻意取舍）**：不照抄 Claude Code 的 head 64KB 扫描（`listSessionsImpl.ts:97-103` 的 `tail || head` 双窗）——head 兜底只对「改名发生在文件尚小于 64KB 时」的会话有效，却要给列表里每个长会话文件多一次头部读。代价：「早期改名 + 标题已滑出尾窗 + 尚未自愈」的会话在列表里也回退首条消息（Claude Code 靠 head 兜底能救这一部分）。
+- **不做列表侧 head 兜底（刻意取舍）**：不照抄 Claude Code 的 head 64KB 扫描（`tail || head` 双窗）——head 兜底只对「改名发生在文件尚小于 64KB 时」的会话有效，却要给列表里每个长会话文件多一次头部读。代价：「早期改名 + 标题已滑出尾窗 + 尚未自愈」的会话在列表里也回退首条消息（Claude Code 靠 head 兜底能救这一部分）。
 - **恢复会话必须读回标题并在当场追加回末尾（自愈的来源）**：恢复路径整读会话文件时必须收集 `custom-title` 作为内存值，并在加载完成后立即重追加到 EOF（验收场景 5 的第 3 项，对齐 Claude Code 的 `adoptResumedSessionFile`）——否则标题一旦滑出尾窗，退出时既没有内存值、尾窗也读不到，标题将永久退回首条消息；而且在本次会话退出之前，其它宿主在列表里也一直看不到标题。有这一环，任何「滑出」都只是窗口期而非数据丢失（文件里的条目 append-only 永不删；`/rewind` 是唯一物理删除内容的路径，删的是被回退的消息、保留条目原样留下，它仍按验收场景 5 第 5 项把标题重追加到 EOF，见 `ui/rewind-command.md`）。
 - **`/rewind` 重写保留文件级保留条目（含 metadata header）**：重写不重建文件，而是逐行筛选原文件（见 `ui/rewind-command.md`），首行的 `{"type":"metadata",...}` 与既有 `custom-title` 原样保留、按 `RESERVED_ENTRY_TYPES` 注册表搬运，故重写后 `readMetadata()` 仍返回创建时的 `workdir` / `createdAt` / `gitBranch`、`readCustomTitle()` 仍读得到；标题另按验收场景 5 第 5 项重追加到 EOF，保证列表在其尾窗里看得到。
 - **重命名不改变会话身份**：会话 ID、文件路径、创建时间、列表排序（按最后活跃时间）与 worktree 归属均不受重命名影响。

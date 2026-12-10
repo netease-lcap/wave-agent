@@ -8,7 +8,7 @@ order: 116
 
 **创建日期**：2026-11-17
 
-> 参照 Claude Code 的 `/context`（CLI 侧 `analyzeContextUsage` + `ContextVisualization`，图形界面侧 `get_context_usage` 控制请求 + 以输入框旁用量环为锚点的 `ChatContextRingPopoverBody` 浮层——与 `/permissions`、`/effort` 同属 composer 菜单，不是居中对话框）。压缩本身见 [message-compact.md](../core/message-compact.md)，输入框旁的用量环见 [context-usage-indicator.md](../ui/context-usage-indicator.md)。
+> 参照 Claude Code 的 `/context`（CLI 侧有独立的用量分析视图，图形界面侧按需向宿主取用量、浮层以输入框旁用量环为锚点——与 `/permissions`、`/effort` 同属 composer 菜单，不是居中对话框）。压缩本身见 [message-compact.md](../core/message-compact.md)，输入框旁的用量环见 [context-usage-indicator.md](../ui/context-usage-indicator.md)。
 
 ## 用户场景与测试 _（必填）_
 
@@ -78,6 +78,6 @@ order: 116
 
 - **不调用上游 token-count 接口**：CC 的 `/context` 会为每个分类额外发 token 计数请求（`detail: 'full'`）；我们只做本地估值（对应 CC `detail: 'summary'` 的思路，但比它更细，因为各部分文本都在进程内）。
 - **不做自动刷新与后台推送**：浮层按需打开、不常驻、不轮询；常驻展示属于输入框旁用量环的职责。
-- **不做浪费诊断**：CC 的 `ContextSuggestions`（「Bash 结果占了 18%，用 head/grep 收敛」之类）不在本次范围内。
+- **不做浪费诊断**：CC 的浪费诊断（「Bash 结果占了 18%，用 head/grep 收敛」之类）不在本次范围内。
 - **不改动压缩策略与阈值公式**：`getAutoCompactThreshold` 与圆环百分比语义保持现状，本命令只读取它们。
 - **不做成本 / cache 明细**：`/cost`、`/usage` 另论（cache 命中与计费口径见 `core/` 下相关规格）。

@@ -104,7 +104,7 @@ order: 90
 
 作为装了若干子代理的用户，我希望 `Agent` 工具的声明在任何时候都是同一段常量文本，可用子代理清单改在对话里下发，这样「加了一个 agent」不会把我这一轮的整个 `tools[]` 前缀重新计费。
 
-**为什么是这个优先级**：子代理集合在会话内会变——MCP 服务器连上/断开会让带 MCP 需求的子代理出现或消失、`/reload-plugins` 就地换装会重建子代理表、权限规则变化会改可派发集合。而清单内联在 `Agent` 工具的 description 里，description 又是缓存前缀的一部分，于是每次变化都改写前缀、整段工具声明重新计费。这条成本和技能清单外置前完全同构（见 [agent-skills.md](../ecosystem/agent-skills.md)「技能清单按会话下发」），Claude Code 也把它单拎出来处理：它的注释把动态子代理清单记为全舰队 cache_creation token 的 ~10.2%，并用一个专门的开关把清单挪进 attachment（`AgentTool/prompt.ts` 的 `shouldInjectAgentListInMessages`）。技能清单先走通了这条路，子代理清单没有理由留在原地。
+**为什么是这个优先级**：子代理集合在会话内会变——MCP 服务器连上/断开会让带 MCP 需求的子代理出现或消失、`/reload-plugins` 就地换装会重建子代理表、权限规则变化会改可派发集合。而清单内联在 `Agent` 工具的 description 里，description 又是缓存前缀的一部分，于是每次变化都改写前缀、整段工具声明重新计费。这条成本和技能清单外置前完全同构（见 [agent-skills.md](../ecosystem/agent-skills.md)「技能清单按会话下发」），Claude Code 也把它单拎出来处理：它的注释把动态子代理清单记为全舰队 cache_creation token 的 ~10.2%，并用一个专门的开关把清单挪进 attachment。技能清单先走通了这条路，子代理清单没有理由留在原地。
 
 **独立测试**：两次取 `getToolsConfig`（两次之间子代理集合不同），断言 `Agent` 的 description 逐字节相同、且不含任何子代理名；再取消息快照，断言历史尾部有一条带标记的可用子代理列表。增删一个子代理后重新取快照，断言清单被重新下发；不做任何变更时连取两次，断言不重复下发。
 

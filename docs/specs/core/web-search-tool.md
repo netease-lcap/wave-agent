@@ -15,7 +15,7 @@ order: 31
 > 其中 `results` 恒为长度 1 的数组、`content: []` 表示「搜了但没命中」（不是错误）。
 >
 > **对齐基准**：Claude Code `2.1.331` 的 `WebSearch`——入参 schema 见
-> `1022-211817B-D3o.js:2221-2223`，拼给模型的回执见 `:2770-2813`（`mapToolResultToToolResultBlockParam`），
+> 拼给模型的回执见 `mapToolResultToToolResultBlockParam`，
 > `leftOut` 那句话见 `:2526`（"N results left out by allowed_domains or blocked_domains."），
 > 服务端失败的文本见 `:2275`（`Web search error: ${error_code}`——只有 code，没有散文）。
 
@@ -103,7 +103,7 @@ order: 31
 - **入参 schema 逐字照 CC**：`query`（string，`minLength: 2`，"The search query to use"）、`allowed_domains`（string[]，"Only include search results from these domains"）、`blocked_domains`（string[]，"Never include search results from these domains"），`required: ["query"]`。
 - **鉴权**：只用 `createAuthAwareFetch`（登录态 + 惰性刷新），不新建凭证类型、不加配置项。
 - **回执文本**：由 `tools/resultData/webSearch.ts` 从 `data` 现场渲染（issue #3055 的分工），逐字照 CC——包括 CC 在 `Links` 块与 `REMINDER` 之间实际输出的两个空行（`Links: …\n\n` 加 reminder 自带的前导换行）。
-- **服务端失败的文本逐字照 CC**：`Web search error: <code>`（`1022-211817B-D3o.js:2275`），冒号后**只有 code**，不附散文、不附服务端 message。服务端答了非 2xx 但没给 `{error:{code}}` 时用 HTTP 状态兜底（CC 那里会打印 `undefined`，我们不复刻这个缺陷）。**本地失败**（网络错误 / 客户端超时 / 200 畸形）没有服务端 code，冒号后落一句英文说明——CC 没有对应物。
+- **服务端失败的文本逐字照 CC**：`Web search error: <code>`，冒号后**只有 code**，不附散文、不附服务端 message。服务端答了非 2xx 但没给 `{error:{code}}` 时用 HTTP 状态兜底（CC 那里会打印 `undefined`，我们不复刻这个缺陷）。**本地失败**（网络错误 / 客户端超时 / 200 畸形）没有服务端 code，冒号后落一句英文说明——CC 没有对应物。
 - **401 / 403 保留行动指引**（去登录 / 看 license / 看企业成员）：那对应 CC 的 API 层错误提示，不是「服务端工具结果」那一档，所以不走 `Web search error: <code>` 模板。
 - **服务端 `message` 不进模型可见文本**：它面向运维、在 codechat 侧是中文，拼进文本就是中英混排。服务端 message 截断（≤300 字符）后进 `logger.warn`（`Web search rejected` / `Web search was not authorized` 的 `serverMessage` 字段）。
 - **工具 `content` 与渲染器输出同一份**，`data` 里留 `status` / `reason` / `errorCode` 供宿主与脚本读（`reason` 在服务端失败时就是 code，本地失败时是一句英文）。`shortResult` 是给折叠行看的中文短语。
@@ -118,7 +118,7 @@ order: 31
 - **为什么默认关**：默认值该落在「要改的配置更少」的一侧。私有化环境有很多套、且都不带联网搜索（服务端 `WEB_SEARCH_ENABLED` 默认关），SaaS 只有一套：默认开就得每套私有化各写一个 `false`，默认关只要 SaaS 写一个 `true`。它同时决定了「没人配置」的那半边——本地 CLI、未接托管的部署——落在不出网的一侧，这比静默联网更好解释。**这是对 CC 的主动偏离**（CC 除 provider 不支持外默认可用）：依据是本产品的部署形态与 CC 不同，不是疏忽；代价是升级后没有显式配置的部署会失去 `WebSearch`。
 - **开关与 404 是两件事**：开关是「配置说不要」，404 是「服务端说没有」。前者回执 `status: "disabled"`，后者 `status: "unsupported"`，不混用——把配置关闭报成「本部署未开通」会把人支去查服务端的 `WEB_SEARCH_ENABLED`。
 - **`results` 恒为 1 个元素**：契约里它是「一次服务端工具调用的产出块」，本接口一次调用只打一次上游；`content: []` 是「搜了但没命中」。客户端按块 `flatMap` 出命中，多于 1 块也照样拼。
-- **`snippet` 为什么不给模型看**：CC 的语义是模型只看 `title` + `url`（snippet 只进 PostToolUse hooks；非 citations 时被 `Qr()` 剥掉）。给模型摘要会诱导它拿 200 字的摘要硬答，而正文应该走 `WebFetch`。所以 `snippet` 留在 `data`（宿主 UI / hook 可读）、不进回执文本。
+- **`snippet` 为什么不给模型看**：CC 的语义是模型只看 `title` + `url`（snippet 只进 PostToolUse hooks；非 citations 时被剥掉）。给模型摘要会诱导它拿 200 字的摘要硬答，而正文应该走 `WebFetch`。所以 `snippet` 留在 `data`（宿主 UI / hook 可读）、不进回执文本。
 - **`tool_use_id`**：服务端生成的 `ws_<12 hex>`，客户端只当不透明 id，不解析、不校验格式；它也不进回执文本（CC 的回执也不带）。
 - **`leftOut` 的位置**：CC 把它作为 `results` 里的一条**字符串**参与拼接，因此它总在 `Links`/`No links found.` 之后、`REMINDER` 之前。
 - **`searchCount` 恒为 1**：契约保证；客户端只透传，不做 `results.length === searchCount` 之类的判断。

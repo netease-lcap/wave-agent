@@ -89,6 +89,6 @@ order: 175
 
 ## 范围之外
 
-- **斜杠菜单独立短描述**：CC 的 `menuDescription` 只能代码注册、markdown 写不了，且 CC 未向用户开放该字段；本项目同样不加。
+- **斜杠菜单独立短描述**：CC 的斜杠菜单短描述只能代码注册、markdown 写不了，且未向用户开放；本项目同样不加。
 - **提交前自动催促**：CC 在准备 commit 时会提示先跑 `/verify` 和 `/code-review`；本项目没有内置 commit / PR 技能，该提示没有宿主，本轮不做。
 - **`run-skill-generator` 的能力细节**：由独立技能 `/run-skill-generator` 提供，规格见 `commands/run-skill-generator-skill.md`；本技能只是调用它。

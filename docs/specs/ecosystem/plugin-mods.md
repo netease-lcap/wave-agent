@@ -75,7 +75,7 @@ MODS 补上这两件事：插件带一个 TypeScript 模块（可写 TSX），�
 
 ## 沙箱
 
-mod 跑在 `node:vm` 的独立 context 里（每个 mod 一个）：没有 `process` / `Buffer` / `node:*`，`eval` 与 `new Function` 由 `codeGeneration` 关掉。三件与 Claude Code 的 `vmHardening` 同档的加固：
+mod 跑在 `node:vm` 的独立 context 里（每个 mod 一个）：没有 `process` / `Buffer` / `node:*`，`eval` 与 `new Function` 由 `codeGeneration` 关掉。三件与 Claude Code 同档的沙箱加固：
 
 - **每次跨入都从 `runInContext` 进**（模块体、`register`、事件处理、元素回调、`$.clock` 回调）。`vm` 的 `timeout` 只在这一层生效，宿主直接调用等于裸跑 —— `while (true) {}` 会卡死整个 agent 进程，5 秒预算连触发都轮不到。
 - **超时只管同步段**：`async` 处理函数第一次 `await` 就交回宿主，那之后的墙钟由 hook 预算算（见「限额」）。两边互补，缺一边留一个洞。
@@ -132,7 +132,7 @@ mod 跑在 `node:vm` 的独立 context 里（每个 mod 一个）：没有 `proc
 
 **`Input.rows`** 是 ≥1 的整数（缺省 1）：从 2 起变成多行输入（等价 `<textarea rows>`），Enter 仍提交、换行按输入框的默认打法。`Code.wrap` 只有 `'wrap' | 'truncate-end'` 两个值（`Text.wrap` 的其它拼法在这里被拒 —— 有行号 gutter 时它们没有意义）。
 
-**`Code.format`** 目前只有一个值 `"diff"`，与 Claude Code 同名同形 —— 它的差异插件画正文就是 `<Code source={…} format="diff" path={…}>`（2.1.327 二进制核对）：`source` 是一段**统一差异文本**（`git diff` 那套，行首 `+`/`-`/` `/`@@`），surface 按行首着色 —— `+` 行绿（`diffAdded`）、`-` 行红（`diffRemoved`）、`@@` 行青（`planMode`），其余原色。没有它时 `Code` 是纯文本（见上表 `language` 也不做高亮），所以差异必须声明 `format="diff"` 才有颜色 —— 不靠内容猜。写别的值当场点名（取值表里只有这一个）。
+**`Code.format`** 目前只有一个值 `"diff"`，与 Claude Code 同名同形 —— 它的差异插件画正文就是 `<Code source={…} format="diff" path={…}>`（2.1.327 核对）：`source` 是一段**统一差异文本**（`git diff` 那套，行首 `+`/`-`/` `/`@@`），surface 按行首着色 —— `+` 行绿（`diffAdded`）、`-` 行红（`diffRemoved`）、`@@` 行青（`planMode`），其余原色。没有它时 `Code` 是纯文本（见上表 `language` 也不做高亮），所以差异必须声明 `format="diff"` 才有颜色 —— 不靠内容猜。写别的值当场点名（取值表里只有这一个）。
 
 两处与 Claude Code 的差，都是**有意**的：
 
@@ -270,7 +270,7 @@ mod 跑在 `node:vm` 的独立 context 里（每个 mod 一个）：没有 `proc
 - **`next.origin` 与事件体里的 `e.origin` 同名不同义**：`e.origin` 只有 `prompt.suggest` 上有，说的是「这条建议是谁提的」（`{ kind: "plugin", name }` / `{ kind: "suggestion" }`）；`next.origin` 说的是「谁发起了这次派发」。别拿一个当另一个用。
 - **`trace` 与 `budget` 是取值时现算的**：链还在往下跑、预算还在走，所以它们不能是构造时定下的常量；读它们不产生副作用，也不推进链。
 
-**5 秒是每个钩子一次派发的，不是整条链共用一份。** 这是 Claude Code 的 `HookBudget` 口径（原文是 "A hook's budget per dispatch, from its call to its return"），它的 `NextBudget` 只在 `session.end` 那种「整个派发统一限时」的场合才指整条链。所以 A 的钩子 `next()` 到 B，B 拿自己的一份 5 秒，A 的钟在 B 跑的时候停着 —— 一条 N 个 mod 的链，总耗时可以是 N × 5 秒。
+**5 秒是每个钩子一次派发的，不是整条链共用一份。** 这是 Claude Code 的钩子预算口径（原文是 "A hook's budget per dispatch, from its call to its return"），只有 `session.end` 那种「整个派发统一限时」的场合才指整条链。所以 A 的钩子 `next()` 到 B，B 拿自己的一份 5 秒，A 的钟在 B 跑的时候停着 —— 一条 N 个 mod 的链，总耗时可以是 N × 5 秒。
 
 - **每个 mod 各拿一份**（同一个 mod 在同一次派发里注册了多个处理器时它们共享那一份，派发的边界是 mod）。宿主并列问不同 mod 的地方更是彼此独立的派发：`prompt.submit` 的注入、`turn.complete` 的上报那种「每个 mod 各问一次」就是并列的。
 - **与 mod 无关的等待不计入**：`$.process` 等输出、`$.ui.ask` 等人按键、`$.model.complete` 整段都不占（见「问用户一个问题」「让模型替插件答一次」「外部进程」）。`$.clock.sleep` 算在内 —— 那是 mod 自己在等。
@@ -363,7 +363,7 @@ Claude Code 把**每个** settings hook 事件都镜像成 `classic.<Event>`，�
 
 共同纪律：
 
-- **载荷是 CC 的 hook stdin 形状（snake_case）**，不是我们自己的 camelCase：公共五字段 `session_id` / `transcript_path` / `cwd` / `permission_mode` / `hook_event_name` 每条都带（`hook_event_name` 是不带前缀的事件名，例如 `"Stop"`），其余字段见下表。这五项就是 CC 的 `createBaseHookInput(permissionMode)` —— 权限模式是**每一条** hook stdin 都有的字段，不是某几个事件专属（社区守卫靠它判断「这一刻有没有人会被问到」，见「验收场景」最后一条）。
+- **载荷是 CC 的 hook stdin 形状（snake_case）**，不是我们自己的 camelCase：公共五字段 `session_id` / `transcript_path` / `cwd` / `permission_mode` / `hook_event_name` 每条都带（`hook_event_name` 是不带前缀的事件名，例如 `"Stop"`），其余字段见下表。这五项就是 CC 的 hook stdin 公共基座 —— 权限模式是**每一条** hook stdin 都有的字段，不是某几个事件专属（社区守卫靠它判断「这一刻有没有人会被问到」，见「验收场景」最后一条）。
 - **字段名与字段集照 CC，不自造**：插件是按 CC 的名字读的，多一个我们编的字段名（曾经的 `ok` / `description` / `status`）它读不到，少一个真字段它也读不到 —— 两种都让「已经装上的插件」静默不工作。所以每条事件给 CC 那一份的全集，我们拿不到的那几个写成可选（见「只能给近似」），**新造字段名一律不做**。唯一的形状例外是 `classic.PreToolUse`：CC 在自己 mods 面里也把它排掉（`E extends 'PreToolUse' ? ToolCallEnvelope : ClassicHookInputs[E]`），`e` 就是 `tool.call` 的 `ToolCallEnvelope`（`{ tool, tool_use_id, input }` + 顶层铺开参数），不是 stdin 那份 `{ tool_name, tool_input }`。
 - **只读 + fire-and-forget**：返回值一律忽略，钩子抛错、超时（5 秒预算）只记一条 warn，与 `turn.complete` / `classic.PermissionRequest` 同一条纪律。例外只有三条：`classic.Stop` / `classic.SubagentStop` 的 `additionalContext`（宿主会等它，见「一轮收尾时的非错误反馈」）与 `classic.PreToolUse` 的 `deny`（它和 `tool.call` 是同一条链上的两个名字，见「拦下一次工具调用」）。
 - **顺序**：同一时刻我们自有的事件先发、镜像后发（`turn.complete` → `classic.Stop`，`prompt.submit` → `classic.UserPromptSubmit`，`tool.call` 的 `next(e)` 已经把结果交回之后才发 `classic.PostToolUse`）。跨事件之间不承诺顺序，它们本来就各自代表不同的时刻。同样只有 `classic.Stop` 例外：它有返回通道，必须先在 `turn.complete` 之前拿到返回值（同上）。
@@ -582,7 +582,7 @@ Claude Code 把**每个** settings hook 事件都镜像成 `classic.<Event>`，�
 
 同一个事实也出现在面板的渲染 props 里：`ui.render` 的 `e.props.isFocused` 与 `$.ui.panes()` 的 `isFocused` **同源同值**，不另立一套口径。区别只在时效 —— 树是 surface 拉出来的，`e.props` 是**拉那一帧那一刻**的事实，所以 surface 在焦点真的翻转之后会给翻转的那块（最多两块：让出焦点的、拿到焦点的）**补拉一帧**，mod 不必轮询。这条触发只在值变了时发（同一份快照按值比较），点按钮、打字这类不会翻焦点的动作不会多一次往返；Claude Code 那边是同一条语义 —— 它的渲染站点以 `isFocused` 为 memo 依赖，焦点一变就重画一次，并靠「props 没变就复用上一次结果」的缓存压住重复派发。
 
-不做的中间态：CC 的 roster 里还有一个「待裁决的焦点请求」（`focus_requested_id`），由 surface 判断「输入框空、空闲、没有对话框」才兑现，否则回一条拒绝。**我们不引入这个状态**：`focus: true` 由各端在打开那一刻按自己的既有形态处理（终端直接送键盘、桌面端本来就激活这个 tab），结果经同一条上报通道回来。所以 `$.ui.panes()` 上只有「现在有没有焦点」，没有「正在请求焦点」。
+不做的中间态：CC 的 roster 里还有一个「待裁决的焦点请求」，由 surface 判断「输入框空、空闲、没有对话框」才兑现，否则回一条拒绝。**我们不引入这个状态**：`focus: true` 由各端在打开那一刻按自己的既有形态处理（终端直接送键盘、桌面端本来就激活这个 tab），结果经同一条上报通道回来。所以 `$.ui.panes()` 上只有「现在有没有焦点」，没有「正在请求焦点」。
 
 ### 状态带、状态行与提示
 
@@ -765,7 +765,7 @@ on("agent.spawn", { subagentType: "Explore" }, async ($, e, next) => {
 ```
 
 - **形状**：`e` 是 `{ tool_use_id, prompt, description, subagentType, model? }`；`next(e)` 解析到 `{ model, agentId? }`（`agentId` 是 core 派的那个子代理的 id，钩子自己答的没有）；`{ deny }` 拒绝这一次派发。
-- **matcher**：`{ agent: "Explore" }` 匹配 `agent.offer`（事件里那个字段就叫 `agent`），`{ subagentType: "Explore" }` 匹配 `agent.spawn`（CC 的事件字段名也是这个，见它的 `n.subagentType`）。不跨事件别名：给 `agent.spawn` 写 `{ agent }` 匹配不上，与 CC 一致。值按字面比，内置 `Explore` 的 `E` 是大写。
+- **matcher**：`{ agent: "Explore" }` 匹配 `agent.offer`（事件里那个字段就叫 `agent`），`{ subagentType: "Explore" }` 匹配 `agent.spawn`（CC 的事件字段名也是这个）。不跨事件别名：给 `agent.spawn` 写 `{ agent }` 匹配不上，与 CC 一致。值按字面比，内置 `Explore` 的 `E` 是大写。
 - `agent.offer` 在**清单**与**派发**各触发一次，返回 `{ isOffered: false }` 让这个子代理类型既不出现在 Agent 工具的清单里、也拒绝派发 —— 它与 `agent.spawn` 的分工是「先决定给不给看，再决定这一次放不放」。
 - **额度**：一个 mod 同时活跃的子代理最多 4 个；mod 派的子代理**不再派**（深度 1），防递归。超了 `$.agent.spawn` reject，`agent.spawn` 钩子则不触发（没东西可派）。
 - **归属**：`$.agent.list()` 能看见它们，多一个 `plugin?` 字段标明是谁派的；主会话的汇总照旧。
