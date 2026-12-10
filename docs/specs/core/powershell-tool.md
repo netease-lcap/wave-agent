@@ -84,7 +84,7 @@ order: 22
 
 作为读工具结果的模型，我希望 PowerShell 分支与 Bash 用同一套退出码口径，并额外认识 `robocopy` 那种「非零也可能成功」的码段，以便不必为每个工具自建一张对照表，也不会把一次命令的失败当成一次没执行成的调用。
 
-**优先级原因**：与 Bash 同一条理由——`success` 只回答「这次调用执行成了吗」，退出码是答案的一部分而不是成败信号（`packages/agent-sdk/src/tools/shellExitCode.ts`，码段对齐 Claude Code 的 `rYi` / `sYi`）。Windows 侧的家族表命令名不同（`findstr` / `where` / `fc`），且 `robocopy` 的 0–7 都是某种程度的成功——照 `exitCode === 0` 一刀切会把它们全报成失败。
+**优先级原因**：与 Bash 同一条理由——`success` 只回答「这次调用执行成了吗」，退出码是答案的一部分而不是成败信号（`packages/agent-sdk/src/tools/shellExitCode.ts`，码段对齐 Claude Code 的家族表）。Windows 侧的家族表命令名不同（`findstr` / `where` / `fc`），且 `robocopy` 的 0–7 都是某种程度的成功——照 `exitCode === 0` 一刀切会把它们全报成失败。
 
 **独立测试**：`tests/tools/shellExitCode.test.ts` 的 `interpretPowerShellExit` 一组覆盖家族表与 `robocopy` 各码段；`powershellTool` 一组覆盖「非家族非零退出仍交完整 `data`」与「spawn 失败才是 `success: false`」。
 
@@ -291,7 +291,7 @@ order: 22
 
 ### 边界情况
 
-- **一次性切换提示**：本实现**没有**任何「本会话改用 PowerShell 执行」的一次性提示（既没有 CC 的 `no_bash_shell` 文案，也没有工具结果头部的一次性 `Note:`）。模型获知执行器的渠道只有两处：系统提示词的 `Shell:` 行（`packages/agent-sdk/src/prompts/index.ts:443-470`）与 PowerShell 工具自己的提示词/错误文本。bash 工具在无 shell 时的报错也只讲 Git Bash，不提 PowerShell 开关（`packages/agent-sdk/src/tools/bashTool.ts:275-278`）。
+- **一次性切换提示**：本实现**没有**任何「本会话改用 PowerShell 执行」的一次性提示（既没有 CC 的一次性切换文案，也没有工具结果头部的一次性 `Note:`）。模型获知执行器的渠道只有两处：系统提示词的 `Shell:` 行（`packages/agent-sdk/src/prompts/index.ts:443-470`）与 PowerShell 工具自己的提示词/错误文本。bash 工具在无 shell 时的报错也只讲 Git Bash，不提 PowerShell 开关（`packages/agent-sdk/src/tools/bashTool.ts:275-278`）。
 - **Git Bash 缺席不再降级到 cmd.exe**：hook、技能/命令注入、`otelHeadersHelper` 三条路径都已删除 cmd.exe 兜底，没有 shell 时一律抛错（`packages/agent-sdk/src/services/hook.ts:220-237`、`packages/agent-sdk/src/utils/markdownParser.ts:294-310`、`packages/agent-sdk/src/telemetry/headersHelper.ts:119-144`）。
 - **每次命令一个新进程**：`cd`（= `Set-Location`）、`$env:` 赋值、函数与 alias 都不跨调用保留；当前目录由 cwd 追踪单独维持（见「工作目录追踪」）。
 - **cwd 追踪是尽力而为**：临时目录不可写、cwd 文件读不到、路径已不存在，都不影响命令结果的成败（`packages/agent-sdk/src/tools/powershellTool/powershellTool.ts:61-65`、`:251-258`）。

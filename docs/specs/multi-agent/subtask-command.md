@@ -14,7 +14,7 @@ order: 96
 
 本规格补一条用户级入口：**`/subtask <task>`**——把当前对话的完整上下文连同这句任务描述派给一个后台 subagent，当前对话**不中断**、可以继续聊，子任务跑完后结果以 task notification 回到当前对话。
 
-对齐 Claude Code 2.1.325 的同名命令（二进制里的定义）：
+对齐 Claude Code 2.1.325 的同名命令：
 
 ```js
 { type:"local-jsx", name:"subtask",
@@ -22,7 +22,7 @@ order: 96
   argumentHint:"<task>" }
 ```
 
-底层是 CC 的 fork 型 subagent（`subagent_type: "fork"`），二进制里的契约：
+底层是 CC 的 fork 型 subagent（`subagent_type: "fork"`），契约：
 
 - `A type of "fork" forks yourself, allowing the fork to inherit your full conversation and context, and ensuring that it runs on the same model that you are running on (a model override is ignored for forks)`
 - `Any agent other than a fork starts with zero context.`

@@ -318,7 +318,7 @@ order: 30
 - **工具抛错**、**工具不存在**、**工具返回失败结果**（入参校验不过、Hook 拦截、权限拒绝、命令非零退出）三类**全部落在同一条 `tool_result{success: "false"}` 上**，靠 `error_type` 分技术域。这不是三层，是一层——CC 只有这一条。
 - 用户取消的那一轮不发 `tool_result`（见下一节）。
 
-**持久化与 MCP 连接失败不上报**：转录写盘失败、MCP 服务器连不上，这两类在 Claude Code 的客户腿（OTel 日志）里**没有任何出口**——它们只出现在 CC 的内部事件（`tengu_session_persistence_failed` / `tengu_mcp_server_connection_failed`）里。我方没有内部事件腿，所以这两类**只写本机日志，不产生 OTel 事件**。代价要说清楚：客户说「消息丢了」「服务器不见了」时，遥测里查不到，只能请他翻本机 `cli.log`——这是对齐 CC 的直接结果，不是漏做。
+**持久化与 MCP 连接失败不上报**：转录写盘失败、MCP 服务器连不上，这两类在 Claude Code 的客户腿（OTel 日志）里**没有任何出口**——它们只出现在 CC 的内部事件里。我方没有内部事件腿，所以这两类**只写本机日志，不产生 OTel 事件**。代价要说清楚：客户说「消息丢了」「服务器不见了」时，遥测里查不到，只能请他翻本机 `cli.log`——这是对齐 CC 的直接结果，不是漏做。
 
 **明确不做的**：不给全部错误处理点逐个补上报。它们大部分是探测性 `try`（判文件是否存在、`JSON.parse` 兜底、可选依赖加载、读环境变量），失败是预期分支，补上报只会把事件量乘以几十倍并淹没真故障。判断标准只有一条：**失败后用户或模型看到的行为是否变了**。
 
@@ -366,7 +366,7 @@ order: 30
 **MCP 的失败目前只有 `tool_mcp_call_error` 一档**：`tool_mcp_auth_error` / `tool_mcp_transport_error` 是 Claude Code 按错误类型再分的档，我方 MCP 调用失败一律是工具返回的 `success: false`，没有可分辨的鉴权 / 传输信号，先归到同一档；值域保留，等有信号再分。
 **不发 `git_commit_id` / `git_branch`**（与 Claude Code 唯一的字段面偏离）：它在每次调用后带上当时的 HEAD 状态，我方没有调用级的 git 快照，为它多跑一次 `git rev-parse` 与这两个字段对「算成功率」的用途不匹配。
 
-**用户取消不发 `tool_result`**：与 Claude Code 的 `tengu_tool_use_interrupted` 同形——中断有自己的信号，不塞进 `tool_result` 的 `error_type`。
+**用户取消不发 `tool_result`**：与 Claude Code 同形——中断有自己的信号，不塞进 `tool_result` 的 `error_type`。
 
 **失败只有这一条**：不再有并行的 `tool_error` 事件。CC 没有这个事件名，失败信号由 `success = "false"` + `error_type` 承担；要按失败告警就在 `tool_result` 上写条件，而不是在客户端多存一条口径不同的记录。
 

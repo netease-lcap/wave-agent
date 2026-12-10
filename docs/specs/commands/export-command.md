@@ -8,7 +8,7 @@ order: 117
 
 **创建日期**：2026-12-01
 
-> 参照 Claude Code 的 `/export`（`commands/export/` + `components/ExportDialog.tsx` + `utils/exportRenderer.tsx`）：它不另写一套文本格式，而是把 CLI 自己的消息组件渲染成 ANSI、再剥掉转义序列。
+> 参照 Claude Code 的 `/export`：它不另写一套文本格式，而是把 CLI 自己的消息组件渲染成 ANSI、再剥掉转义序列。
 >
 > 相关：转录的落盘与读取见 [session-management.md](../ui/session-management.md)；清理策略（`cleanupPeriodDays`）决定「转录还在不在」；消息渲染见 [message-rendering-system.md](../ui/message-rendering-system.md)。
 
