@@ -93,8 +93,9 @@ async function captureConfirmation(
   await webviewPage.waitForSelector(".confirmation-dialog");
   await screenshotWebp(webviewPage, file);
   // 关闭确认卡走真实用户动作：卡片在消息流里、不再独占焦点（spec ui/confirm-ui.md），
-  // Esc 只在焦点落在卡内时才生效，从别处按是没有反应的；审批卡的否决是操作条上的
-  // 「拒绝」，提问卡仍然只有右上角那颗关闭键 —— 两者共用同一个 testid。
+  // Esc 只在焦点落在卡内时才生效，从别处按是没有反应的。右上角那颗关闭键是四类卡
+  // 共有的否决入口；计划卡的操作条上还多一颗「不，现在开始实现」，它有自己的 testid
+  // （confirmation-reject），所以这里按 confirmation-dismiss 只命中一颗。
   await webviewPage.locator('[data-testid="confirmation-dismiss"]').click();
   await webviewPage.waitForSelector(".confirmation-dialog", {
     state: "detached",
