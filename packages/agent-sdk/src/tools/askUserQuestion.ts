@@ -6,7 +6,6 @@ import {
 } from "../types/tools.js";
 import { ASK_USER_QUESTION_TOOL_NAME } from "../constants/tools.js";
 import {
-  NOTES_ONLY_ANSWER,
   renderAskUserQuestionResultData,
   type AskUserQuestionResultData,
 } from "./resultData/askUserQuestion.js";
@@ -69,10 +68,9 @@ function normalizeAnswers(
  * client that knows nothing about previews keeps working instead of having its
  * answers read as a single question literally named "answers".
  */
-/** CC's ceilings for what an answer payload may carry
- *  (`1005-20922B-mDn.js:73-76`): 32768 per answer, 8192 per notes block. */
+/** CC's ceiling for what an answer payload may carry
+ *  (`1005-20922B-mDn.js:73-76`): 32768 per answer. */
 const MAX_ANSWER_CHARS = 32768;
-const MAX_NOTES_CHARS = 8192;
 
 /**
  * A preview returned byte for byte is always the caller's own. Anything else
@@ -83,8 +81,8 @@ const MAX_NORMALISED_PREVIEW_CHARS = 2000;
 
 /** `{ answers, annotations? }` is the only answer shape we accept. */
 const DECISION_PAYLOAD_KEYS = ["answers", "annotations"];
-/** An annotation may only carry what the user saw and what they typed. */
-const ANNOTATION_KEYS = ["preview", "notes"];
+/** An annotation may only carry the preview the user compared. */
+const ANNOTATION_KEYS = ["preview"];
 
 /** Characters that render as nothing: zero-width joiners and spaces, bidi
  *  marks, soft hyphens, the BOM. Dropping them is what lets a host return a
@@ -252,33 +250,11 @@ function parseDecisionPayload(
         }
         annotation.preview = preview;
       }
-      const notes = entry.notes;
-      if (notes !== undefined) {
-        if (typeof notes !== "string") {
-          return refuse(
-            `"annotations" for "${questionText}" has non-string "notes"`,
-          );
-        }
-        if (notes.length > MAX_NOTES_CHARS) {
-          return refuse(
-            `the notes for "${questionText}" are ${notes.length} characters, the limit is ${MAX_NOTES_CHARS}`,
-          );
-        }
-        annotation.notes = notes;
-      }
       if (Object.keys(annotation).length > 0) {
         collected[questionText] = annotation;
       }
     }
     if (Object.keys(collected).length > 0) annotations = collected;
-  }
-
-  // `(notes only)` is a sentinel, not an answer: it only means anything next to
-  // the notes it stands for. Without them the question was not answered.
-  for (const [questionText, answer] of Object.entries(answers)) {
-    if (answer === NOTES_ONLY_ANSWER && !annotations?.[questionText]?.notes) {
-      delete answers[questionText];
-    }
   }
 
   return {
@@ -303,8 +279,8 @@ function answerIsOfferedLabel(
   if (Array.isArray(answer)) {
     return answer.length > 0 && answer.every((entry) => labels.has(entry));
   }
-  // 空串与 `(notes only)` 都不是「答案」，交给备注那条判据。
-  if (answer === "" || answer === NOTES_ONLY_ANSWER) return true;
+  // 空串不是「答案」。
+  if (answer === "") return true;
   if (labels.has(answer)) return true;
   if (question.multiSelect !== true) return false;
   const split = answer.split(", ");
@@ -383,7 +359,7 @@ export const askUserQuestionTool: ToolPlugin = {
             type: "object",
             additionalProperties: { type: "string" },
             description:
-              "User answers collected by the permission component. Questions the user left unanswered are omitted; the value `(notes only)` means the user wrote notes instead of picking an option (their text is under `annotations`).",
+              "User answers collected by the permission component, one entry per question keyed by the question text. The value is the chosen option's label, or the free text the user typed into the Other box. Unanswered questions are omitted.",
           },
           annotations: {
             type: "object",
@@ -395,15 +371,10 @@ export const askUserQuestionTool: ToolPlugin = {
                   description:
                     "The preview content of the selected option, if the question used previews.",
                 },
-                notes: {
-                  type: "string",
-                  description:
-                    "Free-text notes the user added to their selection. Present on preview questions even when no option was picked — then the answer is `(notes only)`.",
-                },
               },
             },
             description:
-              "Per-question annotations returned by the UI (selected option's preview and the user's notes), keyed by question text",
+              "Per-question annotations returned by the UI (the selected option's preview), keyed by question text",
           },
           metadata: {
             type: "object",
@@ -440,7 +411,7 @@ Use the optional \`preview\` field on options when presenting concrete artifacts
 - Diagram variations
 - Configuration examples
 
-Preview content is rendered as markdown in a panel beside the option list, following whichever option the user is on. On those questions the "Other" box is replaced by a notes field, and the option you selected plus any notes come back to you in the tool result — so write the preview for a human comparing options, not as prose for yourself. If the user writes notes but picks no option, that question's answer comes back as \`(notes only)\` with their text in \`annotations\`. Do not use previews for simple preference questions where labels and descriptions suffice. Previews are only supported for single-select questions (not multiSelect).
+Preview content is rendered as markdown in a panel beside the option list, following whichever option the user is on. Previews change what is displayed, not how the user answers: they still pick one of your options or the always-present "Other" box, and the selected option's preview comes back to you in the tool result — so write the preview for a human comparing options, not as prose for yourself. Do not use previews for simple preference questions where labels and descriptions suffice. Previews are only supported for single-select questions (not multiSelect).
 
 Plan mode note: In plan mode, use this tool to clarify requirements or choose between approaches BEFORE finalizing your plan. Do NOT use this tool to ask "Is my plan ready?" or "Should I proceed?" - use ExitPlanMode for plan approval.
 `,
@@ -449,7 +420,7 @@ Plan mode note: In plan mode, use this tool to clarify requirements or choose be
 - Users can always select "Other" to provide custom text input.
 - \`multiSelect: true\` allows multiple answers to be selected for a question.
 - If you recommend an option, put it first and append "(Recommended)" to its label.
-- Add \`preview\` (markdown) to options when the user must compare concrete artifacts — layout sketches, code snippets, config samples. Single-select only; on preview questions "Other" becomes a notes field and the selected preview comes back to you. Notes with no option picked come back as \`(notes only)\`.
+- Add \`preview\` (markdown) to options when the user must compare concrete artifacts — layout sketches, code snippets, config samples. Single-select only; the selected preview comes back to you, and the user still answers by picking an option or "Other".
 In plan mode, use it to clarify requirements or choose between approaches before finalizing the plan — never to ask whether the plan is ready; that is what ExitPlanMode is for.`,
   execute: async (args, context) => {
     const {

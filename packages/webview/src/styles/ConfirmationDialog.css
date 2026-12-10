@@ -456,23 +456,6 @@
   font-style: italic;
 }
 
-/* 预览态下「其他」被这一行备注取代：可留空，留空不影响提交（场景 8）。 */
-.option-notes {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  flex-shrink: 0;
-}
-
-.option-notes-label {
-  font-size: 12px;
-  color: var(--vscode-descriptionForeground);
-}
-
-.option-notes .other-text-input {
-  margin-top: 0;
-}
-
 .option-item {
   display: flex;
   flex-direction: column;
@@ -659,21 +642,9 @@
 }
 
 /* 按钮按行内余量等比铺开：单题时「提交回答」几乎占满整条操作条，多题时
-   上一个 / 下一个 / 提交回答 三等分（用户 2026-12-09 确认，别改回内容宽度）。
-   「还有 N 题未答」是 flex 0 的旁注，不参与分宽。 */
+   上一个 / 下一个 / 提交回答 三等分（用户 2026-12-09 确认，别改回内容宽度）。 */
 .question-navigation .confirmation-btn {
   flex: 1;
-}
-
-/* 「还有 N 题未答」旁注：主按钮不再因未答禁用，未答数只能靠这行文字表达
-   （ask-user-tool.md「多问题循环轮播」场景 7）。颜色走既有 dim 变量。 */
-.question-navigation-hint {
-  flex: 0 0 auto;
-  align-self: center;
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--vscode-descriptionForeground);
-  white-space: nowrap;
 }
 
 .confirmation-diff-viewer {

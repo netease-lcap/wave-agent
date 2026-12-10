@@ -341,29 +341,30 @@ describe("AskUserQuestion Tool", () => {
       expect(schema.properties).toHaveProperty("annotations");
       expect(
         schema.properties.annotations.additionalProperties?.properties,
-      ).toHaveProperty("notes");
+      ).toHaveProperty("preview");
+      // 备注字段已移除：预览题的自定义答案走「其他」。
+      expect(
+        schema.properties.annotations.additionalProperties?.properties,
+      ).not.toHaveProperty("notes");
     });
 
     it("mentions the preview feature in the tool prompt", () => {
       expect(askUserQuestionTool.prompt?.()).toContain("preview");
     });
 
-    it("returns the selected preview and notes alongside the answers", async () => {
+    it("returns the selected preview alongside the answers", async () => {
       const result = await runWith({
         answers: { "Which layout?": "A" },
         annotations: {
-          "Which layout?": {
-            preview: "```\n+-----+\n| A   |\n+-----+\n```",
-            notes: "wider columns please",
-          },
+          "Which layout?": { preview: "```\n+-----+\n| A   |\n+-----+\n```" },
         },
       });
 
       expect(result.success).toBe(true);
       expect(result.content).toBe(
-        'The user answered: "Which layout?"="A" selected preview:\n' +
+        'Your questions have been answered: "Which layout?"="A" selected preview:\n' +
           PREVIEW +
-          " notes: wider columns please. Read the answers carefully — they may request clarification, changes, or that you not proceed — and follow what they actually say.",
+          ". You can now continue with these answers in mind.",
       );
     });
 
@@ -440,7 +441,7 @@ describe("AskUserQuestion Tool", () => {
       expect(result.error).toContain("unexpected field");
     });
 
-    it("refuses an annotation field that is neither preview nor notes", async () => {
+    it("refuses an annotation field that is not preview", async () => {
       const result = await runWith({
         answers: { "Which layout?": "A" },
         annotations: { "Which layout?": { label: "A" } },
@@ -459,24 +460,27 @@ describe("AskUserQuestion Tool", () => {
       expect(result.error).toContain("32768");
     });
 
-    it("refuses notes longer than the ceiling the caller was given", async () => {
+    it("refuses a notes field in annotations", async () => {
+      // 备注能力已移除：宿主再发 notes 就是未知字段，整份拒绝。
       const result = await runWith({
         answers: { "Which layout?": "A" },
-        annotations: { "Which layout?": { notes: "x".repeat(8193) } },
+        annotations: { "Which layout?": { notes: "wider columns please" } },
       });
 
       expect(result.success).toBe(false);
-      expect(result.error).toContain("8192");
+      expect(result.error).toContain("unexpected field");
     });
 
-    it("treats the notes-only sentinel without its notes as unanswered", async () => {
+    it("no longer treats (notes only) as a sentinel — it is just an answer", async () => {
       const result = await runWith({
         answers: { "Which layout?": "(notes only)" },
       });
 
       expect(result.success).toBe(true);
-      expect(result.content).toBe("The user did not answer the questions.");
-      expect(result.data).toEqual({ answers: {} });
+      expect(result.data).toEqual({
+        answers: { "Which layout?": "(notes only)" },
+        readCarefully: true,
+      });
     });
 
     it("marks the result for a careful read when the answer is not an option", async () => {

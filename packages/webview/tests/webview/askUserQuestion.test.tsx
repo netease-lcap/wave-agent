@@ -180,11 +180,10 @@ describe("AskUserQuestion Newline Support", () => {
   });
 });
 
-// 「备注可单独成答」与「未答不阻塞提交」（ask-user-tool.md「选项预览与备注」
-// 场景 9 / 10 +「多问题循环轮播」场景 7 / 8 / 10）：预览题里备注非空即算答过，
-// 主按钮恒可点、只用「还有 N 题未答」提示未答数，未答且无备注的题在提交载荷里
-// 整条省略（不是空串）。
-describe("AskUserQuestion notes-only answer and partial submit", () => {
+// 「其他」当答案 + 未答完不能提交（ask-user-tool.md「选项预览」场景 9 / 10 +
+// 「多问题循环轮播」场景 7 / 8 / 10）：预览题没有备注输入，自定义答案走「其他」；
+// 只要还有题没答，主按钮就禁用、点了也不发消息。
+describe("AskUserQuestion Other answer and submit gating", () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
@@ -231,7 +230,7 @@ describe("AskUserQuestion notes-only answer and partial submit", () => {
     };
   };
 
-  it("counts a preview note as the answer when no option is selected", async () => {
+  it("keeps the Other row on a preview question and sends its text as the answer", async () => {
     const { vscode } = renderChatAppInTurn();
     showAskUser([
       {
@@ -244,26 +243,26 @@ describe("AskUserQuestion notes-only answer and partial submit", () => {
     ]);
     await waitForDialog();
 
+    // 预览题不再有备注输入，自定义答案走「其他」。
+    expect(document.querySelector(".option-notes")).toBeNull();
     act(() => {
-      fireEvent.change(document.querySelector(".option-notes textarea")!, {
+      fireEvent.click(
+        document.querySelector('.other-option input[type="radio"]')!,
+      );
+    });
+    act(() => {
+      fireEvent.change(document.querySelector(".other-text-input")!, {
         target: { value: "两个都行，先按 A 做" },
       });
     });
-
-    // 只写备注也算答过：不显示未答数，主按钮可点。
-    expect(
-      document.querySelector("[data-testid='question-navigation-hint']"),
-    ).toBeNull();
     submit();
 
     const payload = sentPayload(vscode);
-    expect(payload.answers["选哪个版式？"]).toBe("(notes only)");
-    expect(payload.annotations?.["选哪个版式？"]).toEqual({
-      notes: "两个都行，先按 A 做",
-    });
+    expect(payload.answers["选哪个版式？"]).toBe("两个都行，先按 A 做");
+    expect(payload.annotations?.["选哪个版式？"]).toBeUndefined();
   });
 
-  it("submits with unanswered questions and says how many are left", async () => {
+  it("disables submit while a question is still unanswered", async () => {
     const { vscode } = renderChatAppInTurn();
     showAskUser([
       { question: "选哪个版式？", options: [{ label: "方案 A" }] },
@@ -279,18 +278,19 @@ describe("AskUserQuestion notes-only answer and partial submit", () => {
       );
     });
 
+    // 未答完就不能提交：主按钮禁用，点了也不发消息。
+    expect(submitButton()).toBeDisabled();
+    act(() => {
+      fireEvent.click(submitButton());
+    });
     expect(
-      document.querySelector("[data-testid='question-navigation-hint']"),
-    ).toHaveTextContent("还有 1 题未答");
-    submit();
-
-    const payload = sentPayload(vscode);
-    expect(payload.answers["选哪个版式？"]).toBe("方案 A");
-    // 未答的题整条省略 —— 既不是空串，也没有 `__other__` 这类占位。
-    expect("选哪个范围？" in payload.answers).toBe(false);
+      vscode.postMessage.mock.calls.some(
+        (c) => c[0].command === "confirmationResponse",
+      ),
+    ).toBe(false);
   });
 
-  it("hides the hint once every question is answered", async () => {
+  it("enables submit once every question is answered", async () => {
     renderChatAppInTurn();
     showAskUser([
       { question: "第一题", options: [{ label: "A" }] },
@@ -305,9 +305,7 @@ describe("AskUserQuestion notes-only answer and partial submit", () => {
         )!,
       );
     });
-    expect(
-      document.querySelector("[data-testid='question-navigation-hint']"),
-    ).toHaveTextContent("还有 1 题未答");
+    expect(submitButton()).toBeDisabled();
 
     act(() => {
       fireEvent.click(document.querySelector('[aria-label="下一个"]')!);
@@ -321,13 +319,11 @@ describe("AskUserQuestion notes-only answer and partial submit", () => {
     });
 
     await waitFor(() => {
-      expect(
-        document.querySelector("[data-testid='question-navigation-hint']"),
-      ).toBeNull();
+      expect(submitButton()).not.toBeDisabled();
     });
   });
 
-  it("omits a question whose Other was selected but left empty", async () => {
+  it("does not submit when Other is selected but left empty", async () => {
     const { vscode } = renderChatAppInTurn();
     showAskUser([
       { question: "选哪个范围？", options: [{ label: "大" }, { label: "小" }] },
@@ -339,10 +335,16 @@ describe("AskUserQuestion notes-only answer and partial submit", () => {
         document.querySelector('.other-option input[type="radio"]')!,
       );
     });
-    submit();
 
-    const payload = sentPayload(vscode);
-    expect(payload.answers).toEqual({});
-    expect("选哪个范围？" in payload.answers).toBe(false);
+    // 「其他」选中却没填 = 没答，主按钮保持禁用。
+    expect(submitButton()).toBeDisabled();
+    act(() => {
+      fireEvent.click(submitButton());
+    });
+    expect(
+      vscode.postMessage.mock.calls.some(
+        (c) => c[0].command === "confirmationResponse",
+      ),
+    ).toBe(false);
   });
 });

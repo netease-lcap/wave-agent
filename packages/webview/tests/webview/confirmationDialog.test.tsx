@@ -1409,15 +1409,11 @@ describe("AskUserQuestion Other input", () => {
           ".question-navigation .confirmation-btn",
         ),
       ).map((b) => b.textContent!.trim());
-    const navHint = () =>
-      document.querySelector("[data-testid='question-navigation-hint']");
 
     // Q1: the carousel shows all three buttons — DOM/visual order is
-    // 上一个 → 下一个 → 提交回答 (primary last). 提交恒可点（未答只给「还有 N
-    // 题未答」提示，ask-user-tool.md「多问题循环轮播」场景 7）；上一个/下一个
-    // always enabled regardless of answer state.
+    // 上一个 → 下一个 → 提交回答 (primary last). 未答完时主按钮禁用（场景 7）；
+    // 上一个/下一个 always enabled regardless of answer state.
     expect(navButtonLabels()).toEqual(["上一个", "下一个", "提交回答⏎"]);
-    expect(navHint()).toHaveTextContent("还有 3 题未答");
     const nextBtn = document.querySelector(
       '.question-navigation .confirmation-btn-secondary[aria-label="下一个"]',
     ) as HTMLButtonElement;
@@ -1429,14 +1425,13 @@ describe("AskUserQuestion Other input", () => {
     const submitBtn = document.querySelector(
       ".question-navigation .confirmation-btn-apply",
     ) as HTMLButtonElement;
-    expect(submitBtn.disabled).toBe(false);
-    // 提交恒可点，所以 ⏎ 提示恒在。
+    expect(submitBtn.disabled).toBe(true);
+    // ⏎ 提示恒在（与是否答完无关）。
     expect(
       document.querySelector(".question-navigation .btn-enter-hint"),
     ).toBeInTheDocument();
 
-    // Answer Q1 -> 提交 still clickable (Q2/Q3 unanswered, hint follows); click
-    // into Q2
+    // Answer Q1 -> 提交 needs every question, so it stays disabled; click into Q2
     act(() => {
       fireEvent.click(
         document.querySelector(
@@ -1444,7 +1439,6 @@ describe("AskUserQuestion Other input", () => {
         )!,
       );
     });
-    expect(navHint()).toHaveTextContent("还有 2 题未答");
     act(() => {
       fireEvent.click(nextBtn);
     });
@@ -1456,9 +1450,8 @@ describe("AskUserQuestion Other input", () => {
 
     // Q2 (middle question): the same fixed three buttons — both nav buttons
     // enabled (上一个 always lets you revisit previous answers), 提交 still
-    // clickable with the unanswered hint.
+    // disabled because Q2/Q3 have no answer yet.
     expect(navButtonLabels()).toEqual(["上一个", "下一个", "提交回答⏎"]);
-    expect(navHint()).toHaveTextContent("还有 2 题未答");
     expect(prevBtn.disabled).toBe(false);
     const nextBtn2 = document.querySelector(
       '.question-navigation .confirmation-btn-secondary[aria-label="下一个"]',
@@ -1538,11 +1531,9 @@ describe("AskUserQuestion Other input", () => {
       );
     });
 
-    // Q3 (last question): same fixed buttons — 提交 clickable, hint still says
-    // how many are unanswered
+    // Q3 (last question): same fixed buttons — 提交 still disabled
     expect(navButtonLabels()).toEqual(["上一个", "下一个", "提交回答⏎"]);
-    expect(submitBtn.disabled).toBe(false);
-    expect(navHint()).toHaveTextContent("还有 2 题未答");
+    expect(submitBtn.disabled).toBe(true);
 
     // Jump back to Q2 via the progress bar, answer it, then return to Q3.
     act(() => {
@@ -1560,7 +1551,6 @@ describe("AskUserQuestion Other input", () => {
         )!,
       );
     });
-    expect(navHint()).toHaveTextContent("还有 1 题未答"); // Q3 still unanswered
     act(() => {
       fireEvent.click(segs[2]);
     });
@@ -1570,8 +1560,8 @@ describe("AskUserQuestion Other input", () => {
       );
     });
 
-    // Answer Q3 -> all answered, hint disappears; clicking submits all answers
-    // at once
+    // Answer Q3 -> all answered, 提交 becomes clickable; clicking submits every
+    // answer at once
     act(() => {
       fireEvent.click(
         document.querySelector(
@@ -1583,7 +1573,6 @@ describe("AskUserQuestion Other input", () => {
     expect(
       document.querySelector(".question-navigation .btn-enter-hint"),
     ).toBeInTheDocument();
-    expect(navHint()).toBeNull();
     // Every answered segment is marked done.
     expect(
       Array.from(
@@ -1604,7 +1593,7 @@ describe("AskUserQuestion Other input", () => {
     expect(message["第三个问题：确认发布？"]).toBe("是");
   });
 
-  it("carousel: Enter inside the Other textarea submits even with questions left unanswered", async () => {
+  it("carousel: Enter inside the Other textarea does not submit while a question is unanswered", async () => {
     const { vscode } = renderChatAppInTurn();
     showAskUser([
       ...singleQuestion,
@@ -1656,8 +1645,8 @@ describe("AskUserQuestion Other input", () => {
       });
     });
 
-    // Enter 与「提交回答」等价：Q2 未答也照常提交，未答的题在载荷里整条省略
-    // （ask-user-tool.md「多问题循环轮播」场景 8 / 10）。
+    // Q2 未答 ⇒ 主按钮禁用，Other 框里的 Enter 也不提交
+    // （ask-user-tool.md「多问题循环轮播」场景 7 / 10）。
     vscode.postMessage.mockClear();
     act(() => {
       fireEvent.keyDown(document.querySelector(".other-text-input")!, {
@@ -1667,16 +1656,13 @@ describe("AskUserQuestion Other input", () => {
     await waitFor(() => {
       expect(
         document.querySelector(".confirmation-dialog"),
-      ).not.toBeInTheDocument();
+      ).toBeInTheDocument();
     });
-
-    const sent = vscode.postMessage.mock.calls.map((c) => c[0]);
-    const response = sent.find((m) => m.command === "confirmationResponse");
-    expect(response).toBeDefined();
-    const message = JSON.parse(response.decision.message).answers;
-    expect(message["单选：选哪个方案？"]).toBe("方案 A");
-    expect(message["第三个问题：确认发布？"]).toBe("自定义发布");
-    expect("第二个问题：选择语言？" in message).toBe(false);
+    expect(
+      vscode.postMessage.mock.calls.some(
+        (c) => c[0].command === "confirmationResponse",
+      ),
+    ).toBe(false);
   });
 
   it("should focus the other textarea when Other is selected (mouse or Space)", async () => {
@@ -1929,7 +1915,7 @@ describe("AskUserQuestion Other input", () => {
       ).toBeChecked();
     });
 
-    it("Enter on an option submits even while unanswered (no select)", async () => {
+    it("Enter on an option does not submit while the question is unanswered", async () => {
       const { vscode } = renderChatAppInTurn();
       showAskUser(twoOptionQuestion);
       await waitFor(() => {
@@ -1942,20 +1928,22 @@ describe("AskUserQuestion Other input", () => {
         document.querySelector('.option-item[data-option-index="0"] input')!,
       ).not.toBeChecked();
       vscode.postMessage.mockClear();
-      // Enter 与「提交回答」等价：未答也提交（整条省略），但它不负责选中
-      // 选项（ask-user-tool.md「多问题循环轮播」场景 10）。
+      // 未答完不提交（场景 7）：Enter 与「提交回答」等价，主按钮禁用时它同样
+      // 不提交；它也从不用来选中选项。
       act(() => {
         fireEvent.keyDown(labels[0], { key: "Enter" });
       });
-      await waitFor(() => {
-        expect(
-          document.querySelector(".confirmation-dialog"),
-        ).not.toBeInTheDocument();
-      });
-      const sent = vscode.postMessage.mock.calls.map((c) => c[0]);
-      const response = sent.find((m) => m.command === "confirmationResponse");
-      expect(response).toBeDefined();
-      expect(JSON.parse(response.decision.message).answers).toEqual({});
+      expect(
+        document.querySelector(".confirmation-dialog"),
+      ).toBeInTheDocument();
+      expect(
+        vscode.postMessage.mock.calls.some(
+          (c) => c[0].command === "confirmationResponse",
+        ),
+      ).toBe(false);
+      expect(
+        document.querySelector('.option-item[data-option-index="0"] input')!,
+      ).not.toBeChecked();
     });
 
     it("Enter on an option submits once the single question is answered (does not change selection)", async () => {
@@ -1995,7 +1983,7 @@ describe("AskUserQuestion Other input", () => {
       expect(message["选哪个方案？"]).toBe("方案 A");
     });
 
-    it("multi-question: Enter on an option submits the answered questions and omits the rest", async () => {
+    it("multi-question: Enter on an option waits until every question is answered", async () => {
       const { vscode } = renderChatAppInTurn();
       showAskUser([
         {
@@ -2015,7 +2003,7 @@ describe("AskUserQuestion Other input", () => {
         ).toBeInTheDocument();
       });
 
-      // 答完 Q1 后，在 Q1 选项上按 Enter：Q2 未答 → 无动作。
+      // 答完 Q1 后，在 Q1 选项上按 Enter：Q2 未答 → 不提交（场景 7）。
       act(() => {
         fireEvent.click(
           document.querySelector(
@@ -2030,7 +2018,32 @@ describe("AskUserQuestion Other input", () => {
       act(() => {
         fireEvent.keyDown(q1FirstOption, { key: "Enter" });
       });
-      // Q2 未答不再拦截提交：Enter 与「提交回答」等价，未答的题整条省略。
+      expect(
+        document.querySelector(".confirmation-dialog"),
+      ).toBeInTheDocument();
+      expect(
+        vscode.postMessage.mock.calls.some(
+          (c) => c[0].command === "confirmationResponse",
+        ),
+      ).toBe(false);
+
+      // 切到 Q2 答完，再按 Enter → 一次带走两道题的答案。
+      act(() => {
+        fireEvent.click(document.querySelector('[aria-label="下一个"]')!);
+      });
+      act(() => {
+        fireEvent.click(
+          document.querySelector(
+            '.option-item[data-option-index="0"] input[type="radio"]',
+          )!,
+        );
+      });
+      const q2FirstOption = document.querySelector<HTMLElement>(
+        '.option-item[data-option-index="0"]',
+      )!;
+      act(() => {
+        fireEvent.keyDown(q2FirstOption, { key: "Enter" });
+      });
       await waitFor(() => {
         expect(
           document.querySelector(".confirmation-dialog"),
@@ -2041,7 +2054,7 @@ describe("AskUserQuestion Other input", () => {
       expect(response).toBeDefined();
       const message = JSON.parse(response.decision.message).answers;
       expect(message["Q1"]).toBe("A");
-      expect("Q2" in message).toBe(false);
+      expect(message["Q2"]).toBe("C");
     });
 
     it("keeps the card tab order but does not trap Tab (non-modal)", async () => {
@@ -2054,8 +2067,8 @@ describe("AskUserQuestion Other input", () => {
       });
       const dialog = document.querySelector(".confirmation-dialog")!;
       // With the question unanswered the enabled focusables are the three
-      // option labels, the submit button (now always clickable) and the close
-      // button.
+      // option labels (two options + Other) and the close button — the submit
+      // button is disabled until every question is answered.
       const enabled = Array.from(
         dialog.querySelectorAll<HTMLElement>(
           'button:not([disabled]), [tabindex]:not([tabindex="-1"])',
@@ -2063,7 +2076,7 @@ describe("AskUserQuestion Other input", () => {
       ).filter((el) => el.tabIndex !== -1);
       const first = enabled[0];
       const last = enabled[enabled.length - 1];
-      expect(enabled.length).toBe(5);
+      expect(enabled.length).toBe(4);
 
       // 卡住在消息流里、输入框一直可用 ⇒ 非模态：Tab 在两端都不再被拦，
       // 焦点照浏览器的顺序走出卡片进下一块（输入框）。`fireEvent` 返回 false
@@ -2287,7 +2300,7 @@ describe("AskUserQuestion option preview", () => {
       ).toBeInTheDocument();
     });
 
-  it("renders a preview panel and drops the Other row", async () => {
+  it("renders a preview panel and keeps the Other row", async () => {
     renderChatAppInTurn();
     showAskUser(previewQuestion);
     await waitForDialog();
@@ -2298,8 +2311,9 @@ describe("AskUserQuestion option preview", () => {
     expect(
       document.querySelector(".question-body.is-preview"),
     ).toBeInTheDocument();
-    expect(document.querySelector(".other-option")).not.toBeInTheDocument();
-    expect(document.querySelector(".option-notes")).toBeInTheDocument();
+    // 预览题也保留「其他」；备注输入已移除。
+    expect(document.querySelector(".other-option")).toBeInTheDocument();
+    expect(document.querySelector(".option-notes")).toBeNull();
     expect(
       document.querySelector("[data-testid='option-preview']"),
     ).toHaveTextContent("方案 A");
@@ -2365,7 +2379,7 @@ describe("AskUserQuestion option preview", () => {
     });
   });
 
-  it("sends the selected preview and the notes back as annotations", async () => {
+  it("sends the selected preview back as an annotation", async () => {
     const { vscode } = renderChatAppInTurn();
     showAskUser(previewQuestion);
     await waitForDialog();
@@ -2375,14 +2389,6 @@ describe("AskUserQuestion option preview", () => {
         document.querySelector(
           '.option-item[data-option-index="0"] input[type="radio"]',
         )!,
-      );
-    });
-    act(() => {
-      fireEvent.change(
-        document.querySelector(".option-notes input, .option-notes textarea")!,
-        {
-          target: { value: "列宽再宽一点" },
-        },
       );
     });
 
@@ -2398,7 +2404,6 @@ describe("AskUserQuestion option preview", () => {
     expect(payload.answers["选哪个版式？"]).toBe("方案 A");
     expect(payload.annotations["选哪个版式？"]).toEqual({
       preview: previewQuestion[0].options[0].preview,
-      notes: "列宽再宽一点",
     });
   });
 
@@ -2455,7 +2460,7 @@ describe("AskUserQuestion option preview", () => {
     expect(
       document.querySelector("[data-testid='option-preview']"),
     ).toBeInTheDocument();
-    expect(document.querySelector(".other-option")).not.toBeInTheDocument();
+    expect(document.querySelector(".other-option")).toBeInTheDocument();
 
     act(() => {
       fireEvent.click(document.querySelector('[aria-label="下一个"]')!);
