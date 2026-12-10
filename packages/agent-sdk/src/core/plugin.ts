@@ -84,39 +84,48 @@ export class PluginCore {
 
   /**
    * 托管插件的动作闸门（spec plugin A-024 / enterprise server-managed-config）。
-   * 判据只看托管层下发的四档偏好，本机不落任何标记——管理员撤掉条目即刻恢复。
+   * 判据只看托管层下发的两样东西，本机不落任何标记——管理员撤掉条目即刻恢复：
    *
-   * 只有「组织钉死」的那两档才拦人（对齐 Claude Code 的 installation_preference）：
-   * - `required`：不能卸载、不能停用（`enable` 放行——写本机 true 无害）；
-   * - `not_available`：不能启用（它本来就不该被装载），不能卸载也无意义；
-   * - `auto_install`：组织只是替你装好了，**停用放行**（「公司装的，我不想要」的
-   *   唯一出口）；卸载仍拦——托管插件会随登录被重新装回，卸载只会让人以为生效了；
-   * - `available`：组织只是标了可选，等同于没被管。
+   * - `enabledPlugins`（布尔，与本机同值域）：组织把这个插件提过名，成员就不给卸载
+   *   （它会随登录被重新装回，卸载只是让人以为生效了）；
+   * - `pluginInstallPreferences`（四档）：`required` 钉死启用状态（不能停用），
+   *   `not_available` 连装都不许，`auto_install` / `available` 不拦。
+   *
+   * 也就是说：只有布尔、没有策略的插件**可以被成员停用**——这正是「让用户能关掉企业
+   * 下发的插件」的出口，也是旧下发数据（只有布尔）落到新客户端上的默认行为。
    */
   private assertManagedAllows(
     pluginId: string,
     action: "uninstall" | "disable" | "enable" | "install",
   ): void {
     const preferences = this.configurationService.getManagedPluginPreferences();
+    const managedEnabled = this.configurationService.getManagedEnabledPlugins();
     // 必须用 hasOwnProperty 取：插件 id 允许写成不含 `@` 的裸名（只是 warning），
     // 而 `prefs["constructor"]` 会取到 Object.prototype 上的构造函数，把一个组织
     // 从未提及的插件误报成「由组织管理」。
-    if (
-      !preferences ||
-      !Object.prototype.hasOwnProperty.call(preferences, pluginId)
-    ) {
-      return;
-    }
-    const preference = preferences[pluginId];
-    if (preference === "available") return;
-    // install / enable 同一条判据：`not_available` 的插件根本不该被装上，
-    // 装上去也只会留下一条永远删不掉的残骸（列表里它不出现、卸载也被拒）。
+    const hasPreference =
+      preferences != null &&
+      Object.prototype.hasOwnProperty.call(preferences, pluginId);
+    const hasBoolean =
+      managedEnabled != null &&
+      Object.prototype.hasOwnProperty.call(managedEnabled, pluginId);
+    if (!hasPreference && !hasBoolean) return;
+    const preference = hasPreference ? preferences[pluginId] : undefined;
+    // `available` 只是「组织标了可选」，等同于没被管——除非它同时用布尔提了名。
+    if (preference === "available" && !hasBoolean) return;
+    // 布尔通道按**旧语义**钉死开关（这正是它与旧客户端行为一致的地方）：
+    // `true` 不许停用、`false` 不许启用；策略通道的 `required` / `not_available`
+    // 是同一件事的显式写法。想让成员能自己关，管理员写 `auto_install`。
+    const managedBoolean = hasBoolean ? managedEnabled[pluginId] : undefined;
+    const pinnedOn = managedBoolean === true || preference === "required";
+    const pinnedOff =
+      managedBoolean === false || preference === "not_available";
     const blocked =
       action === "uninstall"
         ? true
         : action === "disable"
-          ? preference === "required"
-          : preference === "not_available";
+          ? pinnedOn
+          : pinnedOff;
     if (!blocked) return;
     const verb =
       action === "uninstall"
@@ -199,6 +208,10 @@ export class PluginCore {
     );
     const managedPreferences =
       this.configurationService.getManagedPluginPreferences() ?? {};
+    // 托管层的另一条通道：布尔开关（与本机同值域）。提过名 = 组织在管它（不给卸载），
+    // 但是否可停用只看策略，不看这条。
+    const managedEnabled =
+      this.configurationService.getManagedEnabledPlugins() ?? {};
 
     const allMarketplacePlugins: MarketplacePluginStatus[] = [];
 
@@ -223,12 +236,17 @@ export class PluginCore {
           // 下载过（例如以项目/本地作用域装在别的项目里），若据此判为已安装，会在
           // 当前目录渲染出「已安装 + 作用域未知」。作用域标签与安装态同源，未安装时
           // 不回传作用域。
-          // 托管偏好（spec plugin A-024 / enterprise server-managed-config）：
-          // - `available` 只是「组织标了可选」，不算托管，一切照本机来；
-          // - `not_available` 是「组织禁止使用」：不自动装、不装载，也不出现在
-          //   列表里（CC 同样把它从可选清单里跳过）——留着只会让人反复点安装；
-          // - `required` / `auto_install` 都在任何工程算已安装，成员本机没有可
-          //   卸载的记录，界面据此把卸载入口判为不可用。
+          // 托管层两条通道（spec plugin A-024 / enterprise server-managed-config）：
+          // - 布尔 `enabledPlugins`：组织把这个开关定死了（旧下发的唯一通道）；
+          // - 四档 `pluginInstallPreferences`：`available` 只是「标了可选」，不算托管，
+          //   一切照本机来；`not_available` 是「组织禁止使用」——不自动装、不装载，
+          //   也不出现在列表里（CC 同样跳过）——留着只会让人反复点安装；
+          //   `required` / `auto_install` 在任何工程算已安装，成员本机没有可卸载的
+          //   记录，界面据此把卸载入口判为不可用。
+          const hasBoolean = Object.prototype.hasOwnProperty.call(
+            managedEnabled,
+            pluginId,
+          );
           const preference = Object.prototype.hasOwnProperty.call(
             managedPreferences,
             pluginId,
@@ -237,7 +255,8 @@ export class PluginCore {
             : undefined;
           if (preference === "not_available") continue;
           const managed =
-            preference !== undefined && preference !== "available";
+            hasBoolean ||
+            (preference !== undefined && preference !== "available");
           const installed = managed || scope ? installedEntry : undefined;
           allMarketplacePlugins.push({
             ...p,
@@ -252,9 +271,10 @@ export class PluginCore {
             projectPath: installed?.projectPath,
             scope: installed ? scope : undefined,
             managed: managed || undefined,
-            // 停用按钮是否置灰：只有组织钉死启用（required）时才锁。auto_install
-            // 装好之后成员可以自己停用，这正是「让用户能关掉企业下发的插件」。
-            locked: preference === "required" || undefined,
+            // 启停按钮是否置灰：策略 `required`（钉开）或布尔通道提过名（旧语义：
+            // 布尔把开关钉成它给的值）都锁。auto_install 装好之后成员可以自己停用，
+            // 这正是「让用户能关掉企业下发的插件」。
+            locked: preference === "required" || hasBoolean || undefined,
           });
         }
       } catch (error) {

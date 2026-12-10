@@ -126,8 +126,12 @@ export interface WaveConfiguration {
     additionalDirectories?: string[];
   };
   /**
-   * 作用域内的插件启用记录（**本地三层 settings 文件**用的布尔语义：true 装载、
-   * false 不装载）。托管层用同名键但不同值域，见 {@link ManagedPluginPreferences}。
+   * 插件启用记录（true 装载、false 不装载）。**本地三层与托管层同一个键、同一个
+   * 值域**——托管层照旧用它表达「组织把这个开关定成了什么」，所以旧客户端、旧缓存、
+   * 管理员照抄本地 settings.json 的布尔都能原样生效。组织的「安装策略」（钉死 /
+   * 自动装 / 可选 / 禁止）走另一条通道 {@link RemoteManagedSettings.pluginInstallPreferences}，
+   * 不改这个键的值域（对齐 Claude Code：settings 里的 enabledPlugins 恒为布尔，
+   * 四档 `installation_preference` 在另一份清单里）。
    */
   enabledPlugins?: Record<string, boolean>;
   /** Preferred language for agent communication */
@@ -459,9 +463,9 @@ interface Logger {
 }
 
 /**
- * 托管层（服务端下发）对单个插件的偏好。**与本地 `enabledPlugins` 的布尔语义分开**：
- * 本地那个记的是「我开关过它没有」，托管层表达的是「组织希望它怎样」，所以值域用
- * 四档枚举（形状对齐 Claude Code 的 `installation_preference`）：
+ * 托管层（服务端下发）对单个插件的**安装策略**。与 `enabledPlugins` 的布尔开关分开：
+ * 那个键回答「现在开还是关」，这份清单回答「组织允不允许你动它」，所以值域用四档
+ * 枚举（形状对齐 Claude Code 的 `installation_preference`）：
  *
  * - `required`：强制启用——成员不能停用、不能卸载；
  * - `auto_install`：随登录自动装好并默认启用，**成员可以自行停用**；
@@ -474,19 +478,22 @@ export type PluginInstallPreference =
   | "available"
   | "not_available";
 
-/** 托管层 `enabledPlugins`：键为 `<插件名>@<市场名>`，值见 {@link PluginInstallPreference}。 */
+/** 托管层的安装策略清单：键为 `<插件名>@<市场名>`，值见 {@link PluginInstallPreference}。 */
 export type ManagedPluginPreferences = Record<string, PluginInstallPreference>;
 
 /**
- * 服务端托管配置的形状：除 `enabledPlugins` 外与本地 {@link WaveConfiguration} 同构。
- * 那个键在两层里的值域不同（本地布尔 / 托管四档偏好），所以托管侧单独成型——把两套
- * 类型混在一个字段里会让「本机写 true」和「组织要求 required」看起来是同一种东西。
+ * 服务端托管配置的形状：与本地 {@link WaveConfiguration} 同构，另加一条**只有托管层
+ * 才有**的通道 `pluginInstallPreferences`。
+ *
+ * 为什么不改 `enabledPlugins` 的值域去承载四档：那个键在旧客户端里按布尔校验，一旦
+ * 下发字符串，旧客户端会判「托管配置非法」并**整份丢弃**（env / models / permissions
+ * / hooks 一起失效）。同一个键、同一个值域，新旧客户端才都读得懂；认不出新键的旧
+ * 客户端直接忽略它，只是没有四档能力（对齐 Claude Code 的分通道做法：settings 里的
+ * `enabledPlugins` 恒为布尔，四档 `installation_preference` 在另一份清单里）。
  */
-export type RemoteManagedSettings = Omit<
-  WaveConfiguration,
-  "enabledPlugins"
-> & {
-  enabledPlugins?: ManagedPluginPreferences;
+export type RemoteManagedSettings = WaveConfiguration & {
+  /** 安装策略（四档）。缺省 = 组织没有额外策略，一切照 `enabledPlugins` 与本机记录来。 */
+  pluginInstallPreferences?: ManagedPluginPreferences;
 };
 
 export interface RemoteSettingsResponse {

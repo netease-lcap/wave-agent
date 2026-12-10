@@ -1136,7 +1136,7 @@ describe("remoteSettingsService", () => {
         autoMemoryFrequency: 10,
         models: { model: { contextWindow: 100 } },
         marketplaces: { m2: { source: "url" as const } },
-        enabledPlugins: { p2: "auto_install" as const },
+        enabledPlugins: { p2: true },
         enableArtifact: true,
       };
       const result = mergeRemoteSettings(
@@ -1157,9 +1157,11 @@ describe("remoteSettingsService", () => {
       expect(result.enableArtifact).toBe(true);
     });
 
-    it("merges marketplaces per key and applies plugin preferences onto the local map", () => {
-      // 市场按 key 合并（托管赢），插件则按四档偏好叠加：auto_install 只是默认值，
-      // 用户自己关过的（本机 false）仍然关闭；not_available 恒为不加载。
+    it("merges marketplaces and enabledPlugins per key, stripping non-boolean entries", () => {
+      // 这个函数只做「托管层按键覆盖」，四档策略不在这里叠加（它在
+      // ConfigurationService.getMergedEnabledPlugins 里，那才是加载器读的图）。
+      // 非布尔的条目在这里就被剔掉：放进合并结果会让 validateConfigurationObject
+      // 把整份托管配置判成非法（env / models / permissions 一起失效）。
       const local = {
         marketplaces: {
           shared: { source: "local-url" as const },
@@ -1173,8 +1175,13 @@ describe("remoteSettingsService", () => {
           "managed-only": { source: "remote-url" as const },
         },
         enabledPlugins: {
+          "shared@mkt": true,
+          "managed-only@mkt": false,
+          // 旧的管理员可能照抄本地四档写法：这里必须逐条丢弃，而不是整份判非法
+          "typo@mkt": "auto_install",
+        },
+        pluginInstallPreferences: {
           "shared@mkt": "auto_install" as const,
-          "managed-only@mkt": "not_available" as const,
         },
       };
       const result = mergeRemoteSettings(
@@ -1187,10 +1194,9 @@ describe("remoteSettingsService", () => {
         "managed-only": { source: "remote-url" },
       });
       expect(result.enabledPlugins).toEqual({
-        // 组织标了 auto_install，但用户自己关过 → 保持关闭
-        "shared@mkt": false,
+        // 托管层显式下发 true → 压过本机 false（两层同值域的老口径）
+        "shared@mkt": true,
         "local-only@mkt": true,
-        // 组织禁止使用 → 不加载
         "managed-only@mkt": false,
       });
     });

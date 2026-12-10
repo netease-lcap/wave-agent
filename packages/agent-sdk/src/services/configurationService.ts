@@ -52,6 +52,7 @@ import { ClientOptions } from "openai";
 import { parseCustomHeaders } from "../utils/stringUtils.js";
 import {
   applyManagedPluginPreferences,
+  getManagedEnabledPlugins as readManagedEnabledPlugins,
   getManagedPluginPreferences as readManagedPluginPreferences,
   getRemoteSettingsSync,
   mergeRemoteSettings,
@@ -1670,8 +1671,15 @@ export class ConfigurationService {
    */
   getMergedEnabledPlugins(workdir: string): Record<string, boolean> {
     const mergedConfig = loadMergedWaveConfig(workdir);
+    // 两条通道叠加，顺序不能反：托管层的布尔先按 key 覆盖（与本机同值域的老口径），
+    // 再由四档策略在它之上叠加（required / not_available 钉死）。反过来会让一条
+    // 「托管控了开关、但没给策略」的记录被策略表忽略掉。
+    const withManaged: Record<string, boolean> = {
+      ...(mergedConfig?.enabledPlugins ?? {}),
+      ...(this.getManagedEnabledPlugins() ?? {}),
+    };
     return applyManagedPluginPreferences(
-      mergedConfig?.enabledPlugins,
+      withManaged,
       this.getManagedPluginPreferences(),
     );
   }
@@ -1682,6 +1690,14 @@ export class ConfigurationService {
    */
   getManagedPluginPreferences(): ManagedPluginPreferences | null {
     return readManagedPluginPreferences();
+  }
+
+  /**
+   * 托管层声明的插件开关（布尔，与本机层同值域；`null` = 托管层没声明任何插件）。
+   * 用来回答「组织提过这个插件吗」——提过就不给卸载（它会随登录被重新装回）。
+   */
+  getManagedEnabledPlugins(): Record<string, boolean> | null {
+    return readManagedEnabledPlugins();
   }
 
   /**
