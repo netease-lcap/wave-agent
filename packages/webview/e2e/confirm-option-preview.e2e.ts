@@ -85,6 +85,37 @@ const asciiQuestions = [
   },
 ];
 
+/**
+ * 超宽 ASCII 稿：70 列，宽于并排档预览面板可用宽度（414px ÷ 约 7.2px ≈ 57 列）。
+ * 段落里 `pre-wrap` 会把它每行折成两行（8 行 → 16 个视觉行）、框线直接断开；
+ * 现在按 CC 口径 `white-space: pre`，超宽部分由预览面板横向滚。
+ */
+const WIDE_ASCII = [
+  "+--------------------------------------------------------------+",
+  "|  Wave Agent                                    [登录]  [设置] |",
+  "+-----------------+--------------------------------------------+",
+  "|  会话列表        |  聊天区                                     |",
+  "|  - 今天          |  用户：帮我看看这个页面                       |",
+  "|  - 昨天          |  AI：好的，我先读一下代码                     |",
+  "|                 |                                            |",
+  "+-----------------+--------------------------------------------+",
+].join("\n");
+
+const wideAsciiQuestions = [
+  {
+    question: "哪张线框图更接近？",
+    options: [
+      { label: "无围栏", description: "段落里的 ASCII", preview: WIDE_ASCII },
+      {
+        label: "围栏",
+        description: "代码块里的 ASCII",
+        preview: ["```", WIDE_ASCII, "```"].join("\n"),
+      },
+    ],
+    multiSelect: false,
+  },
+];
+
 type Geom = {
   top: number;
   bottom: number;
@@ -327,11 +358,75 @@ test.describe("AskUserQuestion option preview", () => {
 
     // 等宽：ASCII 稿的列位置才对得上（比例字体下 +----+ 的角就对不齐了）。
     expect(ascii.fontFamily).toMatch(/mono/i);
-    // 换行与缩进保住：三个源行渲染成三个视觉行。
-    expect(ascii.whiteSpace).toBe("pre-wrap");
+    // 换行与缩进保住、且超宽行不折回：三个源行渲染成三个视觉行
+    // （`pre` 而不是 `pre-wrap` —— 后者会把超宽行折成两行，见「宽 ASCII 稿」用例）。
+    expect(ascii.whiteSpace).toBe("pre");
     expect(ascii.paraHeight).toBeGreaterThan(ascii.lineHeight * 2.5);
     // 前导空格没被吞（缩进还在 ⇒ 三行宽度对得上）。
     expect(ascii.text).toContain("  | 左栏");
+  });
+
+  test("keeps a wide ASCII layout on one line and scrolls the panel, not the code block", async ({
+    webviewPage,
+  }) => {
+    await webviewPage.setViewportSize(WIDE);
+    await openPreviewQuestion(
+      webviewPage,
+      "preview-wide-ascii",
+      wideAsciiQuestions,
+    );
+
+    const sourceLines = WIDE_ASCII.split("\n").length;
+    const probe = () =>
+      webviewPage.evaluate(() => {
+        const pane = document.querySelector(
+          "[data-testid='option-preview']",
+        ) as HTMLElement;
+        const body = pane.querySelector(".option-preview-body") as HTMLElement;
+        const para = body.querySelector("p");
+        const pre = body.querySelector("pre");
+        /** 视觉行数：把节点内容摊成矩形、按 top 去重（软换行会让它翻倍）。 */
+        const visualLines = (el: Element | null) => {
+          if (!el) return 0;
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          return new Set(
+            [...range.getClientRects()].map((r) => Math.round(r.top)),
+          ).size;
+        };
+        // 面板能不能真的横向滚：滚到最右看 scrollLeft 前进了多少。
+        pane.scrollLeft = 0;
+        pane.scrollLeft = 9999;
+        const paneScrollX = pane.scrollLeft;
+        pane.scrollLeft = 0;
+        return {
+          paneScrollWidth: pane.scrollWidth,
+          paneClientWidth: pane.clientWidth,
+          paneScrollX,
+          paraLines: visualLines(para),
+          paraScrollWidth: para?.scrollWidth ?? 0,
+          paraClientWidth: para?.clientWidth ?? 0,
+          preLines: visualLines(pre),
+          preOverflowX: pre ? getComputedStyle(pre).overflowX : null,
+        };
+      });
+
+    // 无围栏段落：8 行源码就是 8 个视觉行（pre-wrap 下是 16 行、框线断开）。
+    const unfenced = await probe();
+    expect(unfenced.paraLines).toBe(sourceLines);
+    // 内容确实超宽 —— 否则上面那条行数断言什么都没验证到。
+    expect(unfenced.paraScrollWidth).toBeGreaterThan(unfenced.paraClientWidth);
+    // 超宽部分由面板横向滚，不裁掉。
+    expect(unfenced.paneScrollWidth).toBeGreaterThan(unfenced.paneClientWidth);
+    expect(unfenced.paneScrollX).toBeGreaterThan(0);
+
+    // 围栏代码块：同样不折行，但**不在块内自滚** —— 横向滚动只有面板这一条轴。
+    await webviewPage.locator('.option-item[data-option-index="1"]').focus();
+    await expect.poll(async () => (await probe()).preLines).toBe(sourceLines);
+    const fenced = await probe();
+    expect(fenced.preOverflowX).toBe("visible");
+    expect(fenced.paneScrollWidth).toBeGreaterThan(fenced.paneClientWidth);
+    expect(fenced.paneScrollX).toBeGreaterThan(0);
   });
 
   test("sizes the preview panel from the longest preview, so switching options never resizes the card", async ({

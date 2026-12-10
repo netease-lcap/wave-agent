@@ -394,8 +394,8 @@
   height: min(calc(var(--preview-lines, 8) * 1.5em + 1.7em), 35vh);
   /* 卡片被 dock 地板撑高时余量会落到面板上（见下方 flex: 1 1 auto），别越过视口。 */
   max-height: 35vh;
-  /* 纵向滚长预览、横向滚超宽的 ASCII 稿（下面 p 用 pre-wrap，但含不可断词的
-     长行仍可能超出面板宽度）。 */
+  /* 纵向滚长预览、横向滚超宽内容。段落与代码块都不软换行、也不在块内自滚，
+     横向滚动统一由这里承担（见下方 .option-preview-body 的两条规则）。 */
   overflow: auto;
   padding: 8px 10px;
   border: 1px solid var(--vscode-widget-border);
@@ -438,14 +438,19 @@
   margin-bottom: 0;
 }
 
-/* 段落保留原始换行与缩进：markdown 默认把单换行当软换行折叠成空格，对齐好的
-   ASCII 版式稿会散成一行。pre-wrap 而不是 pre —— 长行仍软换行，不逼出横向滚动。 */
+/* 段落保留原始换行与缩进，且超宽行**不**折回下一行：markdown 默认把单换行当
+   软换行折叠成空格，而 pre-wrap 会把超宽行折成两行——70 列的低保真线框图 8 行会
+   渲染成 16 行、框线直接断开，各行列位置对不上就读不了。与 CC VS Code 预览面板
+   同口径（那边 `.previewBody p` 是 `white-space: pre`）：超宽内容交给面板横向滚。 */
 .option-preview-body :is(p, li) {
-  white-space: pre-wrap;
+  white-space: pre;
 }
 
+/* 代码块不在块内自行横滚：整份内容统一由面板横向滚，不出现「段落滚外面、代码块
+   滚里面」两条横向滚动轴（同 CC 的 `pre { overflow: visible }`）。 */
 .option-preview-body pre {
-  overflow-x: auto;
+  overflow: visible;
+  max-width: none;
 }
 
 /* 空态是辅助信息（12/20）：面板不再声明根行高，这里单独给紧凑刻度。 */
