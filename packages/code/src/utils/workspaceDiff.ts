@@ -75,6 +75,13 @@ export type WorkspaceDiffResult =
   | { kind: "transient"; operation: TransientGitOperation }
   | {
       kind: "ok";
+      /**
+       * The repository toplevel every path below is relative to. The session
+       * workdir is not that base: it can be a subdirectory of the repository,
+       * and a bash `cd` moves it without moving this. Callers that turn a
+       * `files[].path` back into a path on disk must join it to this.
+       */
+      root: string;
       base: WorkspaceDiffBase;
       scope: WorkspaceDiffScope;
       commits: WorkspaceDiffCommit[];
@@ -614,5 +621,5 @@ export async function getWorkspaceDiff(
       files.push(await diffForUntracked(root, relPath));
     }
   }
-  return { kind: "ok", base, scope, commits, files };
+  return { kind: "ok", root, base, scope, commits, files };
 }

@@ -1291,6 +1291,102 @@ describe("session-level panel groups", () => {
     expect(lastDiffPayload()).toMatchObject({ commit: "d".repeat(40) });
   });
 
+  it("opens a changed file from the diff file header into a file tab", () => {
+    window.waveHostType = "desktop";
+    const { vscode } = renderDesktop({ workdir: "/work/a" });
+    pushTree(["s1"]);
+    pushPanes("s1");
+    openPanel("diff");
+    sendCommand("desktopWorkspaceDiff", {
+      paneId: "pane-1",
+      result: {
+        kind: "ok",
+        root: "/work/a",
+        base: {
+          label: "main",
+          sha: "b".repeat(40),
+          kind: "default-branch",
+          ref: "refs/remotes/origin/main",
+        },
+        commits: [],
+        files: [
+          {
+            path: "src/a.ts",
+            status: "modified",
+            additions: 1,
+            deletions: 0,
+            hunks: "@@ -1 +1 @@\n-a\n+b",
+            truncated: false,
+            binary: false,
+          },
+        ],
+      },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /^打开文件/ }));
+
+    // 文件落在同一个一级 tab 栏上，差异 tab 留在原位（spec「从差异面板打开
+    // 文件」场景 1）。
+    expect(lastPanelState(vscode)).toEqual(["diff", "file"]);
+    // 交给宿主的是按会话工作目录解析过的绝对路径：桌面端 openFile 是按宿主进程
+    // cwd stat 文件的，把相对仓库根的 diff 路径原样交过去只会 stat 空。
+    // 期望值用字面量而非 path.join —— toAbsoluteFilePath 归一成 posix。
+    const openFilePosts = vscode.postMessage.mock.calls
+      .map(([msg]) => msg)
+      .filter((msg) => msg.command === "openFile");
+    expect(openFilePosts[openFilePosts.length - 1]).toMatchObject({
+      command: "openFile",
+      path: "/work/a/src/a.ts",
+    });
+  });
+
+  it("opens the changed file by the repository root, not by the drifted cwd", () => {
+    window.waveHostType = "desktop";
+    const { vscode } = renderDesktop({ workdir: "/work/a" });
+    pushTree(["s1"]);
+    pushPanes("s1", { sessionCwd: "/work/a", workspaceRoot: "/work/a" });
+    openPanel("diff");
+    // agent 在 Bash 里 `cd` 到子目录：宿主推 updateWorkdir，会动的那个 workdir
+    // 变了，仓库根没变（既有用例 :1749 记的就是这条分工）。
+    act(() => {
+      sendCommand("updateWorkdir", {
+        workdir: "/work/a/packages/core",
+        paneId: "pane-1",
+      });
+    });
+    sendCommand("desktopWorkspaceDiff", {
+      paneId: "pane-1",
+      result: {
+        kind: "ok",
+        root: "/work/a",
+        commits: [],
+        files: [
+          {
+            path: "packages/core/src/a.ts",
+            status: "modified",
+            additions: 1,
+            deletions: 0,
+            hunks: "@@ -1 +1 @@\n-a\n+b",
+            truncated: false,
+            binary: false,
+          },
+        ],
+      },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /^打开文件/ }));
+
+    // 按仓库根解析：拿 cd 之后的 cwd 去拼会得到
+    // /work/a/packages/core/packages/core/src/a.ts，文件面板只会回「文件不存在」。
+    const openFilePosts = vscode.postMessage.mock.calls
+      .map(([msg]) => msg)
+      .filter((msg) => msg.command === "openFile");
+    expect(openFilePosts[openFilePosts.length - 1]).toMatchObject({
+      command: "openFile",
+      path: "/work/a/packages/core/src/a.ts",
+    });
+  });
+
   it("the new-session bucket migrates to the session id bound by the first message", async () => {
     window.waveHostType = "desktop";
     renderDesktop({ workdir: "/work/a" });

@@ -482,6 +482,57 @@
   background: var(--vscode-list-hoverBackground);
 }
 
+/* 折叠/展开按钮仍占满整行（整行热区、以及「各文件的 +A −D 竖直对齐」都靠它），
+   「打开文件」绝对定位浮在这行的右端 —— 不把 header 挤窄。 */
+.diff-file-header-row {
+  position: relative;
+}
+
+.diff-file-header-row > .diff-file-header {
+  /* 右侧给那颗按钮留一列；**每一行**都留（删除的改动不渲染按钮也留），否则
+     统计列会错开一颗按钮的宽度。 */
+  box-sizing: border-box;
+  padding-inline-end: 34px;
+}
+
+/* Tooltip 会给它的子元素套一层 `position: relative` 的 span（`.tooltip-container`）：
+   要定位的是**这一层**，不是按钮本身 —— 否则按钮会相对那层 span 再定位一次，
+   跑到行外去。 */
+.diff-file-header-row > .tooltip-container {
+  position: absolute;
+  inset-inline-end: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.diff-file-open {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  background: none;
+  border: none;
+  border-radius: 3px;
+  color: var(--vscode-descriptionForeground);
+  cursor: pointer;
+}
+
+.diff-file-open:hover {
+  background: var(--vscode-list-hoverBackground, rgba(128, 128, 128, 0.15));
+  color: var(--vscode-foreground);
+}
+
+.diff-file-open:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder, #007fd4);
+  outline-offset: -1px;
+}
+
+.diff-file-open .codicon {
+  font-size: 12px;
+}
+
 .diff-file-header .codicon {
   font-size: 12px;
   flex-shrink: 0;
