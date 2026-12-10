@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, fireEvent, screen } from "@testing-library/react";
+import { render, fireEvent, screen, within } from "@testing-library/react";
 import React from "react";
 import { DiffPane } from "../../src/components/DiffPane";
 import { formatCodeComment } from "../../src/utils/codeComment";
@@ -8,6 +8,7 @@ import type {
   WorkspaceDiffCommit,
   WorkspaceDiffFile,
   WorkspaceDiffScope,
+  WorkspaceFileStatus,
 } from "../../src/components/DiffPane";
 import { createMockVscode, sendCommand } from "./test-utils";
 import type { DiffSelection } from "../../src/utils/sessionUiStore";
@@ -41,6 +42,7 @@ interface PaneOptions {
   width?: number;
   onTreeVisibleChange?: (visible: boolean) => void;
   onSelectionChange?: (selection: DiffSelection) => void;
+  onOpenFile?: (path: string) => void;
   /** 给面板一个固定高度：文件树要真的溢出才谈得上「跟着滚」。 */
   viewportHeight?: number;
 }
@@ -56,6 +58,7 @@ function renderPane(options?: PaneOptions) {
     onTreeVisibleChange: options?.onTreeVisibleChange ?? (() => {}),
     selection: options?.selection ?? ({ kind: "all" } as DiffSelection),
     onSelectionChange: options?.onSelectionChange ?? (() => {}),
+    onOpenFile: options?.onOpenFile,
   };
   const pane = (
     <DiffPane
@@ -110,12 +113,15 @@ function sendDiffResult(
     scope?: WorkspaceDiffScope;
     commits?: WorkspaceDiffCommit[];
     requestId?: number;
+    /** 仓库 toplevel（回包新增的字段）；省略时模拟老宿主。 */
+    root?: string;
   },
 ) {
   sendCommand("desktopWorkspaceDiff", {
     result: {
       kind: "ok",
       files,
+      root: options?.root,
       base: options?.base,
       scope: options?.scope,
       commits: options?.commits,
@@ -344,6 +350,81 @@ describe("DiffPane", () => {
     fireEvent.click(header);
     expect(header).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByText("new1")).toBeInTheDocument();
+  });
+
+  describe("opening a file from its header", () => {
+    const openButton = (status: WorkspaceFileStatus) =>
+      within(screen.getByTestId(`diff-file-${status}`)).queryByRole("button", {
+        name: /^打开文件/,
+      });
+
+    it("opens the file without toggling the block", () => {
+      const onOpenFile = vi.fn();
+      renderPane({ onOpenFile });
+      sendDiffResult([makeFile()]);
+      const header = within(screen.getByTestId("diff-file-modified")).getByRole(
+        "button",
+        { expanded: true },
+      ) as HTMLElement;
+      expect(header).toHaveAttribute("aria-expanded", "true");
+
+      fireEvent.click(openButton("modified") as HTMLElement);
+
+      expect(onOpenFile).toHaveBeenCalledWith("src/a.ts");
+      // 打开全文是兄弟按钮的事：折叠态与正文都不该跟着变（场景 3）。
+      expect(header).toHaveAttribute("aria-expanded", "true");
+      expect(screen.getByText("new1")).toBeInTheDocument();
+    });
+
+    it("resolves the repo-relative path against the payload root", () => {
+      const onOpenFile = vi.fn();
+      // 会话目录是仓库的子目录（monorepo 里把子包当项目打开）：diff 里的路径
+      // 是仓库相对，只有回包的 root 能把它拼回真地址。
+      renderPane({ onOpenFile, workdir: "/repo/packages/webview" });
+      sendDiffResult([makeFile({ path: "packages/webview/src/a.ts" })], {
+        root: "/repo",
+      });
+
+      fireEvent.click(openButton("modified") as HTMLElement);
+
+      expect(onOpenFile).toHaveBeenCalledWith(
+        "/repo/packages/webview/src/a.ts",
+      );
+    });
+
+    it("falls back to the pane's own root when the host sends no root", () => {
+      const onOpenFile = vi.fn();
+      renderPane({ onOpenFile, workdir: "/repo" });
+      // 老宿主不带 root：退到本面板的数据根（会话工作根），至少不比从前更差。
+      sendDiffResult([makeFile()]);
+
+      fireEvent.click(openButton("modified") as HTMLElement);
+
+      expect(onOpenFile).toHaveBeenCalledWith("/repo/src/a.ts");
+    });
+
+    it("omits the entry when the host has nowhere to open the file", () => {
+      renderPane();
+      sendDiffResult([makeFile()]);
+      expect(openButton("modified")).toBeNull();
+    });
+
+    it("omits the entry for a deleted file and opens a rename by its new path", () => {
+      const onOpenFile = vi.fn();
+      renderPane({ onOpenFile });
+      sendDiffResult([
+        makeFile({ path: "src/gone.ts", status: "deleted", hunks: "" }),
+        makeFile({
+          path: "src/new-name.ts",
+          oldPath: "src/old-name.ts",
+          status: "renamed",
+        }),
+      ]);
+
+      expect(openButton("deleted")).toBeNull();
+      fireEvent.click(openButton("renamed") as HTMLElement);
+      expect(onOpenFile).toHaveBeenCalledWith("src/new-name.ts");
+    });
   });
 
   describe("mutual-exclusion accordion", () => {

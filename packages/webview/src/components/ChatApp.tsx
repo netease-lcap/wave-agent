@@ -7117,6 +7117,10 @@ export const ChatApp: React.FC<ChatAppProps> = ({
           onTreeVisibleChange={setDiffTreeVisible}
           selection={diffSelection}
           onSelectionChange={setDiffSelection}
+          // 文件头上的「打开文件」：同一套打开链路（桌面端落到文件面板的一级
+          // tab，插件端落到宿主编辑器），spec desktop-diff-panel.md「从差异面板
+          // 打开文件」。
+          onOpenFile={handleOpenFile}
           {...common}
         />
       );
