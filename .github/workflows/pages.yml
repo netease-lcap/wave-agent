@@ -22,8 +22,34 @@ name: Deploy VitePress to GitHub Pages
 # kept for manual re-runs. The e2e project the demos used to run alongside is
 # covered post-merge by the webview-e2e job (e2e/utils/** and e2e/fixtures/** still
 # feed the demos, hence the path trigger).
+#
+# The build also runs on pull_request (same paths as below). Doing it only after
+# merge meant a broken demo or a VitePress error was discovered *after* it landed:
+# the testid collision introduced by #3412 made this workflow red 8 runs in a row
+# before anyone noticed. The build takes ~3 min, which fits under the current PR
+# critical path (webview-e2e, ~2m29s), so the cost is ~30-45s rather than a full
+# serial addition. The deploy job is excluded from pull_request (see its `if`) --
+# Pages must only ever be published from main.
 on:
   push:
+    branches: [main]
+    paths:
+      - "docs/**"
+      - "packages/webview/src/**"
+      - "packages/webview/demo/**"
+      - "packages/webview/e2e/**"
+      - "packages/webview/esbuild.config.mjs"
+      - "packages/webview-fixtures/**"
+      - "packages/vscode/LOGO.png"
+      # Keeping this file in the list is what lets a change to this workflow be
+      # validated by itself: without it the pull_request trigger below would never
+      # select the PR that edits it.
+      - ".github/workflows/pages.yml"
+  # Same path list as push (duplicated on purpose: this is the only run that can
+  # prove the trigger works, so no aliases/indirection). Any path added above must
+  # be added here too. docs/screenshots lives in a gitignored build artifact, so
+  # nothing else needs gating.
+  pull_request:
     branches: [main]
     paths:
       - "docs/**"
@@ -36,13 +62,16 @@ on:
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
+# Only the deploy job needs to publish Pages; the build job is read-only, which
+# also keeps token scopes off for pull_request runs from other branches.
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
+# Scoped per ref: pull_request runs get their own group (pushing twice to the same
+# PR cancels the stale build) and can never cancel an in-flight main deployment.
+# On main the group is still a single constant, so its behaviour is unchanged.
 concurrency:
-  group: pages
+  group: pages-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -80,17 +109,26 @@ jobs:
       - name: Build VitePress
         run: pnpm run docs:build
 
+      # Uploaded unconditionally: deploy only consumes it on main, but the step
+      # costs a few seconds and a conditional would add a state to reason about.
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v5
         with:
           path: docs/.vitepress/dist
 
   deploy:
+    # Never on pull_request: publishing is a main-only action, and a PR job has no
+    # business pushing to Pages (it would also fail without the scopes below).
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
-    needs: build
-    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
     steps:
       - name: Deploy to GitHub Pages
         id: deployment
