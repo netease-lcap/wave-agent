@@ -23,7 +23,8 @@ name: Deploy VitePress to GitHub Pages
 # covered post-merge by the webview-e2e job (e2e/utils/** and e2e/fixtures/** still
 # feed the demos, hence the path trigger).
 #
-# The build also runs on pull_request (same paths as below). Doing it only after
+# The build also runs on pull_request, with no path filter (see the note above the
+# trigger). Doing it only after
 # merge meant a broken demo or a VitePress error was discovered *after* it landed:
 # the testid collision introduced by #3412 made this workflow red 8 runs in a row
 # before anyone noticed. The build takes ~3 min, which fits under the current PR
@@ -42,24 +43,18 @@ on:
       - "packages/webview-fixtures/**"
       - "packages/vscode/LOGO.png"
       # Keeping this file in the list is what lets a change to this workflow be
-      # validated by itself: without it the pull_request trigger below would never
-      # select the PR that edits it.
+      # validated by itself on main. (It is not needed for the pull_request trigger
+      # below, which has no path filter at all.)
       - ".github/workflows/pages.yml"
-  # Same path list as push (duplicated on purpose: this is the only run that can
-  # prove the trigger works, so no aliases/indirection). Any path added above must
-  # be added here too. docs/screenshots lives in a gitignored build artifact, so
-  # nothing else needs gating.
+  # Deliberately unfiltered. This workflow is a required status check on main, and a
+  # *filtered* required check deadlocks: a PR touching none of the paths above would
+  # never start this workflow, so the check would sit at "Expected — Waiting for
+  # status to be reported" forever and the PR could never merge. Paying the ~3 min
+  # build on every PR is the price (it runs in parallel with webview-e2e, ~2m29s, so
+  # it is rarely the critical path). push above stays filtered on purpose: merging
+  # docs-irrelevant code should not redeploy an unchanged site.
   pull_request:
     branches: [main]
-    paths:
-      - "docs/**"
-      - "packages/webview/src/**"
-      - "packages/webview/demo/**"
-      - "packages/webview/e2e/**"
-      - "packages/webview/esbuild.config.mjs"
-      - "packages/webview-fixtures/**"
-      - "packages/vscode/LOGO.png"
-      - ".github/workflows/pages.yml"
   workflow_dispatch:
 
 # Only the deploy job needs to publish Pages; the build job is read-only, which
