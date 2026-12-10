@@ -166,7 +166,6 @@ export type RequestMethod =
   | "getMcpConfig"
   | "setBuiltinPluginEnabled"
   | "updatePlugin"
-  | "setPluginScope"
   | "reloadPlugins"
   | "listMarketplaces"
   // Re-fetch the marketplace checkouts without upgrading plugins (opening the

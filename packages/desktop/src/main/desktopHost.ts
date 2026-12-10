@@ -203,8 +203,7 @@ type PluginMutationMethod =
   | "enablePlugin"
   | "disablePlugin"
   | "uninstallPlugin"
-  | "updatePlugin"
-  | "setPluginScope";
+  | "updatePlugin";
 type MarketplaceMutationMethod = "addMarketplace" | "removeMarketplace";
 
 interface PendingConfirmation {
@@ -7840,15 +7839,6 @@ export class DesktopHost {
         });
         break;
 
-      // 更换安装作用域（设置页插件市场）：清各作用域启用记录并在目标作用域
-      // 启用，同属插件变更 → 复用 handlePluginMutation 的落盘 + 待应用提示。
-      case "setPluginScope":
-        await this.handlePluginMutation("setPluginScope", {
-          pluginId: msg.pluginId,
-          scope: msg.scope as Scope,
-        });
-        break;
-
       // 设置页插件市场「新建市场 → 本地路径」的系统目录选择器（无副作用，
       // 只把用户选中的路径回给 webview，由 webview 再发 addMarketplace）。
       case "selectPluginMarketFolder":
@@ -10868,12 +10858,6 @@ export class DesktopHost {
         });
         break;
       }
-      case "setPluginScope":
-        this.showToast({
-          message: `已更新「${name}」的作用域：${scope}`,
-          type: "success",
-        });
-        break;
       default:
         break;
     }

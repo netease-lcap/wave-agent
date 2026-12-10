@@ -79,11 +79,6 @@ const SCOPE_LABELS: Record<PluginScope, string> = {
  *  与「用户 / 项目 / 本地」并列显示，用户据此知道这个插件是组织下发的。 */
 const MANAGED_SCOPE_LABEL = "托管";
 
-/** 托管插件的说明文案（spec plugin A-024）：卸载入口置灰时给出原因，不假设
- *  客户端形态（桌面端 / 插件端 / CLI 三端并存）。 */
-const MANAGED_PLUGIN_NOTICE =
-  "该插件由组织管理，无法卸载或禁用。请联系管理员调整托管配置。";
-
 /** 三种安装作用域（spec 场景 12；标题与说明为定稿文案，不得简写或改写） */
 const SCOPE_OPTIONS: { scope: PluginScope; title: string; desc: string }[] = [
   {
@@ -158,6 +153,24 @@ function scopeTooltipText(plugin: PluginInfo, anchorWorkdir?: string): string {
   return "未在当前工程启用";
 }
 
+/** 插件行的描述行（2026-12-10 定稿）：真实插件的 `description` 可能很长，所以它
+ *  独占一行、单行省略，而不是跟「作用域 / 已停用」这类短标记挤在同一行（长描述会把
+ *  分隔点推到不可控的位置）。只有**真的被省略**时才给气泡补全文——判据交给
+ *  Tooltip 的 `truncatedRef`（量 scrollWidth），所以短描述悬浮不会冒出多余气泡。
+ *  自持 ref 是因为每行都要一份，不能放在父组件的单个 ref 里。 */
+const PluginDescription: React.FC<{ text: string }> = ({ text }) => {
+  const textRef = useRef<HTMLSpanElement | null>(null);
+  return (
+    <div className="settings-plugin-desc">
+      <Tooltip text={text} position="bottom" multiline truncatedRef={textRef}>
+        <span className="settings-plugin-desc-text" ref={textRef}>
+          {text}
+        </span>
+      </Tooltip>
+    </div>
+  );
+};
+
 const SettingsPluginView: React.FC<SettingsPluginViewProps> = ({ vscode }) => {
   const [plugins, setPlugins] = useState<PluginInfo[]>([]);
   // 锚点工程（spec A-018）：宿主下发「打开插件视图那一刻的当前工程」——桌面端即
@@ -185,8 +198,12 @@ const SettingsPluginView: React.FC<SettingsPluginViewProps> = ({ vscode }) => {
     "local",
   );
   const [newMarketInput, setNewMarketInput] = useState("");
-  // 作用域弹窗（未安装 = 选择安装作用域、已安装 = 更换安装作用域）
+  // 安装作用域弹窗（只服务未安装行的「安装」，spec 场景 12）与卸载确认（已安装行
+  // 的「卸载」，spec 场景 13）；二者互斥，同一时刻只开一个。
   const [scopeTarget, setScopeTarget] = useState<PluginInfo | null>(null);
+  const [uninstallTarget, setUninstallTarget] = useState<PluginInfo | null>(
+    null,
+  );
   const [pendingScope, setPendingScope] = useState<PluginScope>("user");
   const [pendingRemove, setPendingRemove] = useState<MarketplaceInfo | null>(
     null,
@@ -316,38 +333,31 @@ const SettingsPluginView: React.FC<SettingsPluginViewProps> = ({ vscode }) => {
     setPendingScope("user");
   };
 
-  const openScopeDialog = (plugin: PluginInfo) => {
-    setScopeTarget(plugin);
-    setPendingScope(plugin.scope ?? "user");
+  const openUninstallDialog = (plugin: PluginInfo) => {
+    setUninstallTarget(plugin);
   };
+  const closeUninstallDialog = () => setUninstallTarget(null);
 
   const handleScopeConfirm = () => {
     if (!scopeTarget) return;
-    if (scopeTarget.installed) {
-      vscode?.postMessage({
-        command: "setPluginScope",
-        pluginId: scopeTarget.id,
-        scope: pendingScope,
-      });
-    } else {
-      vscode?.postMessage({
-        command: "installPlugin",
-        pluginId: scopeTarget.id,
-        scope: pendingScope,
-      });
-    }
-    closeScopeDialog();
-  };
-
-  /** 卸载只作用于弹窗中所选的作用域，其它作用域不受影响（spec plugin A-015）。 */
-  const handleUninstall = () => {
-    if (!scopeTarget) return;
     vscode?.postMessage({
-      command: "uninstallPlugin",
+      command: "installPlugin",
       pluginId: scopeTarget.id,
       scope: pendingScope,
     });
     closeScopeDialog();
+  };
+
+  /** 卸载只作用于该行当前生效的作用域，其它作用域不受影响（spec plugin A-015 /
+   *  场景 13）：确认弹窗里不让用户选作用域——换作用域的能力本轮已移除。 */
+  const handleUninstallConfirm = () => {
+    if (!uninstallTarget) return;
+    vscode?.postMessage({
+      command: "uninstallPlugin",
+      pluginId: uninstallTarget.id,
+      scope: uninstallTarget.scope,
+    });
+    closeUninstallDialog();
   };
 
   const handlePickFolder = () => {
@@ -443,18 +453,20 @@ const SettingsPluginView: React.FC<SettingsPluginViewProps> = ({ vscode }) => {
   // 弹窗内的 Esc 关闭走 capture 拦截：设置页之下的输入框有 Esc 中断语义，
   // 弹窗打开时不应穿透（斜杠命令弹窗 / BtwPanel 同款先例）。
   useEffect(() => {
-    if (!newMarketOpen && !scopeTarget && !manageMarketOpen) return;
+    if (!newMarketOpen && !scopeTarget && !uninstallTarget && !manageMarketOpen)
+      return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       event.preventDefault();
       event.stopPropagation();
       if (scopeTarget) closeScopeDialog();
+      else if (uninstallTarget) closeUninstallDialog();
       else if (newMarketOpen) closeNewMarket();
       else setManageMarketOpen(false);
     };
     document.addEventListener("keydown", handleKeyDown, true);
     return () => document.removeEventListener("keydown", handleKeyDown, true);
-  }, [newMarketOpen, scopeTarget, manageMarketOpen]);
+  }, [newMarketOpen, scopeTarget, uninstallTarget, manageMarketOpen]);
 
   const marketPlugins = plugins.filter((p) => p.marketplace === activeMarket);
   const installedCount = marketPlugins.filter((p) => p.installed).length;
@@ -509,9 +521,10 @@ const SettingsPluginView: React.FC<SettingsPluginViewProps> = ({ vscode }) => {
    * 并置一次「待应用」信号，真正换装仍由用户点「立即重新加载」或敲 /reload-plugins。
    */
   const handleTogglePluginEnabled = (plugin: PluginInfo, next: boolean) => {
-    // 托管锁定（A-026）：置灰只挡住真实点击——程序化触发仍会走到 onChange，锁定
-    // 语义不能只靠 input 的 disabled 属性。
-    if (plugin.managed === true) return;
+    // 组织钉死（A-026）才拦：置灰只挡住真实点击，程序化触发仍会走到这里，锁定语义
+    // 不能只靠 button 的 disabled 属性。注意判据是 `locked`（只有 required 档），
+    // 不是 `managed`——auto_install 档的插件由组织装好，成员照样可以关掉。
+    if (plugin.locked === true) return;
     // 两条命令分开写死字面量：契约审计（scripts/audit-webview-commands.mjs）只认
     // `command: "X"` 字面量，三元式写法的命令在宿主侧会被判成「死注册」。
     if (next) {
@@ -530,36 +543,38 @@ const SettingsPluginView: React.FC<SettingsPluginViewProps> = ({ vscode }) => {
   };
 
   /**
-   * 行内启用开关（spec A-019 / A-026）：只在**已安装**行出现——未安装的插件没有
-   * 启用态可言。托管配置锁定（A-026）时置灰，原因走与作用域下拉同一套气泡
-   * （A-020，不用原生 title）；未锁定时**不带**气泡，开关本身的语义已足够自明。
+   * 启停做成普通按钮而不是开关组件（2026-12-10 原型定稿）：文字动作比滑块轻，
+   * 也不必再和主操作抢视觉重量。只在**已安装**行出现——未安装的插件没有启用态。
+   * 托管配置锁定（A-026）时置灰并给原因气泡（A-020，不用原生 title）。
    */
-  const renderEnabledSwitch = (plugin: PluginInfo) => {
+  const renderEnabledAction = (plugin: PluginInfo) => {
     // 宿主恒下发布尔（agentBridge 已按「值为 true」归一，spec A-019）；undefined
     // 只可能来自旧版宿主，按「开」呈现——否则整列已安装插件会一起误报「已停用」。
     const enabled = plugin.enabled !== false;
-    const locked = plugin.managed === true;
+    // 「组织在管」（managed）不等于「不许改」（locked，托管 required 档）：
+    // auto_install 档的插件装好后成员仍可自行停用，只置灰 required 那档。
+    const locked = plugin.locked === true;
+    const label = enabled ? "停用" : "启用";
     const reason = locked
       ? enabled
-        ? "由组织管理，不能在此关闭"
+        ? "由组织管理，不能在此停用"
         : "由组织管理，不能在此启用"
       : undefined;
-    const control = (
-      <label className="settings-switch settings-switch-small">
-        <input
-          type="checkbox"
-          aria-label={reason ?? (enabled ? "停用插件" : "启用插件")}
-          checked={enabled}
-          disabled={locked}
-          onChange={() => handleTogglePluginEnabled(plugin, !enabled)}
-        />
-        <span className="settings-switch-slider" />
-      </label>
+    const button = (
+      <button
+        type="button"
+        className="settings-plugin-act is-secondary"
+        aria-label={reason ?? `${label}插件`}
+        disabled={locked}
+        onClick={() => handleTogglePluginEnabled(plugin, !enabled)}
+      >
+        {label}
+      </button>
     );
-    if (reason === undefined) return control;
+    if (reason === undefined) return button;
     return (
       <Tooltip text={reason} position="bottom">
-        {control}
+        {button}
       </Tooltip>
     );
   };
@@ -606,55 +621,67 @@ const SettingsPluginView: React.FC<SettingsPluginViewProps> = ({ vscode }) => {
                 </span>
               )
             )}
-            {/* 关闭态必须用文字写出来（spec A-019）：不靠开关颜色独自承载 */}
-            {plugin.installed && plugin.enabled === false && (
-              <span className="settings-plugin-off">已停用</span>
-            )}
             {updatable && (
               <span className="settings-plugin-update-badge">可更新</span>
             )}
+            {/* 作用域胶囊（spec 场景 21）：短标记，和版本号 / 「可更新」同处名称行。
+                它是**信息**不是控件——没有边框交互、不随 hover 变化，悬浮给出工程
+                归属气泡（spec 场景 22，不用原生 title）。开 multiline 是因为长工程
+                路径在单行 nowrap 下会被截成省略号，而路径正是工程重名时唯一的区分
+                依据。 */}
+            {plugin.installed && (
+              <Tooltip
+                text={scopeTooltipText(plugin, anchorWorkdir)}
+                position="bottom"
+                multiline
+              >
+                {/* tabIndex 让键盘用户也能拿到这颗气泡（spec A-020 要求「悬浮或键盘
+                    聚焦」都弹）：它是只读信息、不是控件，但一个不可聚焦的 span 意味着
+                    读屏用户永远读不到「这个插件属于哪个工程」。 */}
+                <span className="settings-plugin-scope" tabIndex={0}>
+                  {plugin.managed
+                    ? MANAGED_SCOPE_LABEL
+                    : plugin.scope
+                      ? SCOPE_LABELS[plugin.scope]
+                      : "未知"}
+                </span>
+              </Tooltip>
+            )}
+            {/* 关闭态必须用文字写出来（spec A-019）：和「可更新」一样是状态徽标，
+                不靠颜色独自承载 */}
+            {plugin.installed && plugin.enabled === false && (
+              <span className="settings-plugin-off">已停用</span>
+            )}
           </div>
+          {/* 描述行（2026-12-10 定稿）：描述**独占**一行。真实插件的 description 可能
+              很长，和「· 分隔的短元信息」挤同一行时点的位置不可控（长描述会把作用域 /
+              已停用推到行尾甚至换行）⇒ 短标记上移到名称行做胶囊，这里只留描述本身：
+              单行省略，真被省略时**悬浮**才弹气泡补全文（没省略就不弹，判据是 Tooltip
+              的 truncatedRef）。键盘用户这里没有焦点入口——描述是不可聚焦的文本，读屏
+              沿文档顺序本来就能读到全文，不必再借气泡。 */}
           {plugin.description && (
-            <div className="settings-plugin-desc">{plugin.description}</div>
+            <PluginDescription text={plugin.description} />
           )}
         </div>
         <div className="settings-plugin-actions">
-          {/* 启用开关（spec 场景 8/24）：放在作用域下拉左侧，最右端留给主操作；
-              关掉只停止加载，不影响「已安装」与作用域（A-019 / A-025） */}
-          {plugin.installed && renderEnabledSwitch(plugin)}
-          {plugin.installed && (
-            // 作用域气泡（spec 场景 22）：语义由 aria-label 与气泡承载，不再用原生
-            // `title`——两者并存会同时弹系统提示与自定义气泡。文案只有一行，但仍要
-            // 开 multiline：默认的单行 nowrap 会把长工程路径截成省略号，而路径正是
-            // 工程重名时唯一的区分依据（`multiline` 只控制折行方式，不增加行数）。
-            <Tooltip
-              text={scopeTooltipText(plugin, anchorWorkdir)}
-              position="bottom"
-              multiline
+          {/* 启停按钮（2026-12-10 原型定稿）：关掉只停止加载，不影响「已安装」与
+              作用域（A-019 / A-025），最右端留给主操作 */}
+          {plugin.installed && renderEnabledAction(plugin)}
+          {plugin.installed && !plugin.managed && (
+            // 卸载入口（spec 场景 13）：从作用域弹窗底部搬到行内，作用域由该行当前
+            // 生效值决定（弹窗里不让选）。托管插件本机无法卸载（A-024）。
+            <button
+              type="button"
+              className="settings-plugin-act is-danger"
+              onClick={() => openUninstallDialog(plugin)}
             >
-              <button
-                type="button"
-                className="settings-scope-pill"
-                aria-label="更换安装作用域"
-                onClick={() => openScopeDialog(plugin)}
-              >
-                {plugin.managed
-                  ? MANAGED_SCOPE_LABEL
-                  : plugin.scope
-                    ? SCOPE_LABELS[plugin.scope]
-                    : "未知"}
-                <i
-                  className="codicon codicon-chevron-down"
-                  aria-hidden="true"
-                />
-              </button>
-            </Tooltip>
+              卸载
+            </button>
           )}
           {/* 行操作（spec 场景 8）：未安装 → 「安装」；已安装且有新版 → 「更新」；
-              已安装且已是最新 → 不渲染状态按钮（「已安装」由作用域下拉本身表达）。
-              主操作贴行右端，作用域下拉在它左侧。「安装」不给气泡——按钮文字已把
-              动作说清，气泡只会重复一遍；「更新」的气泡带版本号，才有信息量
-              （与作用域下拉同款，A-020）。 */}
+              已安装且已是最新 → 不渲染更新按钮（「已安装」由描述行的作用域承载）。
+              主操作贴行右端。「安装」不给气泡——按钮文字已把动作说清，气泡只会重复
+              一遍；「更新」的气泡带版本号，才有信息量（与作用域同款，A-020）。 */}
           {!plugin.installed && (
             <button
               type="button"
@@ -1067,14 +1094,10 @@ const SettingsPluginView: React.FC<SettingsPluginViewProps> = ({ vscode }) => {
             className="settings-modal"
             role="dialog"
             aria-modal="true"
-            aria-label={
-              scopeTarget.installed ? "更换安装作用域" : "选择安装作用域"
-            }
+            aria-label="选择安装作用域"
           >
             <div className="settings-modal-header">
-              <h3>
-                {scopeTarget.installed ? "更换安装作用域" : "选择安装作用域"}
-              </h3>
+              <h3>选择安装作用域</h3>
               <button
                 type="button"
                 className="settings-modal-close"
@@ -1146,26 +1169,7 @@ const SettingsPluginView: React.FC<SettingsPluginViewProps> = ({ vscode }) => {
             {/* 托管插件的卸载入口置灰（spec plugin A-024）：不是点了再报错——
                 用户在下发值被管理员撤掉前，本机怎么操作都不会让它停用。说明与
                 置灰同处，避免用户把不可点当成故障。 */}
-            {scopeTarget.managed && (
-              <p
-                className="settings-modal-note"
-                data-testid="managed-plugin-notice"
-              >
-                {MANAGED_PLUGIN_NOTICE}
-              </p>
-            )}
-
             <div className="settings-modal-actions">
-              {scopeTarget.installed && (
-                <button
-                  type="button"
-                  className="settings-row-btn settings-row-btn-danger"
-                  disabled={scopeTarget.managed === true}
-                  onClick={handleUninstall}
-                >
-                  卸载
-                </button>
-              )}
               <button
                 type="button"
                 className="settings-row-btn"
@@ -1178,11 +1182,31 @@ const SettingsPluginView: React.FC<SettingsPluginViewProps> = ({ vscode }) => {
                 className="settings-save-btn"
                 onClick={handleScopeConfirm}
               >
-                {scopeTarget.installed ? "保存" : "安装"}
+                安装
               </button>
             </div>
           </div>
         </div>
+      )}
+
+      {uninstallTarget && (
+        <ConfirmDialog
+          title="卸载插件"
+          /* 只清这一档（spec 场景 13 / A-015）：弹窗里不让选作用域，作用域就是该行
+             当前生效的那一层；其它作用域的记录与本机缓存都不动。 */
+          description={
+            "卸载「" +
+            uninstallTarget.name +
+            "」只清除它在「" +
+            SCOPE_LABELS[uninstallTarget.scope ?? "user"] +
+            "」这一档的启用记录与安装记录，其它作用域与插件缓存不受影响。"
+          }
+          destructive
+          confirmText="卸载"
+          cancelText="取消"
+          onConfirm={handleUninstallConfirm}
+          onCancel={closeUninstallDialog}
+        />
       )}
 
       {pendingRemove && (

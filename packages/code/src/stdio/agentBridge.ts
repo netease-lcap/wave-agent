@@ -977,13 +977,6 @@ export class AgentBridge {
           p.workdir as string | undefined,
           sessionId,
         );
-      case "setPluginScope":
-        return this.setPluginScope(
-          p.pluginId as string,
-          p.scope as Scope,
-          p.workdir as string | undefined,
-          sessionId,
-        );
       case "reloadPlugins":
         return this.reloadPlugins();
       case "listMarketplaces":
@@ -3903,9 +3896,11 @@ export class AgentBridge {
           // 开、实际没装载」。
           enabled: mergedEnabled[pluginId] === true,
           scope: p.scope,
-          // 托管下发的键（A-024 / A-026）：webview 据此把启用开关置灰并给出原因，
-          // 不再自己猜「有没有被组织管」。
+          // 托管下发的键（A-024 / A-026）：webview 据此把启停按钮置灰并给出原因，
+          // 不再自己猜「有没有被组织管」。`managed` = 组织在管（胶囊 + 不给卸载），
+          // `locked` = 组织钉死了启用状态（只有 required 档）。
           managed: p.managed,
+          locked: p.locked,
         };
       }),
     };
@@ -4082,22 +4077,6 @@ export class AgentBridge {
     sessionId?: string,
   ) {
     return this.getPluginCore(workdir, sessionId).updatePlugin(pluginId);
-  }
-
-  /**
-   * 更换已安装插件的安装作用域（设置页插件市场）：清掉各作用域的启用记录后
-   * 在目标作用域启用，因此旧作用域不再保留该插件。
-   */
-  private async setPluginScope(
-    pluginId: string,
-    scope: Scope,
-    workdir?: string,
-    sessionId?: string,
-  ) {
-    return this.getPluginCore(workdir, sessionId).setPluginScope(
-      pluginId,
-      scope,
-    );
   }
 
   private async listMarketplaces(workdir?: string, sessionId?: string) {

@@ -504,6 +504,29 @@
   cursor: not-allowed;
 }
 
+/* ── Plugin row: secondary / danger follow the scope-dialog tiers ─────────── */
+/* 「取消」那一档（Secondary outlined）本文件不用另写：SettingsPage.css 的
+   .settings-plugin-act.is-secondary 直接读 --ccp-secondary-* 这组令牌，宿适配
+   已经在这里定义好了。只有危险档需要宿适配 —— 插件宿主把 .settings-row-btn-danger
+   画成 soft danger 面（见上方 Danger 段），行内的「卸载」与弹窗里那颗必须同口径。 */
+[data-host="editor"]:not([data-remote-page]) .settings-plugin-act.is-danger {
+  border-color: var(--ccp-danger-soft-border);
+  color: var(--ccp-danger-soft-text);
+  background: var(--ccp-danger-soft-bg);
+}
+
+[data-host="editor"]:not([data-remote-page])
+  .settings-plugin-act.is-danger:hover:not(:disabled) {
+  color: var(--ccp-danger-soft-hover-text);
+  background: var(--ccp-danger-soft-hover-bg);
+}
+
+[data-host="editor"]:not([data-remote-page])
+  .settings-plugin-act.is-danger:active:not(:disabled) {
+  color: var(--ccp-danger-soft-active-text);
+  background: var(--ccp-danger-soft-active-bg);
+}
+
 /* ── Icon buttons: 28 layout slot / 22 visual / 16 glyph ─────────────────── */
 [data-host="editor"]:not([data-remote-page]) .toolbar-icon-button {
   position: relative;

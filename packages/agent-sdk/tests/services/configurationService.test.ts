@@ -54,7 +54,10 @@ import {
   DEFAULT_WAVE_CONTEXT_WINDOW,
   DEFAULT_LANGUAGE,
 } from "../../src/utils/constants.js";
-import type { WaveConfiguration } from "../../src/types/configuration.js";
+import type {
+  RemoteManagedSettings,
+  WaveConfiguration,
+} from "../../src/types/configuration.js";
 
 const mockExistsSync = vi.mocked(existsSync);
 const mockReadFileSync = vi.mocked(readFileSync);
@@ -224,7 +227,7 @@ describe("ConfigurationService", () => {
         models: { "deepseek-flash": {}, "glm-5": {} },
         env: { WAVE_MODEL: "deepseek-flash" },
         permissions: { allow: ["Bash(git status)"] },
-        enabledPlugins: { "sdd@builtin": true },
+        enabledPlugins: { "sdd@builtin": "auto_install" },
       });
 
       const result = await configService.loadMergedConfiguration(tempDir);
@@ -248,7 +251,7 @@ describe("ConfigurationService", () => {
       // local settings.json has to clear.
       vi.mocked(getRemoteSettingsSync).mockReturnValue({
         env: { BROKEN: 123 },
-      } as unknown as WaveConfiguration);
+      } as unknown as RemoteManagedSettings);
 
       const result = await configService.loadMergedConfiguration(tempDir);
 

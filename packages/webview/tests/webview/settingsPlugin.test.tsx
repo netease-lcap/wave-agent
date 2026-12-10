@@ -491,18 +491,21 @@ describe("SettingsPage 插件市场视图", () => {
     await waitFor(() => {
       expect(updateTip.classList).not.toContain("visible");
     });
-    // 已安装且已是最新（Document Skills）不再有状态按钮（spec 场景 8）：那一行只剩
-    // 作用域下拉；另外两行（未安装=安装、有新版=更新）各有一个主操作按钮
+    // 已安装且已是最新（Document Skills）不再有「更新」按钮（spec 场景 8）：那一行
+    // 只剩「停用」与「卸载」；未安装行=「安装」、有新版行=「停用」+「卸载」+「更新」
     const latestRow = screen
       .getByText("Document Skills")
       .closest(".settings-plugin-row");
-    expect(latestRow?.querySelectorAll(".settings-plugin-act").length).toBe(0);
-    expect(document.querySelectorAll(".settings-plugin-act")).toHaveLength(2);
-    // 已安装行的作用域 pill（当前作用域 + 更换入口）
-    // 两个已安装行各有一个作用域 pill（当前作用域 + 更换入口）
     expect(
-      screen.getAllByRole("button", { name: "更换安装作用域" })[0],
-    ).toBeInTheDocument();
+      [...(latestRow?.querySelectorAll(".settings-plugin-act") ?? [])].map(
+        (el) => el.textContent,
+      ),
+    ).toEqual(["停用", "卸载"]);
+    // 作用域标签只读（本轮移除「更换安装作用域」的能力）
+    const pills = document.querySelectorAll(".settings-plugin-scope");
+    expect(pills.length).toBeGreaterThanOrEqual(2);
+    expect(pills[0].tagName).toBe("SPAN");
+    expect(screen.queryByRole("button", { name: "更换安装作用域" })).toBeNull();
     expect(screen.getByText("用户")).toBeInTheDocument();
     expect(screen.getByText("项目")).toBeInTheDocument();
 
@@ -572,43 +575,34 @@ describe("SettingsPage 插件市场视图", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
-  it("已安装弹窗：标题「更换安装作用域」+ 预选当前作用域 + 保存 / 卸载", async () => {
+  it("已安装行：作用域是只读标签，卸载走行内按钮 + 确认弹窗", async () => {
     const { vscode } = await mountWithData();
 
-    // 两个已安装行各有一个作用域 pill，Code Reviewer 是第一个
-    await act(async () => {
-      fireEvent.click(
-        screen.getAllByRole("button", { name: "更换安装作用域" })[0],
-      );
-    });
-    const dialog = screen.getByRole("dialog", { name: "更换安装作用域" });
-    // 预选当前作用域（Code Reviewer = user）
+    // 作用域不再可点：本轮移除「更换安装作用域」的能力（spec 场景 8/21）
     expect(
-      within(dialog).getByRole("button", { name: /用户（user）/ }),
-    ).toHaveAttribute("aria-pressed", "true");
+      screen.queryByRole("button", { name: "更换安装作用域" }),
+    ).not.toBeInTheDocument();
+    const pill = screen
+      .getByText("Code Reviewer")
+      .closest(".settings-plugin-row")
+      ?.querySelector(".settings-plugin-scope") as HTMLElement | null;
+    expect(pill?.tagName).toBe("SPAN");
+    expect(pill?.textContent).toContain("用户");
 
-    // 保存 → 仅变更作用域
+    // 卸载入口在行内，点开是确认弹窗——弹窗里不让选作用域（spec 场景 13）
     await act(async () => {
-      fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
+      fireEvent.click(screen.getAllByRole("button", { name: "卸载" })[0]);
     });
-    expect(vscode.postMessage).toHaveBeenCalledWith({
-      command: "setPluginScope",
-      pluginId: "code-reviewer@wave-plugins-official",
-      scope: "user",
-    });
+    // 标题是动作名（「卸载插件」），插件名与作用域说明在正文里——标题带插件名时
+    // 长名字会把标题撑爆，确认弹窗的标题只该说「做什么」。
+    const dialog = screen.getByRole("alertdialog", { name: "卸载插件" });
+    expect(dialog.textContent).toContain("卸载「Code Reviewer」");
+    expect(
+      within(dialog).queryByRole("button", { name: /用户（user）/ }),
+    ).toBeNull();
 
-    // 卸载 → 只清除该弹窗所选作用域的启用记录与安装记录（spec plugin A-015）
     await act(async () => {
-      fireEvent.click(
-        screen.getAllByRole("button", { name: "更换安装作用域" })[0],
-      );
-    });
-    await act(async () => {
-      fireEvent.click(
-        within(
-          screen.getByRole("dialog", { name: "更换安装作用域" }),
-        ).getByRole("button", { name: "卸载" }),
-      );
+      fireEvent.click(within(dialog).getByRole("button", { name: "卸载" }));
     });
     expect(vscode.postMessage).toHaveBeenCalledWith({
       command: "uninstallPlugin",
@@ -617,9 +611,61 @@ describe("SettingsPage 插件市场视图", () => {
     });
   });
 
-  /* 托管插件（spec plugin A-024）：行内作用域显示「托管」、气泡说明来源、卸载入口
-     置灰并给出原因——不是点了之后才被拒绝。 */
-  it("托管插件：行内显示「托管」、气泡说明来源，卸载入口置灰并给出说明", async () => {
+  /* 托管插件（spec plugin A-024）：描述行显示「托管」、气泡说明来源、卸载与启停
+     都不可用——不是点了之后才被拒绝。 */
+  it("托管插件（required）：显示「托管」、气泡说明来源，不提供卸载，启停置灰", async () => {
+    await mountWithData();
+
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: {
+            command: "listPluginsResponse",
+            anchorWorkdir: ANCHOR_WORKDIR,
+            plugins: [
+              {
+                id: "team-guard@wave-plugins-official",
+                name: "Team Guard",
+                marketplace: "wave-plugins-official",
+                installed: true,
+                managed: true,
+                // required 档：组织钉死启用，成员不能停用
+                locked: true,
+                version: "1.4.0",
+                latestVersion: "1.4.0",
+              },
+            ],
+          },
+        }),
+      );
+    });
+
+    const row = screen.getByText("Team Guard").closest(".settings-plugin-row");
+    const pill = row?.querySelector(".settings-plugin-scope") as HTMLElement;
+    // 托管插件不属于本机任何作用域：标签不给「未知」，也不冒充「用户级」
+    expect(pill.textContent).toContain("托管");
+    expect(
+      pill.closest(".tooltip-container")?.querySelector(".tooltip-box")
+        ?.textContent,
+    ).toBe("由组织管理，不可卸载");
+
+    // 托管插件本机无法卸载（A-024 / A-026）：行内直接不渲染卸载入口，也不再有
+    // 「点了才被拒绝」的置灰按钮
+    expect(screen.queryByRole("button", { name: "卸载" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "更换安装作用域" }),
+    ).not.toBeInTheDocument();
+
+    // required 档的启停按钮置灰，原因走 aria-label（气泡同源）
+    const lockButton = screen.getByRole("button", {
+      name: "由组织管理，不能在此停用",
+    }) as HTMLButtonElement;
+    expect(lockButton.disabled).toBe(true);
+  });
+
+  it("托管插件（auto_install）：仍是「托管」且不可卸载，但成员可以自己停用", async () => {
+    // 这一档就是「企业下发、用户能关掉」：managed 为 true、locked 缺席 ⇒ 停用可点，
+    // 点下去照常发 disablePlugin（托管偏好只是默认值，本机显式关闭优先）。
     const { vscode } = await mountWithData();
 
     await act(async () => {
@@ -637,6 +683,8 @@ describe("SettingsPage 插件市场视图", () => {
                 managed: true,
                 version: "1.4.0",
                 latestVersion: "1.4.0",
+                scope: "user",
+                enabled: true,
               },
             ],
           },
@@ -644,33 +692,27 @@ describe("SettingsPage 插件市场视图", () => {
       );
     });
 
-    const row = screen.getByText("Team Guard").closest(".settings-plugin-row");
-    const pill = row?.querySelector(".settings-scope-pill") as HTMLElement;
-    // 托管插件不属于本机任何作用域：标签不给「未知」，也不冒充「用户级」
-    expect(pill.textContent).toContain("托管");
     expect(
-      pill.closest(".tooltip-container")?.querySelector(".tooltip-box")
-        ?.textContent,
-    ).toBe("由组织管理，不可卸载");
+      screen.getByText("Team Guard").closest(".settings-plugin-row"),
+    ).not.toBeNull();
+    expect(
+      (
+        screen.getByRole("button", {
+          name: "停用插件",
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(false);
+    // 托管插件仍然不提供卸载入口
+    expect(screen.queryByRole("button", { name: "卸载" })).toBeNull();
 
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "更换安装作用域" }));
+      fireEvent.click(screen.getByRole("button", { name: "停用插件" }));
     });
-    const dialog = screen.getByRole("dialog", { name: "更换安装作用域" });
-    expect(
-      within(dialog).getByTestId("managed-plugin-notice"),
-    ).toHaveTextContent(
-      "该插件由组织管理，无法卸载或禁用。请联系管理员调整托管配置。",
-    );
-    expect(within(dialog).getByRole("button", { name: "卸载" })).toBeDisabled();
-
-    // 置灰不是摆设：点它也不下发（真正的拦截在 SDK 侧，界面不给用户假希望）
-    await act(async () => {
-      fireEvent.click(within(dialog).getByRole("button", { name: "卸载" }));
+    expect(vscode.postMessage).toHaveBeenCalledWith({
+      command: "disablePlugin",
+      pluginId: "team-guard@wave-plugins-official",
+      scope: "user",
     });
-    expect(vscode.postMessage).not.toHaveBeenCalledWith(
-      expect.objectContaining({ command: "uninstallPlugin" }),
-    );
   });
 
   it("打开视图后台刷新清单：刷新完成后自动呈现最新版本并收起「检查更新中」", async () => {
@@ -1220,10 +1262,11 @@ describe("SettingsPage 插件市场视图", () => {
     const projectPill = screen
       .getByText("Document Skills")
       .closest(".settings-plugin-row")
-      ?.querySelector(".settings-scope-pill") as HTMLElement;
+      ?.querySelector(".settings-plugin-scope") as HTMLElement;
     expect(projectPill).not.toHaveAttribute("title");
-    // 去掉原生 title 后无障碍名仍要保住
-    expect(projectPill).toHaveAttribute("aria-label", "更换安装作用域");
+    // 只读标签（spec 场景 8/21）：它不是按钮，也不再承载「更换安装作用域」语义
+    expect(projectPill.tagName).toBe("SPAN");
+    expect(projectPill).not.toHaveAttribute("aria-label");
 
     const projectTip = projectPill
       .closest(".tooltip-container")
@@ -1248,7 +1291,7 @@ describe("SettingsPage 插件市场视图", () => {
     const userPill = screen
       .getByText("Code Reviewer")
       .closest(".settings-plugin-row")
-      ?.querySelector(".settings-scope-pill") as HTMLElement;
+      ?.querySelector(".settings-plugin-scope") as HTMLElement;
     expect(
       userPill.closest(".tooltip-container")?.querySelector(".tooltip-box")
         ?.textContent,
@@ -1284,12 +1327,12 @@ describe("SettingsPage 插件市场视图", () => {
     const row = screen
       .getByText("Document Skills")
       .closest(".settings-plugin-row");
-    expect(row?.querySelector(".settings-scope-pill")?.textContent).toContain(
+    expect(row?.querySelector(".settings-plugin-scope")?.textContent).toContain(
       "未知",
     );
     expect(
       row
-        ?.querySelector(".settings-scope-pill")
+        ?.querySelector(".settings-plugin-scope")
         ?.closest(".tooltip-container")
         ?.querySelector(".tooltip-box")?.textContent,
     ).toBe("未在当前工程启用");
@@ -1313,7 +1356,7 @@ describe("SettingsPage 插件市场视图", () => {
       .closest(".settings-plugin-row");
     expect(
       row
-        ?.querySelector(".settings-scope-pill")
+        ?.querySelector(".settings-plugin-scope")
         ?.closest(".tooltip-container")
         ?.querySelector(".tooltip-box")?.textContent,
     ).toBe("所属工程未知");
@@ -1786,8 +1829,8 @@ describe("设置页导航里的「插件市场」项按宿主区分", () => {
   });
 });
 
-describe("插件行的启用开关（spec ecosystem/plugin A-019 / A-025 / A-026）", () => {
-  /** 已安装插件的最小夹具：开关只读 enabled / managed 与作用域，其余字段与判定无关 */
+describe("插件行的启停按钮（spec ecosystem/plugin A-019 / A-025 / A-026）", () => {
+  /** 已安装插件的最小夹具：启停按钮只读 enabled / managed 与作用域，其余字段与判定无关 */
   const plugin = (over: Record<string, unknown> = {}) => ({
     id: "x@wave-plugins-official",
     name: "X",
@@ -1825,17 +1868,17 @@ describe("插件行的启用开关（spec ecosystem/plugin A-019 / A-025 / A-026
     return utils;
   }
 
-  const toggleOf = (name: string) =>
-    screen.getByRole("checkbox", { name }) as HTMLInputElement;
+  const actionOf = (name: string) =>
+    screen.getByRole("button", { name }) as HTMLButtonElement;
 
-  it("已启用的已安装行：开关为开，关掉时发 disablePlugin（带当前作用域）", async () => {
+  it("已启用的已安装行：按钮读「停用」，点它发 disablePlugin（带当前作用域）", async () => {
     const { vscode } = await mountWith([plugin()]);
-    const toggle = toggleOf("停用插件");
-    expect(toggle.checked).toBe(true);
-    expect(toggle.disabled).toBe(false);
+    const action = actionOf("停用插件");
+    expect(action.disabled).toBe(false);
+    expect(action.textContent).toBe("停用");
 
     await act(async () => {
-      fireEvent.click(toggle);
+      fireEvent.click(action);
     });
     expect(vscode.postMessage).toHaveBeenCalledWith({
       command: "disablePlugin",
@@ -1844,14 +1887,14 @@ describe("插件行的启用开关（spec ecosystem/plugin A-019 / A-025 / A-026
     });
   });
 
-  it("已停用的已安装行：小字「已停用」+ 开关为关，打开时发 enablePlugin", async () => {
+  it("已停用的已安装行：描述行写「已停用」，按钮读「启用」，点它发 enablePlugin", async () => {
     const { vscode } = await mountWith([plugin({ enabled: false })]);
     expect(screen.getByText("已停用")).toBeInTheDocument();
-    const toggle = toggleOf("启用插件");
-    expect(toggle.checked).toBe(false);
+    const action = actionOf("启用插件");
+    expect(action.textContent).toBe("启用");
 
     await act(async () => {
-      fireEvent.click(toggle);
+      fireEvent.click(action);
     });
     expect(vscode.postMessage).toHaveBeenCalledWith({
       command: "enablePlugin",
@@ -1860,14 +1903,15 @@ describe("插件行的启用开关（spec ecosystem/plugin A-019 / A-025 / A-026
     });
   });
 
-  it("托管强制启用：开关置灰、原因写进 aria-label，点击不发送任何命令", async () => {
-    const { vscode } = await mountWith([plugin({ managed: true })]);
-    const toggle = toggleOf("由组织管理，不能在此关闭");
-    expect(toggle.disabled).toBe(true);
-    expect(toggle.checked).toBe(true);
+  it("组织钉死（required）：按钮置灰、原因写进 aria-label，点击不发送任何命令", async () => {
+    const { vscode } = await mountWith([
+      plugin({ managed: true, locked: true }),
+    ]);
+    const action = actionOf("由组织管理，不能在此停用");
+    expect(action.disabled).toBe(true);
 
     await act(async () => {
-      fireEvent.click(toggle);
+      fireEvent.click(action);
     });
     // 「点了不产生任何写入」：断言命令本身，而不是消息条数（宿主侧可能有与本次
     // 交互无关的列表刷新请求）
@@ -1880,17 +1924,22 @@ describe("插件行的启用开关（spec ecosystem/plugin A-019 / A-025 / A-026
     expect(screen.queryByText("已停用")).toBeNull();
   });
 
-  it("托管强制禁用：开关为关且置灰，原因是「不能在此启用」", async () => {
-    await mountWith([plugin({ managed: true, enabled: false })]);
-    const toggle = toggleOf("由组织管理，不能在此启用");
-    expect(toggle.disabled).toBe(true);
-    expect(toggle.checked).toBe(false);
+  it("锁定且当前是关闭态：按钮读「启用」且置灰，原因是「不能在此启用」", async () => {
+    // 现状下四档偏好里没有「锁住但保持关闭」这一档（not_available 的行由宿主直接
+    // 从列表里摘掉），这里守的是 UI 自身的组合：只要 locked 与 enabled=false 同时
+    // 出现，按钮就必须是「启用 + 置灰 + 原因」，不能渲染成可点。
+    await mountWith([plugin({ managed: true, locked: true, enabled: false })]);
+    const action = actionOf("由组织管理，不能在此启用");
+    expect(action.disabled).toBe(true);
+    expect(action.textContent).toBe("启用");
   });
 
-  it("未安装行不渲染开关（没有启用态可言）", async () => {
+  it("未安装行不渲染启停按钮（没有启用态可言）", async () => {
     await mountWith([
       plugin({ installed: false, scope: undefined, enabled: undefined }),
     ]);
-    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /停用插件|启用插件/ }),
+    ).toBeNull();
   });
 });

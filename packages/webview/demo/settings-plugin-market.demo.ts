@@ -166,13 +166,13 @@ test.describe("设置页插件市场截图", () => {
     const devtoolsRow = webviewPage.locator(".settings-plugin-row", {
       hasText: "Chrome DevTools",
     });
-    await devtoolsRow.locator(".settings-scope-pill").hover();
+    await devtoolsRow.locator(".settings-plugin-scope").hover();
     await webviewPage.mouse.move(0, 0);
 
     // 只以用户作用域安装：气泡说明「所有项目可用」
     await webviewPage
       .locator(".settings-plugin-row", { hasText: "Code Reviewer" })
-      .locator(".settings-scope-pill")
+      .locator(".settings-plugin-scope")
       .hover();
     await webviewPage.mouse.move(0, 0);
 

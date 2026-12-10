@@ -1251,48 +1251,6 @@ export class MarketplaceService {
   }
 
   /**
-   * Moves a plugin's install record to another location（「更换安装作用域」）:
-   * the record currently at [from] (or the plugin's only record when [from] is
-   * omitted or unknown) is rewritten to [to], so that uninstalling the plugin
-   * at its new scope still finds it (spec plugin A-015). A duplicate record
-   * already at [to] wins and the moved one is dropped.
-   */
-  async relocatePlugin(
-    pluginAtMarketplace: string,
-    from: PluginInstallLocation | undefined,
-    to: PluginInstallLocation,
-  ): Promise<void> {
-    return this.withLock(async () => {
-      const [pluginName, marketplaceName] = pluginAtMarketplace.split("@");
-      if (!pluginName || !marketplaceName) {
-        throw new Error("Invalid plugin format. Use name@marketplace");
-      }
-
-      const installedRegistry = await this.getInstalledPlugins();
-      const records = installedRegistry.plugins.filter(
-        (p) => p.name === pluginName && p.marketplace === marketplaceName,
-      );
-      const source = from
-        ? records.find((p) => this.matchesInstallLocation(p, from))
-        : records[0];
-      if (!source) return;
-
-      const duplicate = records.find(
-        (p) => p !== source && this.matchesInstallLocation(p, to),
-      );
-      if (duplicate) {
-        installedRegistry.plugins = installedRegistry.plugins.filter(
-          (p) => p !== source,
-        );
-      } else {
-        source.scope = to.scope;
-        source.projectPath = to.projectPath;
-      }
-      await this.saveInstalledPlugins(installedRegistry);
-    });
-  }
-
-  /**
    * Updates a plugin (uninstall followed by install). Every install record of
    * the plugin is re-created at its original location, so the install scopes
    * stay unchanged (spec plugin「设置页插件市场」场景 12 / A-015).

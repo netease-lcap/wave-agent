@@ -42,7 +42,7 @@ import type {
   UserPreferenceSettings,
   UserPreferenceSource,
   ViewMode,
-  WaveConfiguration,
+  RemoteManagedSettings,
 } from "../types/configuration.js";
 
 export type { UserPreferenceSettings };
@@ -253,7 +253,7 @@ export function readUserPreferenceSettings(
  * @param env - 机器环境变量（默认 `process.env`，便于测试注入）
  */
 export function readUserPreferenceView(
-  remote: WaveConfiguration | null = getRemoteSettingsSync(),
+  remote: RemoteManagedSettings | null = getRemoteSettingsSync(),
   filePath: string = userSettingsFilePath(),
   env: Record<string, string | undefined> = process.env,
 ): UserPreferenceView {

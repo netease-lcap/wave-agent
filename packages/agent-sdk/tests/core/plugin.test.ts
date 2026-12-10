@@ -96,9 +96,6 @@ describe("PluginCore", () => {
       "project",
       pluginId,
     );
-    expect(
-      mockPluginScopeManager.removePluginFromAllScopes,
-    ).not.toHaveBeenCalled();
   });
 
   it("should throw when the plugin is not enabled in any scope", async () => {
@@ -107,32 +104,6 @@ describe("PluginCore", () => {
     await expect(
       pluginCore.uninstallPlugin("test-plugin@market"),
     ).rejects.toThrow("Use --scope");
-  });
-
-  it("should relocate the install record when the scope changes", async () => {
-    const pluginId = "test-plugin@market";
-    mockPluginScopeManager.findPluginScope.mockReturnValue("project");
-    mockPluginScopeManager.getInstallLocation.mockImplementation((scope) =>
-      scope === "user"
-        ? { scope: "user" }
-        : { scope: "project", projectPath: "/tmp/workdir" },
-    );
-
-    await pluginCore.setPluginScope(pluginId, "user");
-
-    // 启用记录换作用域，安装记录跟着搬到新位置（spec plugin A-015）
-    expect(
-      mockPluginScopeManager.removePluginFromAllScopes,
-    ).toHaveBeenCalledWith(pluginId);
-    expect(mockPluginScopeManager.enablePlugin).toHaveBeenCalledWith(
-      "user",
-      pluginId,
-    );
-    expect(mockMarketplaceService.relocatePlugin).toHaveBeenCalledWith(
-      pluginId,
-      { scope: "project", projectPath: "/tmp/workdir" },
-      { scope: "user" },
-    );
   });
 
   it("should enable a plugin with fallback scope logic", async () => {
@@ -449,17 +420,31 @@ describe("PluginCore", () => {
   });
 
   /* 托管插件（spec plugin A-024、spec enterprise server-managed-config「托管配置
-     下发插件市场与启用列表」）：判据只看托管层下发值——本机怎么操作都改不动它，
-     管理员撤掉条目后立刻回到普通插件。 */
-  describe("managed plugins", () => {
-    it("refuses to uninstall a managed plugin without touching any record", async () => {
-      mockConfigurationService.getManagedEnabledPlugins.mockReturnValue({
-        "test-plugin@market": true,
-      });
+  /* 托管插件（spec plugin A-024、spec enterprise server-managed-config「托管配置
+     下发插件市场与启用列表」）：托管层下发的是**四档偏好**（required / auto_install /
+     available / not_available），不是「一律锁死」——只有 required 才钉死启用状态；
+     auto_install 装好之后成员仍可自行停用，这就是「用户可以关掉企业下发的插件」。 */
+  describe("managed plugins (four-tier preferences)", () => {
+    /** 直接替托管层声明偏好（键 = `<插件>@<市场>`） */
+    const managedPreferences = (
+      map: Record<
+        string,
+        "required" | "auto_install" | "available" | "not_available"
+      >,
+    ) =>
+      mockConfigurationService.getManagedPluginPreferences.mockReturnValue(map);
+
+    /** 一个「已装在本机」的托管插件：卸载/停用都应落在这个 scope 上 */
+    const givenInstalledLocally = () => {
       mockPluginScopeManager.findPluginScope.mockReturnValue("user");
       mockPluginScopeManager.getInstallLocation.mockReturnValue({
         scope: "user",
       });
+    };
+
+    it("required: refuses to uninstall without touching any record", async () => {
+      managedPreferences({ "test-plugin@market": "required" });
+      givenInstalledLocally();
 
       await expect(
         pluginCore.uninstallPlugin("test-plugin@market"),
@@ -471,10 +456,8 @@ describe("PluginCore", () => {
       ).not.toHaveBeenCalled();
     });
 
-    it("refuses to disable a managed plugin", async () => {
-      mockConfigurationService.getManagedEnabledPlugins.mockReturnValue({
-        "test-plugin@market": true,
-      });
+    it("required: refuses to disable", async () => {
+      managedPreferences({ "test-plugin@market": "required" });
 
       await expect(
         pluginCore.disablePlugin("test-plugin@market"),
@@ -483,15 +466,77 @@ describe("PluginCore", () => {
       expect(mockPluginScopeManager.disablePlugin).not.toHaveBeenCalled();
     });
 
+    it("auto_install: still refuses to uninstall (it would come back on next login)", async () => {
+      managedPreferences({ "test-plugin@market": "auto_install" });
+      givenInstalledLocally();
+
+      await expect(
+        pluginCore.uninstallPlugin("test-plugin@market"),
+      ).rejects.toThrow(/managed by your organization/);
+    });
+
+    it("auto_install: allows disabling — the escape hatch for org-pushed plugins", async () => {
+      managedPreferences({ "test-plugin@market": "auto_install" });
+
+      await expect(
+        pluginCore.disablePlugin("test-plugin@market"),
+      ).resolves.toBe("user");
+      expect(mockPluginScopeManager.disablePlugin).toHaveBeenCalledWith(
+        "user",
+        "test-plugin@market",
+      );
+    });
+
+    it("not_available: refuses to install before touching the disk", async () => {
+      // 闸门必须在写盘之前：installPlugin 会落产物与安装记录，之后才轮到 enable 拒绝，
+      // 那条记录会既看不到（列表摘掉了 not_available）也删不掉（uninstall 同样被拒）。
+      managedPreferences({ "test-plugin@market": "not_available" });
+
+      await expect(
+        pluginCore.installPlugin("test-plugin@market", "user"),
+      ).rejects.toThrow(/managed by your organization/);
+
+      expect(mockMarketplaceService.installPlugin).not.toHaveBeenCalled();
+      expect(mockPluginScopeManager.enablePlugin).not.toHaveBeenCalled();
+    });
+
+    it("does not mistake Object.prototype members for managed ids", async () => {
+      // 插件 id 允许写成不含 @ 的裸名（只 warning），所以 "constructor" 这种键必须
+      // 走 hasOwnProperty：否则一个组织从未提及的插件会被报成「由组织管理」。
+      managedPreferences({ "other@market": "required" });
+      givenInstalledLocally();
+
+      await expect(pluginCore.uninstallPlugin("constructor")).resolves.toBe(
+        "user",
+      );
+    });
+
+    it("not_available: refuses to enable instead of silently writing a useless true", async () => {
+      managedPreferences({ "test-plugin@market": "not_available" });
+
+      await expect(
+        pluginCore.enablePlugin("test-plugin@market"),
+      ).rejects.toThrow(/managed by your organization/);
+
+      expect(mockPluginScopeManager.enablePlugin).not.toHaveBeenCalled();
+    });
+
+    it("available: behaves like an unmanaged plugin (org only marks it optional)", async () => {
+      managedPreferences({ "test-plugin@market": "available" });
+      givenInstalledLocally();
+
+      await expect(
+        pluginCore.uninstallPlugin("test-plugin@market"),
+      ).resolves.toBe("user");
+      await expect(pluginCore.enablePlugin("test-plugin@market")).resolves.toBe(
+        "user",
+      );
+    });
+
     it("does not block plugins the managed layer never mentioned", async () => {
-      // 托管层存在（其它插件被下发）不等于本插件受管：本插件照常可卸载
-      mockConfigurationService.getManagedEnabledPlugins.mockReturnValue({
-        "other-plugin@market": true,
-      });
-      mockPluginScopeManager.findPluginScope.mockReturnValue("user");
-      mockPluginScopeManager.getInstallLocation.mockReturnValue({
-        scope: "user",
-      });
+      // 托管层存在（别的插件被下发）不等于本插件受管：本插件照常可卸载
+      managedPreferences({ "other-plugin@market": "required" });
+      givenInstalledLocally();
 
       await expect(
         pluginCore.uninstallPlugin("test-plugin@market"),
@@ -499,20 +544,16 @@ describe("PluginCore", () => {
     });
 
     it("unblocks the plugin again once the admin drops the entry", async () => {
-      mockConfigurationService.getManagedEnabledPlugins.mockReturnValue({});
-      mockPluginScopeManager.findPluginScope.mockReturnValue("user");
-      mockPluginScopeManager.getInstallLocation.mockReturnValue({
-        scope: "user",
-      });
+      managedPreferences({});
+      givenInstalledLocally();
 
       await expect(
         pluginCore.uninstallPlugin("test-plugin@market"),
       ).resolves.toBe("user");
     });
 
-    it("lists a managed plugin as installed and marked managed", async () => {
-      // 组织下发、本机还没有安装记录：列表仍要显示为「已安装 + 托管」，
-      // 否则界面会给出「安装」入口，成员点下去也不知道该插件已被组织启用
+    /** 单市场单插件的列表夹具：本机没有任何安装记录 */
+    const givenMarketplaceWithP1 = () => {
       mockMarketplaceService.getInstalledPlugins.mockResolvedValue({
         plugins: [],
       });
@@ -528,10 +569,14 @@ describe("PluginCore", () => {
       mockConfigurationService.getMergedEnabledPlugins.mockReturnValue({
         "p1@m1": true,
       });
-      mockConfigurationService.getManagedEnabledPlugins.mockReturnValue({
-        "p1@m1": true,
-      });
       mockPluginScopeManager.findPluginScope.mockReturnValue(null);
+    };
+
+    it("lists a required plugin as installed, managed and locked", async () => {
+      // 组织下发、本机还没有安装记录：列表仍要显示为「已安装 + 托管 + 不可停用」，
+      // 否则界面会给出「安装」入口，成员点下去也不知道该插件已被组织钉死启用
+      givenMarketplaceWithP1();
+      managedPreferences({ "p1@m1": "required" });
 
       const result = await pluginCore.listPlugins();
 
@@ -540,7 +585,32 @@ describe("PluginCore", () => {
         marketplace: "m1",
         installed: true,
         managed: true,
+        locked: true,
       });
+    });
+
+    it("lists an auto_install plugin as installed and managed but NOT locked", async () => {
+      // 这才是「企业下发但用户能关掉」：仍是已安装 + 托管胶囊，但停用按钮可点
+      givenMarketplaceWithP1();
+      managedPreferences({ "p1@m1": "auto_install" });
+
+      const result = await pluginCore.listPlugins();
+
+      expect(result.plugins[0]).toMatchObject({
+        installed: true,
+        managed: true,
+      });
+      expect(result.plugins[0].locked).toBeUndefined();
+    });
+
+    it("hides a not_available plugin from the list", async () => {
+      // 组织禁止使用：留着只会让人反复点「安装」（CC 同样把它从可选清单里跳过）
+      givenMarketplaceWithP1();
+      managedPreferences({ "p1@m1": "not_available" });
+
+      const result = await pluginCore.listPlugins();
+
+      expect(result.plugins).toHaveLength(0);
     });
   });
 });

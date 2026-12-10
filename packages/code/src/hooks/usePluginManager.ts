@@ -46,6 +46,13 @@ async function readLists(pluginCore: PluginCore): Promise<ListsSnapshot> {
     pluginCore.getInstalledPlugins(),
     Promise.resolve(pluginCore.getMergedEnabledPlugins()),
   ]);
+  // 组织禁止使用的插件（托管 `not_available`）连「可安装」都不该出现：市场视图那边
+  // 由 PluginCore.listPlugins 直接摘掉，这里是自己遍历市场清单拼的，得同样跳过，
+  // 否则终端里会冒出一个点下去必被拒的「安装」。
+  const managedPreferences = pluginCore.getManagedPluginPreferences() ?? {};
+  const isBlockedByOrg = (pluginId: string) =>
+    Object.prototype.hasOwnProperty.call(managedPreferences, pluginId) &&
+    managedPreferences[pluginId] === "not_available";
 
   // 同一插件在本机可能有多条安装记录（各作用域/各项目一条，spec plugin A-015）；
   // 「已安装」列表按插件去重，否则同一个插件会重复成行。
@@ -53,6 +60,7 @@ async function readLists(pluginCore: PluginCore): Promise<ListsSnapshot> {
   const allInstalledWithEnabled = installed.plugins
     .filter((p) => {
       const pluginId = `${p.name}@${p.marketplace}`;
+      if (isBlockedByOrg(pluginId)) return false;
       if (listedPlugins.has(pluginId)) return false;
       listedPlugins.add(pluginId);
       return true;
@@ -74,6 +82,7 @@ async function readLists(pluginCore: PluginCore): Promise<ListsSnapshot> {
       );
       manifest.plugins.forEach((p) => {
         const pluginId = `${p.name}@${mk.name}`;
+        if (isBlockedByOrg(pluginId)) return;
         const isInstalled = installed.plugins.find(
           (ip) => ip.name === p.name && ip.marketplace === mk.name,
         );

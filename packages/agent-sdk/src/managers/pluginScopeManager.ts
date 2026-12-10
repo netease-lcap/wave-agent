@@ -102,8 +102,7 @@ export class PluginScopeManager {
   /**
    * Remove a plugin's enabled record from a single scope, leaving every other
    * scope (including other projects' project/local records) untouched — the
-   * uninstall semantics of spec plugin A-015. Use [removePluginFromAllScopes]
-   * only for 「更换安装作用域」.
+   * uninstall semantics of spec plugin A-015.
    */
   async removePluginFromScope(scope: Scope, pluginId: string): Promise<void> {
     await this.configurationService.removeEnabledPlugin(
@@ -112,32 +111,6 @@ export class PluginScopeManager {
       pluginId,
     );
     this.logger?.info(`Removed plugin ${pluginId} from ${scope} scope`);
-    this.refreshPluginManager();
-  }
-
-  /**
-   * Remove a plugin from all scopes (user, project, local)
-   * This is useful when moving a plugin to another scope: the old scope must
-   * not keep the plugin (spec plugin「设置页插件市场」场景 11).
-   */
-  async removePluginFromAllScopes(pluginId: string): Promise<void> {
-    const scopes: Scope[] = ["user", "project", "local"];
-
-    for (const scope of scopes) {
-      try {
-        await this.configurationService.removeEnabledPlugin(
-          this.workdir,
-          scope,
-          pluginId,
-        );
-      } catch (error) {
-        // Continue removing from other scopes even if one fails
-        this.logger?.warn(
-          `Failed to remove plugin ${pluginId} from ${scope} scope: ${error instanceof Error ? error.message : String(error)}`,
-        );
-      }
-    }
-
     this.refreshPluginManager();
   }
 

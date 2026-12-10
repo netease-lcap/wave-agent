@@ -81,18 +81,6 @@ export class PluginService {
     });
   }
 
-  /**
-   * 更换安装作用域：清除该插件在各作用域的启用记录，再在目标作用域启用
-   * （设置页插件市场「更换安装作用域」）。
-   */
-  public async setPluginScope(pluginId: string, scope: Scope) {
-    return await this.utilityClient.request("setPluginScope", {
-      pluginId,
-      scope,
-      workdir: this.getWorkdir(),
-    });
-  }
-
   public async listMarketplaces() {
     return await this.utilityClient.request("listMarketplaces", {
       workdir: this.getWorkdir(),

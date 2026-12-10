@@ -3621,6 +3621,7 @@ test("listPlugins fills in the fields a sparse plugin entry omits", async () => 
     enabled: false,
     scope: undefined,
     managed: undefined,
+    locked: undefined,
   });
 });
 

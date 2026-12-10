@@ -23,9 +23,17 @@ vi.mock("../src/services/remoteSettingsService.js", async (importOriginal) => {
     >();
   const getRemoteSettingsSync = () =>
     managedRemote.current as WaveConfiguration | null;
+  // 托管插件偏好：只替换「远端说了什么」这一步，归一（sanitize）与叠加
+  // （applyManagedPluginPreferences）仍走真实实现，四档语义才算被这条集成用例覆盖。
+  const getManagedPluginPreferences = () =>
+    actual.sanitizeManagedPluginPreferences(
+      (managedRemote.current as { enabledPlugins?: unknown } | null)
+        ?.enabledPlugins,
+    );
   return {
     ...actual,
     getRemoteSettingsSync,
+    getManagedPluginPreferences,
     // 配置链与插件加载读的是这个对象上的同名方法（spec enterprise
     // server-managed-config「托管配置下发插件市场与启用列表」）：初始化与后台
     // 抓取在测试里不需要真跑，读值统一由用例注入。
@@ -156,8 +164,9 @@ describe("Agent Plugin Loading Integration", () => {
       }
       return "";
     } as unknown as typeof fs.readFileSync);
+    // 托管层要求它启用（四档：required 压过本机 false）
     managedRemote.current = {
-      enabledPlugins: { "plugin-project@m1": true },
+      enabledPlugins: { "plugin-project@m1": "required" },
     };
 
     const agent = await Agent.create({ workdir });
@@ -169,9 +178,9 @@ describe("Agent Plugin Loading Integration", () => {
     expect(pluginNames).not.toContain("none");
   });
 
-  it("keeps a managed false force-disabled even when the local chain enables it", async () => {
+  it("keeps a managed not_available force-disabled even when the local chain enables it", async () => {
     managedRemote.current = {
-      enabledPlugins: { "plugin-user@m1": false },
+      enabledPlugins: { "plugin-user@m1": "not_available" },
     };
 
     const agent = await Agent.create({ workdir });

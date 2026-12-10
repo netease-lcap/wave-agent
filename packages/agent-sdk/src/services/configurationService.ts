@@ -21,6 +21,7 @@ import type {
   SandboxConfiguration,
   Scope,
   MarketplaceConfig,
+  ManagedPluginPreferences,
 } from "../types/configuration.js";
 import {
   getAllConfigPaths,
@@ -50,6 +51,8 @@ import {
 import { ClientOptions } from "openai";
 import { parseCustomHeaders } from "../utils/stringUtils.js";
 import {
+  applyManagedPluginPreferences,
+  getManagedPluginPreferences as readManagedPluginPreferences,
   getRemoteSettingsSync,
   mergeRemoteSettings,
 } from "./remoteSettingsService.js";
@@ -1658,26 +1661,27 @@ export class ConfigurationService {
   }
 
   /**
-   * Get merged enabled plugins from all scopes, with admin-managed (remote)
-   * entries taking precedence per key (spec enterprise server-managed-config
-   * 「托管配置下发插件市场与启用列表」场景 5). A managed `false` therefore
-   * force-disables a plugin no matter what the local files say.
+   * 实际生效的启用图（本地三层 + 托管层偏好叠加后的布尔值），加载器只认 true
+   * (spec enterprise server-managed-config「托管配置下发插件市场与启用列表」场景 5)。
+   *
+   * 托管层不比本地「高一层然后整层压过」，而是按四档偏好逐 key 叠加：`required` /
+   * `not_available` 钉死，`auto_install` 只提供默认值、用户显式停用过就让用户赢，
+   * `available` 不表态。叠加规则集中在 `applyManagedPluginPreferences` 一处。
    */
   getMergedEnabledPlugins(workdir: string): Record<string, boolean> {
     const mergedConfig = loadMergedWaveConfig(workdir);
-    return {
-      ...(mergedConfig?.enabledPlugins || {}),
-      ...(this.getManagedEnabledPlugins() || {}),
-    };
+    return applyManagedPluginPreferences(
+      mergedConfig?.enabledPlugins,
+      this.getManagedPluginPreferences(),
+    );
   }
 
   /**
-   * Enabled-plugin entries declared by the remote (managed) settings. `null`
-   * means the managed layer declares none. Doubles as the authoritative
-   * "is this plugin managed by the organization" lookup (spec plugin A-024).
+   * 托管层对插件的四档偏好（`null` = 托管层没声明插件）。这是「这个插件由组织管
+   * 着吗」的唯一判据 (spec plugin A-024)：本机不落标记，管理员撤掉条目即刻恢复。
    */
-  getManagedEnabledPlugins(): Record<string, boolean> | null {
-    return getRemoteSettingsSync()?.enabledPlugins ?? null;
+  getManagedPluginPreferences(): ManagedPluginPreferences | null {
+    return readManagedPluginPreferences();
   }
 
   /**
