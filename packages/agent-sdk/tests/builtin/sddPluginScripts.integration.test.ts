@@ -132,4 +132,23 @@ describe("内置 sdd 插件脚本（真实执行）", () => {
     expect(source).toContain("fileURLToPath(import.meta.url)");
     expect(source).not.toContain(".pathname");
   });
+
+  it("执行阶段规则在独立技能里，规格技能只做交接", () => {
+    const specify = BUILTIN_CONTENT["plugins/sdd/skills/specify/SKILL.md"];
+    const execute = BUILTIN_CONTENT["plugins/sdd/skills/execute/SKILL.md"];
+
+    // 收尾评审这类末段动作必须随执行技能进上下文，不留在会话引导里。
+    expect(execute).toContain("code-review");
+    expect(execute).toContain("整体评审");
+    expect(specify).toContain("加载 `sdd:execute`");
+    expect(specify).not.toContain("code-review");
+
+    const guidance: string = JSON.parse(
+      execFileSync(process.execPath, [sessionStart], { encoding: "utf8" }),
+    ).hookSpecificOutput.additionalContext;
+    expect(guidance).toContain("sdd:specify");
+    expect(guidance).toContain("sdd:execute");
+    expect(guidance).not.toContain("code-review");
+    expect(guidance).not.toContain("普通执行");
+  });
 });

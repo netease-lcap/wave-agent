@@ -1138,8 +1138,9 @@ Built-in plugins are not listed in \`~/.wave/plugins/installed_plugins.json\`, a
 
 Enabling it adds:
 
-- a \`SessionStart\` hook that injects the spec-first workflow guidance (update the spec before the code) into every session's context
-- the \`specify\` skill, which creates or updates spec files under \`docs/specs/\` (falling back to \`specs/\`)
+- a \`SessionStart\` hook that injects the spec-first **routing** guidance (which stage skill to load, and when) into every session's context — the stage rules themselves live in the skill bodies, close to the work they govern
+- the \`specify\` skill, which creates or updates spec files under \`docs/specs/\` (falling back to \`specs/\`) and hands off to the execution skill once the spec is confirmed
+- the \`execute\` skill, which asks once for an execution mode and runs the spec's acceptance scenarios to completion, closing with the whole-change review and the optional \`code-review\` pass
 - an allow rule for \`Bash(node *spec-count.mjs*)\`, so the bundled spec validator runs without a permission prompt
 
 **Enable it per project, not globally.** Its whole purpose is to gate work on that project's own spec directory, and the hook fires in *every* session the scope covers — so \`"sdd@builtin": true\` belongs in \`<workdir>/.wave/settings.json\` (or \`settings.local.json\`), not in \`~/.wave/settings.json\`. In a user-scope enable it would inject spec-first instructions into unrelated repositories that have no specs directory at all.
