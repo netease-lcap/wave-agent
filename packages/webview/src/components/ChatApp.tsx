@@ -1722,7 +1722,12 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     !showWelcome &&
     sessionRailFits &&
     chatRowWidth !== null;
+  // 连接器卡的归属键（spec desktop/desktop-session-rail.md 场景 27–29）：与上下文
+  // 卡同源 —— pane 绑定的会话 id，插件端 / 远控页回落到 reducer 里的当前会话。这份
+  // 列表是会话维度的（项目级 MCP 按会话起点目录解析），不是主机维度的。
+  const railSessionId = boundSessionId ?? state.currentSession?.id;
   const sessionRailConnectors = useSessionRailConnectors(
+    railSessionId,
     sessionRailDataEnabled,
     vscode,
   );

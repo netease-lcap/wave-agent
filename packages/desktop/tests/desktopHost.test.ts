@@ -6613,7 +6613,27 @@ describe("misc commands", () => {
   it("getMcpServers replies with the agent server list", async () => {
     const { host, sent } = await readyHost();
     await host.handleWebviewMessage({ command: "getMcpServers" });
-    expect(sent("mcpServersResponse")[0]).toMatchObject({ servers: [] });
+    // 回包带上归属会话（spec desktop/desktop-session-rail.md 场景 27–29）：连接器
+    // 卡按会话存这份列表，没有这个字段的话，切会话时它就会被当成「最后收到的那一份」
+    // 留在卡里。
+    expect(sent("mcpServersResponse")[0]).toMatchObject({
+      servers: [],
+      sessionId: lastAgent().sessionId,
+    });
+  });
+
+  it("MCP 状态推送带上归属会话（连接器卡按会话存）", async () => {
+    const { sent } = await readyHost();
+    const agent = lastAgent();
+    agent.callbacks.onMcpServersChange([
+      { name: "filesystem", status: "connected" },
+    ]);
+    // 归属取自推这份状态的 agent，不是「当前 pane 那一条」：切会话的瞬间两者可能
+    // 不是同一个，按 pane 现取会把旧 agent 的状态记到新会话头上（场景 27–29）。
+    expect(sent("mcpServersUpdate")[0]).toMatchObject({
+      sessionId: agent.sessionId,
+      servers: [{ name: "filesystem" }],
+    });
   });
 
   it("getSkillMetadata replies with the agent skill list", async () => {

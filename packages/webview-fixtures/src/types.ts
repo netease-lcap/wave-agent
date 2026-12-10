@@ -1775,6 +1775,15 @@ export interface DesktopWorkdirStateMessage extends HostToWebviewMessageBase {
 export interface McpServersResponseMessage extends HostToWebviewMessageBase {
   command: "mcpServersResponse";
   servers: unknown[];
+  /**
+   * 这份列表属于**哪条会话**（spec desktop/desktop-session-rail.md 场景 27–29）。
+   *
+   * 快照语义、不是「过期即弃」的回复：MCP 集合是会话维度的（项目级 MCP 读
+   * `<会话起点目录>/.mcp.json`，同一台主机上不同项目 / 不同工作树各不相同），
+   * 消费方把它按会话存进快照、渲染期只读当前会话那一格。宿主没绑会话（或插件端
+   * 的老形态）时不带——那批消费方本来也不画对话信息栏这根列。
+   */
+  sessionId?: string;
 }
 
 export interface SubagentConfigurationsResponseMessage
@@ -2085,10 +2094,16 @@ export interface ConfiguredModelsMessage extends HostToWebviewMessageBase {
 /** Full MCP server status push (connect/disconnect refresh). Snapshot
  *  semantics, not reply-to: SettingsMcpView renders every server it is given
  *  and groups by each server's own `scope` field, so no attribution key beyond
- *  paneId. */
+ *  paneId.
+ *
+ *  `sessionId`（2026-12-16 加）：对话信息栏的连接器卡按会话存这份列表
+ *  （spec desktop/desktop-session-rail.md 场景 27–29）—— 推送不带归属时，
+ *  切会话就会把上一个会话的服务器留在卡里。设置页那一路不读它。 */
 export interface McpServersUpdateMessage extends HostToWebviewMessageBase {
   command: "mcpServersUpdate";
   servers: unknown[];
+  /** 这份列表属于哪条会话；宿主没有绑会话时不带。 */
+  sessionId?: string;
 }
 
 /**
