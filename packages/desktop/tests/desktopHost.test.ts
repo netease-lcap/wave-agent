@@ -7481,14 +7481,14 @@ describe("misc commands", () => {
     h.clientRequests.length = 0;
 
     await host.handleWebviewMessage({
-      command: "setPluginScope",
+      command: "uninstallPlugin",
       pluginId: "demo",
       scope: "user",
     });
 
     // …而不是「此刻的当前工程」（/work/b），否则记录会写进另一条对话的工程。
     expect(h.clientRequests).toContainEqual({
-      method: "setPluginScope",
+      method: "uninstallPlugin",
       params: { pluginId: "demo", scope: "user", workdir: "/work/a" },
     });
   });
@@ -7829,16 +7829,6 @@ describe("misc commands", () => {
         restore();
       }
       expect(toastMessages()).toContain("已更新「demo」至 v1.2.0");
-    });
-
-    it("setPluginScope reports the target scope", async () => {
-      const { host } = await readyHost();
-      await host.handleWebviewMessage({
-        command: "setPluginScope",
-        pluginId: "demo@团队市场",
-        scope: "local",
-      });
-      expect(toastMessages()).toContain("已更新「demo」的作用域：local");
     });
 
     it("enable/disable report no result toast, but still emit the pending hint", async () => {

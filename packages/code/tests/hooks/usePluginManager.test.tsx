@@ -9,6 +9,7 @@ const mockPluginCore = {
   listMarketplaces: vi.fn(),
   getInstalledPlugins: vi.fn(),
   getMergedEnabledPlugins: vi.fn(),
+  getManagedPluginPreferences: vi.fn(),
   findPluginScope: vi.fn(),
   loadMarketplaceManifest: vi.fn(),
   getMarketplacePath: vi.fn(),
@@ -40,6 +41,7 @@ describe("usePluginManager", () => {
       plugins: [],
     });
     mockPluginCore.getMergedEnabledPlugins.mockReturnValue({});
+    mockPluginCore.getManagedPluginPreferences.mockReturnValue(null);
     mockPluginCore.refreshMarketplaces.mockResolvedValue(undefined);
   });
 
@@ -136,6 +138,36 @@ describe("usePluginManager", () => {
       expect(lastValue?.checkingForUpdates).toBe(false);
       expect(lastValue?.marketplaces).toHaveLength(1);
       expect(lastValue?.state.error).toBeNull();
+    });
+  });
+
+  it("should drop every scope of a not_available plugin from the installed list", async () => {
+    let lastValue: PluginManagerContextType | undefined;
+    const onHookValue = (val: PluginManagerContextType) => {
+      lastValue = val;
+    };
+
+    // 组织禁止使用的插件（托管 not_available）：TUI 这边自己拼清单，不经过
+    // PluginCore.listPlugins，所以必须同样滤掉——否则界面上会留一个只能卸载、
+    // 卸载还会被拒的行。
+    mockPluginCore.getInstalledPlugins.mockResolvedValue({
+      plugins: [
+        { name: "blocked", marketplace: "mp1", scope: "user" },
+        { name: "kept", marketplace: "mp1", scope: "user" },
+      ],
+    });
+    mockPluginCore.getMergedEnabledPlugins.mockReturnValue({
+      "blocked@mp1": true,
+      "kept@mp1": true,
+    });
+    mockPluginCore.getManagedPluginPreferences.mockReturnValue({
+      "blocked@mp1": "not_available",
+    });
+
+    render(<TestComponent onHookValue={onHookValue} />);
+
+    await vi.waitFor(() => {
+      expect(lastValue?.installedPlugins.map((p) => p.name)).toEqual(["kept"]);
     });
   });
 

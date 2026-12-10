@@ -1538,9 +1538,14 @@ export interface PluginInfo {
   /** 当前工程里的安装作用域（宿主按当前 workdir 推导；未在当前工程启用时缺失，
    *  UI 显示「未知」）。 */
   scope?: PluginScope;
-  /** 该插件由组织的托管配置启用（spec ecosystem/plugin A-024）：行内作用域显示
-   *  「托管」、卸载入口不可用并给出说明。判据只看下发值，本机不落标记。 */
+  /** 该插件由组织的托管配置下发（spec ecosystem/plugin A-024）：行内作用域显示
+   *  「托管」、卸载入口不可用。判据只看下发值，本机不落标记。
+   *  注意它**不等于**「启停按钮不可点」——auto_install 档装好后成员仍可自行停用，
+   *  那种情况 managed 为 true 而 locked 为空。 */
   managed?: boolean;
+  /** 组织钉死了启用状态（托管 required 档）：启停按钮置灰，悬浮给出原因。
+   *  与 managed 分开下发，是为了让「组织在管」和「不许改」成为两件事。 */
+  locked?: boolean;
 }
 
 /** 已注册插件市场（宿主 listMarketplaces 下发的 KnownMarketplace 子集：设置页

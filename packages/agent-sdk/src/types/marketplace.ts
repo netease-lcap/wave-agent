@@ -43,11 +43,18 @@ export interface MarketplacePluginStatus extends MarketplacePluginEntry {
   projectPath?: string;
   scope?: Scope;
   /**
-   * 该插件由组织的托管配置（远端托管设置）声明启用：成员不能卸载或禁用它，
-   * 界面据此把卸载入口判为不可用并给出由组织管理的说明（spec plugin A-024）。
-   * 判据只看下发值，本机不落任何标记。
+   * 该插件由组织的托管配置（远端托管设置）声明过：成员不能卸载它，界面据此把
+   * 卸载入口判为不可用并给出由组织管理的说明（spec plugin A-024）。**不等于不能
+   * 停用**——能不能停用看 `locked`（只有 `required` 档锁）。判据只看下发值，
+   * 本机不落任何标记。
    */
   managed?: boolean;
+  /**
+   * 「启停按钮不可点」。与 `managed` 分工不同：`managed` 表示「组织在管这个插件」
+   * （决定是否显示「托管」胶囊、是否提供卸载入口），`locked` 只表示「组织钉死了它的
+   * 启用状态」（只有 `required` 档；`auto_install` 装好后成员仍可自行停用）。
+   */
+  locked?: boolean;
 }
 
 export interface MarketplaceManifest {

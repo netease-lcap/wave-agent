@@ -125,7 +125,10 @@ export interface WaveConfiguration {
      */
     additionalDirectories?: string[];
   };
-  /** New field for scoped plugin management */
+  /**
+   * 作用域内的插件启用记录（**本地三层 settings 文件**用的布尔语义：true 装载、
+   * false 不装载）。托管层用同名键但不同值域，见 {@link ManagedPluginPreferences}。
+   */
   enabledPlugins?: Record<string, boolean>;
   /** Preferred language for agent communication */
   language?: string;
@@ -455,22 +458,53 @@ interface Logger {
   debug: (...args: unknown[]) => void;
 }
 
+/**
+ * 托管层（服务端下发）对单个插件的偏好。**与本地 `enabledPlugins` 的布尔语义分开**：
+ * 本地那个记的是「我开关过它没有」，托管层表达的是「组织希望它怎样」，所以值域用
+ * 四档枚举（形状对齐 Claude Code 的 `installation_preference`）：
+ *
+ * - `required`：强制启用——成员不能停用、不能卸载；
+ * - `auto_install`：随登录自动装好并默认启用，**成员可以自行停用**；
+ * - `available`：组织只把它标为可选，不自动装，成员自己决定；
+ * - `not_available`：组织禁止使用——不自动装、不加载，也不出现在插件市场列表里。
+ */
+export type PluginInstallPreference =
+  | "required"
+  | "auto_install"
+  | "available"
+  | "not_available";
+
+/** 托管层 `enabledPlugins`：键为 `<插件名>@<市场名>`，值见 {@link PluginInstallPreference}。 */
+export type ManagedPluginPreferences = Record<string, PluginInstallPreference>;
+
+/**
+ * 服务端托管配置的形状：除 `enabledPlugins` 外与本地 {@link WaveConfiguration} 同构。
+ * 那个键在两层里的值域不同（本地布尔 / 托管四档偏好），所以托管侧单独成型——把两套
+ * 类型混在一个字段里会让「本机写 true」和「组织要求 required」看起来是同一种东西。
+ */
+export type RemoteManagedSettings = Omit<
+  WaveConfiguration,
+  "enabledPlugins"
+> & {
+  enabledPlugins?: ManagedPluginPreferences;
+};
+
 export interface RemoteSettingsResponse {
   uuid: string;
   checksum: string;
-  settings: WaveConfiguration;
+  settings: RemoteManagedSettings;
 }
 
 export interface RemoteSettingsCache {
   uuid: string;
   checksum: string;
-  settings: WaveConfiguration;
+  settings: RemoteManagedSettings;
   fetchedAt: string;
 }
 
 export interface RemoteSettingsFetchResult {
   success: boolean;
-  settings?: WaveConfiguration | null;
+  settings?: RemoteManagedSettings | null;
   checksum?: string;
   error?: string;
   notConfigured?: boolean;

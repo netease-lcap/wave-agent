@@ -5785,8 +5785,8 @@
    规则，不受本条的 `inherit` 影响（实测按钮内 `<i class="codicon">` 仍为 codicon 字体）。 */
 [data-host="desktop"]
   :is(
-    /* 她点名的两颗：作用域胶囊 + 行操作（安装 / 更新） */
-    .settings-scope-pill,
+    /* 她点名的两颗：作用域胶囊 + 行操作（安装 / 更新）；作用域胶囊已随「更换安装
+       作用域」移除而变成描述行的只读文字，不再需要字体族修正 */
     .settings-plugin-act,
     /* 同页插件市场其余按钮 */
     .settings-tab,

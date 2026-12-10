@@ -1019,20 +1019,6 @@ export class MessageHandler {
           },
         );
         break;
-      case "setPluginScope":
-        await this.applyPluginChange(
-          () =>
-            this.pluginService.setPluginScope(
-              msg.pluginId as string,
-              msg.scope as Scope,
-            ),
-          "更换安装作用域失败",
-          (result) =>
-            `已更新「${pluginName(msg.pluginId as string, result)}」的作用域：${
-              (msg.scope as Scope | undefined) ?? "user"
-            }`,
-        );
-        break;
       case "addMarketplace":
         await this.applyMarketplaceChange(
           () => this.pluginService.addMarketplace(msg.input as string),

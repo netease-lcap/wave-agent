@@ -2220,21 +2220,6 @@ describe("MessageHandler settings tab", () => {
       );
     });
 
-    test("setPluginScope reports the target scope", async () => {
-      const handler = settingsHandler({
-        setPluginScope: vi.fn().mockResolvedValue("local"),
-        listPlugins: vi.fn().mockResolvedValue([]),
-      });
-      await handler.handleSettingsMessage({
-        command: "setPluginScope",
-        pluginId: "demo@mkt",
-        scope: "local",
-      });
-      expect(vscode.window.showInformationMessage).toHaveBeenCalledWith(
-        "已更新「demo」的作用域：local",
-      );
-    });
-
     test("plugin enable/disable reports no result toast but still emits the pending hint", async () => {
       const handler = settingsHandler({
         setBuiltinPluginEnabled: vi

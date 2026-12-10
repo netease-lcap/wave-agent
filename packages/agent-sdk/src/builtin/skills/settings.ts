@@ -1106,13 +1106,14 @@ Plugins installed from a marketplace (or added through the UI) are recorded in \
 \`\`\`json
 {
   "enabledPlugins": {
+    "code-review@internal": true,
     "review-plugin@my-plugins": true,
     "noisy-plugin@my-plugins": false
   }
 }
 \`\`\`
 
-The canonical key is \`plugin-name@marketplace-name\`; a plugin with no marketplace uses its plain name (and produces a format warning). The remote (managed) layer wins per key, so an organization can force a plugin off no matter what the local files say.
+The canonical key is \`plugin-name@marketplace-name\`; a plugin with no marketplace uses its plain name (and produces a format warning). In **your own** files the value is always a boolean. The managed layer uses the same key with four-tier string values instead (\`"required"\` / \`"auto_install"\` / \`"available"\` / \`"not_available"\`) — see MANAGED.md; an organization can therefore force a plugin on or off, or merely hand it to you pre-installed and leave the switch to you.
 
 \`enabledPlugins\` and \`marketplaces\` are read by the plugin subsystem, not by the settings live reload: a hand edit of these two keys takes effect when the plugins are next (re)loaded — a new session, \`Agent.reloadPlugins()\`, or an install/enable action in the marketplace UI. An organization push of either key is applied in place, without a restart.
 
@@ -1912,14 +1913,34 @@ The same rules as "managed vs. your own file":
 | Key shape | Result |
 | :--- | :--- |
 | scalars (\`model\`, \`language\`, toggles) | enterprise overwrites platform; the managed layer overwrites every local scope |
-| maps (\`env\`, \`marketplaces\`, \`enabledPlugins\`) | merged per key, the higher layer wins a collision |
+| maps (\`env\`, \`marketplaces\`) | merged per key, the higher layer wins a collision |
+| \`enabledPlugins\` (plugin preferences) | **not a plain map** — values are four-tier strings, see the plugin section below |
 | lists (\`permissions.allow\` / \`deny\` / \`ask\` / \`additionalDirectories\`, \`hooks\` per event) | **concatenated and deduplicated** — never replaced |
 
 ## What a member cannot do locally
 
 - A managed scalar cannot be overridden from \`settings.json\`. The settings page shows it locked, marked "managed by your organization".
+- A managed plugin cannot be uninstalled, and a \`"required"\` one cannot be switched off either — but an \`"auto_install"\` one **can** be switched off, and stays off.
 - A managed list entry cannot be removed locally — lists concatenate. **The same holds one level up**: an enterprise admin who rewrites \`permissions.deny\` cannot delete an entry the platform pushed; the result is both lists joined. Managed lists are add-only in both directions, so never promise a user that an entry can be taken out.
 - The project scope can never set \`otelHeadersHelper\` — only the user file and the managed layer may name a command that runs on this machine.
+
+## Plugin push: four-tier preferences
+
+\`enabledPlugins\` in the managed layer is **not** the boolean map a member's own file uses. Each value states what the organization wants for that plugin — keys are always \`<plugin>@<marketplace>\`:
+
+| Value | Auto-installed | Member can turn it off | Member can uninstall |
+| :--- | :--- | :--- | :--- |
+| \`"required"\` | yes | **no** — the button is greyed out with "managed by your organization" | no |
+| \`"auto_install"\` | yes | **yes** — for "the company installed it, I don't want it" | no |
+| \`"available"\` | no | yes | yes — it is only marked as offered, not pushed |
+| \`"not_available"\` | no | — | — — it does not load and does not appear in the marketplace list |
+
+Rules an admin should know before choosing:
+
+- **\`"auto_install"\` is the normal choice** for "everyone should have this". It arrives installed and enabled, and a member who turns it off stays off (the local file wins over that default).
+- **\`"required"\` is the only value that pins the switch.** Use it for a plugin the organization is accountable for (audit, security). A member sees the row, sees the greyed button, and cannot override it.
+- **A managed plugin is never uninstallable** (\`"required"\` / \`"auto_install"\`): it would come back on the next sign-in. \`"auto_install"\` is exactly the "turn it off but keep my books straight" path.
+- **A value this session does not recognise is dropped with a warning** and the rest of the managed body still applies — one typo no longer discards \`env\` / \`models\`.
 
 ## Writing a body for the console
 
@@ -1935,7 +1956,7 @@ A session has no write access to the managed layer. What you can do is produce t
   "model": "gemini-3-flash",
   "env": { "WAVE_FAST_MODEL": "gemini-2.5-flash" },
   "permissions": { "deny": ["WebFetch"] },
-  "enabledPlugins": { "code-review@internal": true }
+  "enabledPlugins": { "code-review@internal": "auto_install" }
 }
 \`\`\`
 

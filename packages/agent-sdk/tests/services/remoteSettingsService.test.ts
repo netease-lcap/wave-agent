@@ -1,6 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { Mock } from "vitest";
-import type { WaveConfiguration } from "../../src/types/configuration.js";
+import type {
+  RemoteManagedSettings,
+  WaveConfiguration,
+} from "../../src/types/configuration.js";
 
 // Mock node:os before importing the module under test
 vi.mock("node:os", () => ({
@@ -1133,12 +1136,12 @@ describe("remoteSettingsService", () => {
         autoMemoryFrequency: 10,
         models: { model: { contextWindow: 100 } },
         marketplaces: { m2: { source: "url" as const } },
-        enabledPlugins: { p2: true },
+        enabledPlugins: { p2: "auto_install" as const },
         enableArtifact: true,
       };
       const result = mergeRemoteSettings(
         local as unknown as WaveConfiguration,
-        remote as unknown as WaveConfiguration,
+        remote as unknown as RemoteManagedSettings,
       );
       expect(result.language).toBe("ja");
       expect(result.autoMemoryEnabled).toBe(false);
@@ -1154,9 +1157,9 @@ describe("remoteSettingsService", () => {
       expect(result.enableArtifact).toBe(true);
     });
 
-    it("merges marketplaces and enabledPlugins per key, managed wins on a clash", () => {
-      // 管理者只下发一个插件，不得让成员本机已有的插件与市场失效；同名键以托管层
-      // 为准（同一个插件 id 上托管的 true 要压过本机的 false）。
+    it("merges marketplaces per key and applies plugin preferences onto the local map", () => {
+      // 市场按 key 合并（托管赢），插件则按四档偏好叠加：auto_install 只是默认值，
+      // 用户自己关过的（本机 false）仍然关闭；not_available 恒为不加载。
       const local = {
         marketplaces: {
           shared: { source: "local-url" as const },
@@ -1169,11 +1172,14 @@ describe("remoteSettingsService", () => {
           shared: { source: "remote-url" as const },
           "managed-only": { source: "remote-url" as const },
         },
-        enabledPlugins: { "shared@mkt": true, "managed-only@mkt": false },
+        enabledPlugins: {
+          "shared@mkt": "auto_install" as const,
+          "managed-only@mkt": "not_available" as const,
+        },
       };
       const result = mergeRemoteSettings(
         local as unknown as WaveConfiguration,
-        remote as unknown as WaveConfiguration,
+        remote as unknown as RemoteManagedSettings,
       );
       expect(result.marketplaces).toEqual({
         shared: { source: "remote-url" },
@@ -1181,8 +1187,10 @@ describe("remoteSettingsService", () => {
         "managed-only": { source: "remote-url" },
       });
       expect(result.enabledPlugins).toEqual({
-        "shared@mkt": true,
+        // 组织标了 auto_install，但用户自己关过 → 保持关闭
+        "shared@mkt": false,
         "local-only@mkt": true,
+        // 组织禁止使用 → 不加载
         "managed-only@mkt": false,
       });
     });
@@ -1200,7 +1208,7 @@ describe("remoteSettingsService", () => {
       const remote = {};
       const result = mergeRemoteSettings(
         local as unknown as WaveConfiguration,
-        remote as unknown as WaveConfiguration,
+        remote as unknown as RemoteManagedSettings,
       );
       expect(result.language).toBe("en");
       expect(result.autoMemoryEnabled).toBe(true);
@@ -1223,7 +1231,7 @@ describe("remoteSettingsService", () => {
       const remote = {
         otelHeadersHelper: "managed-helper",
         env: { OTEL_EXPORTER_OTLP_ENDPOINT: "http://managed:4318" },
-      } as unknown as WaveConfiguration;
+      } as unknown as RemoteManagedSettings;
 
       const result = mergeRemoteSettings(local, remote);
       expect(result.otelHeadersHelper).toBe("managed-helper");
@@ -1267,14 +1275,16 @@ describe("remoteSettingsService", () => {
 
     it("merges model: remote model overrides local model", () => {
       const local = { model: "local-model" } as unknown as WaveConfiguration;
-      const remote = { model: "remote-model" } as unknown as WaveConfiguration;
+      const remote = {
+        model: "remote-model",
+      } as unknown as RemoteManagedSettings;
       const result = mergeRemoteSettings(local, remote);
       expect(result.model).toBe("remote-model");
     });
 
     it("merges model: local model preserved when remote has no model", () => {
       const local = { model: "local-model" } as unknown as WaveConfiguration;
-      const remote = {} as unknown as WaveConfiguration;
+      const remote = {} as unknown as RemoteManagedSettings;
       const result = mergeRemoteSettings(local, remote);
       expect(result.model).toBe("local-model");
     });

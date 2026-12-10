@@ -5,6 +5,9 @@ import * as path from "node:path";
 import { authService, createAuthAwareFetch } from "./authService.js";
 import { emitHostNotice } from "./hostNotice.js";
 import type {
+  ManagedPluginPreferences,
+  PluginInstallPreference,
+  RemoteManagedSettings,
   RemoteSettingsCache,
   RemoteSettingsFetchResult,
   RemoteSettingsResponse,
@@ -274,8 +277,117 @@ export function startBackgroundFetch(): void {
     });
 }
 
-export function getRemoteSettingsSync(): WaveConfiguration | null {
+export function getRemoteSettingsSync(): RemoteManagedSettings | null {
   return _cachedSettings?.settings ?? null;
+}
+
+/** 托管层 `enabledPlugins` 的合法取值（spec enterprise server-managed-config「托管
+ *  配置下发插件市场与启用列表」）。四档枚举对齐 Claude Code 的
+ *  `installation_preference`：只有 `required` 才是「组织钉死」，`auto_install`
+ *  装好之后成员可以自己停用。 */
+let _sanitizedManaged: {
+  raw: unknown;
+  value: ManagedPluginPreferences;
+} | null = null;
+
+const PLUGIN_PREFERENCES: readonly PluginInstallPreference[] = [
+  "required",
+  "auto_install",
+  "available",
+  "not_available",
+];
+
+function isPluginPreference(value: unknown): value is PluginInstallPreference {
+  return (
+    typeof value === "string" &&
+    (PLUGIN_PREFERENCES as readonly string[]).includes(value)
+  );
+}
+
+/**
+ * 把托管层 `enabledPlugins` 归一成四档偏好：认不出的值逐条丢弃并告警，**不牵连
+ * 整份托管配置**。历史上这个键只收布尔，写成别的值会让「托管层校验失败 → 整份
+ * managed 被忽略」（env / models / 开关一起失效）；现在值域变了，一个写错的键
+ * 不该把管理员下发的其它策略也拖下水。
+ */
+export function sanitizeManagedPluginPreferences(
+  raw: unknown,
+): ManagedPluginPreferences {
+  // 结果按**原始对象引用**记忆：这个函数被「列插件 / 每次启停 / 每次插件重载」反复
+  // 调用，不记的话一个写错的键会在一次设置页浏览里刷几十条同样的 warning。每次拉取
+  // 都会换一份新对象，缓存自然失效。
+  if (_sanitizedManaged && _sanitizedManaged.raw === raw) {
+    return _sanitizedManaged.value;
+  }
+  const out: ManagedPluginPreferences = {};
+  // 数组也是 object：不单挡掉的话会凭下标造出 `"0"` / `"1"` 这种幽灵偏好
+  // （控制台把该键渲染成列表时就是这个形状），比整份丢弃更容易被误当成生效。
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    if (Array.isArray(raw)) {
+      logger.warn(
+        "managed enabledPlugins: expected an object of pluginId → preference, got an array; ignoring it",
+      );
+    }
+    _sanitizedManaged = { raw, value: out };
+    return out;
+  }
+  for (const [pluginId, value] of Object.entries(
+    raw as Record<string, unknown>,
+  )) {
+    if (isPluginPreference(value)) {
+      out[pluginId] = value;
+      continue;
+    }
+    logger.warn(
+      `managed enabledPlugins: ignoring invalid preference for '${pluginId}' (${JSON.stringify(value)}); expected one of ${PLUGIN_PREFERENCES.join(" / ")}`,
+    );
+  }
+  _sanitizedManaged = { raw, value: out };
+  return out;
+}
+
+/**
+ * 托管层对某个插件的偏好（`null` = 托管层没声明任何插件）。这是「组织管到它了吗」
+ * 的唯一判据（spec plugin A-024）：本机不落任何标记，管理员撤掉条目即刻恢复。
+ */
+export function getManagedPluginPreferences(): ManagedPluginPreferences | null {
+  // 走 getRemoteSettingsSync() 而不是直接读 _cachedSettings：托管正文只有一个出口，
+  // 测试与将来的覆盖实现都从这一个函数注入（读模块内状态会让那条缝失效）。
+  const raw = getRemoteSettingsSync()?.enabledPlugins;
+  if (!raw) return null;
+  return sanitizeManagedPluginPreferences(raw);
+}
+
+/**
+ * 把四档偏好叠加到本地启用记录上，得到**实际生效**的布尔图（加载器只认 true）。
+ *
+ * 叠加规则（spec enterprise server-managed-config 场景 5 / 71-73）：
+ * - `required`：托管赢，恒为 true；
+ * - `auto_install`：作为默认值——本机显式 `false`（用户自己停用过）优先，其余为 true；
+ * - `available`：不表态，保持本地值（没有记录就是未启用、不自动安装）；
+ * - `not_available`：托管赢，恒为 false（本机曾经启用过也不装载）。
+ */
+export function applyManagedPluginPreferences(
+  local: Record<string, boolean> | undefined,
+  managed: ManagedPluginPreferences | null | undefined,
+): Record<string, boolean> {
+  const merged: Record<string, boolean> = { ...(local ?? {}) };
+  for (const [pluginId, preference] of Object.entries(managed ?? {})) {
+    switch (preference) {
+      case "required":
+        merged[pluginId] = true;
+        break;
+      case "auto_install":
+        if (merged[pluginId] !== false) merged[pluginId] = true;
+        break;
+      case "not_available":
+        merged[pluginId] = false;
+        break;
+      case "available":
+        break;
+    }
+  }
+  return merged;
 }
 
 export async function refresh(): Promise<RemoteSettingsFetchResult> {
@@ -365,7 +477,7 @@ function mergeHooks(
 
 export function mergeRemoteSettings(
   localMerged: WaveConfiguration,
-  remote: WaveConfiguration,
+  remote: RemoteManagedSettings,
 ): WaveConfiguration {
   const result: WaveConfiguration = { ...localMerged };
 
@@ -437,11 +549,16 @@ export function mergeRemoteSettings(
       ...localMerged.marketplaces,
       ...remote.marketplaces,
     };
-  if (remote.enabledPlugins !== undefined)
-    result.enabledPlugins = {
-      ...localMerged.enabledPlugins,
-      ...remote.enabledPlugins,
-    };
+  // 托管层的 `enabledPlugins` 是**四档偏好**而不是启用记录（本地文件里仍是布尔，
+  // 见 ManagedPluginPreferences），所以这里不是简单按 key 覆盖，而是叠加出实际生效
+  // 的布尔图：required / not_available 托管赢，auto_install 只是默认值（用户显式
+  // 停用过就让用户赢），available 不表态。
+  if (remote.enabledPlugins !== undefined) {
+    result.enabledPlugins = applyManagedPluginPreferences(
+      localMerged.enabledPlugins,
+      sanitizeManagedPluginPreferences(remote.enabledPlugins),
+    );
+  }
   if (remote.enableArtifact !== undefined)
     result.enableArtifact = remote.enableArtifact;
   // The REPL switches, both spellings: the managed layer is the authority here

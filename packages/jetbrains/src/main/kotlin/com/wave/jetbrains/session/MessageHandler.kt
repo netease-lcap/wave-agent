@@ -687,10 +687,6 @@ class MessageHandler(
             "updatePlugin" -> handlePluginMutation(command, msg) { id, _ ->
                 session.agent?.updatePlugin(id, currentWorkdir())
             }
-            // 更换安装作用域（设置页插件市场）：清各作用域启用记录 + 在目标作用域启用
-            "setPluginScope" -> handlePluginMutation(command, msg) { id, scope ->
-                if (scope == null) null else session.agent?.setPluginScope(id, scope, currentWorkdir())
-            }
             // 新建市场「本地路径」：IDE 原生目录选择器，选定即把 path 回给 webview
             // （webview 再发 addMarketplace，走统一的新增/报错路径）。
             "selectPluginMarketFolder" -> {
@@ -1650,7 +1646,6 @@ class MessageHandler(
                 val version = resultObj?.get("version")?.jsonPrimitive?.contentOrNull
                 if (version != null) "已更新「$name」至 v$version" else "已更新「$name」"
             }
-            "setPluginScope" -> "已更新「$name」的作用域：$targetScope"
             else -> null
         }
     }
