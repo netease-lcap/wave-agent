@@ -32,6 +32,7 @@ import {
   mcpOAuthPastePrompt,
   mcpOAuthPasteValidationError,
 } from "wave-agent-sdk/constants";
+import { useHostMessage } from "../utils/useHostMessage";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { copyTextToClipboard } from "../utils/clipboard";
 
@@ -44,12 +45,23 @@ import { copyTextToClipboard } from "../utils/clipboard";
  */
 export const MCP_OAUTH_WAIT_TIMEOUT_MS = 5 * 60 * 1000;
 
+/**
+ * 从连接器卡点进来时那行描边留多久。够看见、不碍事：不改变任何布局，只是让
+ * 「点的是这台」有个落点（spec ecosystem/mcp.md 场景 36）。
+ */
+const HIGHLIGHT_MS = 2_400;
+
 export interface SettingsMcpServerRowProps {
   server: McpServerStatus;
   configLabel: string;
   vscode?: { postMessage: (msg: unknown) => void };
   connecting: boolean;
   isEditable: boolean;
+  /**
+   * 从「这台服务器」的入口进来（会话侧栏连接器卡那一行，spec ecosystem/mcp.md
+   * 场景 36）：滚进视口并短暂描边，用户不用在整列里自己找这一行。
+   */
+  focused?: boolean;
   /** Hostnames the user already agreed to open an authorization page on. */
   trustedHosts: string[];
   onTrustHost: (hostname: string) => void;
@@ -114,6 +126,7 @@ export const SettingsMcpServerRow: React.FC<SettingsMcpServerRowProps> = ({
   vscode,
   connecting,
   isEditable,
+  focused,
   trustedHosts,
   onTrustHost,
   onConnect,
@@ -152,13 +165,52 @@ export const SettingsMcpServerRow: React.FC<SettingsMcpServerRowProps> = ({
     url: string;
     hostname: string;
   }>();
+  /**
+   * 浏览器接不住这次授权的原因（本机回调端口转发失败，spec ecosystem/mcp.md
+   * 场景 37）。它替换粘贴框上方那句通用提示 —— 用户得知道是**本机端口**的事，
+   * 而不是服务器拒了他。
+   */
+  const [forwardProblem, setForwardProblem] = useState<string>();
+  /** 这一行是不是「刚从连接器卡点进来的那一行」（描边两秒后自行消失）。 */
+  const [highlighted, setHighlighted] = useState(focused === true);
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
   /** URLs already handed to the browser, so one flow opens one tab. */
   const openedUrls = useRef<Set<string>>(new Set());
 
+  // A flow ends by itself, and the host is what says so: the row turns 「已连接」,
+  // or the server refuses the attempt (`failed`). Both are read off the pushed
+  // server status instead of resetting local state from an effect — one fact,
+  // one source, and no render pass where the panel still calls itself waiting
+  // after the answer already arrived.
+  const connected = server.status === "connected";
+  const settled = connected || authState === "failed";
+
+  /** Waiting for the browser (D1): only while the flow this panel started is undecided. */
+  const waiting = waitingUntil !== undefined && !settled;
+
   const post = useCallback(
     (message: Record<string, unknown>) => vscode?.postMessage(message),
     [vscode],
+  );
+
+  /**
+   * 把授权 URL 交给宿主打开。
+   *
+   * `kind` 是这次打开的**意图**：桌面端据此判断要不要先经 SSH 把回调端口转发到
+   * 本机再打开（远端会话的 loopback 够不到，见 spec ecosystem/mcp.md 场景 37）。
+   * 插件端忽略这个字段，行为不变。`serverName` 只用于转发失败时把话说回这一行。
+   */
+  const openAuthorizationUrl = useCallback(
+    (url: string) => {
+      post({
+        command: "openExternal",
+        url,
+        kind: "mcp-auth",
+        serverName: server.name,
+      });
+    },
+    [post, server.name],
   );
 
   /** Hand a URL to the system browser, asking about unknown hostnames first. */
@@ -172,28 +224,34 @@ export const SettingsMcpServerRow: React.FC<SettingsMcpServerRowProps> = ({
       }
       const hostname = new URL(url).hostname;
       if (trustedHosts.includes(hostname)) {
-        post({ command: "openExternal", url });
+        openAuthorizationUrl(url);
         return;
       }
       // Not opened yet: the confirm dialog is the gate (D6).
       setPendingOpen({ url, hostname });
     },
-    [post, trustedHosts],
+    [openAuthorizationUrl, trustedHosts],
   );
 
   const beginWaiting = useCallback(() => {
     setPasteOpen(false);
     setPasteValue("");
     setPasteError(undefined);
+    // 上一次打开失败的理由只属于上一次：新一轮先把它撤掉，免得用户以为这次
+    // 打开也失败了。
+    setForwardProblem(undefined);
     setWaitingUntil(Date.now() + MCP_OAUTH_WAIT_TIMEOUT_MS);
   }, []);
 
   /** 「去授权」: a URL is already waiting — open it. */
   const handleAuthorize = useCallback(() => {
-    if (!authUrl) return;
+    // 一次等待只开一个标签页：宿主在 SSH 主机上要先建隧道，这中间连点两次会把
+    // 同一个 URL（同一个 state）交给浏览器两遍，第二个回调必然被拒。等失败转成
+    // 粘贴框之后 waiting 归 false，再点仍然会重开（重建隧道那条路留着）。
+    if (!authUrl || waiting) return;
     requestOpen(authUrl);
     beginWaiting();
-  }, [authUrl, beginWaiting, requestOpen]);
+  }, [authUrl, beginWaiting, requestOpen, waiting]);
 
   /**
    * 「重新授权」: ask for a brand-new flow.
@@ -247,17 +305,6 @@ export const SettingsMcpServerRow: React.FC<SettingsMcpServerRowProps> = ({
     return () => clearTimeout(timer);
   }, [copyState]);
 
-  // A flow ends by itself, and the host is what says so: the row turns 「已连接」,
-  // or the server refuses the attempt (`failed`). Both are read off the pushed
-  // server status instead of resetting local state from an effect — one fact,
-  // one source, and no render pass where the panel still calls itself waiting
-  // after the answer already arrived.
-  const connected = server.status === "connected";
-  const settled = connected || authState === "failed";
-
-  /** Waiting for the browser (D1): only while the flow this panel started is undecided. */
-  const waiting = waitingUntil !== undefined && !settled;
-
   /**
    * Why the attempt was refused, as the host reported it. Read off the status for
    * the same reason: a refusal is a fact about the server, not panel state.
@@ -296,6 +343,49 @@ export const SettingsMcpServerRow: React.FC<SettingsMcpServerRowProps> = ({
     );
     return () => clearTimeout(timer);
   }, [waiting, waitingUntil]);
+
+  /**
+   * 宿主说这次打开接不住（桌面端在 SSH 主机上转发回调端口失败，spec
+   * ecosystem/mcp.md 场景 37）：别让用户对着「等待授权完成…」干等满 5 分钟，
+   * 就地收掉等待态、展开粘贴框，并把原因写在框上方。
+   *
+   * 只看自己那台服务器：这条消息是按 pane 送的，一个面板里可能并排列着好几行。
+   */
+  useHostMessage((message) => {
+    if (message.command !== "mcpAuthForwardFailed") return;
+    if (message.serverName !== server.name) return;
+    // 过期即弃：这条回复说的是**上一条**授权地址时（重新授权已换了 URL），不许
+    // 把那次失败糊到新一次的等待态上。
+    if (message.url !== authUrl) return;
+    setWaitingUntil(undefined);
+    setPasteOpen(true);
+    setForwardProblem(
+      typeof message.error === "string" && message.error
+        ? message.error
+        : undefined,
+    );
+  });
+
+  /**
+   * 从连接器卡那一行点进来（场景 36）：滚到这一行、描边一会儿然后自己收掉。
+   * jsdom 里没有 `scrollIntoView`，取调用可选即可。
+   */
+  const highlightTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
+  );
+  useEffect(() => {
+    if (!focused) return;
+    rootRef.current?.scrollIntoView?.({ block: "nearest" });
+    // 描边自己收，计时器不跟着 `focused` 走：落点是**一次性**上下文，行挂上来
+    // 之后 `focused` 会被宿主清掉，若那次清理把计时器一起带走，描边就永久留着了。
+    clearTimeout(highlightTimer.current);
+    highlightTimer.current = setTimeout(
+      () => setHighlighted(false),
+      HIGHLIGHT_MS,
+    );
+  }, [focused]);
+  useEffect(() => () => clearTimeout(highlightTimer.current), []);
+
   const tone = authUrl || authUnavailable ? "auth" : server.status;
   const hasCached =
     (server.status === "disconnected" || server.status === "error") &&
@@ -314,7 +404,10 @@ export const SettingsMcpServerRow: React.FC<SettingsMcpServerRowProps> = ({
             : "○";
 
   return (
-    <div className="mcp-server-item">
+    <div
+      className={`mcp-server-item${highlighted ? " mcp-server-item--focused" : ""}`}
+      ref={rootRef}
+    >
       <div className="mcp-server-info">
         <div className="mcp-server-header">
           <span
@@ -387,7 +480,7 @@ export const SettingsMcpServerRow: React.FC<SettingsMcpServerRowProps> = ({
             <div className="mcp-server-paste-hint">
               {authState === "failed" && pasteProblem
                 ? `${MCP_OAUTH_AUTH_FAILED_TEXT}：${pasteProblem}`
-                : mcpOAuthPastePrompt(server.name)}
+                : (forwardProblem ?? mcpOAuthPastePrompt(server.name))}
             </div>
             <div className="mcp-server-paste-row">
               <input
@@ -503,7 +596,7 @@ export const SettingsMcpServerRow: React.FC<SettingsMcpServerRowProps> = ({
           cancelText="取消"
           onConfirm={() => {
             onTrustHost(pendingOpen.hostname);
-            post({ command: "openExternal", url: pendingOpen.url });
+            openAuthorizationUrl(pendingOpen.url);
             setPendingOpen(undefined);
           }}
           onCancel={() => setPendingOpen(undefined)}

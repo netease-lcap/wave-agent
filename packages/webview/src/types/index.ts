@@ -256,6 +256,21 @@ export interface HistorySearchState {
 }
 
 // Component props
+/**
+ * 打开设置页时带上的「某台 MCP 服务器」上下文（会话侧栏连接器卡那一行）。
+ *
+ * 设置页据此选中这台服务器的来源 Tab 并描一下那一行（spec ecosystem/mcp.md 场景
+ * 36）；不带它的入口（`/mcp`、设置页导航）行为不变。
+ */
+/** MCP 服务器的来源档（设置页三个 Tab 的 key，也是 `McpServerStatus.scope`）。 */
+export type McpServerScope = "user" | "project" | "plugin";
+
+export interface McpSettingsFocus {
+  name: string;
+  /** 缺失按 `project` 判，与设置页列表分组同一条回退。 */
+  scope?: McpServerScope;
+}
+
 export interface ChatAppProps {
   vscode: VsCodeApi;
   host?: DesktopHostProps;
@@ -286,7 +301,7 @@ export interface ChatAppProps {
    * /skills、/mcp 斜杠命令 must delegate to the root instance whose shell
    * renders the full-page settings (spec agent-config.md scenario 5).
    */
-  onOpenSettingsFromPane?: (nav?: NavKey) => void;
+  onOpenSettingsFromPane?: (nav?: NavKey, mcpFocus?: McpSettingsFocus) => void;
   /**
    * Desktop pane layout: the root instance's plugin-market opener, threaded
    * through DesktopShell (same reason as onOpenSettingsFromPane) — the market

@@ -38,7 +38,13 @@ const pluginServer: McpServerStatus = {
 
 function renderSettingsPage(
   vscode?: { postMessage: (msg: unknown) => void },
-  props?: { onPrefillPrompt?: (prompt: string, openFile?: string) => void },
+  props?: {
+    onPrefillPrompt?: (prompt: string, openFile?: string) => void;
+    /** 会话侧栏连接器卡那一行带上来的落点（spec ecosystem/mcp.md 场景 36）。 */
+    mcpFocus?: { name: string; scope?: "user" | "project" | "plugin" };
+    /** 宿主据此把落点上下文清掉（生产里由 ChatApp 传 setMcpSettingsFocus）。 */
+    onMcpFocusConsumed?: () => void;
+  },
 ) {
   const mockVscode =
     vscode ||
@@ -53,6 +59,8 @@ function renderSettingsPage(
       initialNav="mcp"
       vscode={mockVscode}
       workdir="/work/a"
+      mcpFocus={props?.mcpFocus}
+      onMcpFocusConsumed={props?.onMcpFocusConsumed}
       onPrefillPrompt={props?.onPrefillPrompt}
     />,
   );
@@ -129,6 +137,70 @@ describe("SettingsPage MCP 服务选项卡视图（用户/项目/插件 Tab）",
     expect(
       screen.queryByRole("button", { name: /编辑/ }),
     ).not.toBeInTheDocument();
+  });
+
+  // 会话侧栏连接器卡点一行进来（spec ecosystem/mcp.md 场景 36；rail 场景 26）：
+  // 必须直接落在**这台服务器**的来源 Tab 上 —— 一律落用户级的话，服务器在别的
+  // Tab 里就等于「点了一下什么也没发生」。
+  it("带服务器上下文进来时直接选中它的来源 Tab", async () => {
+    renderSettingsPage(undefined, {
+      mcpFocus: { name: "plugin-tools", scope: "plugin" },
+    });
+    sendHostMessage(
+      fixtures.mcpServersResponse([userServer, projectServer, pluginServer]),
+    );
+
+    expect(await screen.findByText("plugin-tools")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "插件 MCP" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    // 用户级那台没跟着露出来：真换了 Tab，不是三档混在一屏。
+    expect(screen.queryByText("github")).not.toBeInTheDocument();
+    // 「点的是这台」有个落点：那一行带描边类（真 Chromium 里已按主题色描出，
+    // 2.4 秒后自行收掉）。
+    expect(
+      screen.getByText("plugin-tools").closest(".mcp-server-item")?.className,
+    ).toContain("mcp-server-item--focused");
+  });
+
+  it("落点活到那一行到达；离开这一节时才消费", async () => {
+    const onMcpFocusConsumed = vi.fn();
+    renderSettingsPage(undefined, {
+      mcpFocus: { name: "plugin-tools", scope: "plugin" },
+      onMcpFocusConsumed,
+    });
+    // 列表是挂载后才 getMcpServers 拿回来的：首帧一条行都没有，落点若在这一帧就
+    // 被消费掉，行挂上来时已经没有「要滚要描」的那台了（滚动 + 描边静默失效）。
+    expect(onMcpFocusConsumed).not.toHaveBeenCalled();
+
+    sendHostMessage(
+      fixtures.mcpServersResponse([userServer, projectServer, pluginServer]),
+    );
+    expect(await screen.findByText("plugin-tools")).toBeInTheDocument();
+    expect(
+      screen.getByText("plugin-tools").closest(".mcp-server-item")?.className,
+    ).toContain("mcp-server-item--focused");
+    expect(onMcpFocusConsumed).not.toHaveBeenCalled();
+
+    // 页内切到别的一节 = 「不带服务器上下文」的入口：此时才消费，切回来不再重放。
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "技能" }));
+    });
+    expect(onMcpFocusConsumed).toHaveBeenCalledTimes(1);
+  });
+
+  it("服务器没带 scope 时按项目级落（与列表分组同一条回退）", async () => {
+    renderSettingsPage(undefined, { mcpFocus: { name: "project-db" } });
+    sendHostMessage(
+      fixtures.mcpServersResponse([userServer, projectServer, pluginServer]),
+    );
+
+    expect(await screen.findByText("project-db")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "项目级 MCP" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
   });
 
   // 第二行是宿主实际要连的地址（spec ecosystem/mcp.md 设置页场景 6/7）。插件
@@ -446,9 +518,14 @@ describe("SettingsPage MCP 服务选项卡视图（用户/项目/插件 Tab）",
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "打开授权页面" }));
     });
+    // `kind` 是打开的意图：桌面端据此在 ssh 主机上先把回调端口转出来再打开
+    // （spec ecosystem/mcp.md 场景 37）；`serverName` 只用于转发失败时把话说回
+    // 这一行。
     expect(vscode.postMessage).toHaveBeenCalledWith({
       command: "openExternal",
       url: "https://as.example.com/authorize?client_id=wave&state=abc",
+      kind: "mcp-auth",
+      serverName: "plane",
     });
     // 同一域名再点一次不再问：确认过的域记在这条会话里。
     await act(async () => {
@@ -617,6 +694,114 @@ describe("SettingsPage MCP 服务选项卡视图（用户/项目/插件 Tab）",
       } finally {
         vi.useRealTimers();
       }
+    });
+
+    // 桌面端在 ssh 主机上转发不了回调端口时（spec ecosystem/mcp.md 场景 37）：
+    // 对着「等待授权完成…」干等满 5 分钟只是白耗时间 —— 宿主一说，这一行立刻
+    // 转成粘贴回调，并把原因写在框上方（是本机端口的事，不是服务器拒绝）。
+    const requiredServer: McpServerStatus = {
+      ...failedServer,
+      auth: {
+        state: "required",
+        url: "https://as.example.com/authorize?client_id=wave&state=abc",
+      },
+    };
+
+    async function openAuthorizationPage() {
+      const { vscode } = renderSettingsPage();
+      sendHostMessage(fixtures.mcpServersResponse([requiredServer]));
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "去授权" }));
+      });
+      // D6 的确认框另有用例覆盖，这里只把它点过去。
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "打开授权页面" }));
+      });
+      expect(
+        screen.getByText("已打开浏览器，等待授权完成…"),
+      ).toBeInTheDocument();
+      return { vscode };
+    }
+
+    it("等待期内再点「去授权」不会把同一个地址交给浏览器两次", async () => {
+      const { vscode } = await openAuthorizationPage();
+      const opened = () =>
+        vi
+          .mocked(vscode.postMessage)
+          .mock.calls.filter(
+            ([msg]) => (msg as { command?: string }).command === "openExternal",
+          ).length;
+      expect(opened()).toBe(1);
+
+      // SSH 主机上建隧道要几秒，这中间连点两下会开出两个标签页，第二个回调
+      // （同一个 state）必然被授权服务器拒掉。
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "去授权" }));
+        fireEvent.click(screen.getByRole("button", { name: "去授权" }));
+      });
+      expect(opened()).toBe(1);
+    });
+
+    it("宿主说回调端口转发失败时立刻转粘贴回调", async () => {
+      await openAuthorizationPage();
+
+      const reason =
+        "本机 41234 端口已被占用，无法把授权回调转发到这里；可在这一行改用粘贴回调完成授权";
+      await act(async () => {
+        sendHostMessage({
+          command: "mcpAuthForwardFailed",
+          serverName: "plane",
+          url: requiredServer.auth!.url!,
+          error: reason,
+        });
+      });
+
+      expect(
+        screen.queryByText("已打开浏览器，等待授权完成…"),
+      ).not.toBeInTheDocument();
+      expect(screen.getByLabelText("粘贴授权回调地址")).toBeInTheDocument();
+      expect(screen.getByText(reason)).toBeInTheDocument();
+    });
+
+    it("别的服务器转发失败不影响这一行", async () => {
+      await openAuthorizationPage();
+
+      await act(async () => {
+        sendHostMessage({
+          command: "mcpAuthForwardFailed",
+          serverName: "another",
+          url: requiredServer.auth!.url!,
+          error: "本机 41234 端口已被占用",
+        });
+      });
+
+      expect(
+        screen.getByText("已打开浏览器，等待授权完成…"),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByLabelText("粘贴授权回调地址"),
+      ).not.toBeInTheDocument();
+    });
+
+    it("迟到的转发失败（说的是上一条授权地址）被丢弃", async () => {
+      await openAuthorizationPage();
+
+      await act(async () => {
+        sendHostMessage({
+          command: "mcpAuthForwardFailed",
+          serverName: "plane",
+          url: "https://auth.example.com/authorize?state=stale",
+          error: "本机 41234 端口已被占用",
+        });
+      });
+
+      // 重新授权已经换了 URL：这一次的失败不该糊到新的等待态上。
+      expect(
+        screen.getByText("已打开浏览器，等待授权完成…"),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByLabelText("粘贴授权回调地址"),
+      ).not.toBeInTheDocument();
     });
   });
 });

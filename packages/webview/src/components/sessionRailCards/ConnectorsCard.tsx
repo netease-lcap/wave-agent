@@ -7,6 +7,7 @@ import {
   useRailExpansion,
   type SessionRailCardSlots,
 } from "../SessionRailCard";
+import type { SessionRailConnector } from "../../utils/sessionRailData";
 import "../../styles/sessionRailCards/connectors.css";
 
 /**
@@ -26,13 +27,14 @@ import "../../styles/sessionRailCards/connectors.css";
  * 一行「还有 N 个」，点它全展开、再点收起。
  */
 export interface ConnectorsCardProps extends SessionRailCardSlots {
-  servers: Array<{
-    name: string;
-    status: "connected" | "connecting" | "auth" | "failed" | "disabled";
-    toolCount?: number;
-  }>;
-  /** 点某一行：打开设置页的「MCP 服务」一节（规格场景 26）。不给就退回只读行。 */
-  onOpenMcpSettings?: () => void;
+  /** 一行一台服务器 —— 就是 `useSessionRailConnectors` 的产物（含来源档）。 */
+  servers: SessionRailConnector[];
+  /**
+   * 点某一行：打开设置页的「MCP 服务」一节，**并落到这行所属来源的 Tab**
+   * （插件 / 用户级 / 项目级，规格场景 26）。参数就是被点的那一行 —— 不带服务器
+   * 上下文的入口（`/mcp`、设置页导航）仍在设置页默认那一档。不给就退回只读行。
+   */
+  onOpenMcpSettings?: (server: SessionRailConnector) => void;
   /** 最多画几行，其余折成「还有 N 个」。默认 3。 */
   maxRows?: number;
 }
@@ -101,10 +103,13 @@ export const ConnectorsCard: React.FC<ConnectorsCardProps> = ({
               onOpenMcpSettings ? `${server.name} ${statusText}` : undefined
             }
             title={server.name}
-            onClick={onOpenMcpSettings}
+            onClick={
+              onOpenMcpSettings ? () => onOpenMcpSettings(server) : undefined
+            }
             onKeyDown={
               onOpenMcpSettings
-                ? (event) => handleRailRowKeyDown(event, onOpenMcpSettings)
+                ? (event) =>
+                    handleRailRowKeyDown(event, () => onOpenMcpSettings(server))
                 : undefined
             }
           >

@@ -2091,6 +2091,24 @@ export interface McpServersUpdateMessage extends HostToWebviewMessageBase {
   servers: unknown[];
 }
 
+/**
+ * 桌面端没把授权页交到浏览器手里：SSH 远程主机的回环回调端口转发不出去
+ * （spec ecosystem/mcp.md 场景 37）。设置页那一行据此**立刻**把粘贴框展开，
+ * 而不是对着「等待授权完成…」等满 5 分钟。
+ *
+ * 这是 `openExternal{ kind: "mcp-auth" }` 的**回复**（webview 请宿主打开，宿主
+ * 回一句「打不开」），归属键 `serverName` 落在 `ReplyAttribution` 里：同一个面板
+ * 里别的服务器不受影响，而 `url` 让消费方丢掉「针对上一条授权地址」的迟到回复。
+ */
+export interface McpAuthForwardFailedMessage extends HostToWebviewMessageBase {
+  command: "mcpAuthForwardFailed";
+  serverName: string;
+  /** 这次没能打开的授权地址（与 status 里的 `auth.url` 比对，过期即弃）。 */
+  url: string;
+  /** 为什么转发不成（已经是可以直接显示给用户的中文）。 */
+  error?: string;
+}
+
 /** Settings tab open push (VS Code): workdir + optional nav key so
  *  /mcp、/agents 等斜杠命令打开设置页可预选 tab. Early posts are dropped
  *  by VS Code before the webview's listener registers — the host re-serves
@@ -2313,6 +2331,7 @@ export type HostToWebviewMessage =
   | HistoryErrorMessage
   | ConfiguredModelsMessage
   | McpServersUpdateMessage
+  | McpAuthForwardFailedMessage
   | SettingsStateMessage
   | AddSelectionToInputMessage
   | PrefillPromptMessage
@@ -2369,6 +2388,8 @@ type ReplyAttribution = {
   btwError: "question";
   // 一次性查询：请求生成 id，回复原样带回（MessageInput requestIdRef 范例）。
   desktopForwardPortResult: "requestId";
+  // MCP 授权页打不开的回复：按服务器归属，`url` 供消费方判过期。
+  mcpAuthForwardFailed: "serverName";
   // 开发服务器的一次性操作：请求生成 id，回复原样带回（同一服务可反复启停，
   // 晚到的失败横幅必须落在它那一次请求上）。
   desktopDevServerStartResult: "requestId";
@@ -2503,6 +2524,7 @@ export const replyAttributionLocked = {
   btwResponse: true,
   btwError: true,
   desktopForwardPortResult: true,
+  mcpAuthForwardFailed: true,
   desktopDevServerStartResult: true,
   desktopDevServerStopResult: true,
   desktopDevServerStopAllResult: true,

@@ -4,7 +4,10 @@ import { fireEvent, render, screen } from "./test-utils";
 import { OutputsCard } from "../../src/components/sessionRailCards/OutputsCard";
 import { ConnectorsCard } from "../../src/components/sessionRailCards/ConnectorsCard";
 import { collectConversationFiles } from "../../src/utils/conversationFiles";
-import { connectorStatus } from "../../src/utils/sessionRailData";
+import {
+  connectorStatus,
+  sessionRailConnectors,
+} from "../../src/utils/sessionRailData";
 import type { Message, ToolBlock } from "../../src/types";
 
 /**
@@ -442,9 +445,16 @@ describe("对话信息栏「连接器」卡", () => {
 
   it("点行打开设置页的 MCP 一节；不给回调时行是只读的", () => {
     const onOpenMcpSettings = vi.fn();
+    // 被点的那一行原样交出去：设置页靠它的 `scope` 选中来源 Tab（spec
+    // ecosystem/mcp.md 场景 36），不带上就一路落在「用户级 MCP」。
+    const connector = {
+      name: "plane",
+      status: "auth" as const,
+      scope: "user" as const,
+    };
     const { unmount } = render(
       <ConnectorsCard
-        servers={[{ name: "plane", status: "auth" }]}
+        servers={[connector]}
         onOpenMcpSettings={onOpenMcpSettings}
       />,
     );
@@ -457,6 +467,7 @@ describe("对话信息栏「连接器」卡", () => {
 
     fireEvent.click(row);
     expect(onOpenMcpSettings).toHaveBeenCalledTimes(1);
+    expect(onOpenMcpSettings).toHaveBeenCalledWith(connector);
     unmount();
 
     // 宿主没给入口时退回只读：不留一颗「点下去没有任何变化」的行。
@@ -510,5 +521,35 @@ describe("对话信息栏「连接器」卡", () => {
   it("正好 3 个时不出现折叠行", () => {
     render(<ConnectorsCard servers={SERVERS} />);
     expect(screen.queryByTestId("connectors-more")).toBeNull();
+  });
+});
+
+describe("连接器行的来源档", () => {
+  it("getMcpServers 的 scope 原样透传到行（设置页据此选 Tab）", () => {
+    const rows = sessionRailConnectors([
+      {
+        name: "plugin-tools",
+        config: { command: "echo" },
+        scope: "plugin",
+        status: "connected",
+        toolCount: 1,
+      },
+      {
+        name: "no-scope",
+        config: { command: "echo" },
+        status: "disconnected",
+      },
+    ]);
+
+    expect(rows).toEqual([
+      {
+        name: "plugin-tools",
+        status: "connected",
+        scope: "plugin",
+        toolCount: 1,
+      },
+      // 缺失就不带这个字段：回退到「项目级」是设置页的口径，卡里不自造一个。
+      { name: "no-scope", status: "disabled" },
+    ]);
   });
 });
