@@ -250,6 +250,13 @@ describe("对话信息栏 · 环境卡", () => {
     const badge = screen.getByTestId("environment-worktree-badge");
     expect(badge.textContent).toBe("Worktree");
     expect(badge.getAttribute("title")).toBe(worktree);
+    // 这枚标注是固定短语，**不参与收缩**：通用 `.session-rail-row-secondary` 是
+    // `flex: 0 3 auto`，空间不够时先省它、截成 `Worktr…`；环境卡用专属类把它钉成
+    // `0 0 auto`，让位的是分支名（有中间省略 + title 兜底）。几何在真机上验，
+    // 单测只守住这个类不丢。
+    expect(badge.classList.contains("session-rail-env-worktree-badge")).toBe(
+      true,
+    );
   });
 
   it("分支还没取到时，分支行退回工作树目录名 + 同一枚标注", () => {

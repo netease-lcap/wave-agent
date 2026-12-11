@@ -83,3 +83,20 @@
 .session-rail-env-parent-tail {
   flex: 0 0 auto;
 }
+
+/* 分支行尾那枚 `Worktree` 标注：**不参与收缩**，覆写 `.session-rail-row-secondary`
+   的 `flex: 0 3 auto`。
+
+   通用次要信息（计数、耗时、区分用的目录）随时可变，空间不够时先省它是对的；这
+   枚标注只有「Worktree」八个字，截成 `Worktr…` 剩下的信息量等于零。两者一起
+   放不下时该让位的是分支名那格：它挂着完整分支名的 `title`，而且本来就已经做过
+   中间省略，再被 CSS 从尾部截掉几个字符仍能悬停核全名 —— 标注截断却是纯损失。
+
+   实测 280 列（行内可用 255px）：26 字符的分支名 161px + 标注 48px + 图标与两个
+   6px 间距 28px = 237.6px，只剩 17px 余量；列里一出现垂直滚动条（Linux / Windows
+   的经典滚动条占 15–17px）就两个一起出省略号，屏幕上同时读成
+   `worktree-weak...ver-mead…` 与 `Worktr…`。 */
+.session-rail-row-secondary.session-rail-env-worktree-badge {
+  flex: 0 0 auto;
+  max-width: none;
+}
