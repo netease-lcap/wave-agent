@@ -871,12 +871,7 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
             </div>
           )}
           <div className="question-header-row">
-            {/* key 让换题时换节点：题干是滚动容器，复用节点会把上一题的滚动
-                位置带到新题目上（ask-user-tool.md「题干超长时在题干区域内滚动」
-                场景 4）。 */}
-            <span key={currentQuestionIndex} className="question-header-chip">
-              {q.question}
-            </span>
+            <span className="question-header-chip">{q.question}</span>
           </div>
           <div
             className={`question-body${isPreviewQuestion ? " is-preview" : ""}`}
