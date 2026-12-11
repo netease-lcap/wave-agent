@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { convertMessagesForAPI } from "../../src/utils/convertMessagesForAPI.js";
 import { __resetImageRewriteCacheForTesting } from "../../src/utils/imageRewrite.js";
+import { logger } from "../../src/utils/globalLogger.js";
 import {
   convertImageToBase64,
   generateMessageId,
@@ -1865,5 +1866,83 @@ describe("convertMessagesForAPI oversized images", () => {
     const parts = userMessage?.content as ContentPart[];
     expect(partOf(parts, "image_url")?.image_url?.url).toBe(inBudget);
     expect(noteText(parts)).toContain(note);
+  });
+
+  it("keeps one request under the image count cap instead of failing it", async () => {
+    // Request-wide media budget (docs/specs/core/outbound-media-budget.md 场景 2):
+    // a history whose images cross the per-request cap must still produce a
+    // request, trimmed down to the cap minus hysteresis.
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    const url = pngDataUrl(8, 8);
+    const messages: Message[] = Array.from({ length: 101 }, () => ({
+      id: generateMessageId(),
+      role: "user" as const,
+      blocks: [{ type: "image" as const, imageUrls: [url] }],
+      timestamp: new Date().toISOString(),
+    }));
+
+    const apiMessages = await convertMessagesForAPI(messages);
+    const images = apiMessages.flatMap((message) =>
+      Array.isArray(message.content)
+        ? message.content.filter((part) => part.type === "image_url")
+        : [],
+    );
+
+    expect(images).toHaveLength(80);
+    warn.mockRestore();
+  });
+
+  it("sends no image bytes when the request is a compaction summary", async () => {
+    // core/message-compact.md: the summary request replaces every image with a
+    // placeholder, so a conversation full of screenshots cannot push the
+    // compaction request itself over the body ceiling.
+    const url = pngDataUrl(8, 8);
+    const messages: Message[] = [
+      {
+        id: generateMessageId(),
+        role: "user",
+        blocks: [{ type: "image", imageUrls: [url, url] }],
+        timestamp: new Date().toISOString(),
+      },
+    ];
+
+    const apiMessages = await convertMessagesForAPI(messages, {
+      stripImages: true,
+    });
+
+    expect(JSON.stringify(apiMessages)).not.toContain("data:image");
+    // One placeholder per image, in place.
+    expect(apiMessages[0].content).toEqual([
+      { type: "text", text: "[image]" },
+      { type: "text", text: "[image]" },
+    ]);
+  });
+
+  it("strips images a tool returned too, not just pasted ones", async () => {
+    const url = pngDataUrl(8, 8);
+    const messages: Message[] = [
+      {
+        id: generateMessageId(),
+        role: "assistant",
+        blocks: [
+          {
+            type: "tool",
+            name: "Read",
+            id: "call-1",
+            stage: "end",
+            result: "read ok",
+            images: [{ data: url }],
+          },
+        ],
+        timestamp: new Date().toISOString(),
+      },
+    ];
+
+    const apiMessages = await convertMessagesForAPI(messages, {
+      stripImages: true,
+    });
+
+    expect(JSON.stringify(apiMessages)).not.toContain("data:image");
+    expect(JSON.stringify(apiMessages)).toContain("[image]");
   });
 });
