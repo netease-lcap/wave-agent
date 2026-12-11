@@ -476,6 +476,25 @@ describe("对话信息栏 · 卡片几何", () => {
     );
   });
 
+  it("摘要只在折叠态显形：展开时占位、字不显示，收起后显形且宽度不变", () => {
+    const { toggle, container } = renderCardInRailWidth({ summary: "3 个" });
+    const summary = container.querySelector<HTMLElement>(
+      ".session-rail-card-summary",
+    )!;
+
+    // 展开态（默认）：盒在、字不显示 —— 只藏字不撤盒，展开 / 收起时标题行不跳。
+    expect(getComputedStyle(summary).visibility).toBe("hidden");
+    expect(summary.getAttribute("aria-hidden")).toBe("true");
+    const expandedWidth = box(summary).width;
+    expect(expandedWidth).toBeGreaterThan(0);
+
+    fireEvent.click(toggle);
+
+    expect(getComputedStyle(summary).visibility).toBe("visible");
+    expect(summary.hasAttribute("aria-hidden")).toBe(false);
+    expect(box(summary).width).toBeCloseTo(expandedWidth, 0);
+  });
+
   it("第一张卡的键盘焦点环不被列的滚动容器裁掉", async () => {
     renderRail(["env", "ctx"]);
     const body = screen.getByTestId("session-rail-body");

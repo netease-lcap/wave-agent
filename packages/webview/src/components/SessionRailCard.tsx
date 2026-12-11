@@ -23,7 +23,8 @@ import "../styles/SessionRailCard.css";
  * - `data-rail-section`：列的「有没有内容」判据就靠它（空卡不占位）；
  * - 标题行：左边标题、右边摘要（如「3 个文件」），整行是折叠开关；给了 `detail`
  *   时标题行下面还有一条只读的数字行（如上下文卡的 `42% 已用` / `12.3k / 200k`）；
- * - 折叠：默认展开，收起后正文与 `detail` 都不渲染，标题与摘要仍在（长列表不占满整列）；
+ * - 折叠：默认展开，收起后正文与 `detail` 都不渲染，摘要才显形（长列表不占满整列；
+ *   展开态摘要只占位不显示 —— 对齐 CC 桌面端 rail 卡壳的 `invisible`，见下方渲染处注释）；
  * - 卡片动作：给了 `onHide` / `onMoveUp` / `onMoveDown` 任一个，标题行右端出现「⋯」，
  *   浮层里只有隐藏/上移/下移三条，走不通的那条真置灰（disabled）。偏好由列（
  *   `SessionRail`）持有，卡片自己只负责把动作报上去。
@@ -35,7 +36,10 @@ export interface SessionRailCardProps {
   /** 稳定标识，落到 `data-rail-section`，也是排序/隐藏偏好的键。 */
   id: string;
   title: ReactNode;
-  /** 标题行右侧的小字摘要（计数、状态）。 */
+  /**
+   * 标题行右侧的小字摘要（计数、状态）。**只在折叠态可见**：展开时它占着位置但
+   * 不显示（`visibility: hidden`），与 CC 桌面端 rail 卡壳同一口径。
+   */
   summary?: ReactNode;
   /**
    * 卡头第二行：标题行之下、正文之上的一整行只读信息，两端对齐摆（给两段时
@@ -230,7 +234,16 @@ export const SessionRailCard: React.FC<SessionRailCardProps> = ({
           </span>
         </button>
         {summary !== undefined && summary !== null && (
-          <span className="session-rail-card-summary">{summary}</span>
+          // 摘要只在**折叠态**现身（对齐 CC 桌面端 rail 卡壳：展开时那个 span
+          // 带 `invisible`、折叠时才显形）。用 visibility 而不是不渲染，是为了让
+          // 那份宽度在两种状态下都在 —— 展开 / 收起时标题行不会横向跳一下。
+          <span
+            className="session-rail-card-summary"
+            data-summary-hidden={isCollapsed ? undefined : ""}
+            aria-hidden={isCollapsed ? undefined : true}
+          >
+            {summary}
+          </span>
         )}
         {hasActions && (
           <div className="session-rail-card-menu-wrap">
