@@ -10,6 +10,9 @@ describe("MarketplaceList", () => {
       <MarketplaceList marketplaces={[]} selectedIndex={0} />,
     );
     expect(lastFrame()).toContain("No marketplaces registered");
+    // 空态不只说「什么都没有」：加市场需要 git，先说清（spec
+    // ecosystem/plugin.md「git 不可用时说清市场为什么用不了」场景 3）。
+    expect(lastFrame()).toContain("Adding a marketplace requires git");
   });
 
   it("should render a list of marketplaces with correct highlighting", () => {

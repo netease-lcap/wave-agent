@@ -829,7 +829,15 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   // 里，选择器那条问不到它，spec desktop-session-rail.md 场景 42）。值 null =
   // 那个目录不是 git 仓库；缺键 = 还没回。
   const [paneGitBranches, setPaneGitBranches] = useState<
-    Record<string, { branches: string[]; current: string } | null>
+    Record<
+      string,
+      {
+        branches: string[];
+        current: string;
+        gitUnavailable?: boolean;
+        platform?: string;
+      } | null
+    >
   >({});
   // Per-pane branch-query status: which workdir is being queried and whether
   // the loading placeholder is due to show. `loading` only flips true after
@@ -2687,6 +2695,11 @@ export const ChatApp: React.FC<ChatAppProps> = ({
             ? {
                 branches: message.result.branches ?? [],
                 current: message.result.current ?? "",
+                // 宿主说「git 根本没起来」时这组控件不消失、只是不可操作
+                // （spec desktop/desktop-sessions.md 场景 4）；普通非仓库目录
+                // 仍是 result: null ⇒ 整行隐藏。
+                gitUnavailable: message.result.reason === "git-unavailable",
+                platform: message.result.platform,
               }
             : null,
         }));
@@ -5142,7 +5155,11 @@ export const ChatApp: React.FC<ChatAppProps> = ({
         ) &&
         worktreeChecked &&
         effectiveWorkdirRef.current &&
-        gitBranches
+        gitBranches &&
+        // git 不可用时宿主回的是一条真值回执（只是 branches 为空 + reason），
+        // 不能当「有分支可建」用：那样会去建 worktree、失败后把用户这条消息
+        // 丢掉，而界面上勾选框画的是「未勾选」（spec 场景 4）。
+        !gitBranches.gitUnavailable
       ) {
         setWorktreeCreating(true);
         postToHost({
@@ -7877,8 +7894,16 @@ export const ChatApp: React.FC<ChatAppProps> = ({
                           <DesktopWorktreeControls
                             branches={gitBranches.branches}
                             branch={worktreeBranch || gitBranches.current || ""}
-                            worktreeChecked={worktreeChecked}
+                            /* git 不可用时勾选项按「未勾选」画，但**不**改写设备级
+                               记忆里的偏好（装好 git 重启后照旧沿用，spec 场景 4）。 */
+                            worktreeChecked={
+                              gitBranches.gitUnavailable
+                                ? false
+                                : worktreeChecked
+                            }
                             creating={worktreeCreating}
+                            gitUnavailable={gitBranches.gitUnavailable}
+                            gitPlatform={gitBranches.platform}
                             onBranchChange={setWorktreeBranch}
                             onWorktreeChange={(checked) => {
                               setWorktreeChecked(checked);

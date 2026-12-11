@@ -3,6 +3,10 @@ import * as path from "path";
 import { Container } from "../../src/utils/container.js";
 import { SubagentManager } from "../../src/managers/subagentManager.js";
 import type { SubagentConfiguration } from "../../src/utils/subagentParser.js";
+import {
+  createGitMissingError,
+  gitMissingMessage,
+} from "../../src/utils/gitInstallHint.js";
 
 const worktreeMocks = vi.hoisted(() => ({
   createWorktree: vi.fn(),
@@ -181,6 +185,39 @@ describe("SubagentManager worktree isolation", () => {
     expect(worktreeMocks.getHeadCommit).toHaveBeenCalledWith(WORKTREE_PATH);
     expect(instance.worktree?.session.worktreePath).toBe(WORKTREE_PATH);
     expect(worktreeMocks.messageManagerOptions[0].workdir).toBe(WORKTREE_PATH);
+  });
+
+  it("keeps the missing-git sentence unwrapped when the worktree cannot be created", async () => {
+    worktreeMocks.createWorktree.mockImplementation(() => {
+      throw createGitMissingError("linux");
+    });
+
+    // 创建侧的四个入口共用同一层文案：套上「子代理起不来」的前缀会让人以为
+    // 是隔离配置的问题（spec multi-agent/worktree.md 场景 3）。
+    await expect(
+      manager.createInstance(
+        config,
+        {
+          description: "test",
+          prompt: "do work",
+          subagent_type: "general-purpose",
+          worktreeIsolation: true,
+        },
+        false,
+      ),
+    ).rejects.toThrow(gitMissingMessage("linux"));
+    await expect(
+      manager.createInstance(
+        config,
+        {
+          description: "test",
+          prompt: "do work",
+          subagent_type: "general-purpose",
+          worktreeIsolation: true,
+        },
+        false,
+      ),
+    ).rejects.not.toThrow("Cannot run subagent in an isolated worktree");
   });
 
   it("does not create a worktree without isolation", async () => {

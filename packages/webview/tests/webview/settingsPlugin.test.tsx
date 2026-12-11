@@ -1414,6 +1414,11 @@ describe("SettingsPage 插件市场视图", () => {
     expect(
       screen.getByText("暂无插件市场，点击「管理」添加"),
     ).toBeInTheDocument();
+    // 空态里补的那句（spec ecosystem/plugin.md 场景 3）与 CLI 措辞一致：
+    // 不预检有没有 git，安装办法留给真正添加时的失败提示。
+    expect(
+      screen.getByTestId("settings-plugin-empty-git-hint"),
+    ).toHaveTextContent("添加插件市场需要 git");
     expect(screen.getByTestId("plugins-manage-markets")).toBeInTheDocument();
     expect(
       screen.queryByTestId("plugins-update-market"),

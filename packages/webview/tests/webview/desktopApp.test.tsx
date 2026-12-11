@@ -1936,6 +1936,106 @@ describe("DesktopApp", () => {
       ).not.toBeInTheDocument();
     });
 
+    it("keeps the row in place but inert, with the reason on the same line, when git is missing", () => {
+      renderDesktopApp();
+      sendCommand("desktopWorkdirState", {
+        workdir: "/work/a",
+        recentWorkdirs: ["/work/a"],
+      });
+      sendCommand("setInitialState", { messages: [] });
+
+      // 宿主把「git 根本没起来」与「不是仓库」分开答：前者留在原位 + 说明原因，
+      // 后者整行隐藏（spec desktop/desktop-sessions.md 场景 4）。
+      sendCommand("desktopGitBranches", {
+        workdir: "/work/a",
+        result: { branches: [], current: null, reason: "git-unavailable" },
+      });
+
+      const controls = screen.getByTestId("desktop-worktree-controls");
+      // 分支选择器没有分支名可显示，也点不开菜单。
+      const trigger = screen.getByTestId("desktop-branch-selector");
+      expect(trigger).toHaveTextContent("");
+      expect(trigger).toHaveAttribute("aria-disabled", "true");
+      fireEvent.click(trigger);
+      expect(
+        screen.queryByTestId("desktop-branch-menu"),
+      ).not.toBeInTheDocument();
+
+      // 勾选项保持不勾选且不可勾选 —— 记忆里的偏好不被改写。
+      const checkbox = within(
+        screen.getByTestId("desktop-worktree-checkbox"),
+      ).getByRole("checkbox");
+      expect(checkbox).toBeDisabled();
+      expect(checkbox).not.toBeChecked();
+
+      // 原因写在同一行的右侧：形制照同行的「worktree 创建中…」（12px 斜体小字），
+      // 全文（装法 + 装完重启应用）在气泡里。
+      const hint = screen.getByTestId("desktop-worktree-git-hint");
+      expect(hint).toHaveTextContent("需要 git");
+      expect(controls).toContainElement(hint);
+      // 气泡是常驻渲染的（未显示时只是 visibility: hidden），所以按文本取 ——
+      // getByRole 会把不可见节点排除在无障碍树外，取不到它。
+      expect(within(controls).getByText(/重启应用/)).toBeInTheDocument();
+    });
+
+    it("names the install step of the machine that ran git, not this window's OS", () => {
+      // 桌面 pane 可以连 SSH / WSL 主机：git 缺在那台机器上，装法得按它的系统
+      // 说。平台由宿主随回执下发（这里是 darwin），不能拿渲染端嗅探。
+      renderDesktopApp();
+      sendCommand("desktopWorkdirState", {
+        workdir: "/work/remote",
+        recentWorkdirs: ["/work/remote"],
+      });
+      sendCommand("setInitialState", { messages: [] });
+      sendCommand("desktopGitBranches", {
+        workdir: "/work/remote",
+        result: {
+          branches: [],
+          current: null,
+          reason: "git-unavailable",
+          platform: "darwin",
+        },
+      });
+
+      const controls = screen.getByTestId("desktop-worktree-controls");
+      expect(
+        within(controls).getByText(/xcode-select --install/),
+      ).toBeInTheDocument();
+    });
+
+    it("sends normally instead of creating a worktree when git is missing", async () => {
+      // 记忆里勾着 worktree，但本机没有 git：宿主回的是一条**真值**回执（只有
+      // reason，branches 为空）。不把它排除掉就会去建 worktree，失败后宿主只推
+      // 一条系统消息、用户这句话永远发不出去，而勾选框画的是「未勾选」。
+      localStorage.setItem("wave.chat.worktreeDefault", "1");
+      const { vscode } = renderDesktopApp();
+      sendCommand("desktopWorkdirState", {
+        workdir: "/work/a",
+        recentWorkdirs: ["/work/a"],
+      });
+      sendCommand("setInitialState", { messages: [], isAuthenticated: true });
+      sendCommand("desktopGitBranches", {
+        workdir: "/work/a",
+        result: { branches: [], current: null, reason: "git-unavailable" },
+      });
+      vscode.postMessage.mockClear();
+
+      const input = screen.getByTestId("message-input");
+      input.textContent = "hello";
+      await fireInput(input, { inputType: "insertText" });
+      fireEvent.click(screen.getByTestId("send-btn"));
+
+      const sent = vscode.postMessage.mock.calls.map((c) => c[0]);
+      expect(
+        sent.find(
+          (m: Record<string, unknown>) => m.command === "desktopCreateWorktree",
+        ),
+      ).toBeUndefined();
+      expect(
+        sent.find((m: Record<string, unknown>) => m.command === "sendMessage"),
+      ).toEqual(expect.objectContaining({ text: "hello" }));
+    });
+
     it("hides the controls on workdir switch until the new directory is confirmed to be a git repo", () => {
       renderDesktopApp();
       sendCommand("desktopWorkdirState", {

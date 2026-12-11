@@ -379,6 +379,24 @@ export interface DesktopSshConnection {
 export interface GitBranchesResult {
   current?: string;
   branches?: string[];
+  /**
+   * `git-unavailable` = the host answered "the git executable could not be
+   * started", not "this directory is not a repo". The webview keeps the
+   * branch/worktree row in place but disabled and shows the reason next to it
+   * (spec desktop/desktop-sessions.md 场景 4) — a plain non-repo directory is
+   * still reported as `result: null` and hides the row entirely.
+   */
+  reason?: "git-unavailable";
+  /**
+   * The platform of the machine that answered (the answering wave process's
+   * `process.platform`), sent only alongside `reason`.
+   *
+   * The webview must not sniff its own OS for the install steps: a desktop pane
+   * can drive a remote host (SSH / WSL) or a VS Code / JetBrains remote
+   * workspace, where git runs on the other machine. Absent on an older host —
+   * the webview then falls back to sniffing `navigator`.
+   */
+  platform?: string;
   error?: unknown;
 }
 

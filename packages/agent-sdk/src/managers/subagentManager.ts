@@ -30,6 +30,7 @@ import {
 import { BackgroundTaskManager } from "./backgroundTaskManager.js";
 import { resolveTempDir } from "../utils/tempDir.js";
 import { getMaxSubagentSpawnDepth } from "../utils/subagentDepth.js";
+import { isGitMissingError } from "../utils/gitInstallHint.js";
 import { MessageQueue } from "./messageQueue.js";
 import { logger } from "../utils/globalLogger.js";
 import { taskNotificationToXml } from "../utils/notificationXml.js";
@@ -627,6 +628,11 @@ export class SubagentManager {
       try {
         worktreeState = await this.createSubagentWorktree();
       } catch (error) {
+        // 创建侧的四个入口（CLI -w / EnterWorktree / 子代理 / 市场）共用同一
+        // 层文案，不做逐点特判：缺 git 那句自带安装办法与「装完重启应用」，
+        // 套上「子代理起不来」的前缀会让人以为是隔离配置的问题
+        // （spec multi-agent/worktree.md 场景 3）。
+        if (isGitMissingError(error)) throw error;
         throw new Error(
           `Cannot run subagent in an isolated worktree: ${error instanceof Error ? error.message : String(error)}`,
         );

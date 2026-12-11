@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import {
   execFileAsyncHidden,
   getDefaultRemoteBranch,
+  isGitMissingError,
   getGitMainRepoRoot,
   performPostCreationSetup,
   loadMergedWaveConfig,
@@ -275,6 +276,11 @@ async function createWorktreeInternal(
       isNew: true,
     };
   } catch (error: unknown) {
+    // Missing git is an environment problem, not a worktree problem: the shared
+    // sentence already carries the install step and "restart the app", so keep
+    // it unwrapped instead of burying it under "Failed to create worktree"
+    // (spec multi-agent/worktree.md 场景 1).
+    if (isGitMissingError(error)) throw error;
     const stderr =
       (error as { stderr?: Buffer | string }).stderr?.toString() || "";
     if (stderr.includes("already exists")) {

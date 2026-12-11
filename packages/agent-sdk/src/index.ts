@@ -85,6 +85,17 @@ export * from "./utils/hookMatcher.js";
 export * from "./utils/tokenCalculation.js";
 export * from "./utils/tokenEstimate.js";
 export * from "./utils/gitUtils.js";
+// One sentence for "git is not installed": the install step for this platform
+// plus "restart the app". `execFileHidden` applies it at the choke point; hosts
+// that need to branch on the reason (the desktop worktree controls) use the
+// predicate.
+export {
+  createGitMissingError,
+  gitInstallHint,
+  gitMissingMessage,
+  isGitMissingError,
+} from "./utils/gitInstallHint.js";
+export type { GitMissingError } from "./utils/gitInstallHint.js";
 // `child_process` with `windowsHide: true` forced in — the only sanctioned way
 // to run a child process. See the module for why it cannot be left to each call
 // site.

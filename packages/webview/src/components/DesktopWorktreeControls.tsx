@@ -5,6 +5,7 @@ import { isDesktopHost } from "../utils/platform";
 import { PermCaretIcon } from "./HeaderIcons";
 import { GitBranchIcon } from "./GitBranchIcon";
 import { Tooltip } from "./Tooltip";
+import { gitMissingHint } from "../utils/gitMissingHint";
 import "../styles/DesktopApp.css";
 
 export interface DesktopWorktreeControlsProps {
@@ -15,6 +16,22 @@ export interface DesktopWorktreeControlsProps {
   worktreeChecked: boolean;
   /** Worktree creation is in flight — show "创建中" and disable the controls. */
   creating?: boolean;
+  /**
+   * The host answered "the git executable itself is missing" (as opposed to
+   * "this directory is not a repo", which hides the row). The row stays exactly
+   * where it is but nothing in it works, and the reason goes at the end of the
+   * SAME line — the row is a single 32px-tall flex line with no space under it
+   * for a second line (spec desktop/desktop-sessions.md 场景 4). The short
+   * label fits in the line; hover / keyboard focus on it opens the bubble with
+   * the install step and "restart the app".
+   */
+  gitUnavailable?: boolean;
+  /**
+   * The OS of the machine that actually ran git (`process.platform`, as the host
+   * reported it) — not necessarily this window's: an SSH / WSL / remote-workspace
+   * pane runs git on the other end, so the install step has to match that machine.
+   */
+  gitPlatform?: string;
   onBranchChange: (branch: string) => void;
   onWorktreeChange: (checked: boolean) => void;
 }
@@ -33,9 +50,13 @@ export const DesktopWorktreeControls: React.FC<
   branch,
   worktreeChecked,
   creating = false,
+  gitUnavailable = false,
+  gitPlatform,
   onBranchChange,
   onWorktreeChange,
 }) => {
+  // 两条「不可操作」的来源合成一个判据：创建中（临时）与 git 不可用（环境）。
+  const inert = creating || gitUnavailable;
   const menuRef = useRef<HTMLDivElement>(null);
   const menuListRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLDivElement>(null);
@@ -73,14 +94,14 @@ export const DesktopWorktreeControls: React.FC<
     <input
       type="checkbox"
       checked={worktreeChecked}
-      disabled={creating}
+      disabled={inert}
       onChange={(e) => onWorktreeChange(e.target.checked)}
     />
   );
 
   return (
     <div
-      className="desktop-worktree-controls"
+      className={`desktop-worktree-controls${inert && gitUnavailable ? " desktop-worktree-controls--disabled" : ""}`}
       data-testid="desktop-worktree-controls"
     >
       <div className="desktop-workdir-container" ref={menuRef}>
@@ -88,10 +109,14 @@ export const DesktopWorktreeControls: React.FC<
           className="desktop-workdir-trigger"
           ref={triggerRef}
           onClick={() => {
+            // git 不可用时这条触发器只剩位置与形状：不弹菜单、不抢焦点
+            // （焦点留给行尾那句说明，气泡从那里出来）。
+            if (gitUnavailable) return;
             if (open) closeReturningFocus();
             else openMenu(selectedBranchIndex);
           }}
           onKeyDown={(e) => {
+            if (gitUnavailable) return;
             if (e.key === "Enter" || e.key === " ") {
               e.preventDefault();
               openMenu(selectedBranchIndex);
@@ -100,14 +125,17 @@ export const DesktopWorktreeControls: React.FC<
               closeReturningFocus();
             }
           }}
-          title={`基准分支：${branch}`}
+          title={gitUnavailable ? undefined : `基准分支：${branch}`}
           data-testid="desktop-branch-selector"
           aria-expanded={open}
           aria-haspopup="listbox"
+          aria-disabled={gitUnavailable || undefined}
           role="button"
-          tabIndex={0}
+          tabIndex={gitUnavailable ? -1 : 0}
         >
           <GitBranchIcon className="desktop-branch-icon" />
+          {/* git 不可用时没有分支名可显示（宿主回的就是空列表）——保留空节点，
+              行的宽度与对齐随之稳定。 */}
           <span className="desktop-workdir-name">{branch}</span>
           <PermCaretIcon className="desktop-workdir-caret" />
         </div>
@@ -208,6 +236,23 @@ export const DesktopWorktreeControls: React.FC<
           </span>
         )}
       </label>
+      {/* 同一行的右侧（不另起一行，见 props 注释）：行内只写原因，装法与
+          「装完重启应用」在气泡里。tabIndex 让键盘用户也能读到 —— 气泡跟着
+          :focus 出来，不只是 hover。 */}
+      {gitUnavailable && (
+        <Tooltip text={gitMissingHint(gitPlatform)} position="top" multiline>
+          <span
+            className="desktop-worktree-hint"
+            data-testid="desktop-worktree-git-hint"
+            tabIndex={0}
+            /* 触屏宿主（hover: none）上气泡不会弹（见 Tooltip 的 canHover），
+               全文挂在无障碍名上——与 Tooltip 注释里「信息不丢」的同一条约定。 */
+            aria-label={gitMissingHint(gitPlatform)}
+          >
+            需要 git
+          </span>
+        </Tooltip>
+      )}
     </div>
   );
 };
