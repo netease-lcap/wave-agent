@@ -88,11 +88,18 @@
   text-overflow: ellipsis;
 }
 
+/* 展开态不写摘要（spec desktop-session-rail.md「列里的一块内容」故事场景 6）：
+   摘自 CC 桌面端 rail 卡壳 —— 卡开着的时候右上角那个 span 是 `invisible`，
+   收起后才显形。只藏字不撤盒：宽度照旧被它占着，折叠 / 展开时标题行不横向跳。 */
+.session-rail-card-summary[data-summary-hidden] {
+  visibility: hidden;
+}
+
 /* 卡头第二行（spec desktop-session-rail.md 场景 7）：标题行之下的一条只读数字行，
    上下文卡用它摆「左百分比、右 已用 / 窗口」。它与上面 `.session-rail-card-summary`
    的分工是「挤在标题行右端」vs「自己占一行」；这一行不进折叠开关那颗按钮，并且
-   收起时不渲染（卡头只剩标题行 —— 对齐 CC 桌面端：它折叠态的卡头文案是从正文 DOM
-   刮的，正文收起了就刮不到）。基线对齐让两段不同字号时也能坐在同一条线上。 */
+   收起时不渲染 —— 收起后那个数改由标题行右端的摘要承担（只写百分比），所以卡头
+   不会读到空。基线对齐让两段不同字号时也能坐在同一条线上。 */
 .session-rail-card-detail {
   display: flex;
   align-items: baseline;

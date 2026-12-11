@@ -43,8 +43,10 @@ import "../../styles/sessionRailCards/environment.css";
  * 「这一行没数据」由这里判断 —— 缺字段的那一行不渲染，一行正文都拼不出来时整卡
  * 返回 null：卡片壳的注释说得很明白，不要发出一个空壳。
  *
- * 卡头只有标题「环境」、没有右侧摘要：这台机器在正文第一行已经写着，标题行右端
- * 留空（2026-12-13 用户裁定，也与 CC 那张卡的卡头一致）。
+ * 卡头右端那截摘要写这台机器（本机「本地」、远端是宿主给的显示名）—— 它在
+ * **折叠态**才显形（整列口径见 SessionRailCard 的 `summary`），正好回答「卡收起来
+ * 之后这是哪台机器」。2026-12-13 曾整段下线（理由是正文第一行已经说过）；2026-12-16
+ * 按 CC 桌面端 18.57950.2.0 复核加回：它那张 environment 卡仍传 `summary: t.label`。
  */
 export interface EnvironmentCardProps extends SessionRailCardSlots {
   /** 会话**起点目录**的绝对路径，展示时取末段做名字、父路径做灰字（home 缩成 `~`），完整路径进 title。 */
@@ -178,8 +180,7 @@ export const EnvironmentCard: React.FC<EnvironmentCardProps> = ({
     return null;
   }
 
-  // 主机行的文字。卡头不写摘要（2026-12-13）：这台机器在正文第一行已经说过，
-  // 标题行右端留空，与 CC 那张卡的卡头一致。
+  // 主机行的文字，同时也是卡头那截摘要（折叠态才显形，见文件头注释）。
   const place = placeText(hostKind, hostLabel);
   const HostIcon = HOST_ICON[hostKind];
   const parentPath = hasDirectory ? parentPathValue(path) : undefined;
@@ -191,6 +192,7 @@ export const EnvironmentCard: React.FC<EnvironmentCardProps> = ({
     <SessionRailCard
       id={id}
       title="环境"
+      summary={place}
       onHide={onHide}
       onMoveUp={onMoveUp}
       onMoveDown={onMoveDown}

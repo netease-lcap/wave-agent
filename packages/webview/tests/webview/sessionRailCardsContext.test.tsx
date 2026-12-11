@@ -101,22 +101,51 @@ describe("上下文卡", () => {
     ).toBeNull();
   });
 
-  it("折叠只收正文：卡头第二行一起收掉，只剩标题行（场景 7）", () => {
+  it("折叠后正文与第二行数字一起收掉，但摘要仍写百分比（场景 6 整列口径、场景 7）", () => {
     render(
       <ContextCard usedPercent={42} usedTokens={12345} windowTokens={200000} />,
     );
 
     const card = screen.getByTestId("session-rail-card-context");
-    const toggle = card.querySelector(".session-rail-card-toggle");
-    expect(toggle).not.toBeNull();
-    fireEvent.click(toggle as HTMLElement);
+    const summary = card.querySelector<HTMLElement>(
+      ".session-rail-card-summary",
+    )!;
+    // 展开态摘要只占位（visibility 由卡壳统一管），字不显形 —— 那个数此刻由第二行
+    // 数字行承担。
+    expect(getComputedStyle(summary).visibility).toBe("hidden");
+    expect(summary).toHaveTextContent("42% 已用");
 
+    fireEvent.click(
+      card.querySelector(".session-rail-card-toggle") as HTMLElement,
+    );
+
+    // 正文与卡头第二行（百分比 + tokens）一起收掉。
     expect(card.querySelector(".session-rail-card-body")).toBeNull();
-    // 折叠态卡头没有数字行 —— 与 CC 桌面端一致（它折叠态的卡头文案是从正文 DOM
-    // 刮的，正文不渲染就刮不到），所以这里两个数一起消失。
     expect(card.querySelector(".session-rail-card-detail")).toBeNull();
     expect(screen.queryByTestId("session-rail-context-tokens")).toBeNull();
-    expect(card).not.toHaveTextContent("42% 已用");
+    // 但卡收起后右上角那截摘要显形 —— 它是这张卡此刻唯一还看得见的数，只写百分比，
+    // 不带已用 / 窗口（280 宽里两截挤不下，CC 的 rollup 也只画百分比）。
+    expect(getComputedStyle(summary).visibility).toBe("visible");
+    expect(summary).toHaveTextContent("42% 已用");
+    expect(summary).not.toHaveTextContent("12.3k");
+  });
+
+  it("75/90 分档的着色在折叠态摘要里也成立（场景 15）", () => {
+    render(
+      <ContextCard
+        usedPercent={92}
+        usedTokens={184000}
+        windowTokens={200000}
+      />,
+    );
+
+    const summary = screen
+      .getByTestId("session-rail-card-context")
+      .querySelector(
+        ".session-rail-card-summary .session-rail-context-summary",
+      )!;
+    expect(summary.className).toContain("is-danger");
+    expect(summary).toHaveTextContent("92% 已用");
   });
 
   it("用量还没推过来时卡片仍在：卡头不写百分比，正文只留一行灰字（场景 46）", () => {

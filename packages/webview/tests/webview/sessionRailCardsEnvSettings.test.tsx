@@ -26,7 +26,7 @@ const parentOf = () =>
     .querySelector(".session-rail-env-parent")?.textContent;
 
 describe("对话信息栏 · 环境卡", () => {
-  it("三行齐活：主机行、文件夹行「末段 · 父路径」、分支行，卡头没有摘要", () => {
+  it("三行齐活：主机行、文件夹行「末段 · 父路径」、分支行，卡头摘要写机器名", () => {
     render(
       <EnvironmentCard
         workdir="/home/dev/work/wave-agent"
@@ -42,8 +42,10 @@ describe("对话信息栏 · 环境卡", () => {
 
     // 主机行用宿主给的显示名，不拼 "SSH " 前缀。
     expect(primaryOf("environment-row-place")?.textContent).toBe("build-01");
-    // 卡头只有标题：机器在哪已经在正文第一行说过了（2026-12-13 下线摘要）。
-    expect(card.querySelector(".session-rail-card-summary")).toBeNull();
+    // 卡头右端写这台机器（与正文主机行同一句）；展开态由卡片壳藏字，折叠态才显形。
+    expect(card.querySelector(".session-rail-card-summary")?.textContent).toBe(
+      "build-01",
+    );
 
     // 文件夹行两段：目录名（主文案）+ 父路径（灰字，home 缩成 `~`），完整路径进 title。
     const dirRow = screen.getByTestId("environment-row-directory");
