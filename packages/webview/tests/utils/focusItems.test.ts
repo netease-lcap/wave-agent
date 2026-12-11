@@ -837,12 +837,13 @@ describe("buildFocusItems", () => {
     expect(segment.liveStartedAt).toBe(Date.parse("2025-01-01T00:10:00.000Z"));
   });
 
-  it("段起点之后还没有助手消息时时长不显示", () => {
+  it("段起点之后还没有助手消息时，上一段的卡保持结算态（不变回进行态）", () => {
     const messages = [
       assistant("a1", [text("甲乙丙丁"), tool("t1", "running")]),
     ];
+    const settled = foldsOf(buildFocusItems(messages, true, false).items)[0];
     // 刚被唤醒、模型还没开口：段起点落在唯一那条助手消息之后，段内为空。
-    const fold = foldsOf(
+    const woken = foldsOf(
       buildFocusItems(
         messages,
         true,
@@ -854,8 +855,13 @@ describe("buildFocusItems", () => {
       ).items,
     )[0];
 
-    expect(fold.live).toBe(true);
-    expect(fold.liveStartedAt).toBeUndefined();
+    // 宿主已经推了 `isStreaming`（新一轮开始），但这一段一个字都还没写：上一段
+    // 那张卡仍是结算态 —— 先变进行态、等新块落地再变一次，用户看到的就是「已完结
+    // 的卡又动了一下」（2026-12-17 报障）。时长同样不显示。
+    expect(woken.key).toBe(settled.key);
+    expect(woken.live).toBe(false);
+    expect(foldLabel(woken)).toBe(foldLabel(settled));
+    expect(woken.liveStartedAt).toBeUndefined();
   });
 
   it("轮首消息的 timestamp 解析不出来时不带开始时刻（界面就不显示秒数）", () => {

@@ -321,9 +321,12 @@ function splitMessage(
   /** 这一轮里算「过程」的压缩块（见 `foldableCompactions`），其余留卡外。 */
   foldCompactions: ReadonlySet<MessageBlock>,
   /**
-   * 这一轮还在跑：留卡外的压缩块**先不生成行**（见下面 forEach 里的注释）。
+   * 这一段真的开口了（这一轮还在跑、且段起点之后已经有助手消息）：留卡外的
+   * 压缩块**先不生成行**（见下面 forEach 里的注释）。被唤醒的那一秒里
+   * `isStreaming` 已经挂起、模型还没开口，此时不算 —— 上一段尾部的压缩块不能
+   * 在结算之后又消失一次。
    */
-  liveTurn: boolean,
+  liveWriting: boolean,
 ): Segment[] {
   const segments: Segment[] = [];
   let current: {
@@ -345,13 +348,17 @@ function splitMessage(
     current = null;
   };
   (message.blocks ?? []).forEach((block, index) => {
-    // 这一轮还在跑时，**留卡外的压缩块先不占行**：自动压缩发生在两次请求之间，
+    // 这一段还在写时，**留卡外的压缩块先不占行**：自动压缩发生在两次请求之间，
     // 模型接着往下干，它下一块（思考 / 工具）一到就按形状算过程、被吸进这张卡里。
     // 先露一行「对话已压缩」再收进卡，用户看到的就是「压缩块闪一下就没了」（真机
     // 报障）。而这一轮跑着的时候不会发生手动 `/compact`，所以
     // 布局没定死的这几秒里干脆不显示；落地形态在下面的分岔里定：后面有过程块 ⇒
     // 卡内的一段，直到这一轮结束都没有 ⇒ 结算那一帧自成一行留在卡外。
-    if (liveTurn && block.type === "compact" && !foldCompactions.has(block)) {
+    if (
+      liveWriting &&
+      block.type === "compact" &&
+      !foldCompactions.has(block)
+    ) {
       return;
     }
     const role = blockRole(message, block, foldCompactions.has(block));
@@ -739,6 +746,13 @@ export function buildFocusItems(
     // 进行态卡头的时长只属于这一段：唤醒过就只算唤醒之后（唤醒前那段与等待的
     // 空档都不算）。
     const liveRun = liveTurn ? segmentOfRun(run, liveSegmentStartedAt) : run;
+    // 这一段**真的开口了**才算「还在跑」。宿主先推 `isStreaming`（新一轮开始）、
+    // 模型约一秒后才出第一块：这一秒里 `run` 还是上一段那批消息，只按 `liveTurn`
+    // 标进行态就会让上一段那张结算过的卡先变回进行态（卡头从「N 次工具调用」切回
+    // 最后一个工具），等新块落地再变一次 —— 用户看到的就是「已完结的卡又动了一下，
+    // 一秒后才出现新卡」（2026-12-17 报障）。`liveRun` 为空正是「段起点之后还没有
+    // 助手消息」，此时卡停在结算态：结算过就不再变。
+    const liveWriting = liveTurn && liveRun.length > 0;
 
     // 压缩块算不算过程按这一轮的形状算，不看 `liveTurn`（见 `foldableCompactions`）。
     const foldCompactions = foldableCompactions(run);
@@ -749,7 +763,7 @@ export function buildFocusItems(
           runMessage,
           startIndex + offset,
           foldCompactions,
-          liveTurn,
+          liveWriting,
         ),
       ),
     );
@@ -792,7 +806,7 @@ export function buildFocusItems(
       foldEntries.length > 0
         ? foldKeyOf(foldEntries[foldEntries.length - 1].segments)
         : undefined;
-    if (isCompacting && liveTurn && lastFoldKey) {
+    if (isCompacting && liveWriting && lastFoldKey) {
       compactionFoldKey = lastFoldKey;
     }
 
@@ -823,7 +837,7 @@ export function buildFocusItems(
           recordRow(messageIndex, items.length);
         }
       }
-      const live = isLastFold && liveTurn;
+      const live = isLastFold && liveWriting;
       const foldItem: FocusFoldItem = {
         kind: "fold",
         key: foldKey,
