@@ -529,9 +529,15 @@ export const DiffPane: React.FC<DiffPaneProps> = ({
             路径必须先按**仓库 toplevel** 解成绝对路径：`file.path` 是仓库相对，
             而收方默认按会话 cwd 拼 —— 那个 cwd 会被 bash 里的 `cd` 挪走，也可能
             本身就是仓库子目录（monorepo 里把子包当项目打开），两种都会拼出不存在
-            的路径。回包带的 `root` 才是这个基（老宿主没有时退到本面板的数据根）。 */}
+            的路径。回包带的 `root` 才是这个基（老宿主没有时退到本面板的数据根）。
+
+            气泡必须 `portal`：这颗按钮的包裹层（`.diff-file-header-row >
+            .tooltip-container`）靠 `transform: translateY(-50%)` 在行内垂直居中，
+            而 `transform` 会给 `position: fixed` 的气泡换一个包含块——不开 portal
+            时气泡按那一层算 left/top，落到视口外（实测 x=1996，视口宽 1280），
+            hover 上去什么都看不到。 */}
           {onOpenFile && file.status !== "deleted" && (
-            <Tooltip text="打开文件" position="bottom">
+            <Tooltip text="打开文件" position="bottom" portal>
               <button
                 type="button"
                 className="diff-file-open"

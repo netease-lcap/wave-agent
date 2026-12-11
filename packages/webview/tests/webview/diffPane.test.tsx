@@ -1,5 +1,12 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, fireEvent, screen, within } from "@testing-library/react";
+import {
+  act,
+  render,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import React from "react";
 import { DiffPane } from "../../src/components/DiffPane";
 import { formatCodeComment } from "../../src/utils/codeComment";
@@ -401,6 +408,27 @@ describe("DiffPane", () => {
       fireEvent.click(openButton("modified") as HTMLElement);
 
       expect(onOpenFile).toHaveBeenCalledWith("/repo/src/a.ts");
+    });
+
+    it("portals the label bubble out of the transformed wrapper", async () => {
+      renderPane({ onOpenFile: () => {} });
+      sendDiffResult([makeFile()]);
+      const wrap = (openButton("modified") as HTMLElement).closest(
+        ".tooltip-container",
+      ) as HTMLElement;
+
+      await act(async () => {
+        fireEvent.mouseEnter(wrap);
+      });
+
+      await waitFor(() => {
+        const bubble = document.querySelector(".tooltip-box.visible");
+        expect(bubble).toHaveTextContent("打开文件");
+        // 包裹层靠 translateY(-50%) 垂直居中，而 transform 会给 position: fixed 的
+        // 气泡换一个包含块——不开 portal 时气泡按那一层算 left/top，落到视口外
+        // （实测 x=1996、视口宽 1280），hover 上去什么都看不到。
+        expect(bubble?.parentElement).toBe(document.body);
+      });
     });
 
     it("omits the entry when the host has nowhere to open the file", () => {
