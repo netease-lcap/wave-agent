@@ -1165,6 +1165,28 @@ describe("DiffPane", () => {
       expect(screen.queryByTestId("code-comment-menu")).toBeNull();
     });
 
+    it("opens the comment box straight from the hover ＋ on a line", () => {
+      renderPane({ onAddComment: vi.fn() });
+      sendDiffResult([makeFile()]);
+      // 场景 6：悬停行首那颗 ＋ 直接开评论框，不经过菜单。
+      fireEvent.click(screen.getByTestId("diff-line-add-1"));
+      expect(screen.getByTestId("line-comment-box")).toBeInTheDocument();
+      expect(screen.queryByTestId("code-comment-menu")).toBeNull();
+    });
+
+    it("gives each column of a side-by-side row its own hover ＋", () => {
+      const { container } = renderPane({ onAddComment: vi.fn() });
+      sendDiffResult([makeFile()]);
+      fireEvent.click(screen.getByTestId("diff-view-split"));
+      const row = container.querySelector(".diff-split-row") as HTMLElement;
+      expect(row.querySelectorAll(".line-comment-add")).toHaveLength(2);
+      // 右列（新增行）那颗打在自己那一行上，评论框仍跨两列。
+      fireEvent.click(screen.getByTestId("diff-line-add-3"));
+      expect(
+        screen.getByTestId("line-comment-box").closest(".diff-split-row"),
+      ).not.toBeNull();
+    });
+
     it("resolves each side of a pair to its own line, prefix and text", () => {
       const onAddComment = vi.fn();
       renderPane({ onAddComment });

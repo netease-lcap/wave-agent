@@ -13,7 +13,8 @@ export interface CodeComment {
   path?: string;
   /** Diff pane: the hunk line's prefix (`+` / `-` / a space for context). */
   prefix?: string;
-  /** First commented line (1-based). Absent for markdown block comments. */
+  /** First commented line (1-based). Absent when the comment carries no line at
+   *  all — the diff pane quotes the line content instead of numbering it. */
   from?: number;
   /** Last commented line; equal to `from` for a single-line comment. */
   to?: number;
@@ -28,7 +29,8 @@ export const COMMENT_TEXT_LIMIT = 30;
 
 /**
  * Location part of a comment: `第 12 行`, `第 12–15 行` (an en dash, matching
- * the spec's wording) or nothing when the comment has no line (markdown block).
+ * the spec's wording) or nothing when the comment has no line at all (the diff
+ * pane's comments quote the content only).
  */
 export function commentLocationLabel(from?: number, to?: number): string {
   if (from === undefined) return "";

@@ -39,6 +39,10 @@ export interface ReadOnlyCodeViewRef {
   setCommentBox(line: number | null): void;
   getScrollTop(): number;
   setScrollTop(top: number): void;
+  /** The line under a viewport Y, or null — the hover ＋ anchors to it. */
+  lineAtClientY(
+    clientY: number,
+  ): { line: number; top: number; height: number } | null;
 }
 
 /**
@@ -140,6 +144,8 @@ export const ReadOnlyCodeView = forwardRef<
         handleRef.current?.setCommentBox(line),
       getScrollTop: () => handleRef.current?.getScrollTop() ?? 0,
       setScrollTop: (top: number) => handleRef.current?.setScrollTop(top),
+      lineAtClientY: (clientY: number) =>
+        handleRef.current?.lineAtClientY(clientY) ?? null,
     }),
     [],
   );

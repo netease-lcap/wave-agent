@@ -114,3 +114,23 @@ export const CopyContentIcon: React.FC<IconProps> = ({ className }) => (
     ))}
   </Box>
 );
+
+/** 查看源码 / 预览（markdown 档位切换）：一对尖括号。 */
+export const CodeIcon: React.FC<IconProps> = ({ className }) => (
+  <Box className={className}>
+    <path d="M5.6 4.4L2 8l3.6 3.6" {...STROKE} />
+    <path d="M10.4 4.4L14 8l-3.6 3.6" {...STROKE} />
+    <path d="M9.1 2.9L6.9 13.1" {...STROKE} />
+  </Box>
+);
+
+/** 查看源码 / 预览的另一档：眼睛。与 CodeIcon 同规格。 */
+export const EyeIcon: React.FC<IconProps> = ({ className }) => (
+  <Box className={className}>
+    <path
+      d="M8 4.3c3.4 0 5.7 3.7 5.7 3.7S11.4 11.7 8 11.7 2.3 8 2.3 8 4.6 4.3 8 4.3Z"
+      {...STROKE}
+    />
+    <circle cx={8} cy={8} r={2} {...STROKE} />
+  </Box>
+);

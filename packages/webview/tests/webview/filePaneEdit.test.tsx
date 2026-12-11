@@ -122,7 +122,7 @@ describe("FilePane 面板内编辑（spec desktop-file-panel.md）", () => {
     expect(screen.queryByTestId("file-pane-edit")).toBeNull();
     expect(screen.getByTestId("file-pane-edit-cancel")).toBeInTheDocument();
     expect(screen.getByTestId("file-pane-edit-save")).toBeInTheDocument();
-    // 只读正文整块被编辑器替换：行评论 / 块评论入口都不在了（场景 12）。
+    // 只读正文整块被编辑器替换：行评论入口不在了（场景 12）。
     expect(document.querySelector("[data-comment-unit]")).toBeNull();
     expect(screen.queryByTestId("file-pane-comment")).toBeNull();
   });

@@ -1,15 +1,20 @@
 /* Comment UI shared by the diff pane and the file pane: the box itself
-   (LineCommentBox.tsx), the entries that open it, and the markdown block button.
+   (LineCommentBox.tsx) and the entries that open it.
 
-   Neither code view parks a button in the gutter any more (spec「文件面板评论」
-   场景 1/2、「差异面板行评论」场景 1/2): the entries are a right-click menu and a
-   button that follows a text selection, so the line-number column can sit flush
-   against the left edge. `.line-comment-btn` survives for the markdown block
-   button only. */
+   Three entries, all of them on the line itself (spec「文件面板评论」场景 1/2/10、
+   「差异面板行评论」场景 1/2/6): the ＋ that a row reveals while hovered, a
+   right-click menu, and a button that follows a text selection. None of them is
+   laid out in the gutter — the ＋ floats over the gutters's left inset — so the
+   line-number column keeps its width and sits flush against the left edge. */
 
-/* Markdown block button: revealed by hovering a rendered block (the file pane
-   decides when it exists at all — see `.md-block-comment-btn`). */
-.line-comment-btn {
+/* Hover-revealed ＋ on a commentable line (spec「差异面板行评论」场景 6、
+   「文件面板评论」场景 10). 16×16 rounded square in the accent colour, like the
+   ＋ Claude's file viewer and diff pane put beside a line: it is a *floating*
+   square, so nothing is reserved for it — the line number and the +/- marker do
+   not move while the pointer travels across rows. Reveal, hide and the fact
+   that it is not clickable while invisible are all CSS; the row owns the
+   `:hover`. */
+.line-comment-add {
   position: absolute;
   left: 0;
   top: 50%;
@@ -19,28 +24,40 @@
   justify-content: center;
   width: 16px;
   height: 16px;
-  background: var(--vscode-editor-background, #1e1e1e);
+  padding: 0;
   border: none;
   border-radius: 4px;
-  padding: 0;
-  color: var(--vscode-textLink-foreground, #3794ff);
+  background: var(--cc-text-link, var(--vscode-textLink-foreground, #3794ff));
+  color: var(--vscode-editor-background, #1e1e1e);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
   cursor: pointer;
   opacity: 0;
+  pointer-events: none;
   transition: opacity 0.1s;
-  line-height: 1;
-  z-index: 1;
+  z-index: 2;
 }
 
-.line-comment-btn:hover {
-  background: var(--vscode-textLink-foreground, #3794ff);
-  color: var(--vscode-editor-background, #1e1e1e);
+.line-comment-add:hover {
+  background: var(--cc-text-link, var(--vscode-textLink-foreground, #3794ff));
+  filter: brightness(1.15);
 }
 
-/* Bump specificity to (0,3,0) so it beats the codicons.css baseline
-   `.codicon[class*="codicon-"]` (0,2,0) that otherwise pins icons to 16px. */
-.diff-line .line-comment-btn .codicon,
-.file-pane-line .line-comment-btn .codicon {
-  font-size: 9px;
+.diff-line:hover > .line-comment-add,
+.line-comment-add:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* The file pane draws the ＋ itself (CodeMirror owns the rows), so its
+   visibility is the panel's own state rather than a CSS `:hover`, and its
+   `top` already is the line's position — no self-centering to undo. */
+.line-comment-add.is-hovering {
+  opacity: 1;
+  pointer-events: auto;
+  transform: none;
 }
 
 /* The button that follows a text selection. Placed just under the end of the
@@ -123,49 +140,6 @@
    `position: absolute` + 行内 `left/top`，包裹层一旦有盒子就会变成按钮的包含块，
    坐标全部跑偏。提示的锚点由 `anchorRef` 直接取按钮的 rect，所以这里不需要盒。 */
 [data-host="desktop"] .code-comment-chip-tooltip {
-  display: contents;
-}
-
-/* ═══ markdown 块「评论这段」按钮 = 同一颗气泡（1029 评论第十六批，仅桌面端）═══
-   她指着 `i.codicon.codicon-add`（`button > i`）说「这个按钮改成一样的」⇒ 换成
-   与选区评论按钮同一套两态矢量 + 自绘提示；第十六批追加「尺寸也改成 40px」⇒ 盒与
-   图标都是 40×40（画板等比放大，气泡墨迹 9.2 → 23，与选区那颗同尺寸）。
-   `margin-top: -12px` 把气泡的垂直中心拉回原 16×16 盒子的中心（原盒 16 高 →
-   放大到 40，上缘本该多出来的 12px 抵消掉）；横向保持 `left: 1px` 不动，往左会让
-   气泡越出内容列被裁。
-   取色同链路：`currentColor` 走 `--cc-text-link`（浅 #2F5EDB / 深 #4DAAFC）。
-   base 的蓝底反色在桌面端取消。
-   回退：删掉本节 + FilePane.tsx 的 `MdBlockCommentButton` 分叉。 */
-[data-host="desktop"] .line-comment-btn.md-block-comment-btn {
-  width: 40px;
-  height: 40px;
-  margin-top: -12px;
-  background: transparent;
-  border-radius: 0;
-  color: var(--cc-text-link, #2f5edb);
-}
-[data-host="desktop"] .line-comment-btn.md-block-comment-btn:hover {
-  background: transparent;
-  color: var(--cc-text-link, #2f5edb);
-}
-[data-host="desktop"] .md-block-comment-icon {
-  display: block;
-  flex: 0 0 auto;
-  width: 40px;
-  height: 40px;
-}
-[data-host="desktop"] .md-block-comment-icon.is-hover,
-[data-host="desktop"]
-  .line-comment-btn.md-block-comment-btn:hover
-  .md-block-comment-icon.is-normal {
-  display: none;
-}
-[data-host="desktop"]
-  .line-comment-btn.md-block-comment-btn:hover
-  .md-block-comment-icon.is-hover {
-  display: block;
-}
-[data-host="desktop"] .md-block-comment-tooltip {
   display: contents;
 }
 

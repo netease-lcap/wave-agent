@@ -113,6 +113,19 @@ function gutterNumbers(root: ParentNode): string[] {
     .filter((text) => text !== "");
 }
 
+/** 悬停 ＋ 落在哪一行由 CodeMirror 报（lineAtClientY）；jsdom 里量不出真实行
+ *  高，这里把那一行钉住，让面板拿到一个确定的命中结果。必须在渲染之前装好。 */
+function stubHoveredLine(line: number, height = 20) {
+  const lib = window.WaveEditor!;
+  const original = lib.createReadOnlyCodeView.bind(lib);
+  vi.spyOn(lib, "createReadOnlyCodeView").mockImplementation(
+    (parent, options) => ({
+      ...original(parent, options),
+      lineAtClientY: () => ({ line, top: 0, height }),
+    }),
+  );
+}
+
 function renderPane(
   options: {
     fileView?: FileViewState | null;
@@ -122,6 +135,8 @@ function renderPane(
     vscode?: VsCodeApi;
     onOpenFileInPanel?: (path: string) => void;
     onAddComment?: (text: string) => void;
+    onMarkdownViewChange?: (view: "preview" | "source") => void;
+    markdownView?: "preview" | "source";
     treeRoot?: string;
     paneId?: string;
   } = {},
@@ -136,6 +151,8 @@ function renderPane(
     vscode: options.vscode,
     onOpenFileInPanel: options.onOpenFileInPanel,
     onAddComment: options.onAddComment,
+    onMarkdownViewChange: options.onMarkdownViewChange,
+    markdownView: options.markdownView,
     treeRoot: options.treeRoot,
     paneId: options.paneId,
   };
@@ -488,9 +505,9 @@ describe("FilePane", () => {
         "2",
       );
       expect(screen.queryByTestId("file-pane-line-3")).not.toBeInTheDocument();
-      // The old hover "+" is gone: the entries are the context menu and the
-      // selection chip (spec 场景 1/2).
-      expect(screen.queryByTestId("line-comment-add-1")).toBeNull();
+      // No pointer over the code yet, so no hover ＋ either (spec 场景 10): the
+      // button is the third entry on top of the menu and the selection chip.
+      expect(screen.queryByTestId("file-pane-line-add")).toBeNull();
 
       openCommentMenuAt("file-pane-line-2");
       expect(screen.getByTestId("code-comment-menu-add")).toHaveTextContent(
@@ -657,88 +674,155 @@ describe("FilePane", () => {
       );
     });
 
-    // Markdown has no line numbers once rendered, so the same interaction is
-    // anchored to a block instead (spec「文件面板评论」场景 8).
-    describe("markdown block comments", () => {
+    // 渲染后的 markdown 没有行号，所以行评论入口只在切到源码档时出现（spec
+    // 「文件面板 markdown 预览与源码切换」）。
+    describe("markdown 预览与源码切换", () => {
       const mdView = (content: string) =>
         makeFileView({ path: "/work/a/README.md", content });
 
-      it("offers no block button without a comment sink", () => {
-        const { container } = renderPane({ fileView: mdView("# 标题\n") });
-        fireEvent.mouseOver(container.querySelector(".file-pane-markdown h1")!);
-        expect(
-          screen.queryByTestId("md-block-comment-add"),
-        ).not.toBeInTheDocument();
-      });
-
-      it("appends the comment with the path and the block text, no line number", () => {
-        const onAddComment = vi.fn();
+      it("shows the rendered preview by default and reports the switch", () => {
+        const onMarkdownViewChange = vi.fn();
         const { container } = renderPane({
-          fileView: mdView("# 标题\n\n正文段落\n"),
-          workdir: "/work/a",
-          onAddComment,
-        });
-        // No line view at all: a markdown file renders to HTML.
-        expect(container.querySelector("[data-comment-unit]")).toBeNull();
-
-        fireEvent.mouseOver(container.querySelector(".file-pane-markdown h1")!);
-        fireEvent.click(screen.getByTestId("md-block-comment-add"));
-        expect(
-          screen
-            .getByTestId("line-comment-box")
-            .querySelector(".line-comment-box-tag"),
-        ).toHaveTextContent("README.md");
-        fireEvent.change(screen.getByTestId("line-comment-input"), {
-          target: { value: "这段要改" },
-        });
-        fireEvent.click(screen.getByTestId("line-comment-submit"));
-        expect(onAddComment).toHaveBeenCalledWith(
-          "**代码评论** · README.md\n「标题」\n\n这段要改",
-        );
-        // Submitted → box gone, nothing kept in the pane (same as line comments).
-        expect(
-          screen.queryByTestId("line-comment-box"),
-        ).not.toBeInTheDocument();
-      });
-
-      it("anchors a nested block to its outermost container", () => {
-        const onAddComment = vi.fn();
-        const { container } = renderPane({
-          fileView: mdView("- 第一段\n\n  第二段\n"),
-          workdir: "/work/a",
-          onAddComment,
-        });
-        const inner = container.querySelectorAll(".file-pane-markdown li p");
-        expect(inner).toHaveLength(2);
-        fireEvent.mouseOver(inner[1]);
-        fireEvent.click(screen.getByTestId("md-block-comment-add"));
-        fireEvent.change(screen.getByTestId("line-comment-input"), {
-          target: { value: "合并这两段" },
-        });
-        fireEvent.click(screen.getByTestId("line-comment-submit"));
-        // Both paragraphs belong to the hovered list item, not to the inner p.
-        expect(onAddComment).toHaveBeenCalledWith(
-          "**代码评论** · README.md\n「第一段 第二段」\n\n合并这两段",
-        );
-      });
-
-      it("discards the open block box when the panel switches files", () => {
-        const { container, rerenderWith } = renderPane({
           fileView: mdView("# 标题\n"),
-          onAddComment: vi.fn(),
+          onMarkdownViewChange,
         });
-        fireEvent.mouseOver(container.querySelector(".file-pane-markdown h1")!);
-        fireEvent.click(screen.getByTestId("md-block-comment-add"));
-        fireEvent.change(screen.getByTestId("line-comment-input"), {
-          target: { value: "半截草稿" },
-        });
-        rerenderWith(
-          makeFileView({ path: "/work/a/OTHER.md", content: "## 别的\n" }),
-        );
-        expect(
-          screen.queryByTestId("line-comment-box"),
-        ).not.toBeInTheDocument();
+        expect(container.querySelector(".file-pane-markdown")).not.toBeNull();
+        // 预览态没有行号：查找与行评论入口都不出现。
+        expect(screen.queryByTestId("file-pane-find-trigger")).toBeNull();
+        expect(screen.queryByTestId("file-pane-comment")).toBeNull();
+
+        fireEvent.click(screen.getByTestId("file-pane-markdown-view"));
+        expect(onMarkdownViewChange).toHaveBeenCalledWith("source");
       });
+
+      it("shows the source text with the line entries when the tab is on source", async () => {
+        const onMarkdownViewChange = vi.fn();
+        const { container } = renderPane({
+          fileView: mdView("# 标题\n正文\n"),
+          markdownView: "source",
+          onMarkdownViewChange,
+        });
+        expect(container.querySelector(".file-pane-markdown")).toBeNull();
+        expect(
+          await screen.findByTestId("file-pane-line-1"),
+        ).toBeInTheDocument();
+        expect(
+          screen.getByTestId("file-pane-find-trigger"),
+        ).toBeInTheDocument();
+
+        fireEvent.click(screen.getByTestId("file-pane-markdown-view"));
+        expect(onMarkdownViewChange).toHaveBeenCalledWith("preview");
+      });
+
+      it("closes the open comment box when the face changes", async () => {
+        renderPane({
+          fileView: mdView("# 标题\n正文\n"),
+          markdownView: "source",
+          onAddComment: vi.fn(),
+          onMarkdownViewChange: vi.fn(),
+        });
+        await screen.findByTestId("file-pane-line-2");
+        openCommentAt("file-pane-line-2");
+        expect(screen.getByTestId("line-comment-box")).toBeInTheDocument();
+
+        fireEvent.click(screen.getByTestId("file-pane-markdown-view"));
+        expect(screen.queryByTestId("line-comment-box")).toBeNull();
+      });
+
+      it("hides the switch while editing the source", () => {
+        renderPane({
+          fileView: makeFileView({
+            path: "/work/a/README.md",
+            content: "# 标题\n",
+            draft: "# 标题\n",
+            editable: true,
+          }),
+          onMarkdownViewChange: vi.fn(),
+        });
+        expect(screen.queryByTestId("file-pane-markdown-view")).toBeNull();
+      });
+    });
+
+    it("opens the comment box straight from the hover ＋ on a line", async () => {
+      const onAddComment = vi.fn();
+      // jsdom 里 CodeMirror 量不出真实行高，直接钉住它该报的那一行。
+      stubHoveredLine(2);
+      const { container } = renderPane({
+        fileView: makeFileView({ content: "a\nb\n" }),
+        workdir: "/work/a",
+        onAddComment,
+      });
+      await screen.findByTestId("file-pane-line-2");
+      fireEvent.mouseMove(container.querySelector(".file-pane-code")!, {
+        clientY: 10,
+      });
+      fireEvent.click(screen.getByTestId("file-pane-line-add"));
+      // The ＋ is the entry itself: no menu in between.
+      expect(screen.queryByTestId("code-comment-menu")).toBeNull();
+      fireEvent.change(screen.getByTestId("line-comment-input"), {
+        target: { value: "这里" },
+      });
+      fireEvent.click(screen.getByTestId("line-comment-submit"));
+      expect(onAddComment).toHaveBeenCalledWith(
+        "**代码评论** · src/app.ts\n第 2 行「b」\n\n这里",
+      );
+    });
+
+    it("takes the hover ＋ away when the pointer leaves the code", async () => {
+      stubHoveredLine(2);
+      const { container } = renderPane({
+        fileView: makeFileView({ content: "a\nb\n" }),
+        onAddComment: vi.fn(),
+      });
+      await screen.findByTestId("file-pane-line-2");
+      const code = container.querySelector(".file-pane-code")!;
+      fireEvent.mouseMove(code, { clientY: 10 });
+      expect(screen.getByTestId("file-pane-line-add")).toBeInTheDocument();
+
+      fireEvent.mouseLeave(code);
+      expect(screen.queryByTestId("file-pane-line-add")).toBeNull();
+    });
+
+    it("keeps the draft when the ＋ of the line already being commented is clicked again", async () => {
+      // The pointer inside the open box still resolves to the commented line, so
+      // the ＋ floats beside the box. Clicking it re-activates the box instead of
+      // starting over — the draft is the user's own typing (CC's openDraft is
+      // idempotent the same way).
+      stubHoveredLine(2);
+      const { container } = renderPane({
+        fileView: makeFileView({ content: "a\nb\n" }),
+        onAddComment: vi.fn(),
+      });
+      await screen.findByTestId("file-pane-line-2");
+      const code = container.querySelector(".file-pane-code")!;
+      fireEvent.mouseMove(code, { clientY: 10 });
+      fireEvent.click(screen.getByTestId("file-pane-line-add"));
+      fireEvent.change(screen.getByTestId("line-comment-input"), {
+        target: { value: "写着呢" },
+      });
+
+      fireEvent.mouseMove(code, { clientY: 10 });
+      fireEvent.click(screen.getByTestId("file-pane-line-add"));
+      expect(screen.getByTestId("line-comment-input")).toHaveValue("写着呢");
+    });
+
+    it("drops the hover ＋ when the content is refreshed under the pointer", async () => {
+      // The refreshed content rebuilds the code surface without a scroll event,
+      // so the ＋ would otherwise keep the pixel offset of the text it no longer
+      // covers (spec 场景 10：内容变了按钮也不能留着)。
+      stubHoveredLine(2);
+      const { container, rerenderWith } = renderPane({
+        fileView: makeFileView({ content: "a\nb\nc\n" }),
+        onAddComment: vi.fn(),
+      });
+      await screen.findByTestId("file-pane-line-2");
+      fireEvent.mouseMove(container.querySelector(".file-pane-code")!, {
+        clientY: 10,
+      });
+      expect(screen.getByTestId("file-pane-line-add")).toBeInTheDocument();
+
+      rerenderWith(makeFileView({ content: "a\nb\nc\nd\n" }));
+      expect(screen.queryByTestId("file-pane-line-add")).toBeNull();
     });
 
     it("offers no comment button on images", () => {
