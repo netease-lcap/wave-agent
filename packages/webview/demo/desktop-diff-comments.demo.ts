@@ -141,18 +141,19 @@ test.describe("Desktop Diff Pane Screenshots", () => {
 
     // ── 2. Right-click an added line → 「添加评论」 ─────────────────
     // The line `+  const handleSubmit = (e: React.FormEvent) => {` is new line
-    // 14 (the hunk starts at new line 12). Commenting is a gesture, not a
-    // hover-revealed "+" in a reserved gutter (spec desktop-diff-panel.md
-    // 「差异面板行评论」): right click a line for a one-item menu, or select
-    // several lines and take the button that follows the selection — which is
-    // what lets line numbers sit flush against the left edge.
+    // 14 (the hunk starts at new line 12). Commenting has three entries
+    // (spec desktop-diff-panel.md「差异面板行评论」): hovering a line floats a ＋
+    // left of the gutter (it does not reserve a column, so the numbers stay
+    // flush against the edge), right-clicking a line gives a one-item menu,
+    // and selecting several lines floats a button under the selection. This
+    // shot takes the menu path.
     // Picked by text: `diff-line-<n>` indexes the hunk's raw lines, and the
     // rendered line also carries the old side, so the number alone is not the
     // identity here.
-    await webviewPage
+    const targetLine = webviewPage
       .locator(".diff-line-added")
-      .filter({ hasText: "const handleSubmit = (e: React.FormEvent)" })
-      .click({ button: "right" });
+      .filter({ hasText: "const handleSubmit = (e: React.FormEvent)" });
+    await targetLine.click({ button: "right" });
     await webviewPage.getByTestId("code-comment-menu-add").click();
     await webviewPage
       .getByTestId("line-comment-box")

@@ -243,9 +243,11 @@ test.describe("Desktop file pane screenshots", () => {
       "../../docs/public/screenshots/desktop-file-comment-input.webp",
     );
 
-    // ── Markdown block comment ─────────────────────────────────────────
-    // A rendered markdown file has no line numbers, so the same interaction
-    // anchors to a block instead (spec desktop-file-panel.md「文件面板评论」场景 8).
+    // ── Markdown: preview ⇄ source ─────────────────────────────────────
+    // A rendered markdown file has no line numbers, so it carries no comment
+    // entries of its own: the toolbar switch shows the source, and there the
+    // same hover ＋ / right-click / selection entries as any other text file
+    // apply (spec desktop-file-panel.md「文件面板 markdown 预览与源码切换」).
     // Open README.md the same way as the code file above — its tool path — and
     // answer with the path the panel asked for: it resolves the tool's relative
     // path to an absolute one before asking the host (the host stats by its own
@@ -264,11 +266,18 @@ test.describe("Desktop file pane screenshots", () => {
       .first()
       .waitFor({ state: "visible" });
 
-    // The button only exists while a block is hovered, so hover first and click
+    await webviewPage.getByTestId("file-pane-markdown-view").click();
+    // Two file tabs are open by now, so pick the line by its text rather than
+    // by number: `pnpm install` is the 8th source line of README.md.
+    const installLine = webviewPage
+      .locator(".cm-line")
+      .filter({ hasText: "pnpm install" });
+    await installLine.waitFor({ state: "visible" });
+    // The ＋ only exists while a line is hovered, so hover first and click
     // after — Playwright's auto-hover cannot reveal an element that is not in
     // the DOM yet.
-    await webviewPage.locator(".file-pane-markdown h2").first().hover();
-    await webviewPage.getByTestId("md-block-comment-add").click();
+    await installLine.hover();
+    await webviewPage.getByTestId("file-pane-line-add").click();
     await webviewPage
       .getByTestId("line-comment-box")
       .waitFor({ state: "visible" });
@@ -280,9 +289,8 @@ test.describe("Desktop file pane screenshots", () => {
       "../../docs/public/screenshots/desktop-file-md-comment.webp",
     );
 
-    // Same no-trace semantics as line comments: the quote is the block's text,
-    // there is no line number, and the box pushes the rest of the document down
-    // rather than covering it.
+    // Same no-trace semantics as line comments: the quote is the commented line,
+    // and the box pushes the rest of the document down rather than covering it.
     await webviewPage.getByTestId("line-comment-submit").click();
   });
 

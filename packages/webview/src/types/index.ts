@@ -1043,6 +1043,10 @@ export interface OpenFileTab {
    *  and says so — silently dropping it would look like the user's own close
    *  (tab story scenario 13). */
   deleted?: boolean;
+  /** markdown files only: rendered preview (default) or source text. Kept on the
+   *  tab so switching away and back — and the host re-reading the file — never
+   *  flips it (spec desktop-file-panel.md「文件面板 markdown 预览与源码切换」). */
+  markdownView?: "preview" | "source";
 }
 
 /**

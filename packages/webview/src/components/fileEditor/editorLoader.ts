@@ -46,6 +46,15 @@ export interface ReadOnlyCodeViewHandle {
   setHits(hits: ReadOnlyHit[]): void;
   setCommentBox(line: number | null): void;
   scrollToLine(line: number): void;
+  /**
+   * The line under a viewport Y — what the hover ＋ anchors to. `top`/`height`
+   * are viewport coordinates, so the panel can place the button beside that
+   * line without a second measurement. Null when the Y falls in a gap between
+   * line blocks (padding above the first line, below the last one).
+   */
+  lineAtClientY(
+    clientY: number,
+  ): { line: number; top: number; height: number } | null;
   getScrollTop(): number;
   setScrollTop(top: number): void;
   readonly scrollElement: HTMLElement;

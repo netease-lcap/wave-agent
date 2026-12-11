@@ -105,6 +105,32 @@ export const DiffFileRows: React.FC<DiffFileRowsProps> = ({
   };
 
   /**
+   * The hover-revealed ＋ on every commentable line (spec「差异面板行评论」场景 6).
+   * Always rendered, revealed by the row's own `:hover` in CSS: a floating 16px
+   * square over the gutter's left inset, so the line number and the +/- marker
+   * keep their place and nothing is reserved while the pointer is elsewhere.
+   * Its mousedown is swallowed so pressing it mid-drag does not steal the text
+   * selection the chip needs.
+   */
+  const addButton = (index: number) => (
+    <button
+      type="button"
+      // Rendered for every row but revealed on hover, so it must stay out of the
+      // Tab order: a 500-line diff would otherwise be 500 focus stops. The
+      // keyboard entry is the right-click menu (CC does the same — its ＋ is not
+      // in the document at all until the pointer reveals it).
+      tabIndex={-1}
+      className="line-comment-add"
+      data-testid={`diff-line-add-${index}`}
+      aria-label={labelOf({ from: index, to: index })}
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={() => openComment({ from: index, to: index })}
+    >
+      <span aria-hidden="true">+</span>
+    </button>
+  );
+
+  /**
    * Content for both sides of a row. A pair is split ONCE here and the two
    * halves are distributed to the sides — that is what keeps the unified and
    * the side-by-side views showing identical highlights.
@@ -160,6 +186,7 @@ export const DiffFileRows: React.FC<DiffFileRowsProps> = ({
           data-comment-unit={side.index}
           data-testid={`diff-line-${side.index}`}
         >
+          {addButton(side.index)}
           <span className="diff-line-number">{side.line ?? ""}</span>
           <span className="diff-prefix">{prefix}</span>
           <span className="diff-content">{content}</span>
@@ -221,6 +248,7 @@ export const DiffFileRows: React.FC<DiffFileRowsProps> = ({
           data-comment-unit={side.index}
           data-testid={`diff-line-${side.index}`}
         >
+          {addButton(side.index)}
           <span className="diff-line-number">{side.line ?? ""}</span>
           <span className="diff-prefix">{prefix}</span>
           <span className="diff-content">{content}</span>

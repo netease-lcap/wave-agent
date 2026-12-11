@@ -26,7 +26,6 @@ import { useHostMessage } from "../utils/useHostMessage";
 import { ancestorsWithin, isUnder } from "../utils/fileTreePaths";
 import { isDesktopHost } from "../utils/platform";
 import { CodeCommentEntry } from "./CodeCommentEntry";
-import { CommentChipIcon } from "./CommentChipIcon";
 import { FileEditor } from "./fileEditor/FileEditor";
 import { loadEditorLib } from "./fileEditor/editorLoader";
 import {
@@ -34,9 +33,11 @@ import {
   type ReadOnlyCodeViewRef,
 } from "./fileEditor/ReadOnlyCodeView";
 import {
+  CodeIcon,
   CommentIcon,
   CopyContentIcon,
   CopyPathIcon,
+  EyeIcon,
   RevealInTreeIcon,
   TreeToggleIcon,
 } from "./FilePaneToolbarIcons";
@@ -203,102 +204,6 @@ fileMarkdownRenderer.code = (code: string, infostring: string | undefined) => {
 };
 
 /**
- * Class marked on every commentable block of a rendered markdown file. Only the
- * file panel asks for it (via `annotateBlocks`); PlanPane and the message list
- * keep the plain render, so nothing else gains hover targets.
- */
-export const MD_COMMENT_BLOCK_CLASS = "md-comment-block";
-
-/**
- * Block-level nodes a markdown comment can anchor to (spec
- * `desktop-file-panel.md`「文件面板评论」场景 8): the outermost of these wins, so a
- * paragraph inside a list item resolves to the list item and a heading inside a
- * quote resolves to the quote. Containers (`ul` / `table` / `tbody` / `tr`) are
- * deliberately left out — nobody points at "the list", they point at an item.
- */
-const MD_COMMENT_BLOCK_SELECTOR = "p,h1,h2,h3,h4,h5,h6,blockquote,li,pre,td,th";
-
-/**
- * Tag commentable blocks in the *sanitized* html. Sanitization has to come
- * first: this is a pure DOM pass on already-clean markup (and DOMPurify would
- * strip a `data-` anchor anyway, since data attributes are not allow-listed
- * here). The class itself is allow-listed, so nothing new becomes injectable.
- */
-const annotateMarkdownBlocks = (html: string): string => {
-  if (typeof DOMParser === "undefined") return html;
-  const doc = new DOMParser().parseFromString(html, "text/html");
-  doc.body.querySelectorAll(MD_COMMENT_BLOCK_SELECTOR).forEach((el) => {
-    el.classList.add(MD_COMMENT_BLOCK_CLASS);
-  });
-  return doc.body.innerHTML;
-};
-
-/**
- * Tags whose text has to be kept apart when a block's text becomes a quote —
- * without this, two paragraphs inside one list item read as one run-on word.
- * Inline elements (code, strong, a) are left alone so their text stays glued
- * to the sentence around it.
- */
-const BLOCK_LEVEL_TAGS = new Set([
-  "P",
-  "H1",
-  "H2",
-  "H3",
-  "H4",
-  "H5",
-  "H6",
-  "LI",
-  "UL",
-  "OL",
-  "PRE",
-  "BLOCKQUOTE",
-  "TD",
-  "TH",
-  "TR",
-  "TABLE",
-  "THEAD",
-  "TBODY",
-]);
-
-/**
- * Whether a pointer that resolved to *no* block still belongs to the anchored
- * one. The comment button sits in the padding left of every block
- * (`.file-pane-markdown`'s 16px), so the pointer has to cross a strip with no
- * block under it — and then land on the button itself — before it can be
- * clicked. Reading that strip as "no hover" unmounted the button mid-move,
- * which made it physically unclickable. The check is the block's own row, so the
- * anchor still drops as soon as the pointer leaves the block vertically.
- */
-const gutterKeepsMarkdownAnchor = (
-  block: HTMLElement,
-  pointer: { clientX: number; clientY: number },
-): boolean => {
-  const rect = block.getBoundingClientRect();
-  return (
-    pointer.clientY >= rect.top &&
-    pointer.clientY <= rect.bottom &&
-    pointer.clientX <= rect.left
-  );
-};
-
-/** The text a markdown block contributes to the appended comment quote. */
-const blockQuoteText = (el: HTMLElement): string => {
-  const parts: string[] = [];
-  el.childNodes.forEach((node) => {
-    const text = node.textContent ?? "";
-    if (
-      node.nodeType === 1 &&
-      BLOCK_LEVEL_TAGS.has((node as HTMLElement).tagName)
-    ) {
-      parts.push(` ${text} `);
-    } else {
-      parts.push(text);
-    }
-  });
-  return parts.join("").replace(/\s+/g, " ").trim();
-};
-
-/**
  * 一份**没有 markdown 结构**的文件（代码、日志、配置）→ 高亮后的内层 HTML。
  *
  * 文件面板自己逐行 split（查找跳行要高亮后的行边界），预览弹层只要一段能滚的
@@ -325,17 +230,13 @@ export const renderCodeHighlight = (
 };
 
 /** Shared markdown renderer (marked → hljs → DOMPurify). Reused by PlanPane. */
-export const renderFileMarkdown = (
-  content: string,
-  options?: { annotateBlocks?: boolean },
-): string => {
+export const renderFileMarkdown = (content: string): string => {
   const raw = marked.parse(content, {
     gfm: true,
     breaks: true,
     renderer: fileMarkdownRenderer,
   });
-  const clean = sanitizeFileMarkdown(typeof raw === "string" ? raw : content);
-  return options?.annotateBlocks ? annotateMarkdownBlocks(clean) : clean;
+  return sanitizeFileMarkdown(typeof raw === "string" ? raw : content);
 };
 
 /** Per-file find-bar state (spec「文件面板内查找与跳行」). */
@@ -410,60 +311,14 @@ export interface FilePaneProps {
   /** 磁盘已被改动后用户选择「重新加载」：丢弃草稿并重读。 */
   onReloadDraft?: () => void;
 
+  // ---- markdown 预览/源码切换（spec「文件面板 markdown 预览与源码切换」）-----
+  /** 切档。档位由宿主存在 tab 上（OpenFileTab.markdownView），面板只读它。 */
+  onMarkdownViewChange?: (view: "preview" | "source") => void;
+
   // ---- 轻提示（spec desktop-file-panel.md 场景 8「复制路径」）----------------
   /** 走窗口级的全局 toast（桌面端顶部居中提示）。缺省时面板只做复制、不弹提示。 */
   onToast?: (message: string, kind?: ToastKind) => void;
 }
-
-/**
- * markdown 块的「评论这段」按钮（1029 评论第十六批）。
- *
- * 她指着 `i.codicon.codicon-add`（`button > i`）说「这个按钮改成一样的」——
- * 即和选区那颗评论气泡同一套：设计源的两态矢量（评论normal / 评论hover）+
- * 桌面端自绘 Tooltip。插件端继续用 codicon-add + 原生 title。
- * 尺寸沿用按钮原盒 16×16（图标等比缩到 16），不改这个浮在块左缘的小按钮的
- * 几何；取色与气泡一致，悬停面走 `currentColor`（`--cc-text-link` 两档）。
- */
-const MdBlockCommentButton: React.FC<{
-  top: number;
-  desktop: boolean;
-  buttonRef: React.RefObject<HTMLButtonElement>;
-  onClick: () => void;
-}> = ({ top, desktop, buttonRef, onClick }) => {
-  const button = (
-    <button
-      ref={buttonRef}
-      className="line-comment-btn md-block-comment-btn"
-      style={{ top }}
-      // 桌面端交给 Tooltip，留住 title 会双弹（原生 + 自绘）。
-      title={desktop ? undefined : "评论这段"}
-      aria-label="评论这段"
-      data-testid="md-block-comment-add"
-      onClick={onClick}
-    >
-      {desktop ? (
-        <>
-          <CommentChipIcon className="md-block-comment-icon is-normal" />
-          <CommentChipIcon hover className="md-block-comment-icon is-hover" />
-        </>
-      ) : (
-        <i className="codicon codicon-add" />
-      )}
-    </button>
-  );
-  return desktop ? (
-    <Tooltip
-      text="评论这段"
-      position="top"
-      className="md-block-comment-tooltip"
-      anchorRef={buttonRef}
-    >
-      {button}
-    </Tooltip>
-  ) : (
-    button
-  );
-};
 
 /**
  * Desktop file panel: the session's directory tree on the left and a read-only
@@ -496,6 +351,7 @@ export const FilePane: React.FC<FilePaneProps> = ({
   onSaveDraft,
   onCancelEdit,
   onReloadDraft,
+  onMarkdownViewChange,
   onToast,
 }) => {
   // PaneShell's body (the whole layout) and the code surface's imperative
@@ -869,6 +725,12 @@ export const FilePane: React.FC<FilePaneProps> = ({
   );
   const isLocal = fileView?.host === "local";
   const markdown = fileView?.content ? isMarkdownPath(fileView.path) : false;
+  // markdown 的显示档位：默认渲染预览；切到源码就用普通代码视图（行号、查找、
+  // 三种行评论入口都在）。档位存在 tab 上，所以切 tab 再切回来、宿主重读同一份
+  // 文件都不会翻档。
+  const markdownSource = markdown && activeFile?.markdownView === "source";
+  /** 正文是不是该走代码视图（代码文件恒是；markdown 只有切到源码才是）。 */
+  const codeViewing = !markdown || markdownSource;
 
   // 点内联图片打开大图（场景 27）。图片的放大入口只有这一个：工具条不加缩放
   // 按钮，内联保持「按面板宽等比缩放」，像素级查看交给全屏查看器。
@@ -967,13 +829,13 @@ export const FilePane: React.FC<FilePaneProps> = ({
       if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "f")
         return;
       // 面板没在显示文本时沿用视图既有行为（markdown / 图片，场景 6）。
-      if (!contentLines || markdown || fileView?.imageBase64) return;
+      if (!contentLines || !codeViewing || fileView?.imageBase64) return;
       event.preventDefault();
       setFind((prev) => ({ ...prev, open: true }));
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [contentLines, markdown, fileView?.imageBase64]);
+  }, [contentLines, codeViewing, fileView?.imageBase64]);
 
   // 查找条一打开就把焦点放进输入框（场景 1）。入口有两个——工具条按钮与
   // `Ctrl/Cmd+F`——焦点只在这一处给，两条入口才不会一个有一处没有。
@@ -1030,7 +892,7 @@ export const FilePane: React.FC<FilePaneProps> = ({
   const showCodeView =
     !!fileView?.content &&
     !fileView.error &&
-    !markdown &&
+    codeViewing &&
     !editing &&
     !!contentLines;
 
@@ -1088,8 +950,8 @@ export const FilePane: React.FC<FilePaneProps> = ({
   // is appended to the chat input (never sent directly, never kept in the
   // panel). Nothing is parked in the gutter, which is what lets the line numbers
   // sit flush against the panel's left edge. Only the code view can host them by
-  // line: an image has no lines at all, and a markdown file has no line numbers
-  // once rendered (it gets block comments instead, below).
+  // line: an image has no lines at all, and a markdown file's rendered preview has
+  // no line numbers either — comment it from the source view instead.
   const [commentRange, setCommentRange] = useState<{
     from: number;
     to: number;
@@ -1099,6 +961,14 @@ export const FilePane: React.FC<FilePaneProps> = ({
   // inserts right after the commented line, so the box pushes the following
   // lines down (and scrolls with them) instead of covering them.
   const [commentSlot, setCommentSlot] = useState<HTMLElement | null>(null);
+  // Hover-revealed ＋ (spec「文件面板评论」场景 10): CodeMirror owns the rows, so the
+  // line under the pointer comes from it and the panel draws the button beside
+  // that line. Held in panel coordinates (top is measured against
+  // `.file-pane-code`), which is why scrolling clears it.
+  const [hoverLine, setHoverLine] = useState<{
+    line: number;
+    top: number;
+  } | null>(null);
   const {
     containerRef: commentContainerRef,
     containerProps: commentContainerProps,
@@ -1111,7 +981,7 @@ export const FilePane: React.FC<FilePaneProps> = ({
     syncChip: syncCommentChip,
   } = useCodeCommentEntry({
     enabled:
-      Boolean(onAddComment) && !markdown && !editing && !!fileView?.content,
+      Boolean(onAddComment) && codeViewing && !editing && !!fileView?.content,
   });
 
   // The box follows the open range: opening it asks the code surface for a slot
@@ -1128,35 +998,38 @@ export const FilePane: React.FC<FilePaneProps> = ({
   const handleCodeScroll = useCallback(() => {
     syncCommentChip();
     closeCommentMenu();
+    // The ＋ is placed in the panel's own box, not in the text: once the text
+    // moves under it the button points at the wrong line, so it goes away
+    // (spec 场景 10「内容滚动后按钮消失」).
+    setHoverLine(null);
   }, [syncCommentChip, closeCommentMenu]);
 
-  // Markdown block comments (spec「文件面板评论」场景 8): same interaction and
-  // same append format as line comments, anchored to a rendered block. Nothing
-  // is persisted — the anchor only has to be valid at submit time, which is why
-  // this needs no source offsets and no re-anchoring. The box itself is a portal
-  // into a holder element spliced in after the block, so it pushes the document
-  // down instead of covering the block that follows.
-  const mdWrapRef = useRef<HTMLDivElement | null>(null);
-  const mdHolderRef = useRef<HTMLDivElement | null>(null);
-  // 「评论这段」按钮的锚点：桌面端 Tooltip 拿它量位置（包裹层是 display:contents）。
-  const mdBlockCommentBtnRef = useRef<HTMLButtonElement>(null);
-  const [mdHover, setMdHover] = useState<{
-    el: HTMLElement;
-    top: number;
-  } | null>(null);
-  const [mdComment, setMdComment] = useState<{
-    quote: string;
-    holder: HTMLDivElement;
-  } | null>(null);
+  /** Which line the pointer is on — the code surface resolves it from the Y. */
+  const handleCodeHover = useCallback(
+    (event: React.MouseEvent<HTMLDivElement>) => {
+      if (!onAddComment) return;
+      const hit = codeViewRef.current?.lineAtClientY(event.clientY);
+      if (!hit) {
+        setHoverLine((prev) => (prev ? null : prev));
+        return;
+      }
+      const top =
+        hit.top -
+        event.currentTarget.getBoundingClientRect().top +
+        (hit.height - 16) / 2;
+      setHoverLine((prev) =>
+        prev && prev.line === hit.line && Math.abs(prev.top - top) < 0.5
+          ? prev
+          : { line: hit.line, top },
+      );
+    },
+    [onAddComment],
+  );
 
   const mdHtml = useMemo(
     () =>
-      fileView?.content && markdown
-        ? renderFileMarkdown(fileView.content, {
-            annotateBlocks: Boolean(onAddComment),
-          })
-        : "",
-    [fileView?.content, markdown, onAddComment],
+      fileView?.content && markdown ? renderFileMarkdown(fileView.content) : "",
+    [fileView?.content, markdown],
   );
 
   /**
@@ -1190,37 +1063,34 @@ export const FilePane: React.FC<FilePaneProps> = ({
 
   const openComment = useCallback(
     (target: { from: number; to: number }) => {
+      // Clicking the ＋ again on the line whose box is already open re-activates
+      // that box instead of starting over: the draft is the user's own typing and
+      // only the user discards it. CC's openDraft is idempotent the same way —
+      // there the ＋ and the open box are deliberately not mutually exclusive.
+      if (
+        commentRange &&
+        commentRange.from === target.from &&
+        commentRange.to === target.to
+      ) {
+        commentSlot?.querySelector("textarea")?.focus();
+        closeCommentMenu();
+        clearCommentChip();
+        return;
+      }
       setCommentRange(target);
       setCommentDraft("");
       closeCommentMenu();
       clearCommentChip();
     },
-    [closeCommentMenu, clearCommentChip],
+    [commentRange, commentSlot, closeCommentMenu, clearCommentChip],
   );
 
-  const closeMdComment = useCallback(() => {
-    // Detach the holder before React unmounts the portal into it: the element
-    // survives (only its tree position goes away), so the unmount is harmless.
-    mdHolderRef.current?.remove();
-    mdHolderRef.current = null;
-    setMdComment(null);
-    setCommentDraft("");
-  }, []);
-
-  // Unmount safety net — a pane torn down with the box open must not leave the
-  // holder (with its draft) sitting in the document.
-  useEffect(
-    () => () => {
-      mdHolderRef.current?.remove();
-      mdHolderRef.current = null;
-    },
-    [],
-  );
-
-  // A different file — or a fresh read of the same one — invalidates both the
-  // open box and its draft: the line it pointed at may no longer be there
-  // (spec「文件面板行评论」场景 5). Same for the markdown block anchor. Reset in the
-  // render pass that sees the new content, so no frame shows the stale box.
+  // A different file — or a fresh read of the same one — invalidates the open
+  // box, its draft and the hover ＋: the line they pointed at may no longer be
+  // there, and the ＋ keeps the pixel offset of the old text (spec「文件面板行评论」
+  // 场景 5). The code surface only reports a line on the next mouse move, so the
+  // reset has to happen here. Reset in the render pass that sees the new content,
+  // so no frame shows the stale box.
   const [commentSource, setCommentSource] = useState({
     path: fileView?.path,
     content: fileView?.content,
@@ -1232,94 +1102,8 @@ export const FilePane: React.FC<FilePaneProps> = ({
     setCommentSource({ path: fileView?.path, content: fileView?.content });
     setCommentRange(null);
     setCommentDraft("");
-    setMdComment(null);
-    setMdHover(null);
+    setHoverLine(null);
   }
-
-  // The holder is spliced into the document by hand, so React dropping the portal
-  // does not take it out: detach it whenever the box goes away.
-  useEffect(() => {
-    if (mdComment) return;
-    mdHolderRef.current?.remove();
-    mdHolderRef.current = null;
-  }, [mdComment]);
-
-  /**
-   * Track which block the pointer is over. The outermost commentable block
-   * wins — a paragraph inside a list item resolves to the list item, a heading
-   * inside a quote to the quote — and the button is positioned against the
-   * wrapper, so it stays glued to the block while the panel scrolls.
-   */
-  const handleMarkdownHover = useCallback(
-    (event: React.MouseEvent<HTMLDivElement>) => {
-      if (!onAddComment || mdComment) return;
-      const wrap = mdWrapRef.current;
-      const target = event.target as HTMLElement;
-      let block = target.closest?.(
-        `.${MD_COMMENT_BLOCK_CLASS}`,
-      ) as HTMLElement | null;
-      if (!wrap || !block) {
-        setMdHover((prev) =>
-          prev &&
-          // 指针压在「评论这段」按钮自己身上时也要留住锚点：按钮放大到 40px 后
-          // 有一半盖在正文上（越过块的左缘），只按 gutter 判会把按钮连同提示一起
-          // 收掉 —— 表现为悬停时按钮闪一下就没了。
-          (target.closest?.(".md-block-comment-btn") ||
-            gutterKeepsMarkdownAnchor(prev.el, event))
-            ? prev
-            : null,
-        );
-        return;
-      }
-      for (
-        let parent = block.parentElement;
-        parent;
-        parent = parent.parentElement
-      ) {
-        const outer = parent.closest(`.${MD_COMMENT_BLOCK_CLASS}`);
-        if (!outer) break;
-        block = outer as HTMLElement;
-      }
-      const top =
-        block.getBoundingClientRect().top - wrap.getBoundingClientRect().top;
-      setMdHover((prev) => (prev?.el === block ? prev : { el: block, top }));
-    },
-    [onAddComment, mdComment],
-  );
-
-  const openMdComment = useCallback(() => {
-    if (!mdHover) return;
-    const quote = blockQuoteText(mdHover.el);
-    // One holder at a time: a previous box (if any) is closed first.
-    mdHolderRef.current?.remove();
-    const holder = document.createElement("div");
-    holder.className = "md-block-comment-holder";
-    mdHover.el.insertAdjacentElement("afterend", holder);
-    mdHolderRef.current = holder;
-    setMdComment({ quote, holder });
-    setCommentDraft("");
-    setMdHover(null);
-  }, [mdHover]);
-
-  const submitMdComment = useCallback(() => {
-    const comment = commentDraft.trim();
-    if (!mdComment || !comment || !onAddComment || !fileView) return;
-    onAddComment(
-      formatCodeComment({
-        path: relativePath || fileView.path,
-        text: mdComment.quote,
-        comment,
-      }),
-    );
-    closeMdComment();
-  }, [
-    commentDraft,
-    mdComment,
-    onAddComment,
-    fileView,
-    relativePath,
-    closeMdComment,
-  ]);
 
   const submitComment = useCallback(() => {
     const comment = commentDraft.trim();
@@ -1488,9 +1272,54 @@ export const FilePane: React.FC<FilePaneProps> = ({
               </button>
             </Tooltip>
           )}
+          {/* markdown 预览/源码切换（spec「文件面板 markdown 预览与源码切换」）：
+              预览态是渲染后的正文，没有行号，行评论入口因此不可用；切到源码就是
+              普通代码视图，行 ＋ / 右键 / 选区浮条三个入口齐全。档位存在 tab 上，
+              面板只负责上报。切档前先收起开着的评论框与查找条 —— 它们锚在另一种
+              正文的行上。 */}
+          {showFile &&
+            markdown &&
+            !editing &&
+            !!fileView?.content &&
+            !fileView.error &&
+            onMarkdownViewChange && (
+              <Tooltip
+                text={markdownSource ? "预览" : "查看源码"}
+                position="bottom"
+              >
+                <button
+                  type="button"
+                  className="preview-pane-button"
+                  aria-label={markdownSource ? "预览" : "查看源码"}
+                  data-testid="file-pane-markdown-view"
+                  onClick={() => {
+                    closeComment();
+                    setFind((prev) => ({ ...prev, open: false }));
+                    onMarkdownViewChange(markdownSource ? "preview" : "source");
+                  }}
+                >
+                  {isDesktopHost() ? (
+                    // 与同排其余按钮同一处分叉：桌面端走官方矢量（图标自己不携带
+                    // 颜色，三态由按钮统一控制），插件端保留 codicon。
+                    markdownSource ? (
+                      <EyeIcon className="preview-pane-icon" />
+                    ) : (
+                      <CodeIcon className="preview-pane-icon" />
+                    )
+                  ) : (
+                    <i
+                      className={`codicon ${
+                        markdownSource ? "codicon-eye" : "codicon-code"
+                      } preview-pane-icon`}
+                      aria-hidden="true"
+                    />
+                  )}
+                </button>
+              </Tooltip>
+            )}
           {/* 查找（spec「文件面板内查找与跳行」场景 1）：只对文本视图出现，
               markdown 渲染与图片沿用各自既有行为（场景 6）。 */}
-          {showFile && contentLines && !markdown && (
+          {showFile && contentLines && codeViewing && (
             <Tooltip text="查找" position="bottom">
               <button
                 type="button"
@@ -1511,7 +1340,7 @@ export const FilePane: React.FC<FilePaneProps> = ({
               两者都没有时呈不可用并写明原因。 */}
           {showFile &&
             contentLines &&
-            !markdown &&
+            codeViewing &&
             !editing &&
             onAddComment && (
               <Tooltip
@@ -1889,7 +1718,7 @@ export const FilePane: React.FC<FilePaneProps> = ({
                   />
                 )}
                 {/* 编辑态：正文换成 CodeMirror（markdown 也是源文本编辑，保存后回
-                    到渲染态）。正文整块替换掉，行评论 / 块评论入口随之消失（场景
+                    到渲染态）。正文整块替换掉，行评论入口随之消失（场景
                     12）——评论锚定的是只读正文的行区间，草稿里的行号随时在变。 */}
                 {fileView && editing && !fileView.error && (
                   <div className="file-pane-editor-wrap">
@@ -1944,53 +1773,25 @@ export const FilePane: React.FC<FilePaneProps> = ({
                 {fileView?.content &&
                   !fileView.error &&
                   markdown &&
+                  !markdownSource &&
                   !editing && (
                     <div
-                      className="file-pane-markdown-wrap"
-                      ref={mdWrapRef}
-                      onMouseOver={handleMarkdownHover}
-                      onMouseLeave={() => setMdHover(null)}
-                    >
-                      <div
-                        className="message-content markdown-content file-pane-markdown"
-                        onClick={handleMarkdownClick}
-                        dangerouslySetInnerHTML={{ __html: mdHtml }}
-                      />
-                      {/* Revealed on hover of a block rather than by CSS: the button
-                    only exists while a block is actually under the pointer, which
-                    is also what keeps it off images (an image has no block to
-                    anchor to). */}
-                      {mdHover && onAddComment && !mdComment && (
-                        <MdBlockCommentButton
-                          top={mdHover.top}
-                          desktop={isDesktopHost()}
-                          buttonRef={mdBlockCommentBtnRef}
-                          onClick={openMdComment}
-                        />
-                      )}
-                      {mdComment &&
-                        createPortal(
-                          <LineCommentBox
-                            draft={commentDraft}
-                            onDraftChange={setCommentDraft}
-                            onSubmit={submitMdComment}
-                            onCancel={closeMdComment}
-                            tag={commentTag}
-                            placeholder="评论这段…"
-                          />,
-                          mdComment.holder,
-                        )}
-                    </div>
+                      className="message-content markdown-content file-pane-markdown"
+                      onClick={handleMarkdownClick}
+                      dangerouslySetInnerHTML={{ __html: mdHtml }}
+                    />
                   )}
                 {fileView?.content &&
                   !fileView.error &&
-                  !markdown &&
+                  codeViewing &&
                   !editing &&
                   contentLines && (
                     <div
                       className="file-pane-code"
                       ref={commentContainerRef}
                       {...commentContainerProps}
+                      onMouseMove={handleCodeHover}
+                      onMouseLeave={() => setHoverLine(null)}
                     >
                       {/* 只读正文交给 CodeMirror：一个可聚焦的 contenteditable（只
                           设 `readOnly`、不设 `editable(false)`）才会把 `Ctrl/Cmd+A`
@@ -2025,6 +1826,29 @@ export const FilePane: React.FC<FilePaneProps> = ({
                           />,
                           commentSlot,
                         )}
+                      {hoverLine !== null && onAddComment && (
+                        <button
+                          type="button"
+                          className="line-comment-add is-hovering"
+                          data-testid="file-pane-line-add"
+                          style={{ top: hoverLine.top }}
+                          aria-label={commentLabel({
+                            from: hoverLine.line,
+                            to: hoverLine.line,
+                          })}
+                          // 与差异面板同一口径：按下不抢正在拖的选区。
+                          onMouseDown={(event) => event.preventDefault()}
+                          onClick={() => {
+                            openComment({
+                              from: hoverLine.line,
+                              to: hoverLine.line,
+                            });
+                            setHoverLine(null);
+                          }}
+                        >
+                          <span aria-hidden="true">+</span>
+                        </button>
+                      )}
                       <CodeCommentEntry
                         chip={commentChip}
                         menu={commentMenu}

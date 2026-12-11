@@ -6450,6 +6450,14 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     );
   }, [patchActiveFile]);
 
+  /** markdown 的显示档位：落在 tab 上，切 tab / 重读文件都跟着走。 */
+  const handleFileMarkdownViewChange = useCallback(
+    (view: "preview" | "source") => {
+      patchActiveFile((f) => ({ ...f, markdownView: view }));
+    },
+    [patchActiveFile],
+  );
+
   const handleFileDraftChange = useCallback(
     (value: string) => {
       patchActiveFile((f) =>
@@ -7147,6 +7155,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
           onToast={pushToast}
           onAddComment={handleAddComment}
           onStartEdit={handleFileStartEdit}
+          onMarkdownViewChange={handleFileMarkdownViewChange}
           onDraftChange={handleFileDraftChange}
           onSaveDraft={handleFileSave}
           onCancelEdit={handleFileCancelEdit}
