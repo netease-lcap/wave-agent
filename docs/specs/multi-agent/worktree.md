@@ -198,6 +198,24 @@ order: 90
 
 ---
 
+### 用户故事：git 未安装时给出可执行的提示（优先级：P1）
+
+作为在一台没装 git（或 PATH 里找不到 git）的机器上使用 Wave 的开发者，我希望 worktree 相关操作失败时看到的是「缺什么、怎么装、装完要不要重启」，而不是 `spawnSync git ENOENT` 这类进程级错误，以便我立刻知道下一步该做什么。
+
+**为什么是这个优先级**：全新机器、公司镜像机、只在 GUI 里用而没装过命令行工具的环境，git 缺失是常见开局；现状是把 spawn 失败原样抛到用户面前（`Failed to create worktree: spawnSync git ENOENT`），用户既读不出「没装 git」，也不知道装完要不要重启。对齐 Claude Code 的做法：不在每个调用点预检 git 是否存在，而是在执行 git 的那一层把「命令根本没起来」归一成一句可读文案。
+
+**独立测试**：把 git 从 PATH 移出（用一个不含 git 的 PATH 启动）后分别走 CLI `wave code -w my-feat`、会话内 `EnterWorktree` 工具、`ExitWorktree` 的删除路径与子代理 worktree 创建，验证四处失败文案是同一句「缺少 git + 该平台的安装办法 + 装完重启应用」，且不含 `ENOENT` / `spawnSync` 字样；把 git 放回 PATH 并重启后同样操作成功。
+
+**验收场景**：
+
+1. **假设**机器上没有 git（或 PATH 里找不到 git），**当**用户运行 `wave code -w my-feat`，**则**失败输出指出缺少 git，并给出该平台的安装办法与「安装后重启应用」，不出现 `ENOENT` / `spawnSync` 这类进程级措辞。
+2. **假设**同上，**当**AI 调用 `EnterWorktree` 工具，**则**折叠态那一行（`error`）给出同一句提示，不出现 `ENOENT`。
+3. **假设**同上，**当**子代理以 worktree 隔离启动，**则**失败原因同样归一为这句提示——创建侧的入口共用同一层文案，不做逐点特判。删除路径（`ExitWorktree`）不在同一要求内：它先按文件系统删目录，git 只剩 `worktree prune` 与 `branch -D` 两步收尾，失败只记日志、不向用户报错（目录已删掉时用户的结论仍是「删除成功」）。
+4. **假设**失败不是「git 起不来」而是 git 正常执行后报错（目录不是仓库、权限不足、路径被占用），**当**操作失败，**则**文案保持 git 自身的报错，不被归一覆盖——归一只针对「命令根本没起来」这一种情形。
+5. **假设**用户按提示装好 git 并重启应用，**当**再次执行同一操作，**则**正常创建 worktree；产品不做后台轮询、不自动重试，也不在启动时预检并弹窗。
+
+---
+
 ### 用户故事：WorktreeCreate Hook 接管 Worktree 创建（优先级：P2）
 
 作为在非 git 或自定义 VCS 环境中使用 Wave 的开发者，我希望配置 `WorktreeCreate` hook 后由 hook 脚本创建 worktree（wave 不再自行执行 `git worktree add`），以便 worktree 创建与外部资源初始化（如 MySQL schema、Redis 实例、docker compose 项目）在同一脚本中完成。
@@ -337,6 +355,7 @@ order: 90
 
 ### 边界情况
 
+- **机器上没有 git 时会发生什么？** 操作失败并给出一句「缺少 git + 该平台的安装办法 + 装完重启应用」的提示（见「git 未安装时给出可执行的提示」故事）；不预检、不轮询、不自动重试。
 - **当 worktree 目录已存在时会发生什么？** 系统应该报错或询问是否重用。
 - **系统如何处理 worktree 创建期间的 git 错误？** 应显示清晰的错误消息并优雅退出。
 - **如果用户不在 git 仓库中怎么办？** 未配置 `WorktreeCreate` hook 时 `-w` 标志应失败并显示错误消息；配置了 hook 时由 hook 创建（hook-based），`-w` 正常工作。
@@ -349,7 +368,7 @@ order: 90
 
 ## 假设
 
-- 系统已安装 `git` 并可在环境的 PATH 中访问。
+- 除「git 未安装时给出可执行的提示」故事外，其余故事均假定系统已安装 `git` 并可在环境的 PATH 中访问。
 - 使用 `-w` 时当前工作目录是 git 仓库。
 - 自动生成的名称遵循 `generateRandomName` 工具的 `adjective-adjective-noun` 模式。
 - 对 git-based worktree，"Remove worktree"意味着执行 `git worktree remove --force` 并删除该 worktree 自己的临时分支（`git branch -D worktree-<name>`），以确保即使存在更改或分支未合并也能清理；worktree 内 checkout 的其它分支不在删除范围内；对 hook-based worktree 则由 `WorktreeRemove` hook 接管删除。

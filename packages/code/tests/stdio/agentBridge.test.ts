@@ -21,6 +21,7 @@ import {
   normalizeEntrypoint,
   getAutoCompactThreshold,
   execFileAsyncHidden,
+  isGitMissingError,
   readRecentWorkdirs,
   rememberRecentWorkdir,
   forgetRecentWorkdir,
@@ -5212,6 +5213,41 @@ test("listGitBranches throws when not a git repo", async () => {
   await expect(
     bridge.handleRequest("listGitBranches", { workdir: "/not-a-repo" }),
   ).rejects.toThrow("Not a git repository");
+});
+
+test("listGitBranches answers git-unavailable instead of throwing when git is missing", async () => {
+  const { bridge } = createBridge();
+  // This file automocks the whole SDK (`vi.mock("wave-agent-sdk")`), which turns
+  // every exported function into a bare `vi.fn()` — including the predicate the
+  // bridge branches on. Take the real pair from the actual module so the test
+  // exercises the production wiring rather than a stub of it.
+  const actualSdk =
+    await vi.importActual<typeof import("wave-agent-sdk")>("wave-agent-sdk");
+  vi.mocked(isGitMissingError).mockImplementation(actualSdk.isGitMissingError);
+
+  // 宿主把「git 根本没起来」与「这个目录不是仓库」分开答：前者让控件留在原位但
+  // 不可操作并说明原因，后者整行隐藏（spec desktop/desktop-sessions.md 场景 4）。
+  vi.mocked(execFileAsyncHidden).mockRejectedValue(
+    actualSdk.createGitMissingError("linux"),
+  );
+
+  const result = (await bridge.handleRequest("listGitBranches", {
+    workdir: "/repo",
+  })) as {
+    branches: string[];
+    current: string | null;
+    reason?: string;
+    platform?: string;
+  };
+
+  expect(result).toEqual({
+    branches: [],
+    current: null,
+    reason: "git-unavailable",
+    // 真正跑 git 的是这个进程，所以装法按它的系统说（桌面 pane 可能连的是远端
+    // 主机，窗口那台机器的系统不一定是缺 git 的那台）。
+    platform: process.platform,
+  });
 });
 
 test("listGitBranches returns null current on detached HEAD", async () => {

@@ -106,6 +106,7 @@ import {
   type ModPaneViewPayload,
   type ModSurfaceMetrics,
   execFileAsyncHidden,
+  isGitMissingError,
 } from "wave-agent-sdk";
 import { isFocusViewMode } from "wave-agent-sdk/constants";
 import {
@@ -1983,6 +1984,20 @@ export class AgentBridge {
   private async listGitBranches(workdir?: string): Promise<{
     branches: string[];
     current: string | null;
+    /**
+     * Present only when the answer is "git itself is missing" rather than "this
+     * directory is not a repository". The desktop new-session page keeps its
+     * branch/worktree row on screen (disabled) in that case and says why
+     * (spec desktop/desktop-sessions.md 场景 4), so the two answers must not be
+     * folded into the same `null` reply.
+     */
+    reason?: "git-unavailable";
+    /**
+     * This process's OS, sent with `reason` so the webview can name the right
+     * install step: the window drawing that row is not necessarily on the
+     * machine that just failed to start git (SSH / WSL panes, VS Code Remote).
+     */
+    platform?: string;
   }> {
     if (!workdir) {
       throw new RpcError(PROTOCOL_INTERNAL_ERROR, "workdir is required");
@@ -2011,7 +2026,21 @@ export class AgentBridge {
           gitOpts,
         )
       ).stdout.trim();
-    } catch {
+    } catch (error) {
+      // "git is not installed" is an environment problem the user can fix, so it
+      // gets the shared install sentence instead of a protocol error (the
+      // wording comes from `utils/gitInstallHint.ts`, applied by
+      // `execFileAsyncHidden`). Replying instead of throwing lets the controls
+      // stay visible-but-disabled with a reason; a plain non-repo directory
+      // still throws, which is what hides them (spec 场景 4).
+      if (isGitMissingError(error)) {
+        return {
+          branches: [],
+          current: null,
+          reason: "git-unavailable",
+          platform: process.platform,
+        };
+      }
       throw new RpcError(
         PROTOCOL_INTERNAL_ERROR,
         `Not a git repository (or git unavailable): ${workdir}`,

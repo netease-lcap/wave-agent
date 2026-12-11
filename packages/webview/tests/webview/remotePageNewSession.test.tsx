@@ -430,6 +430,42 @@ describe("remote page new-session dialog", () => {
     });
   });
 
+  it("treats a git-unavailable reply as 'no branches' instead of an empty picker", () => {
+    // 宿主把「git 根本没起来」与「不是仓库」分开答：前者是**真值**回执（branches
+    // 为空 + reason）。不认 reason 就会渲染出一个零选项的下拉 + 一个点得动、却被
+    // handleCreate 静默丢掉的 worktree 勾选。
+    const { vscode } = renderRemotePage();
+    openDialog(vscode);
+    act(() => {
+      fireEvent.click(
+        within(screen.getByTestId("remote-new-session-recents")).getAllByTestId(
+          "remote-new-session-recent-item",
+        )[1],
+      );
+    });
+    const branchesReq = sentCommand(vscode, "newSessionListBranches");
+    act(() => {
+      sendCommand("newSessionBranches", {
+        requestId: branchesReq.requestId,
+        result: { branches: [], current: null, reason: "git-unavailable" },
+      });
+    });
+
+    expect(
+      screen.queryByTestId("remote-new-session-branch-select"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("remote-new-session-worktree-check"),
+    ).not.toBeInTheDocument();
+    act(() => {
+      fireEvent.click(screen.getByTestId("remote-new-session-create"));
+    });
+    expect(sentCommand(vscode, "newSessionCreate")).toMatchObject({
+      workdir: "/tmp/other",
+      useWorktree: false,
+    });
+  });
+
   it("browses directories through the shared browser panel and picks one", () => {
     const { vscode } = renderRemotePage();
     openDialog(vscode);

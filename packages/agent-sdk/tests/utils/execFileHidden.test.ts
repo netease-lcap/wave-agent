@@ -80,11 +80,14 @@ describe("execFileHidden", () => {
 
   it("still forces windowsHide: true when the caller asks for false", () => {
     execFileHidden("git", ["status"], { windowsHide: false }, noop);
+    // The callback is wrapped, not forwarded as-is: the wrapper is where a
+    // "git never started" failure is turned into an install sentence
+    // (rule 3 in the module doc). Identity therefore isn't preserved.
     expect(execFile).toHaveBeenCalledWith(
       "git",
       ["status"],
       { windowsHide: true },
-      noop,
+      expect.any(Function),
     );
   });
 
@@ -117,18 +120,18 @@ describe("execFileHidden", () => {
         encoding: "utf8",
         windowsHide: true,
       },
-      noop,
+      expect.any(Function),
     );
     expect(execFile).toHaveBeenNthCalledWith(
       2,
       "git",
       ["status"],
       { cwd: "/repo", env, timeout: 5, windowsHide: true },
-      noop,
+      expect.any(Function),
     );
   });
 
-  it("forwards the callback unchanged", () => {
+  it("still calls the caller's callback with the raw result", () => {
     const callback = vi.fn();
     execFileHidden("git", ["rev-parse", "HEAD"], {}, callback);
     expect(callback).toHaveBeenCalledWith(null, "out", "err");

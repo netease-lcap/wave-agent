@@ -896,6 +896,11 @@ const SettingsPluginView: React.FC<SettingsPluginViewProps> = ({ vscode }) => {
         ) : marketplaces.length === 0 ? (
           <div className="empty-state">
             <p>暂无插件市场，点击「管理」添加</p>
+            {/* 与 CLI 空态同一句（spec ecosystem/plugin.md 场景 3）：不预检本机
+                有没有 git，安装办法留给真正添加时的失败提示。 */}
+            <p data-testid="settings-plugin-empty-git-hint">
+              添加插件市场需要 git
+            </p>
           </div>
         ) : visiblePlugins.length === 0 ? (
           <div className="empty-state">

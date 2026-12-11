@@ -4,6 +4,7 @@ import { startCli } from "./cli.js";
 import {
   Scope,
   generateRandomName,
+  isGitMissingError,
   loadMergedWaveConfig,
   type PermissionMode,
   type SkillSource,
@@ -1014,7 +1015,14 @@ export async function main() {
       mcpServers,
     });
   } catch (error) {
-    console.error("Failed to start WAVE Code:", error);
+    // git 缺失是环境问题，提示句里已经带了安装办法；再叠一段栈会把那句
+    // 「装完重启」压到看不见。其余启动异常保持原样（栈对报障有用）。
+    console.error(
+      "Failed to start WAVE Code:",
+      error instanceof Error && isGitMissingError(error)
+        ? error.message
+        : error,
+    );
     process.exit(1);
   }
 }
@@ -1043,7 +1051,14 @@ if (
   pathToFileURL(path.resolve(entryFile)).href === import.meta.url
 ) {
   main().catch((error) => {
-    console.error("Failed to start WAVE Code:", error);
+    // git 缺失是环境问题，提示句里已经带了安装办法；再叠一段栈会把那句
+    // 「装完重启」压到看不见。其余启动异常保持原样（栈对报障有用）。
+    console.error(
+      "Failed to start WAVE Code:",
+      error instanceof Error && isGitMissingError(error)
+        ? error.message
+        : error,
+    );
     process.exit(1);
   });
 }

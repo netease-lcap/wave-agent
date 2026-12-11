@@ -978,6 +978,37 @@ html[data-theme="dark"] .desktop-session-status-slot {
   white-space: nowrap;
 }
 
+/* git 不可用（spec desktop/desktop-sessions.md 场景 4）：这组控件留在原位但不可
+   操作，原因写在**同一行**的右侧 —— 这一行是单行 inline-flex，下面没有空间再起一
+   行，所以形制照同行的「worktree 创建中…」/「分支加载中…」（12px 斜体描述色小
+   字）。全文（装法 + 装完重启应用）由气泡给，见 DesktopWorktreeControls。 */
+.desktop-worktree-controls--disabled .desktop-workdir-trigger,
+.desktop-worktree-controls--disabled .desktop-worktree-checkbox {
+  cursor: default;
+  opacity: 0.5;
+}
+
+/* 不可操作时别给悬停反馈：触发器自己的 :hover 会亮一块底色，读起来像还能点。
+   选择器比它多一级，不靠文件顺序。 */
+.desktop-worktree-controls--disabled .desktop-workdir-trigger:hover {
+  background: transparent;
+}
+
+.desktop-worktree-hint {
+  font-size: 12px;
+  font-style: italic;
+  color: var(--vscode-descriptionForeground);
+  opacity: 0.8;
+  white-space: nowrap;
+  border-radius: 2px;
+}
+
+/* 键盘聚焦要看得见（气泡就是从焦点出来的）。 */
+.desktop-worktree-hint:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: 1px;
+}
+
 /* Branch-query loading placeholder (desktop-sessions.md 场景 7/8/25): shown in
    place of the branch/worktree controls when the query for the selected workdir
    has not answered within BRANCH_LIST_LOADING_DELAY_MS — keeps feedback visible

@@ -39,8 +39,16 @@ export interface RemoteNewSessionDialogProps {
 
 interface BranchReply {
   requestId: string;
-  /** `listGitBranches` 的回执：一对 {branches, current}，非仓库时宿主回错 ⇒ null。 */
-  result: { branches: string[]; current: string | null } | null;
+  /**
+   * `listGitBranches` 的回执：一对 {branches, current}，非仓库时宿主回错 ⇒ null。
+   * `reason: "git-unavailable"` 也是真值回执（branches 为空）——那是「本机缺
+   * git」而不是「有分支可挑」，见下面的消费处。
+   */
+  result: {
+    branches: string[];
+    current: string | null;
+    reason?: "git-unavailable";
+  } | null;
   error?: string;
 }
 
@@ -123,7 +131,11 @@ const RemoteNewSessionDialog: React.FC<RemoteNewSessionDialogProps> = ({
       if (reply.requestId !== branchesRequestRef.current) return;
       branchesRequestRef.current = null;
       setBranchesLoading(false);
-      if (reply.result) {
+      // git 不可用时宿主回的是一条真值回执（branches 为空 + reason）：照「没有
+      // 分支」处理，否则会渲染出空下拉 + 一个点得动却会被 handleCreate 静默丢掉
+      // 的 worktree 勾选（本弹窗没有桌面端那套行内提示，只保留原有不变量：
+      // 控件只在真拿到分支时出现）。
+      if (reply.result && reply.result.reason !== "git-unavailable") {
         const list = reply.result.branches ?? [];
         setBranches(list);
         // 基准分支默认 = 该目录的当前分支（桌面端新建会话页同一条默认：
