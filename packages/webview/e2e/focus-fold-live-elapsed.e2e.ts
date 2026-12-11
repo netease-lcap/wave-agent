@@ -148,4 +148,38 @@ test.describe("focus fold card shows the live turn's elapsed time", () => {
     await expect(head).not.toContainText("tokens");
     await expect(head).not.toContainText("Bash");
   });
+
+  test("woken but not yet writing: the settled head stays settled", async ({
+    webviewPage,
+  }) => {
+    const injector = new MessageInjector(webviewPage);
+    // 上一段已经跑完：卡是结算态。
+    await initFocus(injector, [bashCall("end")], {
+      ...turnStartedAt(),
+      streaming: false,
+    });
+    const head = webviewPage.getByTestId("focus-fold-head").first();
+    await expect(head).toContainText("1 次工具调用");
+
+    // 后台任务返回：宿主先挂流式（新一轮开始）、模型还没开口。段起点是那条
+    // isMeta 通知行上的 `startsTurn`，随消息流下来（列表把它整个滤掉）。
+    await injector.updateMessages([
+      ...buildLiveTurn("end"),
+      {
+        id: "n1",
+        role: "user",
+        isMeta: true,
+        startsTurn: true,
+        timestamp: timestampAgo(0),
+        blocks: [],
+      },
+    ] as unknown as Message[]);
+    await injector.startStreaming();
+
+    // 结算过的卡不再变回进行态：卡头仍是活动量，不带时长、不带工具摘要
+    // （2026-12-17 报障：这一秒里卡头先变成「Bash」、一秒后才出现新卡）。
+    await expect(head).toContainText("1 次工具调用");
+    await expect(head).not.toContainText(/\d+s/);
+    await expect(head).not.toContainText("Bash");
+  });
 });
