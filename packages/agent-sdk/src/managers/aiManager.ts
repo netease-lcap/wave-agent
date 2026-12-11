@@ -1331,6 +1331,11 @@ export class AIManager {
           supportsVision: supportsVision(modelConfig.capabilities),
           reasoningSignatures:
             resolveApiType(modelConfig.capabilities) === "messages",
+          // The summary needs the conversation, not its pictures: sending them
+          // would put the compaction request right back over the body ceiling
+          // the conversation was trimmed for (Claude Code's
+          // `stripImagesFromMessages`).
+          stripImages: true,
         },
       );
       const compactPrompt = getCompactPrompt(mergedInstructions);

@@ -1,6 +1,7 @@
 import type { ImageBlock, Message } from "../types/index.js";
 import type { ThinkingBlockData } from "../types/anthropicMessages.js";
 import { imageFileCacheKey, planOutboundImage } from "./imageRewrite.js";
+import { applyOutboundMediaBudget } from "./outboundMediaBudget.js";
 import { convertImageToBase64 } from "./messageOperations.js";
 import { taskNotificationToXml } from "./notificationXml.js";
 import { ChatCompletionMessageToolCall } from "openai/resources";
@@ -10,6 +11,9 @@ import {
   ChatCompletionMessageParam,
 } from "openai/resources.js";
 import { logger } from "./globalLogger.js";
+
+/** What an image becomes when a request sends no image bytes at all. */
+const STRIPPED_IMAGE_NOTE = "[image]";
 
 /**
  * The host-side file an image's bytes were written to, for the
@@ -71,6 +75,15 @@ export interface ConvertMessagesOptions {
    * endpoint the field would be a body key the server rejects.
    */
   reasoningSignatures?: boolean;
+  /**
+   * Send no image bytes at all: every image becomes a `[image]` placeholder in
+   * place. Only the compaction request passes this — its history *is* the
+   * long conversation that accumulated the images, so without it the summary
+   * request hits the same body ceiling the images were trimmed for (Claude
+   * Code's `stripImagesFromMessages`, which also covers images nested inside
+   * tool results). Skips `planOutboundImage` entirely, so nothing is re-encoded.
+   */
+  stripImages?: boolean;
 }
 
 /**
@@ -120,6 +133,7 @@ export async function convertMessagesForAPI(
 ): Promise<ChatCompletionMessageParam[]> {
   const supportsVision = options?.supportsVision !== false;
   const reasoningSignatures = options?.reasoningSignatures === true;
+  const stripImages = options?.stripImages === true;
   const recentMessages: ChatCompletionMessageParam[] = [];
 
   const startIndex = messages.length - 1;
@@ -180,7 +194,15 @@ export async function convertMessagesForAPI(
 
             // If there are images, also prepare a user message with image content
             if (toolBlock.images && toolBlock.images.length > 0) {
-              if (supportsVision) {
+              if (stripImages) {
+                imageUserMessages.push({
+                  role: "user",
+                  content: toolBlock.images.map(() => ({
+                    type: "text" as const,
+                    text: STRIPPED_IMAGE_NOTE,
+                  })),
+                });
+              } else if (supportsVision) {
                 const contentParts: ChatCompletionContentPart[] = [];
 
                 for (const image of toolBlock.images) {
@@ -393,7 +415,16 @@ export async function convertMessagesForAPI(
           block.imageUrls &&
           block.imageUrls.length > 0
         ) {
-          if (!supportsVision) {
+          if (stripImages) {
+            // One placeholder per image, in place: the summary still has to know
+            // where the pictures were.
+            contentParts.push(
+              ...block.imageUrls.map(() => ({
+                type: "text" as const,
+                text: STRIPPED_IMAGE_NOTE,
+              })),
+            );
+          } else if (!supportsVision) {
             // Non-vision model: replace images with a text placeholder
             contentParts.push({
               type: "text",
@@ -535,5 +566,7 @@ export async function convertMessagesForAPI(
     }
   }
 
-  return recentMessages;
+  // Request-wide media budget, applied last: this is the single point every
+  // outbound image passes through (see utils/outboundMediaBudget.ts).
+  return applyOutboundMediaBudget(recentMessages).messages;
 }
