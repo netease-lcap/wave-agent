@@ -248,7 +248,7 @@ export const EnvironmentCard: React.FC<EnvironmentCardProps> = ({
             // 标注自己带工作树路径：分支名那格的 title 是完整分支名（中间省略后
             // 要能悬停看全名），工作树路径没地方可挂，就挂在这枚标注上。
             <span
-              className="session-rail-row-secondary"
+              className="session-rail-row-secondary session-rail-env-worktree-badge"
               title={worktreePath}
               data-testid="environment-worktree-badge"
             >
