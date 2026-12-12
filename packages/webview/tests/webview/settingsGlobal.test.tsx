@@ -25,6 +25,12 @@ import { DEFAULT_VIEW_MODE } from "wave-agent-sdk/constants";
 function renderGlobalView(options?: {
   themeSource?: "system" | "light" | "dark";
   updateChannel?: "stable" | "beta";
+  /** 桌面端保活三开关快照（spec desktop-keep-awake 故事 1）。不传 = 插件端。 */
+  keepAwakeSettings?: {
+    enabled: boolean;
+    whileWorking: boolean;
+    onBattery: boolean;
+  } | null;
   /** 设置页初值（来自 settings.json）。不传 = 沿用「已设置语言」的常规回包。 */
   configurationData?: ConfigurationData;
   onSave?: (data: ConfigurationData) => void;
@@ -33,9 +39,10 @@ function renderGlobalView(options?: {
 }) {
   const onThemeChange = vi.fn();
   const onUpdateChannelChange = vi.fn();
+  const onKeepAwakeChange = vi.fn();
   const onSave = vi.fn();
   const onLoadConfiguredModels = vi.fn();
-  render(
+  const result = render(
     <SettingsPage
       configurationData={options?.configurationData ?? { language: "zh-CN" }}
       onSave={options?.onSave ?? onSave}
@@ -45,6 +52,8 @@ function renderGlobalView(options?: {
       onThemeChange={onThemeChange}
       updateChannel={options?.updateChannel}
       onUpdateChannelChange={onUpdateChannelChange}
+      keepAwakeSettings={options?.keepAwakeSettings}
+      onKeepAwakeChange={onKeepAwakeChange}
       onClose={() => {}}
       userAgentsContent={null}
       projectAgentsContent={null}
@@ -52,8 +61,10 @@ function renderGlobalView(options?: {
     />,
   );
   return {
+    rerender: result.rerender,
     onThemeChange,
     onUpdateChannelChange,
+    onKeepAwakeChange,
     onSave,
     onLoadConfiguredModels,
   };
@@ -1050,5 +1061,112 @@ describe("SettingsPage「视图档位」行（落 settings.json 的 viewMode，�
     fireEvent.change(viewModeSelect(), { target: { value: "" } });
 
     expect(onSave).not.toHaveBeenCalled();
+  });
+});
+
+describe("SettingsPage 桌面端保活三行（spec desktop-keep-awake 故事 1）", () => {
+  const ALL_ON = { enabled: true, whileWorking: true, onBattery: true };
+
+  function keepAwakeSwitch(label: string): HTMLInputElement {
+    return screen.getByLabelText(label) as HTMLInputElement;
+  }
+
+  it("未传入快照（插件端 / 快照还没到）：三行都不渲染", () => {
+    renderGlobalView({ themeSource: "system" });
+
+    expect(screen.queryByLabelText("保持电脑唤醒")).not.toBeInTheDocument();
+    expect(
+      screen.queryByLabelText("工作时保持电脑唤醒"),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("电池供电时也保持")).not.toBeInTheDocument();
+  });
+
+  it("快照到达后三行都在「桌面端设置」区块里，取值来自快照", () => {
+    const { onKeepAwakeChange } = renderGlobalView({
+      themeSource: "system",
+      keepAwakeSettings: ALL_ON,
+    });
+
+    const section = sectionFor("桌面端设置");
+    expect(within(section).getByLabelText("保持电脑唤醒")).toBeTruthy();
+    expect(keepAwakeSwitch("保持电脑唤醒").checked).toBe(true);
+    expect(keepAwakeSwitch("工作时保持电脑唤醒").checked).toBe(true);
+    expect(keepAwakeSwitch("电池供电时也保持").checked).toBe(true);
+
+    fireEvent.click(keepAwakeSwitch("保持电脑唤醒"));
+    expect(onKeepAwakeChange).toHaveBeenCalledWith({ enabled: false });
+  });
+
+  it("总开关为关：两个细化项不渲染，只留总开关一行", () => {
+    const { onKeepAwakeChange } = renderGlobalView({
+      themeSource: "system",
+      keepAwakeSettings: {
+        enabled: false,
+        whileWorking: true,
+        onBattery: false,
+      },
+    });
+
+    expect(keepAwakeSwitch("保持电脑唤醒").checked).toBe(false);
+    // 隐藏而非置灰（story 1 场景 3）：取值照旧记在偏好里，但没有可点的对象。
+    expect(
+      screen.queryByLabelText("工作时保持电脑唤醒"),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("电池供电时也保持")).not.toBeInTheDocument();
+    expect(onKeepAwakeChange).not.toHaveBeenCalled();
+  });
+
+  it("「工作时保持电脑唤醒」为关：电池项作为子项跟着不渲染", () => {
+    renderGlobalView({
+      themeSource: "system",
+      keepAwakeSettings: {
+        enabled: true,
+        whileWorking: false,
+        onBattery: true,
+      },
+    });
+
+    expect(keepAwakeSwitch("保持电脑唤醒").checked).toBe(true);
+    expect(keepAwakeSwitch("工作时保持电脑唤醒").checked).toBe(false);
+    // story 3 场景 6：父项关掉后没有可取舍的对象。
+    expect(screen.queryByLabelText("电池供电时也保持")).not.toBeInTheDocument();
+  });
+
+  it("打开总开关后两个细化项出现，并可按各自取值修改", () => {
+    const { onKeepAwakeChange, rerender } = renderGlobalView({
+      themeSource: "system",
+      keepAwakeSettings: {
+        enabled: false,
+        whileWorking: true,
+        onBattery: true,
+      },
+    });
+    expect(
+      screen.queryByLabelText("工作时保持电脑唤醒"),
+    ).not.toBeInTheDocument();
+
+    rerender(
+      <SettingsPage
+        configurationData={{ language: "zh-CN" }}
+        themeSource="system"
+        updateChannel="stable"
+        keepAwakeSettings={{
+          enabled: true,
+          whileWorking: true,
+          onBattery: true,
+        }}
+        onKeepAwakeChange={onKeepAwakeChange}
+        onClose={() => {}}
+        userAgentsContent={null}
+        projectAgentsContent={null}
+        onLoadAgentsContent={() => {}}
+      />,
+    );
+
+    const working = keepAwakeSwitch("工作时保持电脑唤醒");
+    expect(working.checked).toBe(true);
+    expect(keepAwakeSwitch("电池供电时也保持").checked).toBe(true);
+    fireEvent.click(working);
+    expect(onKeepAwakeChange).toHaveBeenCalledWith({ whileWorking: false });
   });
 });

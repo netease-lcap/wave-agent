@@ -653,6 +653,16 @@ export type NotificationSound = "system" | "none";
  *  webview 上送的是局部补丁（`setNotificationSettings.levels`）。 */
 export type NotificationLevels = Record<NotificationChannel, NotificationLevel>;
 
+/**
+ * 桌面端保活三开关（spec desktop-keep-awake.md；host 的 `desktopKeepAwakeSettings`
+ * 广播下发全量快照）。总开关默认关，关着时另外两项不生效、设置页把它们置灰。
+ */
+export interface DesktopKeepAwakeSettings {
+  enabled: boolean;
+  whileWorking: boolean;
+  onBattery: boolean;
+}
+
 /** Action a toast's button triggers when clicked (host-side semantics). Only
  *  一种语义：「聚焦后台会话」（后台会话确认 toast 的「查看」按钮）。更新下载/重启
  *  早已由账户卡片 S0–S3 按钮状态机接管，未登录 GitHub 下载页的 toast 也随

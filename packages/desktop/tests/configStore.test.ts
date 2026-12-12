@@ -611,6 +611,61 @@ describe("ConfigStore", () => {
     expect(store.getUpdateChannel()).toBe("stable");
   });
 
+  // ── Keep awake (desktop-keep-awake.md 故事 1) ──────────────────
+
+  it("defaults keep awake to off, with both refinements on", () => {
+    // 总闸默认关是 spec 的硬要求（阻止系统休眠不能由应用默认替用户决定），
+    // 两个细化项默认开只是「打开总开关后立刻可用」。
+    const store = new ConfigStore(STORE_PATH);
+    expect(store.getKeepAwakeSettings()).toEqual({
+      enabled: false,
+      whileWorking: true,
+      onBattery: true,
+    });
+  });
+
+  it("merge-updates keep awake settings: absent keys keep their stored value", () => {
+    const store = new ConfigStore(STORE_PATH);
+    store.setKeepAwakeSettings({ enabled: true, onBattery: false });
+    store.setKeepAwakeSettings({ whileWorking: false });
+
+    const reloaded = new ConfigStore(STORE_PATH);
+    expect(reloaded.getKeepAwakeSettings()).toEqual({
+      enabled: true,
+      whileWorking: false,
+      onBattery: false,
+    });
+  });
+
+  it("returns a copy of the keep awake settings, not the stored object", () => {
+    const store = new ConfigStore(STORE_PATH);
+    const settings = store.getKeepAwakeSettings();
+    settings.enabled = true;
+
+    expect(store.getKeepAwakeSettings().enabled).toBe(false);
+  });
+
+  it("falls back to the defaults for corrupt keep awake values on disk", () => {
+    h.files.set(
+      STORE_PATH,
+      JSON.stringify({
+        configuration: {},
+        theme: "system",
+        keepAwakeEnabled: "yes",
+        keepAwakeWhileWorking: 1,
+        keepAwakeOnBattery: null,
+        recentWorkdirs: [],
+        sessions: [],
+      }),
+    );
+    const store = new ConfigStore(STORE_PATH);
+    expect(store.getKeepAwakeSettings()).toEqual({
+      enabled: false,
+      whileWorking: true,
+      onBattery: true,
+    });
+  });
+
   // ── Notification settings (desktop-notifications.md 故事 3) ─────
   //
   // 等级与提示音是桌面端本地偏好：落 wave-desktop.json（与主题 / 更新通道同档），

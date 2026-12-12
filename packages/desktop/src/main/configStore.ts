@@ -179,6 +179,16 @@ export interface PendingWorktreeRemoval {
   nextAttemptAt?: number;
 }
 
+/** 保活三开关（spec desktop-keep-awake.md）：一个总开关 + 两个细化项。 */
+export interface KeepAwakeSettings {
+  /** 总开关：允许应用阻止空闲休眠（默认关）。 */
+  enabled: boolean;
+  /** 工作时保持（默认开，总开关关着时不生效）。 */
+  whileWorking: boolean;
+  /** 电池供电时也保持（默认开，总开关关着时不生效）。 */
+  onBattery: boolean;
+}
+
 interface StoreData {
   configuration: DesktopConfigData;
   /** App appearance preference: follow the OS, or force light/dark. Defaults to "system". */
@@ -191,6 +201,16 @@ interface StoreData {
   notificationSound: NotificationSound;
   /** 「通知时提醒我」(故事 3 场景 6): 闪烁 / 弹跳的总开关. Defaults to false. */
   notificationDrawAttention: boolean;
+  /**
+   * 保活总开关（spec desktop-keep-awake.md 故事 1）：默认关。关着时另外两项
+   * 不生效、设置页把它们置灰；打开只表示「允许应用阻止空闲休眠」，本身不产生
+   * 占用（边界「总开关只放行，不自己占用」）。
+   */
+  keepAwakeEnabled: boolean;
+  /** 「工作时保持电脑唤醒」（故事 2）：默认开，只在总开关打开后生效。 */
+  keepAwakeWhileWorking: boolean;
+  /** 「电池供电时也保持」（故事 3）：默认开，只在总开关打开后生效。 */
+  keepAwakeOnBattery: boolean;
   /** Disk form: WorkdirRef, or legacy plain strings migrated to {host:'local', path} on load. */
   recentWorkdirs: Array<string | WorkdirRef>;
   sessions: SessionIndexEntry[];
@@ -237,6 +257,9 @@ export class ConfigStore {
         ),
         notificationSound: parseNotificationSound(parsed.notificationSound),
         notificationDrawAttention: parsed.notificationDrawAttention === true,
+        keepAwakeEnabled: parsed.keepAwakeEnabled === true,
+        keepAwakeWhileWorking: parsed.keepAwakeWhileWorking !== false,
+        keepAwakeOnBattery: parsed.keepAwakeOnBattery !== false,
         // Legacy plain-string entries (pre-remote) become local-host refs.
         // Deduped on load so older data where one directory was persisted with
         // two slash styles (e.g. `C:\a` and `C:/a`) collapses into one entry.
@@ -280,6 +303,9 @@ export class ConfigStore {
         notificationLevels: { ...DEFAULT_NOTIFICATION_LEVELS },
         notificationSound: DEFAULT_NOTIFICATION_SOUND,
         notificationDrawAttention: DEFAULT_NOTIFICATION_DRAW_ATTENTION,
+        keepAwakeEnabled: false,
+        keepAwakeWhileWorking: true,
+        keepAwakeOnBattery: true,
         recentWorkdirs: [],
         sessions: [],
         pendingWorktreeRemovals: [],
@@ -386,6 +412,30 @@ export class ConfigStore {
   /** Persist the attention switch (the host reads it per confirmation). */
   setNotificationDrawAttention(on: boolean): void {
     this.data.notificationDrawAttention = on;
+    this.save();
+  }
+
+  // ── 保活（spec desktop-keep-awake.md）──────────────────────────
+
+  /** 三个保活开关的当前值（缺省：总开关关、两个细化项开）。返回副本。 */
+  getKeepAwakeSettings(): KeepAwakeSettings {
+    return {
+      enabled: this.data.keepAwakeEnabled,
+      whileWorking: this.data.keepAwakeWhileWorking,
+      onBattery: this.data.keepAwakeOnBattery,
+    };
+  }
+
+  /**
+   * 合并写入：只改载荷里在场的键——设置页一次只动一个开关，不能把另外两个
+   * 用户选择抹回默认（与 setNotificationLevels 同一语义）。
+   */
+  setKeepAwakeSettings(patch: Partial<KeepAwakeSettings>): void {
+    if (patch.enabled !== undefined) this.data.keepAwakeEnabled = patch.enabled;
+    if (patch.whileWorking !== undefined)
+      this.data.keepAwakeWhileWorking = patch.whileWorking;
+    if (patch.onBattery !== undefined)
+      this.data.keepAwakeOnBattery = patch.onBattery;
     this.save();
   }
 

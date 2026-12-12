@@ -1326,6 +1326,32 @@ export interface DesktopNotificationSettingsMessage
   drawAttention: boolean;
 }
 
+/** Desktop keep-awake settings broadcast（设置页「桌面端设置」「保持电脑唤醒」三行：
+ *  总开关 + 工作时保持 + 电池上也保持）。**全量快照**：webviewReady 后随其它窗口级
+ *  状态推一次，每次 setKeepAwakeSettings 后再推；未打 paneId（渲染设置页的是 root
+ *  实例）。插件端宿主不发——webview 据缺席不渲染这三行（spec desktop-keep-awake.md
+ *  边界「设置落点是桌面端本地偏好」）。 */
+export interface DesktopKeepAwakeSettingsMessage
+  extends HostToWebviewMessageBase {
+  command: "desktopKeepAwakeSettings";
+  /** 总开关（默认关）：关着时另外两项不生效，设置页把它们置灰。 */
+  enabled: boolean;
+  /** 工作时保持（默认开）。 */
+  whileWorking: boolean;
+  /** 电池供电时也保持（默认开）。 */
+  onBattery: boolean;
+}
+
+/** 长时间保活结束后的提示（spec desktop-keep-awake.md 故事 4）。host 只在保活
+ *  ≥10 分钟且最长无输入 ≥10 分钟、期间没睡过、且没有别的来源仍在占用时才发。 */
+export interface KeepAwakeEndedMessage extends HostToWebviewMessageBase {
+  command: "keepAwakeEnded";
+  /** 这次保持了多少分钟（四舍五入，至少 1）。 */
+  minutes: number;
+  /** 提示挂回哪个会话；缺席 = 那时已对应不上，当前视图显示即可。 */
+  sessionId?: string;
+}
+
 /** Action a toast's button triggers when clicked (host-side semantics). Only
  *  一种语义：「聚焦后台会话」（后台会话确认 toast 的「查看」按钮）。更新下载/重启
  *  早已由账户卡片 S0–S3 按钮状态机接管，未登录 GitHub 下载页的 toast 也随
@@ -2326,6 +2352,8 @@ export type HostToWebviewMessage =
   | DesktopThemeSourceMessage
   | DesktopUpdateChannelMessage
   | DesktopNotificationSettingsMessage
+  | DesktopKeepAwakeSettingsMessage
+  | KeepAwakeEndedMessage
   | ShowToastMessage
   | PluginChangePendingMessage
   | DesktopTogglePanelMessage

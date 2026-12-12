@@ -98,6 +98,7 @@ import type {
   ConfirmationDecision,
   ConfirmationRequest,
   ConfigurationData,
+  DesktopKeepAwakeSettings,
   DesktopPanelKind,
   FileViewState,
   Message,
@@ -1069,6 +1070,17 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   const [notificationDrawAttention, setNotificationDrawAttention] = useState<
     boolean | undefined
   >(undefined);
+  // 桌面端保活三开关（host 为真源，spec desktop-keep-awake.md）：与主题 / 更新
+  // 通道同一条窗口级广播；null = 尚未收到 host 推送 / 插件端——设置页据此不渲染
+  // 这三行（边界「设置落点是桌面端本地偏好」）。
+  const [keepAwakeSettings, setKeepAwakeSettings] =
+    useState<DesktopKeepAwakeSettings | null>(null);
+  // 长时间保活结束的提示（故事 4）：host 只在保活 ≥10 分钟且最长无输入 ≥10 分钟、
+  // 期间没睡过、没有别的来源仍占用时才推；minutes 已由 host 换算好。
+  const [keepAwakeNotice, setKeepAwakeNotice] = useState<{
+    minutes: number;
+    sessionId?: string;
+  } | null>(null);
   // 宿主推来的上下文用量**一份快照**（percent + tokens + window）。环与对话信息
   // 栏的上下文卡都读它 —— 一个对象喂两处，百分比与 tokens 行不可能来自两次取数、
   // 两个分母。Undefined = 还没收到（spec 场景 4：环不带百分比；上下文卡换成一行
@@ -2215,6 +2227,18 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     // instance; once the rows are hidden the target pane is unmounted and
     // only the root can take the reply (see the rationale above).
     return !rowsVisibleRef.current;
+  };
+  // 保活结束是全局广播（没有 paneId），每块 pane 都会收到：分屏时由各 pane 自
+  // 己持有、渲染期再按 sessionId 只显示匹配的那一条，root 只在没有分屏、或行
+  // 被设置页/插件市场替换掉（pane 已卸载）时代持（spec desktop-keep-awake 故事 4）。
+  const ownsKeepAwakeNotice = (sessionId?: string): boolean => {
+    if (myPane !== undefined) {
+      // 带 sessionId：每块 pane 都可以持有，渲染期按会话过滤（同一时刻只有对得
+      // 上的那一块真显示）。不带：谁都对得上，只能让聚焦的那块弹。
+      if (sessionId !== undefined) return true;
+      return myPane === (host?.focusedPaneId ?? host?.panes?.[0]?.paneId);
+    }
+    return (host?.panes?.length ?? 0) === 0 || !rowsVisibleRef.current;
   };
   // /btw 回包的归属路由（spec commands/btw-command.md「Webview 端继续提问」）：
   // 回包带 requestId，归属会话按它反查——在途的那轮可能在用户切走之后才回来，
@@ -3730,6 +3754,25 @@ export const ChatApp: React.FC<ChatAppProps> = ({
         // on every instance after 跟随系统/浅色/深色 is picked (the theme
         // itself was already applied by the desktopThemeChange above).
         setThemeSource(message.source);
+        break;
+      case "desktopKeepAwakeSettings":
+        // 保活三开关的全量快照（窗口级、未打 paneId）——设置页三行的选中态与
+        // 置灰状态都读它。
+        setKeepAwakeSettings({
+          enabled: message.enabled,
+          whileWorking: message.whileWorking,
+          onBattery: message.onBattery,
+        });
+        break;
+      case "keepAwakeEnded":
+        // 只有该持有它的实例写状态（见 ownsKeepAwakeNotice），否则同一句话会
+        // 在每块分屏各弹一条。提示挂回那个会话（故事 4 场景 1）；对不上就是
+        // 当前视图显示的那一个。
+        if (!ownsKeepAwakeNotice(message.sessionId)) break;
+        setKeepAwakeNotice({
+          minutes: message.minutes,
+          sessionId: message.sessionId,
+        });
         break;
       case "desktopUpdateChannel":
         // Update-channel broadcast — keeps the 设置页「接收 Beta 版更新」开关
@@ -7975,6 +8018,18 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     </>
   );
 
+  /**
+   * 保活开关改动（设置页三行与保活提示条的两个按钮共用）：先乐观合并本实例，
+   * 再交给 host 持久化并重判占用（关总开关要立刻放开休眠，spec
+   * desktop-keep-awake.md 故事 1 场景 5）；host 回广播全量快照对齐。
+   */
+  const handleKeepAwakeSettingsChange = (
+    patch: Partial<DesktopKeepAwakeSettings>,
+  ) => {
+    setKeepAwakeSettings((prev) => (prev ? { ...prev, ...patch } : prev));
+    postToHost({ command: "setKeepAwakeSettings", ...patch });
+  };
+
   // Batch 2 settings full-page (desktop): rendered in place of chatContainer
   // when settingsOpen. Settings and the whole-page entries (plugin market /
   // artifacts) are mutually exclusive — opening one closes the other.
@@ -7995,6 +8050,8 @@ export const ChatApp: React.FC<ChatAppProps> = ({
         setUpdateChannel(channel);
         postToHost({ command: "setUpdateChannel", channel });
       }}
+      keepAwakeSettings={keepAwakeSettings}
+      onKeepAwakeChange={handleKeepAwakeSettingsChange}
       notificationLevels={notificationLevels}
       notificationSound={notificationSound}
       notificationDrawAttention={notificationDrawAttention}
@@ -8388,6 +8445,75 @@ export const ChatApp: React.FC<ChatAppProps> = ({
       }
     />,
   ];
+  // 保活提示条单独一份 JSX：pane 实例把它内联渲染在会话区顶部，root 实例在
+  // 设置页 / 插件市场 / 创作集占满窗口（pane 已卸载）时用浮层代持同一份。
+  //
+  // matchSession 只在 pane 内为 true：那一块确实代表某条会话，提示得跟着它走。
+  // root 代持时（设置页 / 插件市场 / 创作集占满窗口）两个会话相关的条件都不判：
+  // 窗口是全窗口的，root 的 currentSession 在分屏下并不可靠（会话属于各 pane），
+  // 而它的 showWelcome 恒成立（root 自己没有消息）—— 照判只会把这条邀功静默吃掉。
+  const keepAwakeBanner = (matchSession: boolean) => (
+    <>
+      {/* 长时间保活结束后的反悔入口（spec desktop-keep-awake.md 故事 4）：只在
+          host 推来的那次里出现，挂回触发它的会话；两个按钮分别把「总开关」与
+          「电池项」关掉，X 只是收起提示、不改设置（场景 5-7）。 */}
+      {keepAwakeNotice !== null &&
+        // 新对话页不显示：那一页的顶栏是 absolute 浮层
+        // （.chat-container--welcome > .chat-header，z-index 5），会盖住提示条、
+        // 让它变成点不到的装饰；而且刚跑完长任务的会话不可能还停在空白页。
+        (!matchSession || !showWelcomeReady) &&
+        // 远控页（手机）不显示：它的两个按钮要改的是**那台电脑**的本地偏好，
+        // 而 shim 没有这条中继（它不渲染设置页，也从不发 set*Settings），点了
+        // 只会落到「这个操作在 Web 端还没有接通」。
+        !isRemotePage &&
+        (!matchSession ||
+          keepAwakeNotice.sessionId === undefined ||
+          keepAwakeNotice.sessionId === state.currentSession?.id) && (
+          <div
+            className="keep-awake-banner"
+            role="status"
+            aria-live="polite"
+            data-testid="keep-awake-banner"
+          >
+            <span className="keep-awake-banner-text">
+              {/* 整句写成模板字符串：JSX 折行会在中文字之间留下空格。 */}
+              {`刚为你保持了 ${keepAwakeNotice.minutes} 分钟，长任务才能跑完；现在可以正常休眠了。`}
+            </span>
+            <div className="keep-awake-banner-actions">
+              <button
+                type="button"
+                className="keep-awake-banner-action"
+                onClick={() => {
+                  handleKeepAwakeSettingsChange({ enabled: false });
+                  setKeepAwakeNotice(null);
+                }}
+              >
+                不要再保持
+              </button>
+              <button
+                type="button"
+                className="keep-awake-banner-action"
+                onClick={() => {
+                  handleKeepAwakeSettingsChange({ onBattery: false });
+                  setKeepAwakeNotice(null);
+                }}
+              >
+                仅插电时保持
+              </button>
+              <button
+                type="button"
+                className="keep-awake-banner-close"
+                aria-label="关闭"
+                onClick={() => setKeepAwakeNotice(null)}
+              >
+                <CloseIcon className="keep-awake-banner-close-icon" />
+              </button>
+            </div>
+          </div>
+        )}
+    </>
+  );
+
   const chatContainer = (
     <div
       className={`chat-container${
@@ -8429,6 +8555,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
           </button>
         </div>
       )}
+      {keepAwakeBanner(true)}
       <ChatHeader
         leading={collapsedLeading(expandBtn)}
         macTrafficSpacer={macTrafficSpacer}
@@ -8757,6 +8884,13 @@ export const ChatApp: React.FC<ChatAppProps> = ({
             prefillRequest={pendingPrefill}
             onPrefillApplied={handlePrefillApplied}
           />
+          {/* 设置页 / 插件市场 / 创作集占满窗口时 pane 已卸载，提示条由 root
+              浮层代持（spec desktop-keep-awake 故事 4：换个界面不该吃掉这条）。 */}
+          {!rowsVisibleRef.current && (
+            <div className="keep-awake-banner-layer">
+              {keepAwakeBanner(false)}
+            </div>
+          )}
           {dialogs}
         </>
       );
