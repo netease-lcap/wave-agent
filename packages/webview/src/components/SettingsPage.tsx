@@ -32,6 +32,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ConfigurationData,
+  DesktopKeepAwakeSettings,
   NotificationChannel,
   NotificationLevel,
   NotificationLevels,
@@ -93,6 +94,13 @@ export interface SettingsPageProps {
   updateChannel?: UpdateChannel;
   /** 用户切换更新通道（"stable" | "beta"），host 持久化并立即按新 feed 重查。 */
   onUpdateChannelChange?: (channel: UpdateChannel) => void;
+  /** 桌面端保活三开关（仅桌面端传入；未传入 = 插件端，不渲染这三行）。值是
+   *  host `desktopKeepAwakeSettings` 广播的全量快照 + 本实例的乐观改动；
+   *  初值 null = 尚未收到快照，此时不渲染（spec desktop-keep-awake.md）。
+   *  总开关关着时两个细化项置灰（取值仍可见），改一下即生效、无保存按钮。 */
+  keepAwakeSettings?: DesktopKeepAwakeSettings | null;
+  /** 用户改某一个保活开关，载荷只带**本次改动的键**（host 侧合并）。 */
+  onKeepAwakeChange?: (patch: Partial<DesktopKeepAwakeSettings>) => void;
   /** 系统通知三类的等级（仅桌面端传入；未传入 = 插件端或尚未收到 host 推送，
    *  不渲染「桌面端设置」区块的「系统通知」分组，spec desktop-notifications.md
    *  故事 3 场景 9）。值是 host `desktopNotificationSettings` 广播的全量快照 +
@@ -430,6 +438,8 @@ const SettingsPage: React.FC<SettingsPageProps> = ({
   onThemeChange,
   updateChannel,
   onUpdateChannelChange,
+  keepAwakeSettings,
+  onKeepAwakeChange,
   notificationLevels,
   notificationSound,
   notificationDrawAttention,
@@ -1434,6 +1444,7 @@ const SettingsPage: React.FC<SettingsPageProps> = ({
                   收不到 desktopNotificationSettings 广播，不渲染。 */}
               {(themeSource !== undefined ||
                 updateChannel !== undefined ||
+                keepAwakeSettings !== undefined ||
                 notificationLevels !== undefined) && (
                 <section className="settings-section">
                   <div className="settings-section-heading">
@@ -1577,6 +1588,88 @@ const SettingsPage: React.FC<SettingsPageProps> = ({
                             <span className="settings-switch-slider"></span>
                           </label>
                         </div>
+                      </>
+                    )}
+                    {/* 保活三开关（spec desktop-keep-awake.md 故事 1）：总开关
+                        只放行不产生占用。关着时两个细化项**不渲染**（场景 3），
+                        「电池供电时也保持」还挂在「工作时保持电脑唤醒」下面
+                        （缩进子项，故事 3 场景 6）—— 取值照旧记在本地偏好里，
+                        重新打开按原选择生效。初值 null = 快照还没到，整组不渲染。 */}
+                    {keepAwakeSettings != null && (
+                      <>
+                        <div className="settings-row-group-title">保持唤醒</div>
+                        <div className="settings-row">
+                          <div className="settings-row-copy">
+                            <h3>保持电脑唤醒</h3>
+                            <p>
+                              会话工作时阻止电脑进入空闲休眠；不会阻止屏幕关闭，也不会阻止合盖休眠
+                            </p>
+                          </div>
+                          <label className="settings-switch">
+                            <input
+                              type="checkbox"
+                              aria-label="保持电脑唤醒"
+                              data-testid="settings-switch-keep-awake-enabled"
+                              checked={keepAwakeSettings.enabled}
+                              onChange={(e) =>
+                                onKeepAwakeChange?.({
+                                  enabled: e.target.checked,
+                                })
+                              }
+                            />
+                            <span className="settings-switch-slider"></span>
+                          </label>
+                        </div>
+                        {keepAwakeSettings.enabled && (
+                          <>
+                            <div className="settings-row settings-row-nested">
+                              <div className="settings-row-copy">
+                                <h3>工作时保持电脑唤醒</h3>
+                                <p>
+                                  会话有正在进行的模型调用、工具执行或后台任务时保持唤醒
+                                </p>
+                              </div>
+                              <label className="settings-switch">
+                                <input
+                                  type="checkbox"
+                                  aria-label="工作时保持电脑唤醒"
+                                  data-testid="settings-switch-keep-awake-working"
+                                  checked={keepAwakeSettings.whileWorking}
+                                  onChange={(e) =>
+                                    onKeepAwakeChange?.({
+                                      whileWorking: e.target.checked,
+                                    })
+                                  }
+                                />
+                                <span className="settings-switch-slider"></span>
+                              </label>
+                            </div>
+                            {keepAwakeSettings.whileWorking && (
+                              <div className="settings-row settings-row-nested-deep">
+                                <div className="settings-row-copy">
+                                  <h3>电池供电时也保持</h3>
+                                  <p>
+                                    用电池供电时也保持唤醒；关掉后拔掉电源立即允许休眠
+                                  </p>
+                                </div>
+                                <label className="settings-switch">
+                                  <input
+                                    type="checkbox"
+                                    aria-label="电池供电时也保持"
+                                    data-testid="settings-switch-keep-awake-on-battery"
+                                    checked={keepAwakeSettings.onBattery}
+                                    onChange={(e) =>
+                                      onKeepAwakeChange?.({
+                                        onBattery: e.target.checked,
+                                      })
+                                    }
+                                  />
+                                  <span className="settings-switch-slider"></span>
+                                </label>
+                              </div>
+                            )}
+                          </>
+                        )}
                       </>
                     )}
                   </div>

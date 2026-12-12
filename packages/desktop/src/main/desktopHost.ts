@@ -14,6 +14,7 @@ import {
   shell,
   nativeTheme,
   powerMonitor,
+  powerSaveBlocker,
   type BrowserWindow,
 } from "electron";
 import * as fs from "fs";
@@ -87,6 +88,7 @@ import {
   NOTIFICATION_CHANNELS,
   isNotificationLevelFor,
   type DesktopConfigData,
+  type KeepAwakeSettings,
   type SessionIndexEntry,
   type ThemeSource,
   type UpdateChannel,
@@ -163,6 +165,7 @@ import { type ChildProcess } from "child_process";
 import { execFileAsyncHidden } from "wave-agent-sdk/host";
 
 import { hostLog } from "./hostLog";
+import { KeepAwakeService, type KeptAwakeNotice } from "./keepAwake";
 import { type SessionMessageStat, type MessageStats } from "./memorySampler";
 import {
   NotificationService,
@@ -548,6 +551,18 @@ export class DesktopHost {
   private disposed = false;
   private readonly onSystemResume = () => {
     this.lastResumeAt = Date.now();
+    // 睡眠会打断保活的连续性：按当前电源与设置重判（spec desktop-keep-awake
+    // 故事 3 场景 5）。
+    this.keepAwake.noteSystemResumed();
+  };
+
+  private readonly onSystemSuspend = () => {
+    // 这一次保活期间系统睡过了——结束后不弹「刚才为你保持了」（故事 4 场景 2）。
+    this.keepAwake.noteSystemSuspended();
+  };
+
+  private readonly onPowerSourceChange = () => {
+    this.keepAwake.refresh();
   };
 
   // agent pool (multi-session parallel): `${host}\u0000${sessionId}` → live
@@ -673,6 +688,19 @@ export class DesktopHost {
    *  (spec「后台会话确认提醒」scenario 4): cleared once the agent has no pending
    *  confirmations left, so a later request starts a fresh cycle. */
   private confirmationToastAgents = new WeakSet<StdioAgent>();
+  /**
+   * 保活（spec docs/specs/desktop/desktop-keep-awake.md）：会话在工作时用
+   * `powerSaveBlocker.start("prevent-app-suspension")` 阻止系统**空闲休眠**——
+   * 不阻止显示器关闭、也不阻止合盖。三层开关与三道安全阀都在 KeepAwakeService
+   * 里，这里只负责把「哪个 agent 正在工作」喂进去，并把结束统计转成提示条。
+   */
+  private readonly keepAwake: KeepAwakeService;
+  /** agent → 保活来源 key。sessionId 会随新会话变化（首条消息前后不同），用对象身份稳定指代。 */
+  private readonly keepAwakeKeys = new WeakMap<StdioAgent, string>();
+  private keepAwakeKeySeq = 0;
+  /** 反查：保活来源 key → agent，提示条据此挂回会话（故事 4 场景 1）。 */
+  private readonly keepAwakeAgentByKey = new Map<string, StdioAgent>();
+
   /**
    * 系统通知（spec desktop-notifications.md 故事 1 / 2）：上面那条 toast、确认
    * 框、侧边栏状态点与「已完成未读」绿点都要窗口在眼前才看得见，用户切走后
@@ -1143,6 +1171,22 @@ export class DesktopHost {
     // resume mark to hold the first dial until the network is back (spec
     // scenarios 5/6).
     powerMonitor.on("resume", this.onSystemResume);
+    powerMonitor.on("suspend", this.onSystemSuspend);
+    // 插拔电要立刻重判保活（spec desktop-keep-awake 故事 3 场景 3/4）。
+    powerMonitor.on("on-battery", this.onPowerSourceChange);
+    powerMonitor.on("on-ac", this.onPowerSourceChange);
+    this.keepAwake = new KeepAwakeService({
+      // 开关每次现读：设置页改完不需要重启服务，下一次判定就是新值。
+      getSettings: () => this.configStore.getKeepAwakeSettings(),
+      startBlocker: () => powerSaveBlocker.start("prevent-app-suspension"),
+      stopBlocker: (id) => powerSaveBlocker.stop(id),
+      isOnBatteryPower: () => powerMonitor.isOnBatteryPower(),
+      getSystemIdleMs: () => powerMonitor.getSystemIdleTime() * 1000,
+      log: (event, detail) => {
+        hostLog.info("[desktop] keep-awake", event, detail);
+      },
+      onStayedAwake: (notice) => this.showStayedAwakeNotice(notice),
+    });
     // 连接库要在任何 ssh 调用之前就位：sshHosts 按 id 解析端口/私钥。
     this.loadSshConnections();
   }
@@ -1403,6 +1447,11 @@ export class DesktopHost {
   async dispose(): Promise<void> {
     nativeTheme.off("updated", this.onNativeThemeUpdated);
     powerMonitor.off("resume", this.onSystemResume);
+    powerMonitor.off("suspend", this.onSystemSuspend);
+    powerMonitor.off("on-battery", this.onPowerSourceChange);
+    powerMonitor.off("on-ac", this.onPowerSourceChange);
+    // 退出即释放空闲休眠的占用，不留下跨进程的 blocker（故事 2 场景 8）。
+    this.keepAwake.dispose();
     // The app is quitting — that is not an accidental drop, so no reconnect
     // sequence may outlive this call (spec scenario 13).
     this.disposed = true;
@@ -2577,6 +2626,9 @@ export class DesktopHost {
           this.postMessage({ command: "discardMessage", paneId, messageId });
       },
       onAssistantContentUpdated: (params) => {
+        // 流式增量也是进展（spec desktop-keep-awake 故事 2 场景 5）：一个连续
+        // 输出很久、期间既没有新消息也没有工具块的回合不该被判停滞。
+        this.noteLocalProgress(agentRef);
         const paneId = paneIdOf();
         if (paneId)
           this.throttledStreamingContentUpdate(
@@ -2590,6 +2642,8 @@ export class DesktopHost {
         // Reasoning block timestamps come from the SDK notification; the host
         // no longer synthesizes startTime/endTime (spec 场景 10 — it does not
         // merge deltas any more).
+        // 长时间思考同样是在干活（与正文增量同一判据）。
+        this.noteLocalProgress(agentRef);
         const paneId = paneIdOf();
         if (paneId)
           this.throttledStreamingReasoningUpdate(
@@ -2600,6 +2654,9 @@ export class DesktopHost {
           );
       },
       onToolBlockUpdated: (params) => {
+        // 工具执行也是进展（spec desktop-keep-awake 故事 2 场景 5）：一个只调
+        // 工具、不产新消息的长回合同样不该被判停滞。
+        this.noteLocalProgress(agentRef);
         const paneId = paneIdOf();
         if (paneId)
           this.postMessage({ command: "updateToolBlock", paneId, params });
@@ -2633,6 +2690,16 @@ export class DesktopHost {
         if (paneId) this.postMessage({ command: "updateTasks", paneId, tasks });
       },
       onBackgroundTasksChange: (tasks: BackgroundTaskSummary[]) => {
+        // 后台任务在跑 = 无人操作也能自行继续：宽限可以顺延、停滞判定放宽
+        // （spec desktop-keep-awake 故事 2 场景 3/5）。与有没有 pane 无关，但
+        // 只算本机的会话（远端执行不算，故事 2 场景 9），且按会话记来源——
+        // 这份列表只含这个会话的任务。
+        if (this.isLocalWorkAgent(agentRef)) {
+          this.keepAwake.setBackgroundWork(
+            this.keepAwakeKeyFor(agentRef),
+            tasks.some((task) => task.status === "running"),
+          );
+        }
         const paneId = paneIdOf();
         if (!paneId) return;
         this.postMessage({ command: "updateBackgroundTasks", paneId, tasks });
@@ -2713,6 +2780,13 @@ export class DesktopHost {
           // Activity supersedes an unread-completion dot: the session is no
           // longer "completed & unviewed", it is producing again.
           this.newCompletedAgents.delete(agentRef);
+          // 回合开始 = 这个会话在工作（spec desktop-keep-awake 故事 2 场景 1）。
+          if (this.isLocalWorkAgent(agentRef)) {
+            this.keepAwake.setSessionWorking(
+              this.keepAwakeKeyFor(agentRef),
+              true,
+            );
+          }
         } else {
           this.touchSessionInIndex(agentRef);
           // Whether this turn ended in an error — consumed here, alongside the
@@ -2728,6 +2802,15 @@ export class DesktopHost {
           // clicking a historical session must not light the dot.
           const aborted = this.userAbortedAgents.delete(agentRef);
           const finishedTurn = this.streamedAgents.delete(agentRef);
+          // 只有真的跑过回合才算「工作结束」：restore 重放会把已 settled 的
+          // loading:false 再放一次，那不是一次工作结束（与上面绿点同一判据）。
+          // 结束后不是立刻放开休眠——KeepAwakeService 自己走 30 秒宽限。
+          if (finishedTurn && this.isLocalWorkAgent(agentRef)) {
+            this.keepAwake.setSessionWorking(
+              this.keepAwakeKeyFor(agentRef),
+              false,
+            );
+          }
           if (!paneId && !aborted && finishedTurn && agentRef.sessionId) {
             this.newCompletedAgents.add(agentRef);
           }
@@ -3007,6 +3090,9 @@ export class DesktopHost {
   private noteContentReceived(agent: StdioAgent): boolean {
     const first = !this.everReceivedMessage.has(agent);
     this.everReceivedMessage.add(agent);
+    // 有新内容 = 这个会话在推进，不是卡住了（spec desktop-keep-awake 故事 2
+    // 场景 5 的停滞判定从这里算）。
+    this.noteLocalProgress(agent);
     return first;
   }
 
@@ -4021,6 +4107,16 @@ export class DesktopHost {
     agent: StdioAgent,
     context: string,
   ): Promise<void> {
+    const keepAwakeKey = this.keepAwakeKeys.get(agent);
+    if (keepAwakeKey !== undefined) {
+      // 会话被销毁 = 它不再工作，且这次是用户主动关掉的：先摘掉来源（spec
+      // desktop-keep-awake 故事 2 场景 4 的反面），并且不让这次关闭去「宣示」
+      // 一次保活（故事 4 场景 3）。key→agent 的反查一起删，免得那个 Map 强引用
+      // 住已销毁的 agent。
+      this.keepAwake.forgetSession(keepAwakeKey);
+      this.keepAwakeKeys.delete(agent);
+      this.keepAwakeAgentByKey.delete(keepAwakeKey);
+    }
     try {
       await agent.destroy();
     } catch (error) {
@@ -4147,6 +4243,15 @@ export class DesktopHost {
       }
     }
     for (const agent of released) {
+      // 这个 host 上的会话本机已经够不着了，不该再为它保活（spec
+      // desktop-keep-awake 故事 2 场景 9：远端执行不算本机工作）。与
+      // destroyAgent 同一套清理：摘来源、不宣示、删反查表里的强引用。
+      const keepAwakeKey = this.keepAwakeKeys.get(agent);
+      if (keepAwakeKey !== undefined) {
+        this.keepAwake.forgetSession(keepAwakeKey);
+        this.keepAwakeKeys.delete(agent);
+        this.keepAwakeAgentByKey.delete(keepAwakeKey);
+      }
       this.agentHosts.delete(agent);
       this.agentWorktreeInfo.delete(agent);
       this.confirmationToastAgents.delete(agent);
@@ -5042,6 +5147,7 @@ export class DesktopHost {
       sound: this.configStore.getNotificationSound(),
       drawAttention: this.configStore.getNotificationDrawAttention(),
     });
+    this.broadcastKeepAwakeSettings();
     this.postMessage({
       command: "configurationResponse",
       configurationData,
@@ -7363,6 +7469,11 @@ export class DesktopHost {
       case "setNotificationSettings":
         // 设置页「桌面端设置」「系统通知」分组：三类等级 + 提示音（仅桌面端 UI）。
         this.handleSetNotificationSettings(msg);
+        break;
+
+      case "setKeepAwakeSettings":
+        // 设置页「桌面端设置」「保持电脑唤醒」三行（仅桌面端 UI）。
+        this.handleSetKeepAwakeSettings(msg);
         break;
 
       // -- auth ----------------------------------------------------------------
@@ -10317,6 +10428,79 @@ export class DesktopHost {
     this.configStore.setUpdateChannel(channel);
     this.postMessage({ command: "desktopUpdateChannel", channel });
     await this.handleCheckForUpdates(true);
+  }
+
+  /**
+   * 保活只管**本机**能不能睡（spec desktop-keep-awake 故事 2 场景 9）：远端
+   * SSH 主机上的执行不占用本机的空闲休眠；WSL 跑在同一台机器上，算本机。
+   */
+  private isLocalWorkAgent(agent: StdioAgent): boolean {
+    const host = this.hostForAgent(agent);
+    return host === LOCAL_HOST || isWslHost(host);
+  }
+
+  /** 只有本机会话的进展才算保活进展（见 isLocalWorkAgent）。 */
+  private noteLocalProgress(agent: StdioAgent): void {
+    if (this.isLocalWorkAgent(agent)) {
+      this.keepAwake.noteProgress(this.keepAwakeKeyFor(agent));
+    }
+  }
+
+  /** 保活来源 key：WeakMap 分配后固定，agent 换 sessionId 也不变。 */
+  private keepAwakeKeyFor(agent: StdioAgent): string {
+    let key = this.keepAwakeKeys.get(agent);
+    if (key === undefined) {
+      this.keepAwakeKeySeq += 1;
+      key = "agent-" + this.keepAwakeKeySeq;
+      this.keepAwakeKeys.set(agent, key);
+      this.keepAwakeAgentByKey.set(key, agent);
+    }
+    return key;
+  }
+
+  /**
+   * 长时间保活结束（spec desktop-keep-awake 故事 4）：给那个会话推一条提示条。
+   * 阈值已在 service 里判过（保活 ≥10 分钟、≥10 分钟无输入、期间没睡、没有别的
+   * 来源仍在占用），这里只负责换成分钟数送到界面。
+   */
+  private showStayedAwakeNotice(notice: KeptAwakeNotice): void {
+    const agent = notice.sessionKey
+      ? this.keepAwakeAgentByKey.get(notice.sessionKey)
+      : undefined;
+    const sessionId = agent?.sessionId;
+    this.postMessage({
+      command: "keepAwakeEnded",
+      minutes: Math.max(1, Math.round(notice.heldMs / 60_000)),
+      ...(sessionId ? { sessionId } : {}),
+    });
+  }
+
+  /**
+   * 设置页「桌面端设置」「保持电脑唤醒」三行（webview setKeepAwakeSettings）。
+   * 三个都是桌面端本地偏好，与主题 / 更新通道同档：落 wave-desktop.json、不进
+   * 用户级 settings.json。写盘后广播**全量**三值，再让 service 按新值重判——
+   * 关掉总开关要立刻放开休眠，不能等下一次工作变化（故事 1 场景 5）。
+   */
+  private handleSetKeepAwakeSettings(msg: Record<string, unknown>): void {
+    const patch: Partial<KeepAwakeSettings> = {};
+    if (typeof msg.enabled === "boolean") patch.enabled = msg.enabled;
+    if (typeof msg.whileWorking === "boolean")
+      patch.whileWorking = msg.whileWorking;
+    if (typeof msg.onBattery === "boolean") patch.onBattery = msg.onBattery;
+    this.configStore.setKeepAwakeSettings(patch);
+    this.broadcastKeepAwakeSettings();
+    this.keepAwake.refresh();
+  }
+
+  /** 三个保活开关的全量快照（未打 paneId：渲染设置页的是 root 实例）。 */
+  private broadcastKeepAwakeSettings(): void {
+    const settings = this.configStore.getKeepAwakeSettings();
+    this.postMessage({
+      command: "desktopKeepAwakeSettings",
+      enabled: settings.enabled,
+      whileWorking: settings.whileWorking,
+      onBattery: settings.onBattery,
+    });
   }
 
   /**

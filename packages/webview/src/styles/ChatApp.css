@@ -242,3 +242,78 @@
 .queue-edit-warning-close:hover {
   color: var(--vscode-foreground);
 }
+
+/* 保活结束提示条（spec desktop-keep-awake.md 故事 4）：与队列改写提示同一条
+   形态，区别是要带两个动作按钮——文案占满剩余宽度，按钮组不收缩，窄屏时按钮
+   组整体换行到下一行而不是把文案挤成竖排。 */
+/* 设置页 / 插件市场 / 创作集占满窗口时 pane 已卸载，root 用它把提示条浮在窗口
+   顶部（spec desktop-keep-awake.md 故事 4：换个界面不该吃掉这条提示）。 */
+.keep-awake-banner-layer {
+  position: fixed;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  width: min(720px, calc(100% - 48px));
+}
+
+.keep-awake-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  font-size: 12px;
+  background-color: var(
+    --vscode-inputValidation-infoBackground,
+    var(--vscode-editorInfo-background)
+  );
+  border: 1px solid
+    var(--vscode-inputValidation-infoBorder, var(--vscode-editorInfo-border));
+  color: var(--vscode-foreground);
+}
+
+.keep-awake-banner-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.keep-awake-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.keep-awake-banner-action {
+  background: none;
+  border: 1px solid var(--vscode-button-border, transparent);
+  border-radius: 3px;
+  padding: 2px 8px;
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+  color: var(--vscode-textLink-foreground);
+  white-space: nowrap;
+}
+
+.keep-awake-banner-action:hover {
+  background-color: var(--vscode-toolbar-hoverBackground);
+}
+
+.keep-awake-banner-close {
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 2px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--vscode-icon-foreground);
+  flex-shrink: 0;
+}
+
+.keep-awake-banner-close:hover {
+  color: var(--vscode-foreground);
+}

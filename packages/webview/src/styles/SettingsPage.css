@@ -370,6 +370,17 @@
   line-height: 20px;
 }
 
+/* 细化项缩进（spec desktop-keep-awake.md 故事 1）：总开关下面两行是它的细化项，
+   电池行再缩进一级挂在「工作时保持电脑唤醒」之下。只缩内容，行间分隔线仍贯通
+   整张卡片，避免看起来像另起一张卡。 */
+.settings-row-nested {
+  padding-left: 24px;
+}
+
+.settings-row-nested-deep {
+  padding-left: 48px;
+}
+
 .settings-row-copy {
   min-width: 0;
 }
