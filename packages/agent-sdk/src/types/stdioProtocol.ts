@@ -40,6 +40,12 @@ export type RequestMethod =
   | "abortMessage"
   | "clearMessages"
   | "rewindToMessage"
+  // 「从这条消息 Fork」：复制到该消息所在那一轮结束为止（spec
+  // ui/message-actions.md）。`mode` 定「停不停原对话」：`detach` 只复制、不动原
+  // 会话（多槽位宿主自己另开一路把它接住）、`interrupt` 先中断再切（单槽位宿主）、
+  // 缺省 `switch` 在跑一轮时直接不给。不给 `upToMessageId` 就是从末尾派生（CLI 的
+  // `/branch`）——同一个操作，切点不同。
+  | "branchSession"
   | "listRewindCheckpoints"
   | "deleteQueuedMessage"
   | "updateQueuedMessage"
@@ -74,15 +80,21 @@ export type RequestMethod =
   // shape as `getImagePreview`, different gate: that one is authorised by the
   // decoded raster container, this one by "are these bytes text at all".
   | "getTextPreview"
-  // 会话的附加目录（CLI 的 `/add-dir` 那一条）：桌面端环境卡列出它们，并在卡上
-  // 把用户选的目录加进来。加进来即进本会话的安全区与系统提示词，写回
-  // `permissionManager` 的实例级列表 —— 会话级生效、不落配置文件。
+  // 会话此刻生效的附加目录（读侧）：安全区检查与系统提示词用的是同一份并集 ——
+  // `permissions.additionalDirectories` 加上会话内批准
+  // （越界确认弹窗）临时加进来的那些。
   | "getAdditionalDirectories"
-  | "addAdditionalDirectory"
   | "getMcpServers"
   | "connectMcpServer"
   | "disconnectMcpServer"
   | "removeMcpServer"
+  // 远程 MCP 服务器的授权交互（spec ecosystem/mcp.md「远程 MCP 服务器的 OAuth
+  // 授权」）：粘贴回调完成登录、丢掉被拒的令牌后重新授权、清除本机凭据（有撤销
+  // 端点时一并 RFC 7009 撤销）。三条都是「这台会话自己的授权状态」，所以要带
+  // sessionId 落到发起授权的那个 agent 上。
+  | "completeMcpAuthorization"
+  | "reauthorizeMcpServer"
+  | "clearMcpAuthorization"
   | "getMcpConfigPaths"
   | "getSlashCommands"
   | "getSubagentConfigurations"
@@ -130,11 +142,11 @@ export type RequestMethod =
   // Git (deep link: install the credential helper git calls)
   | "installGitCredentialHelper"
   // 创作集（Artifacts 画廊）：账号级读写面，global — 无 session 也可调用。
-  // 桌面端整页用它拿列表 / 分享状态，并写分享、撤销发布、检索成员。
+  // 桌面端整页用它拿列表 / 分享状态，并写分享、永久删除创作、检索成员。
   | "artifactGalleryList"
   | "artifactShareView"
   | "artifactShareSave"
-  | "artifactRevoke"
+  | "artifactDelete"
   | "artifactMembersSearch"
   // Memory files (`scope`: user-level ~/.wave/AGENTS.md, project-level
   // <workdir>/AGENTS.md, personal <workdir>/AGENTS.local.md)
@@ -154,7 +166,6 @@ export type RequestMethod =
   | "getMcpConfig"
   | "setBuiltinPluginEnabled"
   | "updatePlugin"
-  | "setPluginScope"
   | "reloadPlugins"
   | "listMarketplaces"
   // Re-fetch the marketplace checkouts without upgrading plugins (opening the

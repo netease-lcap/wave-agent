@@ -50,8 +50,8 @@ function buildTurns(turns: number): Message[] {
           shortResult: "30 lines",
           success: true,
         },
-        // 一条失败的工具：卡头的辅助计数（「N 个失败」）只在有过失败时出现，
-        // 没有它 .focus-fold-meta 根本不渲染，辅助档的字号就验不到。
+        // 一条失败的工具：卡头的行尾计数（「N 个失败」）只在有过失败时出现，
+        // 没有它 .focus-fold-meta 根本不渲染，那一段的字号就验不到。
         {
           type: "tool",
           stage: "end",
@@ -120,7 +120,10 @@ test("折叠卡头在三档里都跟正文一样大", async ({ webviewPage }) =>
       };
     });
 
-  // ① 远控页手机档：正文 15/22，卡头跟它同档；卡头的辅助计数走 13 那一档。
+  // ① 远控页手机档：正文 15/22，卡头跟它同档；行尾那一段（秒数 / 失败数）
+  //    也同档 —— 它和左边的文案是同一行里的同一档字，只是颜色浅一档分层。
+  //    原先写死 11px，远控档靠辅助档那条覆写兜到 13，两端都比文案小一号
+  //    （2026-12-04 用户点名「计时字号期望跟左边的字号一样大」）。
   const remote = await sizes();
   console.log("远控档实测：", JSON.stringify(remote, null, 2));
   expect(remote.prose, "轮尾答复没渲染出来").not.toBeNull();
@@ -129,7 +132,7 @@ test("折叠卡头在三档里都跟正文一样大", async ({ webviewPage }) =>
   expect(remote.head!.fontSize).toBe(remote.prose!.fontSize);
   // 行高只比本档的卡头值：正文段落的 1.5 倍是它自己的节奏（22.5），不是卡头的。
   expect(remote.head!.lineHeight).toBe(22);
-  expect(remote.meta!.fontSize).toBe(13);
+  expect(remote.meta!.fontSize).toBe(remote.head!.fontSize);
 
   // ② 插件端：去掉远控页标记就回到 `[data-host="editor"]` 那一档，正文 13。
   await webviewPage.evaluate(() =>
@@ -140,6 +143,8 @@ test("折叠卡头在三档里都跟正文一样大", async ({ webviewPage }) =>
   expect(editor.prose!.fontSize).toBe(13);
   expect(editor.head!.fontSize).toBe(editor.prose!.fontSize);
   expect(editor.head!.lineHeight).toBe(20);
+  // 行尾那一段跟着卡头（= 文案）走，不再有自己的一档字号。
+  expect(editor.meta!.fontSize).toBe(editor.head!.fontSize);
 
   // ③ 插件端的宿主字号是可配的：把 UI 字号调到 15，卡头必须跟着走 —— 硬编码
   //    一个 13 在用户改过字号的环境里就又小一号了（这才是上面那条 var 的意义）。
@@ -170,4 +175,5 @@ test("折叠卡头在三档里都跟正文一样大", async ({ webviewPage }) =>
   expect(desktop.prose!.fontSize).toBe(14);
   expect(desktop.head!.fontSize).toBe(desktop.prose!.fontSize);
   expect(desktop.head!.lineHeight).toBe(22);
+  expect(desktop.meta!.fontSize).toBe(desktop.head!.fontSize);
 });

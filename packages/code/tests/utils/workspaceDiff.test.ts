@@ -522,6 +522,10 @@ describe("getWorkspaceDiff", () => {
       throw new Error("ENOENT");
     });
     const result = await ok(SUBCWD);
+    // The reply carries the toplevel out with it: consumers (the desktop diff
+    // pane's "open file") join the repo-relative path to it — joining to the
+    // session cwd would double the prefix.
+    expect(result.root).toBe(ROOT);
     expect(result.files[0]).toMatchObject({
       path: relPath,
       status: "untracked",

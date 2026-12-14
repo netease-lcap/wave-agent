@@ -182,7 +182,7 @@ describe("createHeadersHelperProvider", () => {
     const { createHeadersHelperProvider } = await loadModule();
     // Only the clock is faked, so no test waits for real time to pass.
     vi.useFakeTimers({ toFake: ["Date"] });
-    process.env.OTEL_HEADERS_DEBOUNCE_MS = "1000";
+    process.env.OTEL_HEADERS_HELPER_DEBOUNCE_MS = "1000";
     try {
       respondWith({ stdout: '{"run":"1"}' });
       respondWith({ stdout: '{"run":"2"}' });
@@ -197,6 +197,48 @@ describe("createHeadersHelperProvider", () => {
 
       expect(spawnMock).toHaveBeenCalledTimes(2);
     } finally {
+      delete process.env.OTEL_HEADERS_HELPER_DEBOUNCE_MS;
+    }
+  });
+
+  it("accepts the legacy env name from before the alignment", async () => {
+    const { createHeadersHelperProvider } = await loadModule();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    process.env.OTEL_HEADERS_DEBOUNCE_MS = "1000";
+    try {
+      respondWith({ stdout: '{"run":"1"}' });
+      respondWith({ stdout: '{"run":"2"}' });
+
+      const provider = createHeadersHelperProvider({ command: "helper" });
+      await expect(provider()).resolves.toEqual({ run: "1" });
+      // Past the 1s window the legacy name sets (the default is ~29 minutes).
+      vi.setSystemTime(Date.now() + 1500);
+      await expect(provider()).resolves.toEqual({ run: "2" });
+
+      expect(spawnMock).toHaveBeenCalledTimes(2);
+    } finally {
+      delete process.env.OTEL_HEADERS_DEBOUNCE_MS;
+    }
+  });
+
+  it("prefers the current env name over the legacy one", async () => {
+    const { createHeadersHelperProvider } = await loadModule();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    process.env.OTEL_HEADERS_HELPER_DEBOUNCE_MS = "1000";
+    process.env.OTEL_HEADERS_DEBOUNCE_MS = "60000";
+    try {
+      respondWith({ stdout: '{"run":"1"}' });
+      respondWith({ stdout: '{"run":"2"}' });
+
+      const provider = createHeadersHelperProvider({ command: "helper" });
+      await expect(provider()).resolves.toEqual({ run: "1" });
+      // The legacy 60s window is still open; the current 1s one is not.
+      vi.setSystemTime(Date.now() + 1500);
+      await expect(provider()).resolves.toEqual({ run: "2" });
+
+      expect(spawnMock).toHaveBeenCalledTimes(2);
+    } finally {
+      delete process.env.OTEL_HEADERS_HELPER_DEBOUNCE_MS;
       delete process.env.OTEL_HEADERS_DEBOUNCE_MS;
     }
   });

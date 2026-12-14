@@ -1,29 +1,28 @@
 import {
+  POLL_TOOL_NAME,
   REPORT_FINDINGS_TOOL_NAME,
   SEND_USER_FILE_TOOL_NAME,
 } from "wave-agent-sdk/constants";
-import type { Message, MessageBlock } from "../types";
+import type { Message, MessageBlock, ToolBlock } from "../types";
 import { readDeliveredFiles } from "./deliveredFiles";
-import type { TurnChange } from "./turnChanges";
+import { executedToolHead } from "./toolCallLabel";
 
 /**
  * Focus 视图的布局项。
  *
- * 切分单位**随这一轮的状态切换**（spec ui/focus-view.md 头部定案）：
+ * 切分单位**只有一套**（spec ui/focus-view.md 头部定案）：一律按助手文本块切分。
  *
- * - **进行中**按助手文本块切分：非空文本块、成功交付的文件卡片、通知行是
- *   「结果」，各自常驻成行；夹在它们之间的过程块（工具调用、思考、以及**轮中
- *   压缩后还有后续过程**的那颗压缩块）收进一张折叠卡；**这一轮还在跑时，刚落
- *   地、后面还没接上过程的压缩块不占行**（它多半是自动压缩，下一块一到就进卡，
- *   先露一行再收走就是「闪一下」）。所以一条消息可能被切成多段、一段过程也
- *   可能跨几条消息 —— 行粒度因此是「片段」而不是「消息」。
- * - **已结束的轮**收成「一张卡 + 最后一段叙述」：除这一轮最后一段非空文本
- *   外，前面那些叙述与所有过程块一起进同一张卡；交付内容、通知行与**落在轮尾
- *   的压缩块**仍留卡外（会把整轮卡切开）。两种状态的卡组成都按这一轮的形状算、
- *   不看 `isStreaming`，所以轮结束塌缩时卡不会散成两张（见 `foldableCompactions`）。
+ * - 非空文本块、成功交付的文件卡片、通知行是「结果」，各自常驻成行；夹在它们
+ *   之间的过程块（工具调用、思考、以及**轮中压缩后还有后续过程**的那颗压缩块）
+ *   收进一张折叠卡；**这一轮还在跑时，刚落地、后面还没接上过程的压缩块不占行**
+ *   （它多半是自动压缩，下一块一到就进卡，先露一行再收走就是「闪一下」）。所以
+ *   一条消息可能被切成多段、一段过程也可能跨几条消息 —— 行粒度因此是「片段」
+ *   而不是「消息」。
+ * - **这一轮结束之后形态不变**：叙述仍各自成行，过程仍收在它们之间的卡里，只有
+ *   最后那张卡从进行态切成结算态。对齐 Claude Code VS Code 扩展 2.1.333 ——
+ *   含非空 text 的助手消息永不进卡，轮末的分组也不变。
  *
- * 两种形态共用同一套片段与卡：形态差异只在「叙述算结果还是算过程」，渲染层
- * 与虚拟列表一个字都不用改。
+ * 渲染层与虚拟列表一个字都不用改。
  *
  * 折叠**只改变布局项**，不改变消息本身：收起态一张卡收成一行，展开态把卡里的
  * 过程片段各自放回列表 —— 两种情况都由虚拟列表按行窗口化。参考实现 Claude
@@ -35,7 +34,7 @@ export interface FocusFoldItem {
   /** 虚拟列表的行 key（`focus-fold:<卡内首段过程的片段 id>`），跨轮不重复。 */
   key: string;
   /**
-   * 卡内的片段（已按块切过）：过程块，以及结算轮里被折的中间叙述。
+   * 卡内的片段（已按块切过）：过程块（工具调用、思考、以及轮中压缩块）。
    *
    * 只用于卡头的计数与「有没有思考」的判定 —— 卡内内容不从这里渲染。声明展开
    * 态后，这些片段由 `FocusMessageItem` 各自成行（带 `foldKey`）。
@@ -55,7 +54,42 @@ export interface FocusFoldItem {
    * 永远是结算态。
    */
   live: boolean;
-  runningToolName?: string;
+  /**
+   * 上下文压缩正落在这张卡上：卡头文案这时换成「正在压缩」（spec ui/focus-view.md
+   * 场景 3）—— 模型这段时间在给历史写摘要，既不在推理这次答复、也不在执行工具。
+   * 只可能落在进行态的最后一张卡上：压缩临时块的落点就是它（见 `compactionFoldKey`）。
+   *
+   * 它只做兜底：这张卡里已经有工具跑过时，卡头仍显示最后一个工具（2026-12-15
+   * 拍板：卡头永远显示本卡最后一个工具，压缩不抢）。
+   */
+  compacting?: boolean;
+  /**
+   * 这张卡里**最后一个已经开始执行的调用**的摘要（spec ui/focus-view.md 场景 3）：
+   * 这次调用给了 `description` 时只写参数摘要（`compactParams`，为空时用那段
+   * description，如 `跑折叠卡 e2e`），其余情况是工具名 + 它的 `compactParams`
+   * （如 `Bash pnpm test`）。判据看的是「进入过执行阶段」（`running` 或 `end`，
+   * 2026-12-08 口径顺延）：同一次调用跑完之后这一条不变。
+   *
+   * 「已经开始执行」＝块进入过 `running`（或已经 `end`）：参数还在流式写的那几秒
+   * （`start` / `streaming`）不算 —— 先只写工具名、参数到了再补上，会让同一次
+   * 调用在卡头变两次宽度（2026-12-15 报障）。
+   *
+   * 工具名与参数编码在同一个字符串里 —— 卡头是一个文本节点，两者同字号同色
+   * （2026-12-14 拍板：不要拆成两段分别上色）。这张卡还没有任何工具开始执行时
+   * 没有它，卡头退回兜底（「正在压缩」/「正在思考」）；工具跑完之后它**不变**，
+   * 卡头永远显示本卡最后一个工具（2026-12-15 拍板）。
+   */
+  lastToolLabel?: string;
+  /**
+   * 这一轮开始的时刻（Unix ms）：进行态卡头行尾的秒数从它算起（spec
+   * ui/focus-view.md 场景 3）。
+   *
+   * 只有 `live` 的卡带它；结算卡不带（时长只属于进行态）。起点取**这一轮第一条
+   * 助手消息**的 `timestamp`（SDK 在建这条消息时写入）—— 一轮被中间叙述切成几张
+   * 卡之后，每张卡读到的都是同一个整轮起点，秒数回答「这一轮跑了多久」。切会话再
+   * 切回来时消息由宿主原样重推，这个值不变，所以秒数接着累计，不归零。
+   */
+  liveStartedAt?: number;
 }
 
 export interface FocusMessageItem {
@@ -115,33 +149,32 @@ export interface FocusCompactionItem {
    * 卡外不多一行；只有这一轮没有可折叠的过程（没有卡）时才退回列表末尾。
    *
    * **已落地的压缩块**（`MessageBlock` 的 `compact`）另算：这一轮在它之后没有
-   * 过程块时（压缩就是这一轮最后一件事），它自成一行留在卡外、会把整轮卡切开
+   * 过程块时（压缩就是这一轮最后一件事），它自成一行留在卡外、会把卡切开
    * （见 `foldableCompactions` 与 `blockRole` 的 `foldCompaction`）。
    */
   foldKey?: string;
 }
 
 /**
- * 本轮的改动条（spec desktop/desktop-session-rail.md「对话流本轮的改动条」）。
+ * 展开的卡末尾那一行「收起」。
  *
- * 它不是这一轮正文的一部分，而是这一轮的**结果汇总**，因此固定排在列表最后一行
- * —— 「正在压缩对话」这类不属于该轮、却在轮后出现的进行态行都排在它之上。它要是
- * 并进轮尾正文那一行，卡片所在的那段高度就没有时间线竖线（卡片不在
- * `.timeline-row` 里），后面的行还会被它顶到下面。
+ * 它是一条独立的布局项，不是卡的一部分：展开态卡内片段各自成行、彼此独立测量，
+ * 收起行必须落在它们之后、成为列表里真实的一行 —— 这样它跟着内容一起被窗口化、
+ * 一起滚动，长卡滚到底部就能就地收起，不必再滚回头部。
  *
- * 历史轮次的条不走这里：那些条挂在自己那一轮的行内（见 MessageList 的
- * turnChangesByRow），跟着消息一起滚。
+ * 参考实现 Claude Code VS Code 扩展 2.1.333 同款：focus-fold-end-row，文案
+ * Collapse，类名与卡头是同一个 focusFoldRow（hover 只降透明度、没有按钮底板）。
+ * 那边只在有卡内行时才渲染；这边的判据是「展开即有卡内行」—— 只有思考块的过程组
+ * 在这边也是一张卡（那边不折成卡），少这一行就是个漏口。
  */
-export interface FocusTurnChangesItem {
-  kind: "turn-changes";
-  /** 虚拟列表的行 key：全局只有一个这一行。 */
+export interface FocusFoldEndItem {
+  kind: "foldEnd";
+  /** 虚拟列表的行 key：focus-fold-end:<卡的 key>。 */
   key: string;
-  /**
-   * 展开态的 key = 这一轮的标识（轮首用户消息 id）：它跟着**轮**走，而 `key`
-   * 跟着**行**走 —— 新一轮开始时这是同一行，但已经不是同一轮了。
-   */
-  expandKey: string;
-  changes: TurnChange[];
+  /** 属于哪张卡：点它收起这张卡，焦点交回卡头。 */
+  foldKey: string;
+  /** 卡头文案（同 foldLabel）：只给 aria-label（「收起 …」）用。 */
+  label: string;
 }
 
 export type FocusItem =
@@ -149,7 +182,7 @@ export type FocusItem =
   | FocusMessageItem
   | FocusNoticeItem
   | FocusCompactionItem
-  | FocusTurnChangesItem;
+  | FocusFoldEndItem;
 
 export interface FocusItems {
   items: FocusItem[];
@@ -158,11 +191,6 @@ export interface FocusItems {
    * 在卡里，这里就是卡头行；展开态下是卡内第一段的行。没有可见片段时为 -1。
    */
   rowIndexByMessageIndex: number[];
-  /**
-   * 可见消息下标 → 这条消息**最后一条可见片段**所在的行。历史轮的改动条挂在
-   * 这一行（它是那一轮结果的收尾），所以不能按「消息」的粗粒度取首行。
-   */
-  lastRowByMessageIndex: number[];
 }
 
 /**
@@ -172,14 +200,11 @@ export interface FocusItems {
  *   上的图片、以及这一轮**后面没有过程**的压缩块 —— 都是给人看的结果，折进卡里
  *   用户就看不见/点不到了。
  * - `process`：工具调用、思考、以及后面还有过程的压缩块 —— 这一轮「做了什么」。
- * - `narration`：**结算轮里被折进卡的那几段叙述**（除这一轮最后一段之外的
- *   非空文本块）。它和 `process` 一样进卡、展开后一样成行，只是不参与「卡的
- *   身份」（见 `foldKeyOf`），所以单独成一档而不并进 `process`。
  * - `null`：渲染不出东西的块（空白文本、空白思考、`file_history`、
  *   `task_notification`）。既不常驻也不进卡，也不构成切分点 —— 否则会凭空
  *   多出一个空行或把一段过程切成两段。
  */
-type BlockRole = "kept" | "process" | "narration" | null;
+type BlockRole = "kept" | "process" | null;
 
 /**
  * 这一块是不是「已经交付成功的文件卡片」（spec ui/focus-view.md「交付内容」）。
@@ -224,8 +249,6 @@ function isKeptToolBlock(block: MessageBlock): boolean {
 function blockRole(
   message: Message,
   block: MessageBlock,
-  /** 这一段文本属于「结算轮里被折的叙述」。只对 `text` 块有意义。 */
-  foldNarration: boolean,
   /**
    * 这颗压缩块算过程（由 `foldableCompactions` 按这一轮的**形状**提前算好）。
    *
@@ -244,7 +267,7 @@ function blockRole(
   switch (block.type) {
     case "text":
       if (!block.content?.trim()) return null;
-      return foldNarration ? "narration" : "kept";
+      return "kept";
     case "notice":
       return "kept";
     case "image":
@@ -267,18 +290,29 @@ function blockRole(
 /** 一条消息里连续同类块合成的一段。 */
 interface Segment {
   message: Message;
-  /** `narration` = 结算轮里被折的那几段叙述（与过程块同理进卡）。 */
-  role: "kept" | "process" | "narration";
+  role: "kept" | "process";
   /** 它来自可见消息里的哪一条。 */
   sourceIndex: number;
+}
+
+/**
+ * 片段消息 id → 它来自的那条消息 id（`msg-…:b2` → `msg-…`）。
+ *
+ * 片段 id 由 `splitMessage` 造出来（`<原 id>:b<起点块下标>`），只有聚焦视图的
+ * 渲染层认它；宿主与 SDK 那一侧只认转录里的原消息 id——Fork 的切点、回滚的锚点
+ * 都是按原 id 查的，送片段 id 过去会被答「Message not found」。所以凡是把界面上
+ * 的消息 id 发给宿主的通路，都得先过这里。不是片段 id 就原样返回。
+ */
+export function sourceMessageId(id: string): string {
+  const suffix = /:b\d+$/.exec(id);
+  return suffix ? id.slice(0, suffix.index) : id;
 }
 
 /**
  * 把一条消息按「结果 / 过程」切成片段。
  *
  * 相邻同类块合成一段（`process` 段就是展开后的一行）：一段里的工具调用之间
- * 本来就有间距与时间线，拆得更碎只会多出空行。被折的叙述单独成段（`narration`），
- * 既不会并进相邻的工具行，也不影响卡的身份（见 `foldKeyOf`）。渲染层仍按片段消息渲染
+ * 本来就有间距与时间线，拆得更碎只会多出空行。渲染层仍按片段消息渲染
  * （`<Message message={…} />` 只认 `blocks`），所以切分不需要给 Message 加参数。
  */
 function splitMessage(
@@ -286,18 +320,17 @@ function splitMessage(
   sourceIndex: number,
   /** 这一轮里算「过程」的压缩块（见 `foldableCompactions`），其余留卡外。 */
   foldCompactions: ReadonlySet<MessageBlock>,
-  /** 结算轮：叙述文本按过程折起（**除了** `keepText` 指到的那一段）。 */
-  foldNarration: boolean,
-  /** 这一轮最后一段非空文本（`message.id + ":" + 块下标`）：唯一留在卡外的叙述。 */
-  keepText: string | undefined,
   /**
-   * 这一轮还在跑：留卡外的压缩块**先不生成行**（见下面 forEach 里的注释）。
+   * 这一段真的开口了（这一轮还在跑、且段起点之后已经有助手消息）：留卡外的
+   * 压缩块**先不生成行**（见下面 forEach 里的注释）。被唤醒的那一秒里
+   * `isStreaming` 已经挂起、模型还没开口，此时不算 —— 上一段尾部的压缩块不能
+   * 在结算之后又消失一次。
    */
-  liveTurn: boolean,
+  liveWriting: boolean,
 ): Segment[] {
   const segments: Segment[] = [];
   let current: {
-    role: "kept" | "process" | "narration";
+    role: "kept" | "process";
     blocks: MessageBlock[];
     start: number;
   } | null = null;
@@ -315,21 +348,20 @@ function splitMessage(
     current = null;
   };
   (message.blocks ?? []).forEach((block, index) => {
-    // 这一轮还在跑时，**留卡外的压缩块先不占行**：自动压缩发生在两次请求之间，
+    // 这一段还在写时，**留卡外的压缩块先不占行**：自动压缩发生在两次请求之间，
     // 模型接着往下干，它下一块（思考 / 工具）一到就按形状算过程、被吸进这张卡里。
     // 先露一行「对话已压缩」再收进卡，用户看到的就是「压缩块闪一下就没了」（真机
     // 报障）。而这一轮跑着的时候不会发生手动 `/compact`，所以
     // 布局没定死的这几秒里干脆不显示；落地形态在下面的分岔里定：后面有过程块 ⇒
     // 卡内的一段，直到这一轮结束都没有 ⇒ 结算那一帧自成一行留在卡外。
-    if (liveTurn && block.type === "compact" && !foldCompactions.has(block)) {
+    if (
+      liveWriting &&
+      block.type === "compact" &&
+      !foldCompactions.has(block)
+    ) {
       return;
     }
-    const role = blockRole(
-      message,
-      block,
-      foldNarration && message.id + ":" + index !== keepText,
-      foldCompactions.has(block),
-    );
+    const role = blockRole(message, block, foldCompactions.has(block));
     if (role === null) return;
     if (current && current.role === role) {
       current.blocks.push(block);
@@ -357,15 +389,106 @@ function endsWithErrorNotice(message: Message): boolean {
   return last?.type === "notice" && last.level === "error";
 }
 
-/** 最后一块还没结束的工具名（文案「正在执行 X…」用它）。 */
-function openToolName(message: Message): string | undefined {
-  let name: string | undefined;
+/**
+ * 这张卡里最后一个**已经开始执行**的调用，它的摘要。
+ *
+ * 卡头进行态整段就用它（spec ui/focus-view.md 场景 3）：进入过执行阶段的调用
+ * （`running` 或 `end`）给了 `description` 就只写那段人话描述，没有才是「工具名 +
+ * 参数摘要」—— 两种情况都编码成**一个字符串**（同一个文本节点、同字号同色），
+ * 卡头这里不分两段渲染。
+ *
+ * 只认进入过执行阶段的块（`running` / `end`）：`start` 与 `streaming` 是参数还在
+ * 传的那几秒，摘要还凑不出来 —— 先写工具名、等参数到了再补上，同一次调用就在卡头
+ * 上变两次宽度（2026-12-15 用户报「传输期间只显示工具名，compact params 出现后
+ * 又变宽，多抖一次」）。等工具真正开始执行、`compactParams` 已经算好，才第一次
+ * 摆上卡头。
+ *
+ * 执行完了也不清空：卡头显示的是「这一卡里最后一个工具」，工具跑完、模型接着推理
+ * 都保持这一条不变（2026-12-15 拍板），不回落「正在思考」。
+ */
+function lastStartedToolLabel(message: Message): string | undefined {
+  let last: ToolBlock | undefined;
   for (const block of message.blocks ?? []) {
     if (block.type !== "tool") continue;
-    if (block.stage === "end") continue;
-    if (block.name) name = block.name;
+    if (block.stage === "start" || block.stage === "streaming") continue;
+    if (!block.name) continue;
+    // `Poll` 不算「这一卡里做过什么」：它是 REPL 异步车道的等待（派发出去的那条
+    // 脚本还没回来），卡头写「Poll」等于什么都没说。跳过它，卡头就留在最近一次
+    // 非 `Poll` 的调用上；一次都没有时退到兜底那句（spec ui/focus-view.md 场景 3，
+    // 2026-12-15 拍板）。
+    if (block.name === POLL_TOOL_NAME) continue;
+    // 只记下标：`parameters` 是模型的原始参数串，解析它比拼字符串贵，一条消息里
+    // 被后面那次调用顶掉的块不必解析。
+    last = block;
   }
-  return name;
+  if (!last) return undefined;
+  // **进入过执行阶段就换口径**（2026-12-08 用户定案，同日口径顺延到 `end`）：
+  // 这次调用给了 `description` 时卡头**只**写参数摘要 —— 「Bash / PowerShell /
+  // Task / Repl / 任务管理」这些工具名一个字都不出现，也不拼成「Bash · 描述」
+  // 那种形式。跑之中（`running`）与跑完之后（`end`）都是这一段，所以卡头文案
+  // （以及宽度）在这一步不发生任何变化。
+  //
+  // 摘要优先用 `compactParams`：shell 工具的 formatter 本来就把它算成 description
+  // （`bashTool` / `powershellTool` / `replTool`），看不出差别；`Agent` 的
+  // formatter 会加一个 agent 类型前缀（`Explore: …`），那也是它的参数摘要，照留。
+  // 这份「优先 `compactParams`、空则用 description」的兜底写在
+  // `toolCallLabel` 的 `executedToolHead` 里，工具行卡头用的是同一份。
+  //
+  // 一行到不了的地方是**结算态**：这一轮结束后卡头换成活动量（「N 次工具调用」），
+  // 那一条由 `foldLabel` 的另一支给，跟这条判据无关、一个字都没动。
+  const described = executedToolHead(last);
+  if (described) return described;
+  return last.compactParams ? last.name + " " + last.compactParams : last.name;
+}
+
+/**
+ * 把这一轮的助手消息裁到「进行态这一段」（spec ui/focus-view.md 场景 3）。
+ *
+ * `segmentStartedAt` 是这一段的起点（毫秒时间戳）：被后台任务 / 子代理完成的通知
+ * 唤醒起来的是新的一段，唤醒前那一段连同等待的空档都不该算进卡头的时长。
+ * 没有分段信息（`undefined`）就是整轮口径。
+ *
+ * 基准是时间戳而不是下标或消息 id：段起点由 SDK 打在被唤醒的那条注入行上
+ * （`Message.startsTurn`），而那条行是 `isMeta`、不在可见流里；时间戳两边都带，
+ * 压缩后同 id 重复也不会指错位置。
+ */
+function segmentOfRun(
+  run: Message[],
+  segmentStartedAt: number | undefined,
+): Message[] {
+  if (segmentStartedAt === undefined) return run;
+  // `>=`：边界那一刻写下消息也算进新的一段。
+  const from = run.findIndex(
+    (message) => timestampMs(message) >= segmentStartedAt,
+  );
+  // 这一段还没有助手消息（刚被唤醒、模型还没开口）：空，不是整轮 —— 卡头这时
+  // 该什么都不显示，而不是把上一段的数字搬过来。
+  if (from < 0) return [];
+  return run.slice(from);
+}
+
+/** 消息的毫秒时间戳；老转录 / 坏值当作 0（= 早于任何段起点）。 */
+function timestampMs(message: Message): number {
+  const parsed = Date.parse(message.timestamp);
+  return Number.isNaN(parsed) ? 0 : parsed;
+}
+
+/**
+ * 这一轮开始的时刻（Unix ms）：本轮第一条助手消息的 `timestamp`。
+ *
+ * 只给进行态卡头的秒数用（spec ui/focus-view.md 场景 3）。取**这一轮**的第一条而
+ * 不是**这张卡**的第一段：一轮被中间叙述切成几张卡时，每张卡读到的都是同一个整轮
+ * 起点，那枚秒数回答的是「这一轮跑了多久」（口径对齐 Claude 桌面端
+ * 18.35363.2.0 的 `clockFrom = turnStartedAt ?? 本组最早 step`）。`timestamp`
+ * 由 SDK 建这条消息时写入（ISO 8601），切会话重推快照时原样带回来 —— 所以切走再
+ * 切回，秒数接着累计而不是从零重来。缺失或解析不出数字时返回 `undefined`（界面
+ * 上就不显示时长，不显示 0s）。
+ */
+function turnStartedAt(run: Message[]): number | undefined {
+  const timestamp = run[0]?.timestamp;
+  if (typeof timestamp !== "string") return undefined;
+  const startedAt = Date.parse(timestamp);
+  return Number.isNaN(startedAt) ? undefined : startedAt;
 }
 
 function countToolBlocks(messages: Message[]): {
@@ -395,43 +518,6 @@ function hasReasoningBlock(messages: Message[]): boolean {
 }
 
 /**
- * 这一轮最后一段非空助手文本（`message.id + ":" + 块下标`）。
- *
- * 结算后它是这一轮**唯一留在卡外**的叙述，其余叙述都按过程折进整轮卡
- * （spec ui/focus-view.md 场景 2）。空白文本不算。
- */
-function lastTextKey(messages: Message[]): string | undefined {
-  for (let m = messages.length - 1; m >= 0; m--) {
-    const blocks = messages[m].blocks ?? [];
-    for (let b = blocks.length - 1; b >= 0; b--) {
-      const block = blocks[b];
-      if (block.type === "text" && block.content?.trim()) {
-        return messages[m].id + ":" + b;
-      }
-    }
-  }
-  return undefined;
-}
-
-/**
- * 这一轮有没有**结算后会留在卡里**的过程块（工具、思考）—— 没有就没什么可折的。
- *
- * 压缩块不算（见 `blockRole` 的 `foldCompaction`），所以「整轮只有压缩块」跟
- * 「整轮只有文本」同一条理由不出卡 —— 折起来一行也没省，还多出一行兜底卡头。
- *
- * 只有叙述的一轮（模型只说话、中间夹了一次成功交付也算）不折叙述：折了会把
- * 一轮纯文本变成「一张只有叙述的空卡」，纯属噪声（spec「边界情况 › 空轮与
- * 单条消息」）。
- */
-function hasProcessBlock(messages: Message[]): boolean {
-  return messages.some((message) =>
-    (message.blocks ?? []).some(
-      (block) => blockRole(message, block, false, false) === "process",
-    ),
-  );
-}
-
-/**
  * 这一轮里哪些压缩块算「过程」（进卡），剩下的留卡外自成一行。
  *
  * 判据是「它落地时这一轮后面还有没有过程块（工具、思考）」—— 压缩发生在这一轮
@@ -455,7 +541,7 @@ function foldableCompactions(messages: Message[]): Set<MessageBlock> {
         if (processAfter) foldable.add(block);
         continue;
       }
-      if (blockRole(messages[m], block, false, false) === "process") {
+      if (blockRole(messages[m], block, false) === "process") {
         processAfter = true;
       }
     }
@@ -464,40 +550,63 @@ function foldableCompactions(messages: Message[]): Set<MessageBlock> {
 }
 
 /**
- * 一张卡的身份：卡内**第一段过程**的片段 id（被折的叙述跳过）。
+ * 一张卡的身份：卡内第一段片段的 id。
  *
- * 跳过叙述是为了让身份跨「进行中 → 结算」不变：进行中的第一张卡从一段过程
- * 开头，结算后它前面多出几段被折的叙述，那段过程还是同一段 ⇒ 用户刚展开的
- * 卡不会被轮结束那一下收回去（spec ui/focus-view.md 场景 4）。整张卡都是被折
- * 的叙述（中间只有一次成功交付、没有工具与思考）时退回首段。
+ * 卡的组成不随这一轮结束而变（spec ui/focus-view.md 场景 2），所以身份稳定：
+ * 轮内只会在最后一张卡后面追加片段（延长它），或在叙述之后新起一张。
  */
 function foldKeyOf(segments: Segment[]): string {
-  const anchor =
-    segments.find((segment) => segment.role === "process") ?? segments[0];
-  return "focus-fold:" + anchor.message.id;
+  return "focus-fold:" + segments[0].message.id;
+}
+
+/**
+ * 卡头的活动量文案。
+ *
+ * 放在布局层而不是组件里：展开态末尾那行「收起」的 aria-label 也要用它
+ * （「收起 12 次工具调用」），同一条文案只能有一个来源。
+ *
+ * 进行态只有两种文案：本卡最后一个已开始执行的工具，或者这张卡还没有任何工具
+ * 开始执行（模型推理、参数还在流式写）时的兜底 —— 后者就是 CLI 那行 Thinking 的口径。兜底只有一条，
+ * 避免再出一种「进行中…」让同一轮多跳一次文案。两种都不带省略号（2026-12-04
+ * 用户点名去掉）：这句是完整文案，不是被截断的一截 —— 省略号会让人以为后面
+ * 还有内容没露出来。文案真的被宽度截断时，由 CSS 直接切掉、右端渐隐（不吐省略号）。
+ */
+export function foldLabel(item: FocusFoldItem): string {
+  if (item.live) {
+    // 「这一卡里做过什么」：最后一次调用自己的说法 —— 给了 `description` 就是那段
+    // 人话描述，没有才是「工具名 + 参数摘要」—— 一整段字符串（卡头一个文本节点，
+    // 不分两段上色）。同一判据覆盖 `running` 与 `end`（2026-12-08 口径顺延），
+    // 所以工具跑完、模型接着推理都**保持**这一条不变（2026-12-15 拍板）—— 一张卡里的
+    // 同一个工具只占一次文案、宽度只跳一次；下个工具开始执行时直接换成它的摘要。
+    //
+    // 卡里还没有任何工具开始执行时才退回兜底：压缩进行中先报「正在压缩」（卡头要
+    // 说的不是「模型在想什么」而是「它此刻在干什么」），否则报「正在思考」。
+    if (item.lastToolLabel) return item.lastToolLabel;
+    return item.compacting ? "正在压缩" : "正在思考";
+  }
+  if (item.callCount > 0) return item.callCount + " 次工具调用";
+  if (item.hasReasoning) return "思考过程";
+  return "过程";
 }
 
 /**
  * 把可见消息折叠成布局项。
  *
- * 一条助手消息先按「结果 / 过程」切成片段，轮内相邻的可折片段（过程块、以及
- * 结算轮里被折的叙述）合成一张卡、哪怕跨消息；结果片段各自常驻成行。形态由
- * 「这一轮在不在跑」决定：
+ * 一条助手消息先按「结果 / 过程」切成片段，轮内相邻的过程片段合成一张卡、哪怕
+ * 跨消息；结果片段各自常驻成行。轮结束不改变任何一段的归属：
  *
- * - **进行中**（spec 场景 3）：叙述全算结果。同一轮有几段文本就最多有几张卡，
- *   卡始终就地排在它两侧的两段文本之间 —— 模型正在写的过渡语当场可见。
- * - **已结束**（spec 场景 2）：除最后一段文本，前面几段叙述也算过程。于是整轮
- *   收成「一张卡 + 末段文本」（交付内容、通知行与落在轮尾的压缩块仍留卡外、
- *   把卡切开）。
+ * 叙述一律算结果（spec 场景 2/3）：同一轮有几段文本就最多有几张卡，卡始终就地
+ * 排在它两侧的两段文本之间，模型写过的每一段叙述都常驻 —— 这一轮结束之后也不
+ * 重排（交付内容、通知行与落在轮尾的压缩块仍留卡外、把卡切开）。
  *
- * 不折叠的情况：关闭 focus 视图，以及一轮里既没有任何过程块也没有被折的叙述
- * （只有一段文本），后者不生成卡（没东西可折，卡反而增加噪声）。
+ * 不折叠的情况：关闭 focus 视图，以及一轮里没有任何过程块（只有文本），后者
+ * 不生成卡（没东西可折，卡反而增加噪声）。
  *
  * `isStreaming` 是「这一轮真的在跑」这个**运行时信号**（宿主 `onLoadingChange`
  * 推过来的那一颗），「这一轮收口了没有」只看它：用户按 Esc 中断时 SDK 不会再补
  * 消息（工具块被 finalize 成 end、没有后续答复），纯按形状的判据会让那一轮
  * **永久**当成「还没结束」（#3159 遗留）；反过来，消息形状又会在「末段刚
- * finalize、下一块还在路上」的几毫秒里假装收口，进行中的一整轮会在那一帧塌缩
+ * finalize、下一块还在路上」的几毫秒里假装收口，进行中的那一轮会在那一帧被误判成结束
  * （下面「这一轮是否已经收口」那段注释里有实测窗口）。只有**窗口里最后那一轮**
  * 可能是进行中的：更早的轮后面已经有新一轮的用户消息。
  */
@@ -521,20 +630,32 @@ export function buildFocusItems(
    * 时退回列表末尾一行。
    */
   isCompacting?: boolean,
+  /**
+   * 进行态这一段的起点（毫秒时间戳），缺省 = 整轮口径。
+   *
+   * 有值说明这一轮**是被唤醒起来的新一段**：SDK 在开启新一段的那条注入行上
+   * 打了 `startsTurn`（轮末 drain 的后台任务通知、Stop 钩子续跑、空闲唤醒），
+   * 界面取它的 `timestamp` 当基准，卡头的时长从这个时间点之后的第一条助手消息
+   * 重新起算（spec ui/focus-view.md 场景 3）。轮中注入的通知不打这个标，这里就是
+   * `undefined`，时长接着累加。
+   *
+   * 用时间戳而不是消息 id / 可见下标：段起点是运行时给的事实，随消息流一起保存，
+   * 所以压缩后同 id 重复、刷新重挂载都不会让它错位。它只改时长这一枚读数的基准，
+   * 不改卡的分组与身份（场景 2 的「轮结束不重排」）。
+   */
+  liveSegmentStartedAt?: number,
 ): FocusItems {
   const items: FocusItem[] = [];
   const rowIndexByMessageIndex: number[] = new Array(messages.length).fill(-1);
-  const lastRowByMessageIndex: number[] = new Array(messages.length).fill(-1);
 
   if (notice)
     items.push({ kind: "notice", key: "transcript-notice", text: notice });
 
-  /** 记下「片段 → 行」：首行只认第一次，末行每段都覆盖。 */
+  /** 记下「片段 → 行」：首行只认第一次。 */
   const recordRow = (messageIndex: number, rowIndex: number) => {
     if (rowIndexByMessageIndex[messageIndex] < 0) {
       rowIndexByMessageIndex[messageIndex] = rowIndex;
     }
-    lastRowByMessageIndex[messageIndex] = rowIndex;
   };
 
   const pushMessage = (
@@ -588,7 +709,7 @@ export function buildFocusItems(
       pushMessage(message, index, index === messages.length - 1),
     );
     pushCompaction();
-    return { items, rowIndexByMessageIndex, lastRowByMessageIndex };
+    return { items, rowIndexByMessageIndex };
   }
 
   let index = 0;
@@ -611,9 +732,9 @@ export function buildFocusItems(
     // 形状只用来**证伪**。「末条活动消息没有未结束的块、也没有工具块」不是
     // 「这一轮结束了」的证据 —— 末尾那段正文 / 思考刚 finalize、下一个工具块还在
     // 路上的那几毫秒里它同样成立（真机实测这个窗口 7ms：思考块 end 与 tool:start
-    // 是两条通知），于是进行中的一整轮会在那一帧塌成一张卡、下一帧又整片展开，
-    // 用户看到的就是「列表闪一下、像卸载重装」（spec 场景 3：塌缩只由这一轮真的
-    // 结束触发，运行时信号说了算）。
+    // 是两条通知），于是进行中的那一轮会在那一帧被误判成结束、最后那张卡当场
+    // 切结算文案、下一帧又切回进行态 —— 卡头闪一下（spec 场景 3：进行态只由
+    // 这一轮真的还在跑决定，运行时信号说了算）。
     //
     // 唯一能证伪的形状是 error 级收尾提示：失败 / 中断是先 finalize 再追加这条
     // notice，SDK 追完就跳出循环，此后这条消息不会再长 —— 它留在卡外、那一轮按
@@ -622,12 +743,17 @@ export function buildFocusItems(
     const ended = endsWithErrorNotice(lastMessage);
     const isTailRun = runEnd >= messages.length;
     const liveTurn = isTailRun && !ended && isStreaming;
+    // 进行态卡头的时长只属于这一段：唤醒过就只算唤醒之后（唤醒前那段与等待的
+    // 空档都不算）。
+    const liveRun = liveTurn ? segmentOfRun(run, liveSegmentStartedAt) : run;
+    // 这一段**真的开口了**才算「还在跑」。宿主先推 `isStreaming`（新一轮开始）、
+    // 模型约一秒后才出第一块：这一秒里 `run` 还是上一段那批消息，只按 `liveTurn`
+    // 标进行态就会让上一段那张结算过的卡先变回进行态（卡头从「N 次工具调用」切回
+    // 最后一个工具），等新块落地再变一次 —— 用户看到的就是「已完结的卡又动了一下，
+    // 一秒后才出现新卡」（2026-12-17 报障）。`liveRun` 为空正是「段起点之后还没有
+    // 助手消息」，此时卡停在结算态：结算过就不再变。
+    const liveWriting = liveTurn && liveRun.length > 0;
 
-    // **收口了就折叙述**：除这一轮最后一段文本，前面几段与过程块一起进卡，
-    // 整轮收成「一张卡 + 末段文本」（spec 场景 2）。进行中不折 —— 模型正在写
-    // 的过渡语必须当场看得见（spec 场景 3），所以同一轮一结束会重排一次。
-    const foldNarration = !liveTurn && hasProcessBlock(run);
-    const keepText = foldNarration ? lastTextKey(run) : undefined;
     // 压缩块算不算过程按这一轮的形状算，不看 `liveTurn`（见 `foldableCompactions`）。
     const foldCompactions = foldableCompactions(run);
     const segments: Segment[] = [];
@@ -637,16 +763,14 @@ export function buildFocusItems(
           runMessage,
           startIndex + offset,
           foldCompactions,
-          foldNarration,
-          keepText,
-          liveTurn,
+          liveWriting,
         ),
       ),
     );
     // 整轮都渲染不出东西（上游已滤掉这种消息，这里只兜底）。
     if (segments.length === 0) continue;
 
-    // 轮内相邻的可折片段（过程块 + 被折的叙述）合成一张卡（可以跨消息）；
+    // 轮内相邻的可折片段（过程块）合成一张卡（可以跨消息）；
     // 结果片段各自一段。
     const entries: Array<
       { kind: "kept"; segment: Segment } | { kind: "fold"; segments: Segment[] }
@@ -682,7 +806,7 @@ export function buildFocusItems(
       foldEntries.length > 0
         ? foldKeyOf(foldEntries[foldEntries.length - 1].segments)
         : undefined;
-    if (isCompacting && liveTurn && lastFoldKey) {
+    if (isCompacting && liveWriting && lastFoldKey) {
       compactionFoldKey = lastFoldKey;
     }
 
@@ -698,9 +822,9 @@ export function buildFocusItems(
       const isLastFold = foldKey === lastFoldKey;
       const expanded = expandedFolds?.has(foldKey) === true;
       const folded = entry.segments.map((segment) => segment.message);
-      let runningToolName: string | undefined;
-      for (let i = folded.length - 1; i >= 0 && !runningToolName; i--) {
-        runningToolName = openToolName(folded[i]);
+      let lastToolLabel: string | undefined;
+      for (let i = folded.length - 1; i >= 0 && !lastToolLabel; i--) {
+        lastToolLabel = lastStartedToolLabel(folded[i]);
       }
       const { calls, errors } = countToolBlocks(folded);
       const uniqueCovered = [
@@ -713,7 +837,8 @@ export function buildFocusItems(
           recordRow(messageIndex, items.length);
         }
       }
-      items.push({
+      const live = isLastFold && liveWriting;
+      const foldItem: FocusFoldItem = {
         kind: "fold",
         key: foldKey,
         messages: folded,
@@ -723,9 +848,12 @@ export function buildFocusItems(
         callCount: calls,
         errorCount: errors,
         hasReasoning: hasReasoningBlock(folded),
-        live: isLastFold && liveTurn,
-        runningToolName,
-      });
+        live,
+        compacting: compactionFoldKey === foldKey,
+        lastToolLabel,
+        liveStartedAt: live ? turnStartedAt(liveRun) : undefined,
+      };
+      items.push(foldItem);
       if (expanded) {
         // 展开态：卡里的过程片段各自成行，顺序与卡外同序；卡外那半仍留在卡外。
         for (const segment of entry.segments) {
@@ -740,11 +868,18 @@ export function buildFocusItems(
         if (compactionFoldKey === foldKey) {
           items.push({ kind: "compaction", key: "compaction-hint", foldKey });
         }
+        // 最后才是这一组在列表里的收尾行：卡内片段都排完了，滚到这里就能收起。
+        items.push({
+          kind: "foldEnd",
+          key: "focus-fold-end:" + foldKey,
+          foldKey,
+          label: foldLabel(foldItem),
+        });
       }
     }
   }
 
   pushCompaction();
 
-  return { items, rowIndexByMessageIndex, lastRowByMessageIndex };
+  return { items, rowIndexByMessageIndex };
 }

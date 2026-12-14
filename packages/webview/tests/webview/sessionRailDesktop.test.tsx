@@ -47,28 +47,12 @@ afterEach(() => {
   resetPanelState();
 });
 
-/**
- * 一轮改了 5 个文件的消息：改动条会出「还有 2 个文件」的展开入口。用于钉
- * 「展开是用户对**这一轮**做的选择」—— 行重建、搬家（当前轮 → 历史轮）都不该
- * 把它收回去。
- */
-const firstTurnWithWrites: NonNullable<
-  Parameters<typeof bootDesktopInSession>[0]
->["messages"] = [
-  { id: "u1", role: "user", blocks: [{ type: "text", content: "改一下" }] },
-  {
-    id: "a1",
-    role: "assistant",
-    blocks: Array.from({ length: 5 }, (_, index) => ({
-      type: "tool",
-      id: `t${index}`,
-      name: "Edit",
-      stage: "end",
-      success: true,
-      data: { filePath: `src/file${index}.ts`, linesAdded: 1, linesRemoved: 0 },
-    })),
-  },
-];
+/** 这一端发出去几笔构成请求 —— 「会不会重复发」只能靠条数回答。 */
+function breakdownCount(vscode: { postMessage: unknown }) {
+  return sentCommands(vscode).filter(
+    (message) => message.command === "getContextBreakdown",
+  ).length;
+}
 
 /** 打开一个空的文件面板：面板槽随之展开并占宽。 */
 async function openFilePanel() {
@@ -85,7 +69,7 @@ describe("对话信息栏 · 桌面端落位", () => {
     await twoFrames();
 
     // 还没有可见消息＝新对话页：这一列此刻不可能出现，所以列本身、顶栏那颗开关、
-    // 以及它自己的取数三样都不该发生（spec desktop-session-rail.md 场景 51）。
+    // 以及它自己的取数三样都不该发生（spec desktop-session-rail.md 场景 55）。
     expect(document.querySelector(RAIL)).toBeNull();
     expect(screen.queryByTestId("rail-toggle-btn")).toBeNull();
     expect(
@@ -95,7 +79,7 @@ describe("对话信息栏 · 桌面端落位", () => {
     ).toBe(false);
 
     // 发出第一条消息后，列按偏好（这个套件开着它）与行宽照常出现，不需要用户再点
-    // 一次开关（场景 52）。
+    // 一次开关（场景 54）。
     act(() =>
       sendCommand("updateMessages", { messages: [FIRST_USER_MESSAGE] }),
     );
@@ -192,8 +176,9 @@ describe("对话信息栏 · 桌面端落位", () => {
     expect(window.localStorage.getItem("wave.chat.sessionRailShown")).toBe("0");
 
     // 手动收起改的是偏好：面板关掉也不会自己弹回来（场景 5）
-    // 关掉最后一个标签 —— 面板槽才会真的消失。只点面板那颗开关是「折叠」：标签
-    // 还留着，面板仍按自己的宽度占位，剩余行宽一点没变。
+    // 关掉最后一个标签 —— 面板槽才会整块卸载。只点面板那颗开关是「折叠」：标签
+    // 还留着，槽位仍以 display:none 挂载保活，一点宽度都不占（rail 的判据只看
+    // `panelExpanded`，不看还剩几个 tab —— 见 ChatApp 的 sessionRailPanelOpen）。
     fireEvent.click(
       document.querySelector('[data-testid^="panel-tab-close-"]') as Element,
     );
@@ -211,17 +196,18 @@ describe("对话信息栏 · 桌面端落位", () => {
 });
 
 /**
- * 八张卡的装配（spec desktop-session-rail.md「列里首批承载的卡片」）。
+ * 七张卡的装配（spec desktop-session-rail.md「列里首批承载的卡片」）。
  *
  * 卡的内部样式与判空在各自的单测里钉；这里钉的是**接线**：ChatApp 把这一轮的
- * 状态摆进列里之后，八张卡是不是真的各就各位。数据一律从既有消息注入 —— 与真机
- * 同一条路（configuredModels / updateTasks / updateBackgroundTasks /
- * mcpServersResponse / contextUsage，外加桌面 RPC 的回包）。
+ * 状态摆进列里之后，七张卡是不是真的各就各位。数据一律从既有消息注入 —— 与真机
+ * 同一条路（updateTasks / updateBackgroundTasks / mcpServersResponse /
+ * contextUsage，外加桌面 RPC 的回包）。模型与权限模式只在输入框底栏改，不占列里
+ * 的卡（同一个故事：列里不出现设置卡）。
  *
  * 「本次用量」卡已被删掉（用户拍板：不补任何替代入口），所以这里顺带钉住它不再
  * 出现在列里。
  */
-describe("对话信息栏 · 八张卡在真桌面布局里", () => {
+describe("对话信息栏 · 七张卡在真桌面布局里", () => {
   /** 一条「本会话动过这个文件」的助手消息：产出卡靠它。 */
   const fileTouched = {
     id: "m1",
@@ -243,7 +229,6 @@ describe("对话信息栏 · 八张卡在真桌面布局里", () => {
 
   const CARD_IDS = [
     "environment",
-    "settings",
     "progress",
     "backgroundTasks",
     "outputs",
@@ -251,12 +236,26 @@ describe("对话信息栏 · 八张卡在真桌面布局里", () => {
     "connectors",
   ];
 
-  it("八类数据都有时八张卡都画出来，顺序就是装配顺序", async () => {
+  it("七类数据都有时七张卡都画出来，顺序就是装配顺序", async () => {
     const { vscode } = renderDesktopApp();
     bootDesktopInSession({
       workdir: "/Users/dev/projects/wave-agent",
       messages: [fileTouched],
     });
+    // 连接器卡按会话归属（spec desktop-session-rail.md 场景 27–29）：这条会话要有
+    // 自己的 id，宿主回包/推送才认得出这份 MCP 列表是谁的。
+    act(() =>
+      sendCommand("updateCurrentSession", {
+        session: {
+          id: "s1",
+          sessionType: "main",
+          workdir: "/tmp/test",
+          createdAt: new Date(),
+          lastActiveAt: new Date(),
+          latestTotalTokens: 0,
+        },
+      }),
+    );
     act(() =>
       sendCommand("configuredModels", {
         models: [],
@@ -283,6 +282,7 @@ describe("对话信息栏 · 八张卡在真桌面布局里", () => {
     );
     act(() =>
       sendCommand("mcpServersResponse", {
+        sessionId: "s1",
         servers: [{ name: "filesystem", status: "connected", toolCount: 3 }],
       }),
     );
@@ -341,7 +341,7 @@ describe("对话信息栏 · 八张卡在真桌面布局里", () => {
     expect(drawn).toEqual(CARD_IDS);
   });
 
-  it("产出卡只列写出的文件，行尾是本会话写它的增删行数（场景 61–63）", async () => {
+  it("产出卡只列写出的文件，行尾是本会话写它的增删行数（场景 65–66）", async () => {
     renderDesktopApp();
     bootDesktopInSession({
       workdir: "/Users/dev/projects/wave-agent",
@@ -399,7 +399,7 @@ describe("对话信息栏 · 八张卡在真桌面布局里", () => {
     expect(within(card).getByText("1 个")).toBeTruthy();
   });
 
-  it("后台任务就地停：走的是与右侧面板同一条宿主命令（场景 53–56）", async () => {
+  it("后台任务就地停：走的是与右侧面板同一条宿主命令（场景 57–60）", async () => {
     const { vscode } = renderDesktopApp();
     bootDesktopInSession({ workdir: "/Users/dev/projects/wave-agent" });
     act(() =>
@@ -427,12 +427,12 @@ describe("对话信息栏 · 八张卡在真桌面布局里", () => {
       command: "stopBackgroundTask",
       taskId: "b1",
     });
-    // 命令已发出、回执未到：图标换转圈并禁用，同一时刻只有这一条（场景 54/56）。
+    // 命令已发出、回执未到：图标换转圈并禁用，同一时刻只有这一条（场景 58/60）。
     expect(stop.getAttribute("data-stopping")).toBe("true");
     expect(stop.getAttribute("aria-label")).toBe("正在停止任务");
     expect(stop.hasAttribute("disabled")).toBe(true);
 
-    // 宿主回执到了就恢复可点的「停止」—— 状态以宿主为准，不在本地自己猜（场景 55）。
+    // 宿主回执到了就恢复可点的「停止」—— 状态以宿主为准，不在本地自己猜（场景 59）。
     act(() => sendCommand("backgroundTaskStopped", { taskId: "b1" }));
     await twoFrames();
     const restored = within(tasksCard).getByTestId(
@@ -491,7 +491,7 @@ describe("对话信息栏 · 八张卡在真桌面布局里", () => {
 });
 
 /**
- * 环境卡在一个**起手就在工作树里**的会话上的三行（spec 场景 35/38）。
+ * 环境卡在一个**起手就在工作树里**的会话上的三行（spec 场景 39/42）。
  *
  * 桌面端勾 worktree 新建 / 恢复的会话，CLI 的会话目录本身就是那个工作树 ——
  * 「起点目录」只能靠宿主随 pane 下发的 `repoRoot` 认，否则文件夹行会写成工作树
@@ -513,7 +513,7 @@ describe("对话信息栏 · 工作树会话的环境卡", () => {
     )?.textContent?.trim();
   };
 
-  it("文件夹给主仓、工作树另占一行、分支按工作树查", async () => {
+  it("文件夹给主仓、工作树只作分支行尾的标注、分支按工作树查", async () => {
     const { vscode } = renderDesktopApp();
     bootDesktopInSession({ workdir: REPO });
     act(() =>
@@ -560,10 +560,78 @@ describe("对话信息栏 · 工作树会话的环境卡", () => {
     );
     await twoFrames();
 
-    // 文件夹 = 起点（主仓），工作树 = 工作树末段，两行不同名
+    // 文件夹 = 起点（主仓）；工作树不长新行，只在分支行尾挂一枚标注。
     expect(primaryOf("environment-row-directory")).toBe("wave-agent");
-    expect(primaryOf("environment-row-worktree")).toBe("feat-rail");
+    expect(screen.queryByTestId("environment-row-worktree")).toBeNull();
     expect(primaryOf("environment-row-branch")).toBe("feat-rail");
+    expect(screen.getByTestId("environment-worktree-badge").textContent).toBe(
+      "Worktree",
+    );
+  });
+
+  /**
+   * 同一张卡、同一个会话形态，只是绑在 SSH 主机上（spec 场景 7，2026-12-15 改
+   * 口径）：远端建工作树本来就是产品既有路径，工作树路径由那台机器的 CLI 报回，
+   * 渲染端不再按 `hostKind` 分档 —— 早先这里会整枚标注消失，只剩分支名。
+   */
+  it("绑在 SSH 主机上时照样有这枚标注，title 是远端的绝对路径", async () => {
+    renderDesktopApp();
+    bootDesktopInSession({ workdir: REPO });
+    act(() =>
+      sendCommand("desktopWorkdirState", {
+        workdir: REPO,
+        host: "ssh:build-01",
+        hosts: ["ssh:build-01"],
+        hostOptions: [
+          { id: "local", label: "本地", kind: "local" },
+          { id: "ssh:build-01", label: "build-01", kind: "ssh" },
+        ],
+        recentWorkdirs: [REPO],
+      }),
+    );
+    act(() =>
+      sendHostMessage(
+        fixtures.desktopPanes({
+          panes: [
+            {
+              paneId: "pane-1",
+              sessionId: "s1",
+              row: 0,
+              host: "ssh:build-01",
+              hostLabel: "build-01",
+              width: 1,
+              sessionCwd: WORKTREE,
+              workspaceRoot: WORKTREE,
+              repoRoot: REPO,
+            },
+          ],
+          focusedPaneId: "pane-1",
+        }),
+      ),
+    );
+    act(() =>
+      sendCommand("setInitialState", {
+        messages: [FIRST_USER_MESSAGE],
+        paneId: "pane-1",
+      }),
+    );
+    act(() =>
+      sendCommand("desktopGitBranches", {
+        workdir: WORKTREE,
+        paneId: "pane-1",
+        result: { branches: ["feat-rail", "main"], current: "feat-rail" },
+      }),
+    );
+    await twoFrames();
+
+    // 主机行仍是宿主给的名字，不拼工作树名。
+    expect(primaryOf("environment-row-place")).toBe("build-01");
+    // 文件夹行仍是起点目录（主仓），工作树只作分支行尾那枚标注。
+    expect(primaryOf("environment-row-directory")).toBe("wave-agent");
+    expect(primaryOf("environment-row-branch")).toBe("feat-rail");
+    expect(
+      screen.getByTestId("environment-worktree-badge").getAttribute("title"),
+    ).toBe(WORKTREE);
   });
 });
 
@@ -613,7 +681,22 @@ describe("对话信息栏 · 取数只由画出这一列的实例发起", () => 
   it("分屏常驻时窗口级取数只发一次，root 实例一条都不发", async () => {
     await page.viewport(2100, 900);
     const { vscode } = renderDesktopApp();
+    // 连接器卡的取数按会话发起（spec 场景 27–29）：没有会话 id 的 pane 不会问
+    // getMcpServers，这里给它一条会话，才谈得上「只取一次」。
     bootDesktopInSession({});
+    // 同上一套：连接器卡按会话归属，没有会话 id 的 pane 不会问 getMcpServers。
+    act(() =>
+      sendCommand("updateCurrentSession", {
+        session: {
+          id: "s1",
+          sessionType: "main",
+          workdir: "/tmp/test",
+          createdAt: new Date(),
+          lastActiveAt: new Date(),
+          latestTotalTokens: 0,
+        },
+      }),
+    );
     act(() => sendCommand("contextUsage", { percent: 42 }));
     await twoFrames();
 
@@ -660,8 +743,8 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
     const card = () => document.querySelector(CARD) as HTMLElement | null;
     expect(card()).toBeTruthy();
     expect(card()!.textContent).toContain("42%");
-    // 卡里是紧凑写法（千分位留给 /context 浮层那份精确读数，场景 81）。
-    expect(card()!.textContent).toContain("84K / 200K");
+    // 卡里是紧凑写法（千分位留给 /context 浮层那份精确读数，场景 83）。
+    expect(card()!.textContent).toContain("84k / 200k");
 
     // 下一轮（流式途中也行）：宿主再推一份就够，两行一起前进。
     act(() =>
@@ -673,7 +756,63 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
     );
     await twoFrames();
     expect(card()!.textContent).toContain("47%");
-    expect(card()!.textContent).toContain("94K / 200K");
+    expect(card()!.textContent).toContain("94k / 200k");
+  });
+
+  it("桌面端环只画环、百分比只写在卡头（同一个数不写两遍）", async () => {
+    await page.viewport(2100, 900);
+    renderDesktopApp();
+    bootDesktopInSession({});
+    act(() =>
+      sendCommand("contextUsage", {
+        percent: 42,
+        tokens: 84_000,
+        window: 200_000,
+      }),
+    );
+    await twoFrames();
+
+    // 环照旧在屏上（它是 `/context` 浮层的入口），但环旁不写百分比 —— 照 CC 桌面端：
+    // 同一个数已经写在上下文卡的卡头上，环再写一遍就是同一个读数出现两次，还可能被
+    // 当成两处口径不同的数（spec ui/context-usage-indicator.md 场景 8）。
+    const ring = document.querySelector(".compress-context-button");
+    expect(ring).not.toBeNull();
+    expect(document.querySelector(".compress-context-pct")).toBeNull();
+    // 数字没画，但读得到：无障碍名与悬停气泡都还是那一句。
+    expect(ring?.getAttribute("aria-label")).toBe("上下文已使用 42%");
+
+    const card = document.querySelector(CARD) as HTMLElement | null;
+    const summary = card?.querySelector(".session-rail-context-summary");
+    expect(summary?.textContent).toBe("42% 已用");
+    // 两处同一个数：环的无障碍名里那个百分比，正是卡头那行去掉后缀。
+    expect(ring?.getAttribute("aria-label")).toBe(
+      `上下文已使用 ${summary?.textContent?.replace(" 已用", "")}`,
+    );
+  });
+
+  it("rail 让位之后环也不补回百分比（判据是宿主，不是 rail 在不在屏）", async () => {
+    // 行宽收到 560：列放不下、整列让位（场景 34–40）。环上的数字不随列回来 ——
+    // 判据是「宿主是桌面端」而不是「rail 在不在屏」：曾按后者实现过一版，rail 一
+    // 出现数字就消失、收起又回来，看着像读数丢了（spec ui/context-usage-indicator
+    // 场景 8，2026-12-12 现场反馈）。
+    await page.viewport(560, 900);
+    renderDesktopApp();
+    bootDesktopInSession({});
+    act(() =>
+      sendCommand("contextUsage", {
+        percent: 42,
+        tokens: 84_000,
+        window: 200_000,
+      }),
+    );
+    await twoFrames();
+
+    expect(document.querySelector(RAIL)).toBeNull();
+    const ring = document.querySelector(".compress-context-button");
+    expect(ring).not.toBeNull();
+    expect(document.querySelector(".compress-context-pct")).toBeNull();
+    // 数字仍读得到：无障碍名照旧带着它。
+    expect(ring?.getAttribute("aria-label")).toBe("上下文已使用 42%");
   });
 
   it("老宿主只发 percent：百分比照常，tokens 行不画", async () => {
@@ -692,7 +831,7 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
     ).toBeNull();
   });
 
-  it("压缩收尾推来 0 时卡留在原处换一行灰字，新用量落地就换回来（场景 44/87）", async () => {
+  it("压缩收尾推来 0 时卡留在原处换一行灰字，新用量落地就换回来（场景 46/88）", async () => {
     await page.viewport(2100, 900);
     renderDesktopApp();
     bootDesktopInSession({});
@@ -732,11 +871,11 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
     );
     await twoFrames();
     expect(card()!.textContent).toContain("18%");
-    expect(card()!.textContent).toContain("36K / 200K");
+    expect(card()!.textContent).toContain("36k / 200k");
     expect(screen.queryByTestId("session-rail-context-hint")).toBeNull();
   });
 
-  it("卡头只留折叠箭头：收起只收正文，卡里没有第二个通往明细的入口（场景 83）", async () => {
+  it("卡头只留折叠箭头：收起只收正文，卡里没有第二个通往明细的入口（场景 84）", async () => {
     await page.viewport(2100, 900);
     renderDesktopApp();
     bootDesktopInSession({});
@@ -754,9 +893,7 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
     const dialog = () =>
       document.querySelector('[data-testid="context-dialog"]');
 
-    // 卡头不再挂「打开面板」那颗箭头：它落到的是输入框上方的浮层，与折叠箭头
-    // 同族并排 —— 用户照着折叠去点就被浮层挡住（2026-12-01 现场反馈）。
-    expect(card.querySelector(".session-rail-card-open")).toBeNull();
+    // 卡头只有折叠开关：整列的「打开面板」箭头 2026-12-13 下线（规格场景 81）。
     expect(body()).not.toBeNull();
     expect(dialog()).toBeNull();
 
@@ -799,7 +936,7 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
     errors: [],
   };
 
-  it("列在屏上时另取一份构成报告，回包后卡里出现分段条与图例（场景 75/78）", async () => {
+  it("列在屏上时另取一份构成报告，回包后卡里出现分段条与图例（场景 77/80）", async () => {
     await page.viewport(2100, 900);
     const { vscode } = renderDesktopApp();
     bootDesktopInSession({});
@@ -840,7 +977,7 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
     expect(screen.queryByRole("progressbar")).toBeNull();
   });
 
-  it("构成报告取不到时退回单色条，不报错也不整卡消失（场景 77）", async () => {
+  it("构成报告取不到时退回单色条，不报错也不整卡消失（场景 79）", async () => {
     await page.viewport(2100, 900);
     const { vscode } = renderDesktopApp();
     bootDesktopInSession({});
@@ -929,7 +1066,7 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
       }),
     );
     // 切会话时宿主会清掉上一条的用量、再推这一条的：没有它上下文卡整卡不渲染
-    // （场景 44），也就无从断言报告画在哪儿。
+    // （场景 46），也就无从断言报告画在哪儿。
     act(() =>
       sendCommand("contextUsage", {
         percent: 14,
@@ -939,7 +1076,7 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
     );
   }
 
-  it("切换会话不串台：上一条的构成不画到这一条上，切回来它自己那份还在（场景 84）", async () => {
+  it("切换会话不串台：上一条的构成不画到这一条上，切回来它自己那份还在（场景 85）", async () => {
     await page.viewport(2100, 900);
     const { vscode } = renderDesktopApp();
     bootDesktopInSession({});
@@ -1013,7 +1150,101 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
     expect(screen.queryByTestId("session-rail-context-updated")).toBeNull();
   });
 
-  it("这一轮刷新失败时保留手上那份报告，卡里也不出现错误文案（场景 85）", async () => {
+  it("切换会话不串台：上一条会话的 MCP 服务器不画到这一条上，切回来它自己那份还在（场景 27/28）", async () => {
+    await page.viewport(2100, 900);
+    const { vscode } = renderDesktopApp();
+    bootDesktopInSession({});
+    switchToSession("s1", ["s1", "s2"]);
+    act(() => sendCommand("contextUsage", { percent: 14 }));
+    await twoFrames();
+
+    // 宿主回了 s1 那一份：归属（sessionId）随回包一起下来。
+    act(() =>
+      sendHostMessage({
+        command: "mcpServersResponse",
+        sessionId: "s1",
+        servers: [
+          { name: "alpha", status: "connected" },
+          { name: "beta", status: "connected" },
+        ],
+      }),
+    );
+    await twoFrames();
+    expect(screen.getByTestId("connectors-row-0")).toHaveTextContent("alpha");
+
+    // 切到 s2：它还没取过 —— 宁可整张卡不出现，也不把 s1 的 alpha/beta 贴过来。
+    switchToSession("s2", ["s1", "s2"]);
+    await twoFrames();
+    expect(screen.queryByTestId("session-rail-card-connectors")).toBeNull();
+    expect(screen.queryByTestId("connectors-row-0")).toBeNull();
+
+    // s2 自己那份到了：卡里是它那台。
+    act(() =>
+      sendHostMessage({
+        command: "mcpServersResponse",
+        sessionId: "s2",
+        servers: [{ name: "gamma", status: "connected" }],
+      }),
+    );
+    await twoFrames();
+    expect(screen.getByTestId("connectors-row-0")).toHaveTextContent("gamma");
+
+    // 切回 s1：直接读它自己存着的那份，不再问宿主一次。
+    const askedBefore = sentCommands(vscode).filter(
+      (message) => message.command === "getMcpServers",
+    ).length;
+    switchToSession("s1", ["s1", "s2"]);
+    await twoFrames();
+    expect(screen.getByTestId("connectors-row-0")).toHaveTextContent("alpha");
+    expect(
+      sentCommands(vscode).filter(
+        (message) => message.command === "getMcpServers",
+      ).length,
+    ).toBe(askedBefore);
+  });
+
+  it("别的会话的 MCP 推送落到它自己那一格：当前会话的卡不变，切过去时直接用它（场景 28/29）", async () => {
+    await page.viewport(2100, 900);
+    const { vscode } = renderDesktopApp();
+    bootDesktopInSession({});
+    switchToSession("s1", ["s1", "s2"]);
+    act(() => sendCommand("contextUsage", { percent: 14 }));
+    await twoFrames();
+    act(() =>
+      sendHostMessage({
+        command: "mcpServersResponse",
+        sessionId: "s1",
+        servers: [{ name: "alpha", status: "connected" }],
+      }),
+    );
+    await twoFrames();
+
+    // s2 在别处变了（分屏另一边的会话）：s1 的卡一个字都不变。
+    act(() =>
+      sendHostMessage({
+        command: "mcpServersUpdate",
+        sessionId: "s2",
+        servers: [{ name: "delta", status: "connected" }],
+      }),
+    );
+    await twoFrames();
+    expect(screen.getByTestId("connectors-row-0")).toHaveTextContent("alpha");
+
+    // 切到 s2：它已经有一份（就是刚才那条推送），立刻显示，不必再问宿主。
+    const before = sentCommands(vscode).filter(
+      (message) => message.command === "getMcpServers",
+    ).length;
+    switchToSession("s2", ["s1", "s2"]);
+    await twoFrames();
+    expect(screen.getByTestId("connectors-row-0")).toHaveTextContent("delta");
+    expect(
+      sentCommands(vscode).filter(
+        (message) => message.command === "getMcpServers",
+      ).length,
+    ).toBe(before);
+  });
+
+  it("这一轮刷新失败时保留手上那份报告，卡里也不出现错误文案（场景 86）", async () => {
     await page.viewport(2100, 900);
     const { vscode } = renderDesktopApp();
     bootDesktopInSession({});
@@ -1034,7 +1265,7 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
     expect(card.querySelectorAll(".session-rail-context-segment")).toHaveLength(
       4,
     );
-    // 卡里没有「最后更新／本轮结束后自动刷新」这类新鲜度尾行（场景 86）：百分比实时推、
+    // 卡里没有「最后更新／本轮结束后自动刷新」这类新鲜度尾行（场景 87）：百分比实时推、
     // 构成报告按轮取，写在一行里读起来自相矛盾。
     expect(screen.queryByTestId("session-rail-context-updated")).toBeNull();
     expect(card.textContent).not.toContain("最后更新");
@@ -1067,12 +1298,12 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
   });
 
   /**
-   * 场景 79：取数的理由是「这条会话进了屏」。真机上从侧栏切到一条正在跑的会话时，
+   * 场景 80：取数的理由是「这条会话进了屏」。真机上从侧栏切到一条正在跑的会话时，
    * 宿主一次 setInitialState 就带着 streaming 落地，中间没有任何空闲帧 —— 按「只在
    * 空闲取」判据，这张卡会整轮只剩单色条；而刚发起、恰好撞上「消息已到、流式未起」
    * 那一帧的会话又能立刻显示明细。同一个操作两种结果（2026-12-05 现场反馈）。
    */
-  it("跑动中切到一条正在跑的会话也取一次，明细不必等这一轮结束（场景 79）", async () => {
+  it("跑动中切到一条正在跑的会话也取一次，明细不必等这一轮结束（场景 80）", async () => {
     await page.viewport(2100, 900);
     const { vscode } = renderDesktopApp();
     bootDesktopInSession({});
@@ -1103,13 +1334,6 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
     ).toHaveLength(4);
   });
 
-  /** 这一端发出去几笔构成请求 —— 「会不会重复发」只能靠条数回答。 */
-  function breakdownCount(vscode: { postMessage: unknown }) {
-    return sentCommands(vscode).filter(
-      (message) => message.command === "getContextBreakdown",
-    ).length;
-  }
-
   /** 把手上这一笔构成请求答掉（不答就一直算「在飞」，见下面那条用例）。 */
   function answerBreakdown(vscode: { postMessage: unknown }) {
     const request = lastSent(vscode, "getContextBreakdown");
@@ -1122,7 +1346,7 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
     );
   }
 
-  it("同一条会话生成中不重取，本轮结束回到空闲才刷新（场景 79）", async () => {
+  it("同一条会话生成中不重取，本轮结束回到空闲才刷新（场景 80）", async () => {
     await page.viewport(2100, 900);
     const { vscode } = renderDesktopApp();
     bootDesktopInSession({});
@@ -1145,7 +1369,7 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
     expect(breakdownCount(vscode)).toBe(before + 1);
   });
 
-  it("列收起再展开，这条会话重新进屏就再取一次（场景 79）", async () => {
+  it("列收起再展开，这条会话重新进屏就再取一次（场景 80）", async () => {
     await page.viewport(2100, 900);
     const { vscode } = renderDesktopApp();
     bootDesktopInSession({});
@@ -1171,7 +1395,7 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
     expect(breakdownCount(vscode)).toBe(before + 1);
   });
 
-  it("从正在跑的会话切走只取一次：宿主两拍推送不算两轮（场景 79）", async () => {
+  it("从正在跑的会话切走只取一次：宿主两拍推送不算两轮（场景 80）", async () => {
     await page.viewport(2100, 900);
     const { vscode } = renderDesktopApp();
     bootDesktopInSession({});
@@ -1201,514 +1425,7 @@ describe("对话信息栏 · 上下文卡读同一次推送", () => {
 });
 
 /**
- * 对话流里「本轮的改动条」的接线（spec desktop/desktop-session-rail.md
- * 「对话流本轮的改动条」）。
- *
- * 改动条读的是**这一轮写文件工具调用的结果**（不是 git 的工作区差异），所以
- * 数据从消息注入就是真机那条路。点一行文件打开的是右侧**差异面板**并聚焦那个
- * 文件（spec 场景 30）—— 与在面板的文件树里点同一个文件同一条落点，不是把文件
- * 全文塞进文件面板；插件端没有面板机制，才走 openFile。
- */
-describe("对话流本轮的改动条 · 点一行打开差异面板", () => {
-  it("打开差异面板并展开改动条点的那一个文件", async () => {
-    await page.viewport(2100, 900);
-    const { vscode } = renderDesktopApp();
-    const workdir = "/Users/dev/projects/wave-agent";
-    bootDesktopInSession({
-      workdir,
-      messages: [
-        {
-          id: "u1",
-          role: "user",
-          blocks: [{ type: "text", content: "把入口改一下" }],
-        },
-        {
-          id: "a1",
-          role: "assistant",
-          blocks: [
-            {
-              type: "tool",
-              id: "t1",
-              name: "Edit",
-              stage: "end",
-              success: true,
-              data: {
-                filePath: "src/main.ts",
-                linesAdded: 3,
-                linesRemoved: 1,
-              },
-            },
-          ],
-        },
-      ],
-    });
-    await twoFrames();
-
-    // 改动条挂在最后一条助手消息下面（不是吸在输入框上方的那条常驻条）。
-    const bar = screen.getByTestId("turn-changes");
-    expect(bar).toHaveTextContent("main.ts");
-    expect(bar).toHaveTextContent("+3");
-    expect(bar).toHaveTextContent("−1");
-
-    fireEvent.click(screen.getByTestId("turn-changes-row"));
-    await twoFrames();
-
-    // 桌面端这一行打开的是**差异面板**并聚焦那个文件（spec 场景 30），不是把
-    // 文件全文塞进文件面板 —— 所以一个 openFile 都不该发出去，面板倒是要问一次
-    // 工作区差异。
-    expect(lastSent(vscode, "openFile")).toBeUndefined();
-    const diffRequest = lastSent(vscode, "desktopGetWorkspaceDiff");
-    expect(diffRequest).toBeTruthy();
-
-    // 焦点落在改动条点的那一行上：同一份结果里另一个文件不展开，它展开。
-    act(() =>
-      sendCommand("desktopWorkspaceDiff", {
-        requestId: diffRequest?.requestId,
-        result: {
-          kind: "ok",
-          files: [
-            {
-              path: "src/main.ts",
-              status: "modified",
-              additions: 3,
-              deletions: 1,
-              hunks: "@@ -1 +1 @@\n-a\n+b",
-              truncated: false,
-              binary: false,
-            },
-            {
-              path: "src/other.ts",
-              status: "modified",
-              additions: 1,
-              deletions: 1,
-              hunks: "@@ -1 +1 @@\n-a\n+b",
-              truncated: false,
-              binary: false,
-            },
-          ],
-        },
-      }),
-    );
-    await twoFrames();
-
-    const blocks = [
-      ...document.querySelectorAll('[data-testid="diff-file-modified"]'),
-    ];
-    const expandedOf = (name: string) =>
-      blocks
-        .find((el) => el.textContent?.includes(name))
-        ?.querySelector(".diff-file-header")
-        ?.getAttribute("aria-expanded");
-    expect(expandedOf("main.ts")).toBe("true");
-    expect(expandedOf("other.ts")).toBe("false");
-  });
-
-  it("这一轮还在生成时整条不出现，本轮结束之后才出条", async () => {
-    await page.viewport(1280, 900);
-    renderDesktopApp();
-    // 宿主说这一轮还在跑（模型正写着、工具刚落了几个）：条是这一轮的结果汇总，
-    // 此刻不画 —— 否则每完成一次写文件它就多一行、高度一路跳，正在读的内容被顶
-    // 来顶去（spec「时机」）。
-    bootDesktopInSession({
-      workdir: "/work/a",
-      isStreaming: true,
-      messages: [
-        {
-          id: "u1",
-          role: "user",
-          blocks: [{ type: "text", content: "改一下" }],
-        },
-        {
-          id: "a1",
-          role: "assistant",
-          blocks: [
-            {
-              type: "tool",
-              id: "t1",
-              name: "Edit",
-              stage: "end",
-              success: true,
-              data: {
-                filePath: "src/main.ts",
-                linesAdded: 3,
-                linesRemoved: 1,
-              },
-            },
-          ],
-        },
-      ],
-    });
-    await twoFrames();
-    expect(screen.queryByTestId("turn-changes")).toBeNull();
-
-    // 本轮结束（宿主推 isStreaming = false）：按这一轮已经完成的写调用出条。
-    act(() => sendCommand("endStreaming"));
-    await twoFrames();
-    const bar = screen.getByTestId("turn-changes");
-    expect(bar).toHaveTextContent("main.ts");
-    expect(bar).toHaveTextContent("+3");
-    expect(bar).toHaveTextContent("−1");
-  });
-
-  it("历史轮的条留在自己那一轮里，本轮的条自成列表最后一行", async () => {
-    await page.viewport(1280, 900);
-    renderDesktopApp();
-    bootDesktopInSession({
-      workdir: "/work/a",
-      messages: [
-        {
-          id: "u1",
-          role: "user",
-          blocks: [{ type: "text", content: "第一问" }],
-        },
-        {
-          id: "a1",
-          role: "assistant",
-          blocks: [
-            {
-              type: "tool",
-              id: "t1",
-              name: "Edit",
-              stage: "end",
-              success: true,
-              data: { filePath: "src/old.ts", linesAdded: 1, linesRemoved: 1 },
-            },
-          ],
-        },
-        {
-          id: "a2",
-          role: "assistant",
-          blocks: [{ type: "text", content: "改好了" }],
-        },
-        {
-          id: "u2",
-          role: "user",
-          blocks: [{ type: "text", content: "第二问" }],
-        },
-        {
-          id: "a3",
-          role: "assistant",
-          blocks: [
-            {
-              type: "tool",
-              id: "t2",
-              name: "Write",
-              stage: "end",
-              success: true,
-              data: {
-                filePath: "src/new.ts",
-                linesAdded: 4,
-                linesRemoved: 0,
-                type: "create",
-              },
-            },
-          ],
-        },
-      ],
-    });
-    await twoFrames();
-
-    const bars = [...document.querySelectorAll('[data-testid="turn-changes"]')];
-    expect(bars).toHaveLength(2);
-    // 历史轮（第一轮）的条仍挂在**那一轮最后一条助手消息**（a2）的虚拟行里 ——
-    // 它跟着那一轮的消息一起滚。
-    expect(
-      bars[0].closest(".virtual-row")?.getAttribute("data-measured-message-id"),
-    ).toBe("a2");
-    // 本轮（第二轮）的条不挂 a3 的行，而是自成一行排在列表最末（spec 场景 34）：
-    // 本轮之后出现的行（压缩提示、摘要块）不会再被它顶到下面。
-    const rows = [...document.querySelectorAll(".virtual-row")];
-    const rowIndex = (el: Element | null | undefined) =>
-      el ? rows.indexOf(el.closest(".virtual-row") as Element) : -1;
-    const tailRow = bars[1].closest(".virtual-row");
-    expect(tailRow?.getAttribute("data-measured-message-id")).toBeNull();
-    expect(
-      tailRow?.querySelector('[data-testid="turn-changes-tail"]'),
-    ).not.toBeNull();
-    expect(rowIndex(bars[1])).toBe(rows.length - 1);
-    expect(rowIndex(bars[1])).toBeGreaterThan(
-      rowIndex(document.querySelector('[data-measured-message-id="a3"]')),
-    );
-    expect(bars[0]).toHaveTextContent("old.ts");
-    expect(bars[1]).toHaveTextContent("new.ts");
-  });
-
-  it("展开之后新的助手消息进来，改动条不会自己收起", async () => {
-    await page.viewport(1280, 900);
-    renderDesktopApp();
-    bootDesktopInSession({ workdir: "/work/a", messages: firstTurnWithWrites });
-    await twoFrames();
-
-    const more = () => screen.getByTestId("turn-changes-more");
-    fireEvent.click(more());
-    expect(more()).toHaveAttribute("aria-expanded", "true");
-
-    // 这一轮里接着来一条助手消息。改动条那一行会被重建（虚拟行不保证复用），但
-    // 「展开」是用户对**这一轮**做的选择，不能跟着那一行 DOM 一起丢 —— 用户报的
-    // 就是「手动展开之后，新的助手消息一进来它又自动合并了」。
-    sendCommand("appendMessage", {
-      message: {
-        id: "a2",
-        role: "assistant",
-        blocks: [{ type: "text", content: "继续" }],
-      },
-    });
-    await twoFrames();
-
-    expect(more()).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getAllByTestId("turn-changes-row")).toHaveLength(5);
-    // 仍然是列表末尾那条「本轮的条」，没有多出一条。
-    expect(
-      document.querySelectorAll('[data-testid="turn-changes"]'),
-    ).toHaveLength(1);
-  });
-
-  it("进入下一轮后，上一轮的条还是展开着的", async () => {
-    await page.viewport(1280, 900);
-    renderDesktopApp();
-    bootDesktopInSession({ workdir: "/work/a", messages: firstTurnWithWrites });
-    await twoFrames();
-    fireEvent.click(screen.getByTestId("turn-changes-more"));
-
-    // 新一轮开始：上一轮的条从「列表末尾那一行」挪进上一轮轮尾消息的行里，换了
-    // 挂载位置。展开态按**轮**记（轮首用户消息 id），挪位置不该把它收回去。
-    sendCommand("appendMessage", {
-      message: {
-        id: "u2",
-        role: "user",
-        blocks: [{ type: "text", content: "再改" }],
-      },
-    });
-    sendCommand("appendMessage", {
-      message: {
-        id: "a2",
-        role: "assistant",
-        blocks: [{ type: "text", content: "好的" }],
-      },
-    });
-    await twoFrames();
-
-    const bar = screen.getByTestId("turn-changes");
-    expect(
-      bar.closest(".virtual-row")?.getAttribute("data-measured-message-id"),
-    ).toBe("a1");
-    expect(within(bar).getByTestId("turn-changes-more")).toHaveAttribute(
-      "aria-expanded",
-      "true",
-    );
-    expect(within(bar).getAllByTestId("turn-changes-row")).toHaveLength(5);
-  });
-
-  it("用户刚发出下一条消息、模型还没回时，改动条已经挂回上一轮的轮尾行", async () => {
-    await page.viewport(1280, 900);
-    renderDesktopApp();
-    bootDesktopInSession({ workdir: "/work/a", messages: firstTurnWithWrites });
-    await twoFrames();
-
-    // 只追加用户消息，一条助手消息都还没有。这一刻新一轮就是「当前轮」（它没有
-    // 改动 ⇒ 不出条），上一轮的条必须已经挂回它自己的轮尾行 —— 还留在「列表末尾
-    // 那一行」的话，它会排到这条新消息**下面**，等模型第一段回复到达又跳上去，
-    // 用户看到的就是「用户消息先在改动卡片上面、不到一秒又到了下面」。
-    sendCommand("appendMessage", {
-      message: {
-        id: "u2",
-        role: "user",
-        blocks: [{ type: "text", content: "再改" }],
-      },
-    });
-    await twoFrames();
-
-    const bar = screen.getByTestId("turn-changes");
-    expect(
-      bar.closest(".virtual-row")?.getAttribute("data-measured-message-id"),
-    ).toBe("a1");
-    expect(bar.closest('[data-testid="turn-changes-tail"]')).toBeNull();
-
-    // 位置也确实在这条新消息之上：条那一行排在用户消息那一行之前。
-    const rows = [...document.querySelectorAll(".virtual-row")];
-    const barRow = bar.closest(".virtual-row") as Element;
-    const userRow = document.querySelector('[data-measured-message-id="u2"]');
-    expect(rows.indexOf(barRow)).toBeLessThan(rows.indexOf(userRow as Element));
-  });
-
-  it("聚焦视图收起态：本轮的条自成列表最后一行（不并进折叠卡）", async () => {
-    // 聚焦视图把这一轮的工具活动收成一行卡头；这一轮没有轮尾答复，整轮进卡。
-    await page.viewport(1280, 900);
-    renderDesktopApp();
-    bootDesktopInSession({
-      workdir: "/work/a",
-      messages: [
-        {
-          id: "u1",
-          role: "user",
-          blocks: [{ type: "text", content: "改一下" }],
-        },
-        {
-          id: "a1",
-          role: "assistant",
-          blocks: [
-            {
-              type: "tool",
-              id: "t1",
-              name: "Edit",
-              stage: "end",
-              success: true,
-              data: { filePath: "src/main.ts", linesAdded: 2, linesRemoved: 1 },
-            },
-          ],
-        },
-      ],
-    });
-    act(() => {
-      sendCommand("configurationResponse", {
-        configurationData: { viewMode: "focus" },
-      });
-    });
-    await twoFrames();
-
-    const bar = screen.getByTestId("turn-changes");
-    const row = bar.closest(".virtual-row");
-    const rows = [...document.querySelectorAll(".virtual-row")];
-    // 条不并进折叠卡：它是列表独立的最后一行，排在卡头那一行之后（spec 场景 34）。
-    // 卡头行不是某一条消息的行，条这一行也不是 —— 两者靠行序区分。
-    expect(row?.querySelector('[data-testid="focus-fold"]')).toBeNull();
-    expect(row?.getAttribute("data-measured-message-id")).toBeNull();
-    expect(rows.indexOf(row as Element)).toBe(rows.length - 1);
-    const foldRow = document
-      .querySelector('[data-testid="focus-fold"]')
-      ?.closest(".virtual-row");
-    expect(rows.indexOf(foldRow as Element)).toBeLessThan(
-      rows.indexOf(row as Element),
-    );
-  });
-
-  it("压缩进行中：本轮的条排在「正在压缩对话」这一行之下", async () => {
-    await page.viewport(1280, 900);
-    renderDesktopApp();
-    bootDesktopInSession({
-      workdir: "/work/a",
-      messages: [
-        {
-          id: "u1",
-          role: "user",
-          blocks: [{ type: "text", content: "改一下" }],
-        },
-        {
-          id: "a1",
-          role: "assistant",
-          blocks: [
-            {
-              type: "tool",
-              id: "t1",
-              name: "Edit",
-              stage: "end",
-              success: true,
-              data: { filePath: "src/main.ts", linesAdded: 2, linesRemoved: 1 },
-            },
-          ],
-        },
-      ],
-    });
-    sendCommand("compactionStateChange", { isCompacting: true });
-    await twoFrames();
-
-    const hint = screen.getByTestId("compaction-hint");
-    const bar = screen.getByTestId("turn-changes");
-    const rows = [...document.querySelectorAll(".virtual-row")];
-    const rowIndex = (el: Element) =>
-      rows.indexOf(el.closest(".virtual-row") as Element);
-    // 压缩提示是「这一轮还在继续」的那一行：条退到它下面当最后一行，卡片不再
-    // 夹在轮尾正文与提示之间（夹在中间时卡片占住的那段高度没有竖线，视觉上
-    // 时间线在卡片处断开）。
-    expect(rowIndex(hint)).toBe(rows.length - 2);
-    expect(rowIndex(bar)).toBe(rows.length - 1);
-  });
-
-  it("本轮里工作区外的文件：整行只作记录，悬停说原因，点下去不发请求", async () => {
-    // 这一轮的条走的是**列表末尾那一行**（tailTurnChanges），与历史轮的条是
-    // 两个渲染点。根目录集合必须两处都传 —— 只传给历史轮那处，本轮的条就仍
-    // 把临时目录的文件当可点的行：点下去面板收到一个 git 树里没有的路径，
-    // 看着像「点了没反应」。
-    await page.viewport(1280, 900);
-    const { vscode } = renderDesktopApp();
-    bootDesktopInSession({
-      workdir: "/work/a",
-      messages: [
-        {
-          id: "u1",
-          role: "user",
-          blocks: [{ type: "text", content: "改一下" }],
-        },
-        {
-          id: "a1",
-          role: "assistant",
-          blocks: [
-            {
-              type: "tool",
-              id: "t1",
-              name: "Edit",
-              stage: "end",
-              success: true,
-              data: { filePath: "src/main.ts", linesAdded: 2, linesRemoved: 1 },
-            },
-            {
-              type: "tool",
-              id: "t2",
-              name: "Write",
-              stage: "end",
-              success: true,
-              data: {
-                filePath: "/tmp/scratch/pairs1.json",
-                linesAdded: 4,
-                linesRemoved: 0,
-                type: "create",
-              },
-            },
-          ],
-        },
-      ],
-    });
-    await twoFrames();
-
-    const bar = screen.getByTestId("turn-changes");
-    // 本轮的条在列表末尾那一行里（不是挂在 a1 的行里）。
-    expect(bar.closest('[data-testid="turn-changes-tail"]')).not.toBeNull();
-
-    const rowOf = (name: string) =>
-      [...bar.querySelectorAll('[data-testid="turn-changes-row"]')].find((el) =>
-        el.textContent?.includes(name),
-      ) as HTMLElement;
-    // 根内的照旧可点，根外那行渲染成静态 div（不给 hover 面、不进 Tab 序列）。
-    expect(rowOf("main.ts").tagName).toBe("BUTTON");
-    const outside = rowOf("pairs1.json");
-    expect(outside.tagName).toBe("DIV");
-    expect(outside).toHaveAttribute("data-outside");
-    // 原因挂在悬停气泡上（不用原生 title：那浮层晚一秒才出、截图拍不到）。
-    // 气泡走 portal 挂在 body 上（卡片是 overflow: hidden、虚拟列表又带 transform），
-    // 所以在整张文档里找，不在条里面找 —— 按行自己的 describedby 认，别按 role 找
-    // （页面上还有别的气泡：信息栏那几张卡都是有说明的）。
-    const describedBy = outside.getAttribute("aria-describedby");
-    expect(describedBy).toBeTruthy();
-    const tooltip = document.getElementById(
-      describedBy as string,
-    ) as HTMLElement;
-    expect(tooltip).toHaveTextContent(
-      "这个文件不在本会话的目录内，无法在这里打开。",
-    );
-    fireEvent.mouseEnter(outside.parentElement as HTMLElement);
-    expect(tooltip.className).toContain("visible");
-    fireEvent.mouseLeave(outside.parentElement as HTMLElement);
-
-    // 点它什么都不发：既不开差异面板要工作区差异，也不开文件。
-    fireEvent.click(outside);
-    await twoFrames();
-    expect(lastSent(vscode, "desktopGetWorkspaceDiff")).toBeUndefined();
-    expect(lastSent(vscode, "openFile")).toBeUndefined();
-  });
-});
-
-/**
- * 面板占宽之后列的去留（spec desktop-session-rail.md 场景 46/47）。
+ * 面板占宽之后列的去留（spec desktop-session-rail.md 场景 48/49）。
  *
  * 阈值本身由 sessionRail.test.tsx 的函数级用例穷举；这里在真布局里钉一件事：
  * 面板占宽使剩余行宽掉到 900 以下时**整列不渲染**（不是缩成一条窄栏），面板自己
@@ -1740,8 +1457,9 @@ describe("对话信息栏 · 面板占宽到剩余不足 900 时整列让位", (
       Math.round(panel.getBoundingClientRect().width),
     ).toBeGreaterThanOrEqual(202);
 
-    // 关掉最后一个标签 —— 面板槽才会真的消失。只点面板那颗开关是「折叠」：标签
-    // 还留着，面板仍按自己的宽度占位，剩余行宽一点没变。
+    // 关掉最后一个标签 —— 面板槽才会整块卸载。只点面板那颗开关是「折叠」：标签
+    // 还留着，槽位仍以 display:none 挂载保活，一点宽度都不占（rail 的判据只看
+    // `panelExpanded`，不看还剩几个 tab —— 见 ChatApp 的 sessionRailPanelOpen）。
     fireEvent.click(
       document.querySelector('[data-testid^="panel-tab-close-"]') as Element,
     );
@@ -1755,247 +1473,224 @@ describe("对话信息栏 · 面板占宽到剩余不足 900 时整列让位", (
 });
 
 /**
- * 环境卡「附加目录」的接线（spec desktop-session-rail.md 场景 66–72）。
+ * 折叠面板 ≠ 关掉 tab（回归：同事反馈「这都全屏了，还是打不开信息栏」）。
  *
- * 卡里那一行只画**宿主推来的**列表，所以这一组钉的是接线本身：推了才出行、
- * 点「+」不多出行（行只在宿主回推之后出现）、命令带上了这个分屏的 paneId，
- * 以及别的会话推来的列表不会被画到当前会话上。
+ * 折叠态槽位仍挂载（保活 preview guest / 终端 PTY），但 `display:none`、占宽 0。
+ * rail 的判据只看 `panelExpanded`；早先它抄了槽位的**渲染条件**
+ * （`panelExpanded || tabs.length > 0`），于是「展开过预览又折叠」的会话把面板的
+ * 记忆宽度照样从行宽里扣掉：1920 最大化下行宽 1659 扣 995 只剩 664，判成放不下，
+ * 屏幕上那 995 却一分没占 —— 列在该出的窗口里恒不出现，顶栏 ⓘ 一直说「窗口放不下，
+ * 拉宽后显示」，要一直拉到行宽 1895（窗口约 2156）它才回来。
  */
-describe("对话信息栏 · 附加目录的接线", () => {
-  // 名字那一段：复制键包着 Tooltip，气泡文案（「复制路径」）常驻 DOM，直接读整格
-  // textContent 会连它一起读进来。没有复制键的行（分支）就退回整格。
-  const primaryOf = (testid: string) => {
-    const primary = document.querySelector(
-      `[data-testid="${testid}"] .session-rail-row-primary`,
-    );
-    return (
-      primary?.querySelector(".session-rail-env-row-text") ?? primary
-    )?.textContent?.trim();
-  };
-
-  /** 把分屏绑到一条会话上（`boundSessionId` 是「+」与列表归属的唯一依据）。 */
-  const bindPane = (sessionId: string) => {
-    act(() =>
-      sendHostMessage(
-        fixtures.desktopPanes({
-          panes: [
-            { paneId: "pane-1", sessionId, row: 0, host: "local", width: 1 },
-          ],
-          focusedPaneId: "pane-1",
-        }),
-      ),
-    );
-    act(() =>
-      sendCommand("setInitialState", {
-        messages: [FIRST_USER_MESSAGE],
-        paneId: "pane-1",
-      }),
-    );
-  };
-
-  it("宿主推来列表才画行；点「+」只发命令，界面不多行", async () => {
-    await page.viewport(2100, 900);
-    const { vscode } = renderDesktopApp();
-    bootDesktopInSession({});
-    bindPane("s1");
-    act(() => sendCommand("contextUsage", { percent: 42 }));
-    await twoFrames();
-
-    // 还没推过列表：一行都没有，但「+」在（这个分屏有会话）。
-    expect(screen.queryByTestId("environment-row-extra-folder-0")).toBeNull();
-    const addButton = screen.getByTestId("environment-add-directory");
-
-    act(() =>
-      sendHostMessage({
-        command: "desktopAdditionalDirectories",
-        paneId: "pane-1",
-        sessionId: "s1",
-        directories: ["/home/dev/notes", "/home/dev/datasets"],
-      }),
-    );
-    await twoFrames();
-
-    expect(primaryOf("environment-row-extra-folder-0")).toBe("notes");
-    expect(primaryOf("environment-row-extra-folder-1")).toBe("datasets");
-
-    // 点「+」：只发一条命令，且带上本分屏的 paneId（宿主据此找到这个会话）。
-    fireEvent.click(addButton);
-    await twoFrames();
-    const sent = lastSent(vscode, "desktopAddAdditionalDirectory");
-    expect(sent).toBeTruthy();
-    expect(sent?.paneId).toBe("pane-1");
-    // 点完照旧两行 —— 界面不乐观造行，等宿主把新列表推回来。
-    expect(screen.queryByTestId("environment-row-extra-folder-2")).toBeNull();
-  });
-
-  it("别的会话推来的列表不画到当前会话上（按 sessionId 归属）", async () => {
-    await page.viewport(2100, 900);
+describe("对话信息栏 · 折叠面板但保留 tab 时列照常显示", () => {
+  it("折叠后槽位占宽归零、列回到行右缘；再展开又让位", async () => {
+    // 1920 是钉住这条回归的形状：行宽 1659，自动 40/60 分栏的面板 995。
+    await page.viewport(1920, 900);
     renderDesktopApp();
     bootDesktopInSession({});
-    bindPane("s1");
     act(() => sendCommand("contextUsage", { percent: 42 }));
     await twoFrames();
+    const row = document.querySelector(".chat-container") as Element;
+    const rowWidth = Math.round(row.getBoundingClientRect().width);
 
-    act(() =>
-      sendHostMessage({
-        command: "desktopAdditionalDirectories",
-        paneId: "pane-1",
-        sessionId: "s0",
-        directories: ["/home/dev/stale"],
-      }),
+    await openFilePanel();
+    const panelWidth = Math.round(
+      (document.querySelector(PANEL) as Element).getBoundingClientRect().width,
     );
-    await twoFrames();
+    // 面板真占宽时剩余不到 900 → 让位（这一半行为不能被改坏）
+    expect(rowWidth - panelWidth).toBeLessThan(900);
+    expect(document.querySelector(RAIL)).toBeNull();
 
-    // 晚到的旧会话列表（比如切会话途中发出的那次取数）：一行都不画。
-    expect(screen.queryByTestId("environment-row-extra-folder-0")).toBeNull();
+    // 折叠：槽位仍在 DOM（保活）但 display:none、占宽 0，tab 还留着
+    fireEvent.click(screen.getByTestId("panel-toggle-btn"));
+    await twoFrames();
+    const slot = document.querySelector(PANEL) as HTMLElement;
+    expect(slot).toBeTruthy();
+    expect(getComputedStyle(slot).display).toBe("none");
+    expect(Math.round(slot.getBoundingClientRect().width)).toBe(0);
+    expect(
+      document.querySelectorAll('[data-testid^="panel-tab-close-"]').length,
+    ).toBe(1);
+
+    // 行宽 ≥ 640 就够了（与那 995 的记忆宽度无关）：列必须回来
+    expect(rowWidth).toBeGreaterThanOrEqual(640);
+    const rail = document.querySelector(RAIL) as Element | null;
+    expect(rail).toBeTruthy();
+    const railRect = (rail as Element).getBoundingClientRect();
+    expect(Math.round(railRect.width)).toBe(SESSION_RAIL_WIDTH);
+    expect(
+      Math.abs(railRect.right - row.getBoundingClientRect().right),
+    ).toBeLessThanOrEqual(1);
+    // 顶栏那颗 ⓘ 也不再自称「窗口放不下」（悬停到真显示出来的那个气泡）
+    expect(await railToggleTooltip()).toBe("隐藏对话信息栏");
+
+    // 再展开：面板重新占宽，列照旧让位（剩余仍不到 900）
+    fireEvent.click(screen.getByTestId("panel-toggle-btn"));
+    await twoFrames();
+    const reopened = Math.round(
+      (document.querySelector(PANEL) as Element).getBoundingClientRect().width,
+    );
+    expect(reopened).toBeGreaterThan(0);
+    expect(rowWidth - reopened).toBeLessThan(900);
+    expect(document.querySelector(RAIL)).toBeNull();
   });
 
-  it("远端（SSH）会话：附加目录照列，但没有「+」", async () => {
-    await page.viewport(2100, 900);
+  it("行宽不足 640 时折叠也仍让位（阈值没被放宽）", async () => {
+    // 860 的窗口：侧栏 261 之后行宽 599 —— 离 640 有 41 的余量（阈值真被放宽也会红，
+    // 不会因为差 1px 那种巧合而蒙对），同时还在「面板开得起来」的范围里：行宽 −
+    // 面板最小 202 ≥ 正文最小 360，即 ≥ 562（窗口 823 以下点面板只会弹「空间不足」）。
+    await page.viewport(860, 900);
     renderDesktopApp();
     bootDesktopInSession({});
-    const sshHost = "ssh:dev-box";
-    // 远端会话：分屏主机是那台 SSH 主机，宿主把它的 kind 一起下发（判据只认
-    // hostOptions[].kind，渲染端不去解析 host 字符串）。
-    act(() =>
-      sendHostMessage(
-        fixtures.desktopWorkdirState({
-          workdir: "/srv/app",
-          host: sshHost,
-          hosts: ["local", sshHost],
-          hostOptions: [
-            { id: "local", label: "本地", kind: "local" },
-            { id: sshHost, label: "dev-box", kind: "ssh" },
-          ],
-        }),
-      ),
-    );
-    act(() =>
-      sendHostMessage(
-        fixtures.desktopPanes({
-          panes: [
-            {
-              paneId: "pane-1",
-              sessionId: "s1",
-              row: 0,
-              host: sshHost,
-              width: 1,
-            },
-          ],
-          focusedPaneId: "pane-1",
-        }),
-      ),
-    );
-    act(() =>
-      sendCommand("setInitialState", {
-        messages: [FIRST_USER_MESSAGE],
-        paneId: "pane-1",
-      }),
-    );
-    act(() =>
-      sendHostMessage({
-        command: "desktopAdditionalDirectories",
-        paneId: "pane-1",
-        sessionId: "s1",
-        directories: ["/srv/shared"],
-      }),
-    );
     act(() => sendCommand("contextUsage", { percent: 42 }));
     await twoFrames();
+    const rowWidth = Math.round(
+      (
+        document.querySelector(".chat-container") as Element
+      ).getBoundingClientRect().width,
+    );
+    // 先钉住这一屏真落在 640 以下，否则下面「没有了」是白拿的
+    expect(rowWidth).toBeLessThan(640);
+    expect(rowWidth).toBeGreaterThanOrEqual(562);
+    // 面板关着、没有 tab：让位只能是 640 这条阈值做的
+    expect(document.querySelector(PANEL)).toBeNull();
+    expect(document.querySelector(RAIL)).toBeNull();
 
-    // 列表照画（远端会话的附加目录仍然是「这个会话能碰哪些目录」），但系统目录
-    // 选择器只选得了本机目录，所以这颗「+」不给。
-    expect(primaryOf("environment-row-extra-folder-0")).toBe("shared");
-    expect(screen.queryByTestId("environment-add-directory")).toBeNull();
+    // 真开一个 tab 再折叠：折叠态不占宽，但行宽本身就不够，列仍不该出现 ——
+    // 「折叠后判据按关着算」这条修法不能顺手把 640 这条阈值也放宽了。
+    await openFilePanel();
+    expect(
+      Math.round(
+        (document.querySelector(PANEL) as Element).getBoundingClientRect()
+          .width,
+      ),
+    ).toBeGreaterThan(0);
+    expect(document.querySelector(RAIL)).toBeNull();
+
+    fireEvent.click(screen.getByTestId("panel-toggle-btn"));
+    await twoFrames();
+    const slot = document.querySelector(PANEL) as HTMLElement;
+    expect(slot).toBeTruthy();
+    expect(getComputedStyle(slot).display).toBe("none");
+    expect(document.querySelector(RAIL)).toBeNull();
   });
 });
 /**
- * 改动条在聚焦视图里的左缘（用户报「改动卡片左边的缩进没有了，跟其他的消息
- * 对不齐」）。
+ * 顶栏那颗 ⓘ 的 tooltip 文案：悬停之后读**真显示出来**的那个气泡。
  *
- * 聚焦视图把**卡外**那一行的左内衬收掉了（消息贴到最左、节点不画），但展开的
- * 折叠卡里那些活动行仍是普通视图那一套 —— 节点与竖线留在它们左边，那 20px 的
- * 内衬照旧。改动条一律贴左的话，跟在卡内活动行下面时就比上面那一行少缩进一截。
- * 判据写在 tail 行的 `data-fold-indent` 上（上一行是不是卡内活动行），CSS 按它
- * 让出时间线那一栏；跟在卡头或卡外轮尾答复下面的条仍然贴左 —— 那两者本身就在
- * 最左。
+ * 气泡是常驻 DOM 的（隐藏态只靠 `opacity/visibility`），只读 `role="tooltip"` 的文本
+ * 等于连「悬停会不会弹」一起放掉 —— 显示逻辑坏了也照样绿。
  */
-describe("改动条 · 聚焦视图里的左内衬", () => {
-  type SessionMessages = NonNullable<
-    Parameters<typeof bootDesktopInSession>[0]
-  >["messages"];
+async function railToggleTooltip() {
+  const button = screen.getByTestId("rail-toggle-btn");
+  await act(async () => {
+    fireEvent.mouseEnter(button.closest(".tooltip-container") as HTMLElement);
+  });
+  await waitFor(() => {
+    expect(document.querySelector(".tooltip-box.visible")).not.toBeNull();
+  });
+  return document.querySelector(".tooltip-box.visible")!.textContent;
+}
 
-  const toolTurn: SessionMessages = [
-    { id: "u1", role: "user", blocks: [{ type: "text", content: "改一下" }] },
-    {
-      id: "a1",
-      role: "assistant",
-      blocks: [
-        {
-          type: "tool",
-          id: "t1",
-          name: "Edit",
-          stage: "end",
-          success: true,
-          data: { filePath: "src/a.ts", linesAdded: 2, linesRemoved: 1 },
-        },
-      ],
-    },
-  ];
-
-  /** 同样的工具调用，轮尾再多一条纯答复：它会留在卡外（spec 场景 2）。 */
-  const toolTurnWithReply: SessionMessages = [
-    ...toolTurn,
-    {
-      id: "a2",
-      role: "assistant",
-      blocks: [{ type: "text", content: "改好了" }],
-    },
-  ];
-
-  const bar = () => screen.getByTestId("turn-changes");
-  const tailRow = () => bar().closest('[data-testid="turn-changes-tail"]');
-  const indentOfBar = () => getComputedStyle(bar()).marginLeft;
-
-  async function openFocusTurn(messages: SessionMessages) {
+/**
+ * 预览全屏里的 ⓘ 说明（回归：tooltip 与屏幕相反）。
+ *
+ * 全屏收起这一列与行宽无关（`showSessionRail` 里的 `!previewFullscreen`），但
+ * 「窗口放不下」那一档只看几何。2600 的窗口上列本来是与面板并存的：点全屏后
+ * 列没了，tooltip 却说「隐藏对话信息栏」——照它点下去只是把偏好关掉，退出全屏
+ * 也回不来。所以全屏要自成一档，且排在「窗口放不下」之前（spec 场景 7）。
+ */
+describe("对话信息栏 · 预览全屏里的 ⓘ 说明", () => {
+  it("全屏说「预览全屏中」，退出全屏列回来、文案也回到「隐藏」", async () => {
+    // 2600 的窗口：行宽 2339，自动 40/60 分栏的面板约 1403，剩 ≈ 936 ≥ 900 ——
+    // 几何上这一列与面板并存，全屏里它不在屏只能是全屏那道闸做的。
+    await page.viewport(2600, 900);
     renderDesktopApp();
-    bootDesktopInSession({ workdir: "/work/a", messages });
-    // 聚焦视图的默认值来自 settings.json 的 `viewMode`（2026-12-01 从
-    // localStorage 升格）：桌面端由宿主随 `configurationResponse` 下发。
-    act(() => {
-      sendCommand("configurationResponse", {
-        configurationData: { viewMode: "focus" },
-      });
-    });
+    bootDesktopInSession({});
+    act(() => sendCommand("contextUsage", { percent: 42 }));
     await twoFrames();
-  }
 
-  it("卡收起时贴着最左", async () => {
-    await openFocusTurn(toolTurn);
+    await openFilePanel();
+    const row = document.querySelector(".chat-container") as Element;
+    const rowWidth = Math.round(row.getBoundingClientRect().width);
+    const panelWidth = Math.round(
+      (document.querySelector(PANEL) as Element).getBoundingClientRect().width,
+    );
+    // 先钉住这一屏真落在「放得下」里，否则下面测不到全屏那一档的优先级
+    expect(rowWidth - panelWidth).toBeGreaterThanOrEqual(900);
+    expect(document.querySelector(RAIL)).toBeTruthy();
+    expect(await railToggleTooltip()).toBe("隐藏对话信息栏");
 
-    expect(tailRow()).not.toHaveAttribute("data-fold-indent");
-    expect(indentOfBar()).toBe("0px");
+    fireEvent.click(screen.getByTestId("panel-fullscreen"));
+    await twoFrames();
+    expect(document.querySelector(RAIL)).toBeNull();
+    // 行宽一分没变，「窗口放不下」在这里是假话：必须说全屏这一档
+    expect(await railToggleTooltip()).toBe("全屏中，退出全屏后显示");
+
+    // 退出全屏：列自己回来（偏好没被动过），文案也回到「隐藏」
+    fireEvent.click(screen.getByTestId("panel-fullscreen"));
+    await twoFrames();
+    expect(document.querySelector(RAIL)).toBeTruthy();
+    expect(await railToggleTooltip()).toBe("隐藏对话信息栏");
   });
 
-  it("卡展开、条紧跟在卡内活动行下面：让出时间线那一栏", async () => {
-    await openFocusTurn(toolTurn);
-
-    fireEvent.click(screen.getByTestId("focus-fold-head"));
+  it("行宽也不够时仍说「窗口放不下」：退出全屏同样回不来", async () => {
+    // 1920 + 自动 40/60 分栏：行宽 1659、面板 995，剩 664 &lt; 900 —— 列本来就已让位。
+    // 全屏这一档不能抢在几何前面说话：退出全屏并不改善行宽，「退出全屏后显示」在
+    // 这里兑现不了，用户照着做只会看到屏幕没变（spec 场景 6/7，两档互斥）。
+    await page.viewport(1920, 900);
+    renderDesktopApp();
+    bootDesktopInSession({});
+    act(() => sendCommand("contextUsage", { percent: 42 }));
     await twoFrames();
 
-    expect(tailRow()).toHaveAttribute("data-fold-indent");
-    expect(indentOfBar()).toBe("20px");
+    await openFilePanel();
+    const rowWidth = Math.round(
+      (
+        document.querySelector(".chat-container") as Element
+      ).getBoundingClientRect().width,
+    );
+    const panelWidth = Math.round(
+      (document.querySelector(PANEL) as Element).getBoundingClientRect().width,
+    );
+    expect(rowWidth - panelWidth).toBeLessThan(900);
+    expect(document.querySelector(RAIL)).toBeNull();
+    expect(await railToggleTooltip()).toBe("窗口放不下，拉宽后显示");
+
+    // 进全屏：全屏与几何同时成立，说明仍指向几何（能兑现的那条）
+    fireEvent.click(screen.getByTestId("panel-fullscreen"));
+    await twoFrames();
+    expect(document.querySelector(RAIL)).toBeNull();
+    expect(await railToggleTooltip()).toBe("窗口放不下，拉宽后显示");
+
+    // 退出全屏：几何没变，列当然也不回来，说明不该改口
+    fireEvent.click(screen.getByTestId("panel-fullscreen"));
+    await twoFrames();
+    expect(document.querySelector(RAIL)).toBeNull();
+    expect(await railToggleTooltip()).toBe("窗口放不下，拉宽后显示");
   });
 
-  it("卡展开、但轮尾答复留在卡外：条跟着答复贴左", async () => {
-    await openFocusTurn(toolTurnWithReply);
-
-    fireEvent.click(screen.getByTestId("focus-fold-head"));
+  it("全屏里不为列取数，退出全屏回来时重新取一次", async () => {
+    // 取数闸与渲染闸同源：列不在屏上就没理由问宿主要构成（全屏这一档与行宽无关）。
+    // 反过来，退出全屏＝这条会话重新进屏，那份报告要再取一次。
+    await page.viewport(2600, 900);
+    const { vscode } = renderDesktopApp();
+    bootDesktopInSession({});
+    act(() => sendCommand("contextUsage", { percent: 42 }));
     await twoFrames();
+    await openFilePanel();
+    expect(document.querySelector(RAIL)).toBeTruthy();
+    const before = breakdownCount(vscode);
+    expect(before).toBeGreaterThan(0);
 
-    // 卡内活动行排在答复之前，答复那行才是改动条上面那一行 —— 它没有内衬，
-    // 条也就跟着贴左，两行左缘落在同一条线上。
-    expect(tailRow()).not.toHaveAttribute("data-fold-indent");
-    expect(indentOfBar()).toBe("0px");
+    fireEvent.click(screen.getByTestId("panel-fullscreen"));
+    await twoFrames();
+    expect(document.querySelector(RAIL)).toBeNull();
+    expect(breakdownCount(vscode)).toBe(before);
+
+    fireEvent.click(screen.getByTestId("panel-fullscreen"));
+    await twoFrames();
+    expect(document.querySelector(RAIL)).toBeTruthy();
+    expect(breakdownCount(vscode)).toBe(before + 1);
   });
 });

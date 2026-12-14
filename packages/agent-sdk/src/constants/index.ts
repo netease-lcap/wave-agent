@@ -10,6 +10,7 @@
 export * from "./deliverableFiles.js";
 export * from "./images.js";
 export * from "./memory.js";
+export * from "./mcpAuth.js";
 export * from "./messages.js";
 export * from "./messageWindow.js";
 export * from "./plugins.js";
@@ -19,4 +20,5 @@ export * from "./telemetry.js";
 export * from "./toolLimits.js";
 export * from "./tools.js";
 export * from "./userPreferences.js";
+export * from "./viewMode.js";
 export * from "./workflowLimits.js";

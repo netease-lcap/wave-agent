@@ -14,6 +14,10 @@ const fs = fsModule.promises;
 const { existsSync } = fsModule;
 import * as path from "path";
 import { getPluginsDir } from "../../src/utils/configPaths.js";
+import {
+  createGitMissingError,
+  gitMissingMessage,
+} from "../../src/utils/gitInstallHint.js";
 import type { ConfigurationService } from "../../src/services/configurationService.js";
 import type { MarketplaceConfig } from "../../src/types/configuration.js";
 import type { MarketplaceManifest } from "../../src/types/marketplace.js";
@@ -253,6 +257,22 @@ describe("MarketplaceService - Builtin Marketplace", () => {
     await expect(
       service.addMarketplace("https://github.com/user/repo"),
     ).rejects.toThrow("Failed to add marketplace from Git");
+  });
+
+  it("keeps the missing-git sentence unwrapped when the clone cannot start", async () => {
+    vi.spyOn(
+      service["gitService"] as unknown as { clone: () => Promise<void> },
+      "clone",
+    ).mockRejectedValue(createGitMissingError("linux"));
+
+    // 「环境缺 git」不能被包成「这个来源添加失败」—— 用户会去改 URL
+    // （spec ecosystem/plugin.md 场景 1）。
+    await expect(
+      service.addMarketplace("https://github.com/user/repo"),
+    ).rejects.toThrow(gitMissingMessage("linux"));
+    await expect(
+      service.addMarketplace("https://github.com/user/repo"),
+    ).rejects.not.toThrow("Failed to add marketplace from Git");
   });
 
   it("should throw error when manifest loading fails during addMarketplace", async () => {
@@ -1316,6 +1336,32 @@ describe("MarketplaceService - 边界与错误路径", () => {
       ).rejects.toThrow(
         "Plugin nonexistent-plugin not found in marketplace test-mkt",
       );
+    });
+
+    it("插件需要 clone 而本机没 git 时，保留共享那句提示、不套「装失败」前缀", async () => {
+      settings({
+        "git-mkt": { source: { source: "directory", path: "/git-mkt" } },
+      });
+      manifest({
+        name: "git-mkt",
+        plugins: [
+          {
+            name: "git-plugin",
+            source: "https://github.com/user/repo",
+            description: "",
+          },
+        ],
+      });
+      git().clone.mockRejectedValue(createGitMissingError("linux"));
+
+      // 缺 git 是环境问题，不是「这个插件装不上」—— 套前缀会把安装办法压到
+      // 句尾（spec ecosystem/plugin.md 场景 2）。
+      await expect(service.installPlugin("git-plugin@git-mkt")).rejects.toThrow(
+        gitMissingMessage("linux"),
+      );
+      await expect(
+        service.installPlugin("git-plugin@git-mkt"),
+      ).rejects.not.toThrow("Failed to install plugin");
     });
 
     it("插件清单回退到 .claude-plugin/plugin.json（CC 生态兼容）", async () => {

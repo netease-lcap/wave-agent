@@ -226,6 +226,16 @@ describe("MessageManager context injection and file reads", () => {
     expect(fileReads[0].content).toBe(fullText);
   });
 
+  it("池化的读：Read 工具在执行当下记账，不必等转录块", () => {
+    // 核心工具进池后顶层块是 REPL，扫描转录永远扫不到这次读；记账因此挪进
+    // 工具本身（`recordFileRead`），这条钉的就是那条入口。
+    messageManager.recordFileRead("src/pooled.ts", "const a = 1;");
+
+    expect(messageManager.getRecentFileReads(5)).toEqual([
+      { path: "src/pooled.ts", content: "const a = 1;" },
+    ]);
+    expect(messageManager.hasFileBeenRead("src/pooled.ts")).toBe(true);
+  });
   it("should not track read tool blocks that are not finalized", () => {
     const msgs = [
       {

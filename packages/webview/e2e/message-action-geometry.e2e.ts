@@ -61,6 +61,7 @@ test.describe("Message action buttons on a touch device", () => {
       isStreaming: true,
       sessions: [],
       permissionMode: "default",
+      viewMode: "verbose",
     });
     await injector.updateMessages(messages);
     await injector.startStreaming();

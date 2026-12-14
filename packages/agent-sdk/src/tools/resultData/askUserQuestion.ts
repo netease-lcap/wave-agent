@@ -1,10 +1,11 @@
 import type { AskUserQuestionAnnotation } from "../../types/tools.js";
 
 /**
- * 宿主「只填了备注、没选选项」时写在答案位的哨兵值（CC 的 `nur`）。它只是
- * **传输形态**：模型读到的文本是 `(no option selected)`，见下面的渲染器。
+ * 旧版宿主「只填了备注、没选选项」时写在答案位的哨兵值（CC 的 `nur`）。备注
+ * 能力已于 2026-12-10 移除，新回执不会再出现它；保留这个常量只为把**历史
+ * transcript** 渲染成当时的样子——它不进新契约，也不导出。
  */
-export const NOTES_ONLY_ANSWER = "(notes only)";
+const LEGACY_NOTES_ONLY_ANSWER = "(notes only)";
 
 /**
  * `AskUserQuestion` 的 `data` 形状与 `data → 文本` 渲染器（issue #3055 阶段 1）。
@@ -32,10 +33,13 @@ export const NOTES_ONLY_ANSWER = "(notes only)";
 export interface AskUserQuestionResultData {
   /** 题面原文 → 答案。多选是 `", "` 连接后的一整串。 */
   answers: Record<string, string>;
-  /** 与 `answers` 同 key：选中项的预览全文与用户备注（CC 原字段名）。 */
+  /**
+   * 与 `answers` 同 key：选中项的预览全文（CC 原字段名）。旧 transcript 里可能
+   * 还带 `notes`，渲染器为它们保留兼容分支，但新回执不会再产生该字段。
+   */
   annotations?: Record<string, AskUserQuestionAnnotation>;
   /**
-   * 至少一题的答案不是该题选项的 label，或至少一题带了备注：模型该读仔细再动手。
+   * 至少一题的答案不是该题选项的 label（用户走「其他」自填）：模型该读仔细再动手。
    * 渲染器自己判不了（`data` 里没有 `questions`），由工具层算好带下来。
    */
   readCarefully?: true;
@@ -62,7 +66,7 @@ export function renderAskUserQuestionResultData(
       const selected =
         typeof answer === "string" &&
         answer !== "" &&
-        answer !== NOTES_ONLY_ANSWER
+        answer !== LEGACY_NOTES_ONLY_ANSWER
           ? answer
           : undefined;
       // 既没答案也没备注 = 这题没答，整条不出现（CC 的 `!v && !A?.notes`）。
@@ -87,11 +91,12 @@ export function renderAskUserQuestionResultData(
     return "The user did not answer the questions.";
   }
 
-  // 备注不是选项标签，它在说「用户还有话要说」：模型该读仔细再动手。
-  const hasNotes = questionTexts.some(
+  // 旧 transcript 里可能还带 notes：当时它也算「有话要说」，维持同样的分档，
+  // 让历史会话重放出来的文本和当年一致；新数据不会再有 notes。
+  const hasLegacyNotes = questionTexts.some(
     (questionText) => !!data.annotations?.[questionText]?.notes,
   );
-  if (hasNotes || data.readCarefully === true) {
+  if (hasLegacyNotes || data.readCarefully === true) {
     return (
       "The user answered: " +
       answeredText +

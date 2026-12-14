@@ -434,6 +434,38 @@ class StdioAgent(
     }
 
     /**
+     * Fork 新会话：切点由界面给（spec ui/message-actions.md 故事 3），引擎会把它
+     * 挪到那一轮的末尾再复制，因此宿主不校验锚点。**切点为空**就是输入框里的
+     * `/branch`——从末尾整段复制（spec commands/branch-command.md「在界面里也能
+     * 整段另开一条」），这时请求里干脆不带这个字段（与 CLI 那条命令同一个调用）。
+     * 返回新会话的 id 与派生标题；引擎不给（正在回复 / 会话里没有消息）时返回 null。
+     *
+     * 会话切换本身由 `sessionIdChange` 通知带回（`WaveSession.onSessionIdChange`
+     * 里换 sessionId），这里不自己改 —— 与 `updateConfig` 重建会话那条路一样，
+     * 谁是新的 sessionId 由引擎说了算。
+     */
+    suspend fun branchSession(upToMessageId: String?): Pair<String, String>? {
+        // `client.request` 回的是 JsonElement：引擎在「正在回复 / 空对话」时给的是
+        // `result: null`，那是 JsonNull 而不是 Kotlin null —— 原来的 `.jsonObject`
+        // 对它抛异常，界面拿不到「暂时不能 Fork」，那颗按钮会一直停在置灰上。
+        // 先按类型收窄：JsonNull 与缺失走同一条「这次没有」的路。
+        val result = client.request(
+            "branchSession",
+            buildJsonObject {
+                if (upToMessageId != null) put("upToMessageId", upToMessageId)
+                // 这个插件端只有一条会话槽位：换会话就是同一个 agent 换绑
+                // sessionId，所以正在跑一轮时只能先把它中断（spec
+                // ui/message-actions.md 故事 3 场景 8）。
+                put("mode", "interrupt")
+            },
+            sessionId,
+        ) as? JsonObject ?: return null
+        val newSessionId = result["sessionId"]?.jsonPrimitive?.contentOrNull ?: return null
+        val title = result["title"]?.jsonPrimitive?.contentOrNull ?: ""
+        return newSessionId to title
+    }
+
+    /**
      * `/btw` side question. `history` carries the earlier side-chat turns and
      * `requestId` is echoed back on every `btwContent` notification so the
      * webview can attribute chunks to the turn that asked (spec
@@ -640,6 +672,27 @@ class StdioAgent(
         return result?.jsonObject?.get("success")?.jsonPrimitive?.booleanOrNull ?: false
     }
 
+    /** 粘贴回调完成一次 MCP 授权（spec ecosystem/mcp.md 场景 28）。 */
+    suspend fun completeMcpAuthorization(serverName: String, value: String): JsonObject? {
+        val result = client.request("completeMcpAuthorization", buildJsonObject {
+            put("serverName", serverName)
+            put("value", value)
+        }, sessionId)
+        return result?.jsonObject
+    }
+
+    /** 重新授权：丢掉被服务器拒绝的令牌后重新拨号，取一条新的授权地址。 */
+    suspend fun reauthorizeMcpServer(serverName: String): Boolean {
+        val result = client.request("reauthorizeMcpServer", buildJsonObject { put("serverName", serverName) }, sessionId)
+        return result?.jsonObject?.get("success")?.jsonPrimitive?.booleanOrNull ?: false
+    }
+
+    /** 清除本机保存的 MCP 授权（授权服务器支持时一并撤销）。 */
+    suspend fun clearMcpAuthorization(serverName: String): JsonObject? {
+        val result = client.request("clearMcpAuthorization", buildJsonObject { put("serverName", serverName) }, sessionId)
+        return result?.jsonObject
+    }
+
     suspend fun getMcpConfigPaths(): JsonElement =
         client.request("getMcpConfigPaths", sessionId = sessionId) ?: JsonObject(emptyMap())
 
@@ -781,14 +834,6 @@ class StdioAgent(
     suspend fun updatePlugin(pluginId: String, workdir: String): JsonElement =
         client.request("updatePlugin", buildJsonObject {
             put("pluginId", pluginId)
-            put("workdir", workdir)
-        }) ?: JsonObject(emptyMap())
-
-    /** 更换安装作用域（设置页插件市场）：清各作用域启用记录后在目标作用域启用。 */
-    suspend fun setPluginScope(pluginId: String, scope: String, workdir: String): JsonElement =
-        client.request("setPluginScope", buildJsonObject {
-            put("pluginId", pluginId)
-            put("scope", scope)
             put("workdir", workdir)
         }) ?: JsonObject(emptyMap())
 

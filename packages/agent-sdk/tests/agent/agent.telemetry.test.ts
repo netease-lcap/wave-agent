@@ -6,9 +6,9 @@ import type { HostEntrypoint } from "@/constants/telemetry.js";
 import { createMockToolManager } from "../helpers/mockFactories.js";
 
 // Use vi.hoisted for mock functions referenced in vi.mock factories
-const { initTelemetryMock, logOTelEventMock } = vi.hoisted(() => ({
+const { initTelemetryMock, recordSessionMock } = vi.hoisted(() => ({
   initTelemetryMock: vi.fn(),
-  logOTelEventMock: vi.fn().mockResolvedValue(undefined),
+  recordSessionMock: vi.fn(),
 }));
 
 // Mock AI Service
@@ -23,10 +23,20 @@ vi.mock("@/telemetry/instrumentation.js", () => ({
 }));
 
 vi.mock("@/telemetry/events.js", () => ({
-  logOTelEvent: logOTelEventMock,
+  logOTelEvent: vi.fn(),
   logRequestContentEvents: vi.fn().mockResolvedValue(undefined),
   resetContentEventState: vi.fn(),
 }));
+
+// The session counter is all that is left of a session announcing itself
+// (Claude Code's customer leg has no `session_start` event), so it is what the
+// record-context assertions below observe. Spread the real module — the rest of
+// the agent runtime still records its own metrics.
+vi.mock("@/telemetry/metrics.js", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@/telemetry/metrics.js")>();
+  return { ...actual, recordSession: recordSessionMock };
+});
 
 // Mock tool registry
 const { instance: mockToolManagerInstance } = createMockToolManager();
@@ -40,8 +50,7 @@ vi.mock("@/managers/toolManager", () => ({
 describe("Agent - Telemetry Initialization", () => {
   afterEach(() => {
     initTelemetryMock.mockReset();
-    logOTelEventMock.mockReset();
-    logOTelEventMock.mockResolvedValue(undefined);
+    recordSessionMock.mockReset();
   });
 
   it("initializeTelemetry is awaited before Agent.create resolves", async () => {
@@ -51,7 +60,6 @@ describe("Agent - Telemetry Initialization", () => {
       resolveInit = resolve;
     });
     initTelemetryMock.mockReturnValue(initPromise);
-    logOTelEventMock.mockResolvedValue(undefined);
 
     // Start Agent.create — should not resolve until initPromise resolves
     const agentPromise = Agent.create({
@@ -86,7 +94,6 @@ describe("Agent - Telemetry Initialization", () => {
 
   it("initializeTelemetry failure doesn't crash Agent.create", async () => {
     initTelemetryMock.mockRejectedValue(new Error("OTEL init failed"));
-    logOTelEventMock.mockResolvedValue(undefined);
 
     const agent = await Agent.create({
       apiKey: "test-key",
@@ -102,9 +109,8 @@ describe("Agent - Telemetry Initialization", () => {
     expect(initTelemetryMock).toHaveBeenCalled();
   });
 
-  it("logOTelEvent session_start called after initializeTelemetry resolves", async () => {
+  it("recordSession fires after initializeTelemetry resolves", async () => {
     initTelemetryMock.mockResolvedValue(undefined);
-    logOTelEventMock.mockResolvedValue(undefined);
 
     const agent = await Agent.create({
       apiKey: "test-key",
@@ -114,25 +120,12 @@ describe("Agent - Telemetry Initialization", () => {
       },
     });
 
-    // Give any pending microtasks a chance
-    await new Promise((r) => setTimeout(r, 10));
-
     expect(agent).toBeDefined();
-    expect(initTelemetryMock).toHaveBeenCalledBefore(logOTelEventMock);
+    expect(initTelemetryMock).toHaveBeenCalledBefore(recordSessionMock);
 
-    // session_start should have been called with correct metadata
-    const sessionStartCall = logOTelEventMock.mock.calls.find(
-      (c: unknown[]) => c[0] === "session_start",
-    );
-    expect(sessionStartCall).toBeDefined();
-    expect(sessionStartCall![1]).toEqual(
-      expect.objectContaining({
-        model: expect.any(String),
-        workdir: "/tmp/test-telemetry-order",
-      }),
-    );
-    // The session is a standard attribute now, passed as the record context.
-    expect(sessionStartCall![2]).toEqual(
+    // The session count carries the session identity. `model` is not part of
+    // it: every per-request record has it already.
+    expect(recordSessionMock).toHaveBeenCalledWith(
       expect.objectContaining({
         sessionId: expect.any(String),
         workdir: "/tmp/test-telemetry-order",
@@ -142,7 +135,6 @@ describe("Agent - Telemetry Initialization", () => {
 
   it("carries the host's declared entrypoint into the record context", async () => {
     initTelemetryMock.mockResolvedValue(undefined);
-    logOTelEventMock.mockResolvedValue(undefined);
 
     await Agent.create({
       apiKey: "test-key",
@@ -153,19 +145,15 @@ describe("Agent - Telemetry Initialization", () => {
       },
     });
 
-    const sessionStartCall = logOTelEventMock.mock.calls.find(
-      (c: unknown[]) => c[0] === "session_start",
-    );
     // Agent option → container → record context: the whole chain, not just the
     // builder at the end of it.
-    expect(sessionStartCall![2]).toEqual(
+    expect(recordSessionMock.mock.calls[0][0]).toEqual(
       expect.objectContaining({ entrypoint: "vscode" }),
     );
   });
 
   it("drops an entrypoint outside the known table instead of exporting it", async () => {
     initTelemetryMock.mockResolvedValue(undefined);
-    logOTelEventMock.mockResolvedValue(undefined);
 
     // What an older host, or a hand-written frame, would declare.
     const declaredByAStaleHost: string = "terminal";
@@ -179,15 +167,14 @@ describe("Agent - Telemetry Initialization", () => {
       },
     });
 
-    const sessionStartCall = logOTelEventMock.mock.calls.find(
-      (c: unknown[]) => c[0] === "session_start",
-    );
-    expect(sessionStartCall![2].entrypoint).toBeUndefined();
+    expect(
+      (recordSessionMock.mock.calls[0][0] as { entrypoint?: string })
+        .entrypoint,
+    ).toBeUndefined();
   });
 
-  it("files session_end under the starting directory after the shell moved", async () => {
+  it("keeps filing under the starting directory after the shell moved", async () => {
     initTelemetryMock.mockResolvedValue(undefined);
-    logOTelEventMock.mockResolvedValue(undefined);
 
     const startDir = resolve(tmpdir(), "wave-telemetry-drift-start");
     const driftedDir = resolve(tmpdir(), "wave-telemetry-drift-after-cd");
@@ -199,20 +186,22 @@ describe("Agent - Telemetry Initialization", () => {
       },
     });
 
-    // What a `cd` in Bash does to the session's tool directory (and what
-    // EnterWorktree does explicitly): the shell moves, the session's identity
-    // does not. The repository attributes are resolved from the identity, so a
-    // drifted directory would file the same session under another repository —
-    // or under none.
-    agent.setCurrentWorkdir(driftedDir);
-    await agent.destroy();
-
-    const sessionEndCall = logOTelEventMock.mock.calls.find(
-      (c: unknown[]) => c[0] === "session_end",
-    );
-    expect(sessionEndCall).toBeDefined();
-    expect(sessionEndCall![2]).toEqual(
+    expect(recordSessionMock).toHaveBeenCalledWith(
       expect.objectContaining({ workdir: startDir }),
     );
+
+    // What a `cd` in Bash does to the session's tool directory (and what
+    // EnterWorktree does explicitly): the shell moves, the session's identity
+    // does not. Every record — the session count included — takes its
+    // `workdir` from that identity, so a drifted directory would file the same
+    // session under another repository, or under none.
+    agent.setCurrentWorkdir(driftedDir);
+
+    // The last event that reported the session itself is gone, so the context
+    // builder is the carrier and this reads it directly.
+    expect(
+      (agent as unknown as { telemetryContext: { workdir: string } })
+        .telemetryContext.workdir,
+    ).toBe(startDir);
   });
 });

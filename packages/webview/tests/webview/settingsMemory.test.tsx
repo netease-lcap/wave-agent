@@ -18,7 +18,7 @@ import { ChatApp } from "../../src/components/ChatApp";
 import type { ConfigurationData, VsCodeApi } from "../../src/types";
 
 /**
- * 「个性化 → 自动记忆规则」的保存路径回归（#2115「自动记忆开关不生效」）。
+ * 「记忆 → 自动记忆规则」的保存路径回归（#2115「自动记忆开关不生效」）。
  *
  * 该缺陷的根因是 `autoMemoryEnabled` / `autoMemoryFrequency` 在
  * webview 保存 → host → CLI → SDK 整条链上**缺字段**，而字段全是 optional，
@@ -40,7 +40,7 @@ const BASE_CONFIG: ConfigurationData = {
   autoMemoryFrequency: 1,
 };
 
-/** 覆盖「个性化」视图所需的 props（AGENTS.md 编辑器不参与本组用例）。 */
+/** 覆盖「记忆」视图所需的 props（AGENTS.md 编辑器不参与本组用例）。 */
 function renderMemoryView(options?: {
   configurationData?: ConfigurationData;
   onSave?: (data: ConfigurationData) => void;
@@ -68,7 +68,7 @@ function memoryFrequencyInput(): HTMLInputElement {
   return screen.getByLabelText("触发记忆提取会话轮次") as HTMLInputElement;
 }
 
-describe("SettingsPage 个性化「自动记忆规则」：按配置回填与保存载荷", () => {
+describe("SettingsPage 记忆「自动记忆规则」：按配置回填与保存载荷", () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
@@ -187,11 +187,11 @@ describe("ChatApp 保存路径：自动记忆偏好真的离开 webview（#2115 
     });
     fireEvent.keyDown(input, { key: "Enter" });
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "个性化" }));
+      fireEvent.click(screen.getByRole("button", { name: "记忆" }));
     });
   }
 
-  it("个性化保存 → updateConfiguration 的 configurationData 携带开关与频率", async () => {
+  it("记忆保存 → updateConfiguration 的 configurationData 携带开关与频率", async () => {
     const vscode = renderDesktopChatApp();
 
     // 宿主的生效配置（含自动记忆当前值）先到，设置页据此回填

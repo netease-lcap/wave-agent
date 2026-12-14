@@ -21,9 +21,10 @@ import "../styles/SessionRailCard.css";
  * 正文）：每块内容只负责给标题、右侧摘要和正文，壳本身兜住四件事 ——
  *
  * - `data-rail-section`：列的「有没有内容」判据就靠它（空卡不占位）；
- * - 标题行：左边标题、右边摘要（如「3 个文件」），整行是折叠开关；
- * - 折叠：默认展开，收起后正文不渲染，标题与摘要仍在（长列表不占满整列）；
- * - 打开面板：给了 `onOpenPane` 才出现右端的箭头，点击把这块的详情开到右侧面板；
+ * - 标题行：左边标题、右边摘要（如「3 个文件」），整行是折叠开关；给了 `detail`
+ *   时标题行下面还有一条只读的数字行（如上下文卡的 `42% 已用` / `12.3k / 200k`）；
+ * - 折叠：默认展开，收起后正文与 `detail` 都不渲染，摘要才显形（长列表不占满整列；
+ *   展开态摘要只占位不显示 —— 对齐 CC 桌面端 rail 卡壳的 `invisible`，见下方渲染处注释）；
  * - 卡片动作：给了 `onHide` / `onMoveUp` / `onMoveDown` 任一个，标题行右端出现「⋯」，
  *   浮层里只有隐藏/上移/下移三条，走不通的那条真置灰（disabled）。偏好由列（
  *   `SessionRail`）持有，卡片自己只负责把动作报上去。
@@ -35,13 +36,19 @@ export interface SessionRailCardProps {
   /** 稳定标识，落到 `data-rail-section`，也是排序/隐藏偏好的键。 */
   id: string;
   title: ReactNode;
-  /** 标题行右侧的小字摘要（计数、状态）。 */
+  /**
+   * 标题行右侧的小字摘要（计数、状态）。**只在折叠态可见**：展开时它占着位置但
+   * 不显示（`visibility: hidden`），与 CC 桌面端 rail 卡壳同一口径。
+   */
   summary?: ReactNode;
+  /**
+   * 卡头第二行：标题行之下、正文之上的一整行只读信息，两端对齐摆（给两段时
+   * 后一段贴右缘）。与 `summary` 的区别是它自己占一行；**折叠态不渲染** ——
+   * 收起时它跟正文一起收掉，卡头只剩标题行。目前只有上下文卡用它放「左百分比、
+   * 右已用 / 窗口」（spec desktop-session-rail.md 场景 7）。
+   */
+  detail?: ReactNode;
   children?: ReactNode;
-  /** 点标题行右端的箭头：把这块的详情打开到右侧面板。 */
-  onOpenPane?: () => void;
-  /** 箭头按钮的无障碍名（`onOpenPane` 给定时必填）。 */
-  openPaneLabel?: string;
   /** 折叠态由调用方控制时传（默认是卡内自管）。 */
   collapsed?: boolean;
   defaultCollapsed?: boolean;
@@ -67,13 +74,31 @@ export interface SessionRailCardSlots
   id?: string;
 }
 
+/**
+ * 列里一行的键盘行为。行是 `div` + `role="button"` + `tabIndex`（行内还要放
+ * 「停止」这类按钮，button 套 button 不合法），所以回车 / 空格得自己补上；
+ * 光挂 `onClick` 的 div 键盘用户打不开。
+ *
+ * 只认落点就是行本身的按键：行内按钮上的回车会有它自己的行为（回车在按钮上本来
+ * 就等于点击），不能顺带把行也开了。
+ */
+export const handleRailRowKeyDown = (
+  event: React.KeyboardEvent<HTMLElement>,
+  openRow: () => void,
+): void => {
+  if (event.target !== event.currentTarget) return;
+  if (event.key !== "Enter" && event.key !== " ") return;
+  // 空格默认会滚动整列，回车在 role=button 上没有默认行为，一并挡掉。
+  event.preventDefault();
+  openRow();
+};
+
 export const SessionRailCard: React.FC<SessionRailCardProps> = ({
   id,
   title,
   summary,
+  detail,
   children,
-  onOpenPane,
-  openPaneLabel = "在面板中打开",
   collapsed,
   defaultCollapsed = false,
   onCollapsedChange,
@@ -209,23 +234,16 @@ export const SessionRailCard: React.FC<SessionRailCardProps> = ({
           </span>
         </button>
         {summary !== undefined && summary !== null && (
-          <span className="session-rail-card-summary">{summary}</span>
-        )}
-        {onOpenPane && (
-          <Tooltip
-            text={openPaneLabel}
-            position="bottom"
-            className="session-rail-card-open-tip"
+          // 摘要只在**折叠态**现身（对齐 CC 桌面端 rail 卡壳：展开时那个 span
+          // 带 `invisible`、折叠时才显形）。用 visibility 而不是不渲染，是为了让
+          // 那份宽度在两种状态下都在 —— 展开 / 收起时标题行不会横向跳一下。
+          <span
+            className="session-rail-card-summary"
+            data-summary-hidden={isCollapsed ? undefined : ""}
+            aria-hidden={isCollapsed ? undefined : true}
           >
-            <button
-              type="button"
-              className="session-rail-card-open"
-              aria-label={openPaneLabel}
-              onClick={onOpenPane}
-            >
-              <ChevronIcon expanded={false} size={14} />
-            </button>
-          </Tooltip>
+            {summary}
+          </span>
         )}
         {hasActions && (
           <div className="session-rail-card-menu-wrap">
@@ -289,6 +307,13 @@ export const SessionRailCard: React.FC<SessionRailCardProps> = ({
           </div>
         )}
       </div>
+      {/* 卡头第二行：只读数字行，不是折叠开关的热区（它不进上面那颗按钮）。
+          只在展开态渲染 —— 它和正文一样属于「收起要收掉的内容」，折叠后卡头只留
+          标题行（对齐 CC 桌面端：它折叠态的卡头文案是从正文 DOM 刮的，正文不渲染
+          就刮不到，所以折叠态也没有那个数）。 */}
+      {!isCollapsed && detail !== undefined && detail !== null && (
+        <div className="session-rail-card-detail">{detail}</div>
+      )}
       {!isCollapsed && (
         <div className="session-rail-card-body" id={bodyId}>
           {children}
@@ -346,8 +371,7 @@ export interface SessionRailExpanderProps {
  *
  * 这一行必须是按钮：折起来的行在列里没有第二个入口（列只有 280px，也没有悬停
  * 浮层），做成纯文字就等于那几条永远看不到。点一次把折起来的全展开，再点收回
- * —— 与对话流改动条（`turn-changes-more`）同一套口径与文案，界面上说中文，
- * 不搬 CC 的 `Show more / Show less`。
+ * —— 界面上说中文，不搬 CC 的 `Show more / Show less`。
  */
 export const SessionRailExpander: React.FC<SessionRailExpanderProps> = ({
   expanded,

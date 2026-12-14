@@ -1,5 +1,6 @@
 import React from "react";
 import {
+  handleRailRowKeyDown,
   SessionRailCard,
   SessionRailExpander,
   useRailExpansion,
@@ -21,8 +22,6 @@ import "../../styles/sessionRailCards/servers.css";
 export interface ServersCardProps extends SessionRailCardSlots {
   /** 已按当前会话工作根过滤好的服务（排序由本卡自己负责）。 */
   servers: DevServerEntry[];
-  /** 打开右侧预览面板的「服务」视图（标题行/摘要点击）。 */
-  onOpenPane?: () => void;
   /** 点某一行：打开预览面板并展开该服务日志（不启动任何进程）。 */
   onOpenLogs: (id: string) => void;
   /** 行尾「停止」按钮。 */
@@ -97,23 +96,6 @@ const sortByStartedAt = (servers: DevServerEntry[]): DevServerEntry[] => {
 };
 
 /**
- * 键盘开日志。行的 `role="button"` / `tabIndex` 靠这里配套，光挂 `onClick` 的 div
- * 键盘用户打不开（规格场景 10 的「点某一行」不只指鼠标）。
- */
-const handleRowKeyDown = (
-  event: React.KeyboardEvent<HTMLElement>,
-  openLogs: () => void,
-): void => {
-  // 事件会从行尾那颗「停止」冒上来（回车在按钮上本来就等于点击），那颗按钮有自己的
-  // 按键行为，不能顺带把日志也打开 —— 只认落点就是行本身的按键。
-  if (event.target !== event.currentTarget) return;
-  if (event.key !== "Enter" && event.key !== " ") return;
-  // 空格默认会滚动整列，回车在 role=button 上没有默认行为，一并挡掉。
-  event.preventDefault();
-  openLogs();
-};
-
-/**
  * 行尾「停止」。必须拦住冒泡：行本身是「打开日志」的热区，不拦的话一次点击会同时
  * 停掉服务并展开日志，用户看到的是两件事都发生了。
  */
@@ -128,7 +110,6 @@ const handleStopClick = (
 export const ServersCard: React.FC<ServersCardProps> = ({
   id = "servers",
   servers,
-  onOpenPane,
   onOpenLogs,
   onStop,
   unavailableCount = 0,
@@ -161,8 +142,6 @@ export const ServersCard: React.FC<ServersCardProps> = ({
       // 摘要只在有服务在跑时出现（与后台任务卡同一口径）：0 个运行中时这一格该留给
       // 「这张卡在说什么」，不是一句「0 个运行中」的假热闹。
       summary={runningCount > 0 ? `${runningCount} 个运行中` : undefined}
-      onOpenPane={onOpenPane}
-      openPaneLabel="打开服务"
       onHide={onHide}
       onMoveUp={onMoveUp}
       onMoveDown={onMoveDown}
@@ -181,7 +160,7 @@ export const ServersCard: React.FC<ServersCardProps> = ({
             data-status={entry.status}
             // 行整体就是「文字 + 状态」那块热区，可它内部还得放一颗「停止」按钮 ——
             // button 套 button 不是合法结构。所以行用 div + role/tabIndex，键盘行为
-            // 由 handleRowKeyDown 补上。
+            // 由 handleRailRowKeyDown 补上。
             role="button"
             tabIndex={0}
             aria-label={`${entry.name} ${statusText(entry)}`}
@@ -190,7 +169,7 @@ export const ServersCard: React.FC<ServersCardProps> = ({
             // 回调，一次误点不会凭空起进程（规格场景 10、非目标「本卡不接管进程」）。
             onClick={() => onOpenLogs(entry.id)}
             onKeyDown={(event) =>
-              handleRowKeyDown(event, () => onOpenLogs(entry.id))
+              handleRailRowKeyDown(event, () => onOpenLogs(entry.id))
             }
           >
             <span className="session-rail-row-primary">{entry.name}</span>

@@ -9,6 +9,7 @@ import { killProcessTree } from "../utils/killProcessTree.js";
 import { logger } from "../utils/globalLogger.js";
 import { Container } from "../utils/container.js";
 import { MessageQueue } from "./messageQueue.js";
+import { taskNotificationToXml } from "../utils/notificationXml.js";
 import { resolveShellPath } from "../utils/shellResolver.js";
 import { resolveTempDir } from "../utils/tempDir.js";
 import type { ConfigurationService } from "../services/configurationService.js";
@@ -577,6 +578,12 @@ export class BackgroundTaskManager {
     };
   }
 
+  /**
+   * Set by `cleanup()`: those stops are the agent shutting down, not someone
+   * stopping one task, so they must not report anything to the conversation.
+   */
+  private shuttingDown = false;
+
   public stopTask(id: string): boolean {
     const task = this.tasks.get(id);
     if (!task || task.status !== "running") {
@@ -604,12 +611,34 @@ export class BackgroundTaskManager {
     task.status = "killed";
     task.endTime = Date.now();
     task.runtime = task.endTime - task.startTime;
+
+    // A subagent is the one kind whose result exists nowhere else: its answer
+    // reaches the conversation through the completion notification, and both
+    // that branch and the failure branch skip themselves on a `killed` task.
+    // Without this line the parent waits forever for a result that will never
+    // arrive (spec core/background-task-notification 场景 5).
+    if (task.type === "subagent" && !this.shuttingDown) {
+      const messageQueue = this.container.has("MessageQueue")
+        ? this.container.get<MessageQueue>("MessageQueue")
+        : undefined;
+      messageQueue?.enqueueNotification(
+        taskNotificationToXml({
+          type: "task_notification",
+          taskId: id,
+          taskType: "agent",
+          status: "killed",
+          summary: `Agent task "${task.description ?? id}" was stopped by the user`,
+        }),
+      );
+    }
+
     this.notifyTasksChange();
 
     return true;
   }
 
   public cleanup(): void {
+    this.shuttingDown = true;
     // Kill all running tasks
     for (const [id, task] of this.tasks) {
       if (task.status === "running") {

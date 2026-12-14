@@ -11,7 +11,6 @@ import { DesktopSidebar, SESSION_DRAG_MIME } from "./DesktopSidebar";
 import { ConversationCloseIcon } from "./HeaderIcons";
 import type { AccountCardAccount } from "./AccountCard";
 import type {
-  ChatAppProps,
   DesktopHostProps,
   DesktopPane,
   OpenPaneOptions,
@@ -19,7 +18,18 @@ import type {
   VsCodeApi,
 } from "../types";
 import type { NavKey } from "./SettingsPage";
+import type { McpSettingsFocus } from "../types";
+import { DesktopSearchPalette } from "./DesktopSearchPalette";
 import { withDraftGuard } from "../utils/fileDraftGuard";
+import {
+  buildDesktopActions,
+  type DesktopAction,
+} from "../utils/desktopActions";
+import { resolveCredentialKind } from "../utils/credential";
+import {
+  focusPaneComposer,
+  focusSidebarSessionRow,
+} from "../utils/desktopFocusTargets";
 import "../styles/DesktopApp.css";
 
 const MIN_PANE_WIDTH = 360;
@@ -39,7 +49,7 @@ interface DesktopShellProps {
    * `onOpenSettingsFromPane`) so /config、/agents、/skills、/mcp 在 pane 内
    * 也能打开设置页并选中对应选项卡（spec agent-config.md 场景 5）。
    */
-  onOpenSettings: (nav?: NavKey) => void;
+  onOpenSettings: (nav?: NavKey, mcpFocus?: McpSettingsFocus) => void;
   onOpenEnterpriseConsole: () => void;
   onOpenHelpDocs: () => void;
   onLogin: () => void;
@@ -90,13 +100,6 @@ interface DesktopShellProps {
    * 重挂载后随行下发），写输入框后回调 onPrefillApplied 清 root pending。
    */
   prefillRequest?: PrefillDraftRequest | null;
-  /**
-   * 侧栏「内容命中」跳转的种子（spec desktop/desktop-sessions.md 场景 6）。
-   * 与 prefillRequest 不同，这里**没有** targetPaneId：点击时还不知道会话最终
-   * 落在哪个分屏（宿主按「聚焦分屏」换会话），所以整窗下发、由各 pane 的
-   * ChatApp 自己按 `sessionId === 当前会话` 认领，同一个种子最多被一个实例用。
-   */
-  findSeed?: ChatAppProps["findSeed"];
   /** pane ChatApp 已把预填提示词写入输入框（携带 nonce）。 */
   onPrefillApplied?: (nonce: number) => void;
 }
@@ -110,7 +113,7 @@ interface DesktopShellProps {
  * here; for each pane it renders one paneId-scoped ChatApp instance, which
  * filters host pushes by paneId and tags outgoing commands with it.
  *
- * The layout itself is host-authoritative: Cmd/Ctrl+Click on a sidebar session
+ * The layout itself is host-authoritative: the sidebar row menu's 并排打开
  * appends a pane to the focused pane's row (`desktopOpenPane`), dragging a
  * sidebar session onto a pane gap inserts there, dragging a pane header
  * reorders within a row or moves across rows (`desktopMovePane`; the header is
@@ -153,7 +156,6 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
   onToggleScheduledTasks,
   prefillRequest = null,
   onPrefillApplied,
-  findSeed,
 }) => {
   // 被让位收起的分屏（宿主口径，spec desktop-split-pane.md「窗口变窄时分屏
   // 让位」）不占布局、也不渲染——它的会话、比例与所在行都在宿主手里，窗口变宽后
@@ -189,6 +191,9 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
     index: number;
   } | null>(null);
   const [rowSeparatorActive, setRowSeparatorActive] = useState(false);
+  // ⌘K 搜索面板（spec desktop-search-palette.md）：开关留在这里而不是面板内部 ——
+  // 快捷键与「执行完自动关闭」都由 Shell 决定，面板是受控组件。
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const rowsContainerRef = useRef<HTMLDivElement>(null);
   const rowRefs = useRef<(HTMLDivElement | null)[]>([]);
   const paneNodes = useRef(new Map<string, HTMLDivElement>());
@@ -240,14 +245,15 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
     [panes],
   );
 
-  // Cmd/Ctrl+Click on a sidebar session or a sidebar drag-drop — guarded by
+  // 并排打开 on a sidebar session or a sidebar drag-drop — guarded by
   // the same min-size rules the host applies, so the refusal hint shows
   // without a round trip. An already-visible session skips the gates: the
   // host just focuses its pane instead of adding one. A drag drop names its
   // target row and is honored like a pane move (the row scrolls horizontally
-  // below the min width). A click (no explicit target) spills into the other
-  // row when the focused row is full — creating the second row when only one
-  // exists — and refuses only when nothing fits.
+  // below the min width). A call with no explicit target (the row menu's
+  // 并排打开) spills into the other row when the focused row is full —
+  // creating the second row when only one exists — and refuses only when
+  // nothing fits.
   const handleOpenPane = useCallback(
     (workdir: string, sessionId: string, opts?: OpenPaneOptions) => {
       if (!panes.some((p) => p.sessionId === sessionId)) {
@@ -721,6 +727,38 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
     return { flex: `0 0 ${heights[row] * 100}%` };
   };
 
+  // 创作集在面板里的可见性与左栏入口同源（spec desktop-artifacts.md 场景 14）：
+  // 未登录企业账号时不出这条操作 —— 面板里列出的每一项都必须是当前机器真能
+  // 执行的，否则回车等于点一个点不开的入口。
+  const artifactsVisible =
+    resolveCredentialKind(
+      account?.credential,
+      account?.isAuthenticated === true,
+    ) === "sso";
+  const paletteActions = useMemo(
+    () => buildDesktopActions({ artifactsVisible }),
+    [artifactsVisible],
+  );
+
+  // ⌘K / Ctrl+K 唤出搜索面板（spec desktop-search-palette.md 故事 3 场景 1）。
+  // 设置页整窗覆盖时不挂监听：那时面板渲染不出来，监听只会把状态点成 true。
+  useEffect(() => {
+    if (settingsOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      // 输入法组合期间不抢键：中文候选框里按 K 不该把面板叫出来。
+      if (event.isComposing) return;
+      // 按住不放时系统会以重复频率重发 keydown：开关式 toggle 会来回翻转闪屏。
+      if (event.repeat) return;
+      if (!(event.metaKey || event.ctrlKey)) return;
+      if (event.shiftKey || event.altKey) return;
+      if (event.key.toLowerCase() !== "k") return;
+      event.preventDefault();
+      setPaletteOpen((prev) => !prev);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [settingsOpen]);
+
   // Batch 2 settings full-page 覆盖整个窗口（spec desktop-settings
   // 「设置页面」场景 1/12）：打开设置时会话侧边栏与全部 pane 一并隐藏，仅设置页
   // 自身占满整个 view（macOS 红绿灯由设置页导航顶部让位承接）。pane 布局与会话
@@ -746,6 +784,45 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
     action();
   };
 
+  // 面板里的一条操作必须落到与「点左栏对应入口」完全相同的路径上（spec
+  // desktop-search-palette.md 场景 5）：新对话照旧先过草稿保护，换整页照旧先退出
+  // 另一张整页视图。面板先关，用户看到的才是动作本身而不是一张盖在结果上的浮层。
+  const runDesktopAction = (action: DesktopAction) => {
+    setPaletteOpen(false);
+    const target = action.target;
+    switch (target.kind) {
+      case "newSession":
+        closeWholePagesThen(() =>
+          withDraftGuard(() => vscode.postMessage({ command: "newSession" })),
+        );
+        return;
+      case "pluginMarket":
+        // 幂等「打开」而不是开关：面板要的是「去插件市场」，关闭是另一回事。
+        if (onOpenPluginMarket) onOpenPluginMarket();
+        else if (!pluginMarketOpen) onTogglePluginMarket?.();
+        return;
+      case "artifacts":
+        // 只有开关没有「打开」版本，已经打开时不再翻转，否则选「创作集」会把它关掉。
+        if (!artifactsOpen) onToggleArtifacts?.();
+        return;
+      case "focusSidebar":
+        // 搬焦点必须晚一帧：面板卸载时会把焦点还给「唤出面板前」的元素（spec
+        // 故事 3 场景 2），同一批 setState 里先 focus 目标会被它当场覆盖掉。
+        requestAnimationFrame(() => focusSidebarSessionRow());
+        return;
+      case "focusComposer":
+        // 整页视图（插件市场 / 创作集）正盖着对话区时先退出去，否则输入框不在
+        // DOM 里、这条操作等于点了个没有反应的东西（spec 故事 4 场景 5）。
+        closeWholePagesThen(() => {
+          requestAnimationFrame(() => focusPaneComposer(focusedPaneId));
+        });
+        return;
+      case "settings":
+        onOpenSettings(target.nav);
+        return;
+    }
+  };
+
   return (
     <div className="desktop-layout" data-testid="desktop-shell">
       <DesktopSidebar
@@ -756,13 +833,16 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
             withDraftGuard(() => vscode.postMessage({ command: "newSession" })),
           )
         }
-        onNewSessionInPane={() =>
+        // 分组标题行尾的「新建对话」（spec desktop-sessions.md「侧栏分组标题上
+        // 直接新建对话」）：与在目录选择器里选中该目录同义——宿主会在当前分屏
+        // 起一个全新会话，并把这个目录记成「最近打开」的第一项。草稿守卫由
+        // DesktopApp 的 handleSelectRecentWorkdir 自己带（同一条通路）。
+        onNewSessionInWorkdir={(workdir, hostName) =>
           closeWholePagesThen(() =>
-            withDraftGuard(() =>
-              vscode.postMessage({ command: "desktopNewSessionInPane" }),
-            ),
+            host.onSelectRecentWorkdir(workdir, hostName),
           )
         }
+        onOpenSearch={() => setPaletteOpen(true)}
         isStreaming={false}
         onOpenSettings={onOpenSettings}
         onOpenEnterpriseConsole={onOpenEnterpriseConsole}
@@ -785,7 +865,6 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
         onDeleteSession={host.onDeleteSession}
         onRenameSession={host.onRenameSession}
         onRequestWorktreeChanges={host.onRequestWorktreeChanges}
-        onSearchSessionContents={host.onSearchSessionContents}
         pluginMarketActive={pluginMarketActive}
         onTogglePluginMarket={onTogglePluginMarket}
         artifactsActive={artifactsActive}
@@ -901,7 +980,6 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
                                     : null
                                 }
                                 onPrefillApplied={onPrefillApplied}
-                                findSeed={findSeed}
                                 headerActions={
                                   panes.length > 1 ? (
                                     <button
@@ -938,6 +1016,17 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
           />
         )}
       </div>
+      <DesktopSearchPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        sessionTree={host.sessionTree}
+        actions={paletteActions}
+        onRunAction={runDesktopAction}
+        onSelectSession={(workdir, sessionId) => {
+          setPaletteOpen(false);
+          closeWholePagesThen(() => host.onSelectSession(workdir, sessionId));
+        }}
+      />
     </div>
   );
 };

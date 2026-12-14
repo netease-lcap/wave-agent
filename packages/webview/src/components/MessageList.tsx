@@ -21,6 +21,7 @@ import {
 import { EMPTY_TRANSCRIPT_FIND, TranscriptFindBar } from "./TranscriptFindBar";
 import type { TranscriptFindState } from "./TranscriptFindBar";
 import { streamingTail } from "../utils/streamingText";
+import { REPLY_ACTIONS_ROW_HEIGHT, replyTextOf } from "../utils/messageActions";
 import { countTimelineBlocks, rendersNothing } from "../utils/timelineBlocks";
 import {
   buildFindRegex,
@@ -36,12 +37,7 @@ import {
   type FocusFoldItem,
   type FocusItem,
 } from "../utils/focusItems";
-import { FocusFoldRow } from "./FocusFoldRow";
-import { TurnChanges, estimateTurnChangesHeight } from "./TurnChanges";
-import {
-  collectTurnChangesByTail,
-  type TurnChange,
-} from "../utils/turnChanges";
+import { FocusFoldEndRow, FocusFoldRow } from "./FocusFoldRow";
 import { ScrollHoldProvider } from "./ScrollHoldContext";
 import { estimateRowHeight } from "../virtual/estimateRowHeight";
 import { useVirtualRows } from "../virtual/useVirtualRows";
@@ -140,36 +136,15 @@ function timelineDotCount(message: MessageType): number {
   return countTimelineBlocks(message.blocks ?? []);
 }
 
-/**
- * 这一行前面那一行是不是「展开卡里的活动行」。
- *
- * 聚焦视图里折叠卡展开后，卡内的活动行各自成行、带 `foldKey`，节点与竖线还在
- * 它们左边（卡外的行不画节点、内衬归零，见 MessageList.css 的「聚焦视图：节点只在
- * 展开的折叠卡里」）。本轮改动条紧跟在卡内活动行下面时，也要跟着让出时间线那一栏，
- * 否则比它上面那行少缩进一截；跟在卡头或卡外轮尾答复下面时仍然贴左（那两者本身
- * 就在最左）。
- */
-const followsFoldActivity = (items: FocusItem[], index: number): boolean => {
-  const prev = items[index - 1];
-  if (!prev) return false;
-  if (prev.kind !== "message" && prev.kind !== "compaction") return false;
-  return prev.foldKey !== undefined;
-};
-
 /** 一轮结束后到下一轮之间的留白（见 `timelineRuns` 的墨迹口径说明）。 */
 const AFTER_TURN_GAP = 29;
 
 /**
- * 一条改动条在对话流里的落点。
- *
- * `key` 是**这一轮**的标识（轮首用户消息 id），不是虚拟行的 key：虚拟行只有
- * 一行（当前轮末尾那条），行会随新消息重建、也会滚出视口被卸载，展开态必须
- * 按轮记在列表上；行的 key 见 `items` 里那个固定的 `turn-changes`。
+ * 轮末那一行**带操作条**时，它自己的下内衬。操作条是消息盒子里的流内一行、
+ * 真占 28，所以这一轮是「28 内容 + 16 呼吸」= 44：比整份轮间留白（29 + 28 = 57）
+ * 紧，按钮底边与下一条消息之间又留得下 16px 不贴住。见 `timelineRuns` 尾部注释。
  */
-interface TurnChangesBar {
-  key: string;
-  changes: TurnChange[];
-}
+const AFTER_REPLY_ACTIONS_GAP = 16;
 
 export const MessageList = forwardRef<
   {
@@ -193,6 +168,8 @@ export const MessageList = forwardRef<
     compactionStream,
     vscode,
     onRewindToMessage,
+    onForkFromMessage,
+    forkDisabled,
     onBackgroundCurrentTask,
     onOpenBackgroundTask,
     hasBackgroundTask,
@@ -211,12 +188,9 @@ export const MessageList = forwardRef<
     onJumpToMessage,
     hasLater,
     onReturnToLatest,
-    initialFind,
     modNotices,
-    onUndoTurnChanges,
-    onOpenTurnChangesFile,
-    turnChangesRoots,
-    showTurnChanges,
+    confirmationRow,
+    pendingConfirmationId,
   },
   ref,
 ) {
@@ -307,26 +281,28 @@ export const MessageList = forwardRef<
   }, [messages]);
 
   /**
-   * 哪些改动条当前展开着，key = 这一轮的标识（`collectTurnChangesByTail` 的
-   * `key`）。只活在页面里：刷新、切会话回到收起（spec desktop/desktop-session-rail.md
-   * 场景 35）。
+   * 进行态这一段的起点（毫秒时间戳，spec ui/focus-view.md 场景 3）。
    *
-   * 它不能放在 `TurnChanges` 组件里：条挂在虚拟行内，行随时会被卸载重建（新的
-   * 助手消息插进来、滚出视口再回来），存在组件里的 state 会在用户什么都没做的
-   * 时候被清掉 —— 表现就是「手动展开之后，新的消息一进来它又自动合并了」。
+   * 段起点是 **SDK 给的事实**：开启新一段的那条注入行（轮末 drain 的后台任务 /
+   * 子代理完成通知、Stop 钩子续跑、空闲唤醒）带着 `startsTurn`，界面只取它之后
+   * 的第一条助手消息。所以这里不需要「`isStreaming` 落回过 `false`」这种边沿 ——
+   * 轮末注入重启在同一轮循环里复挂 loading、根本没有边沿（场景 9），而标记随消息
+   * 流一起保存，刷新 / 重挂载后仍是同一段。
+   *
+   * 倒着找，并且**到这一轮自己的输入行就停**：更早的段起点落在这一轮之前，
+   * 对这一轮的结论与「没有段起点」完全相同（整轮口径），所以不必为它扫完整份
+   * 转录 —— 流式期间每来一个分片都会重算这一次，成本得跟转录长度无关。
    */
-  const [expandedTurnChanges, setExpandedTurnChanges] = useState<
-    ReadonlySet<string>
-  >(() => new Set());
-  const setTurnChangesExpanded = useCallback((key: string, next: boolean) => {
-    setExpandedTurnChanges((prev) => {
-      if (prev.has(key) === next) return prev;
-      const updated = new Set(prev);
-      if (next) updated.add(key);
-      else updated.delete(key);
-      return updated;
-    });
-  }, []);
+  const liveSegmentStartedAt = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      const message = messages[i];
+      if (message.role === "user" && !message.isMeta) return undefined;
+      if (!message.startsTurn) continue;
+      const startedAt = Date.parse(message.timestamp);
+      return Number.isNaN(startedAt) ? undefined : startedAt;
+    }
+    return undefined;
+  }, [messages]);
 
   // 折叠卡的展开态不在这个组件里：它存在 ChatApp（useSessionKeyedSet），按会话分桶，
   // 切走再切回来仍然展开（spec ui/focus-view.md 场景 4）。留在这里会被列表的
@@ -339,7 +315,7 @@ export const MessageList = forwardRef<
   const focusLayout = useMemo(
     // `isStreaming` 是折叠行进行态的**运行时信号**：只看末条消息形状的话，
     // 中断那一轮（工具块被 finalize 成 end、SDK 不再补消息）会永久停在
-    // 「正在思考…」（spec ui/focus-view.md「失败与中断」要求按已结束处理）。
+    // 「正在思考」（spec ui/focus-view.md「失败与中断」要求按已结束处理）。
     //
     // 展开的卡要把卡里的活动拆成独立的行，所以布局项也依赖 `expandedFolds`：
     // 一行收起态卡与「卡头 + N 条活动行」是两次不同的布局，不是同一批行上的
@@ -359,6 +335,8 @@ export const MessageList = forwardRef<
         // 才能让行的左内衬、节点、竖线起收、轮间留白、纵向坐标都由虚拟列表
         // 那一套算出来 —— 真实摘要块就地替换它时几何天然重合。
         isCompacting,
+        // 进行态这一段的起点（唤醒过才有值，见上面的 liveSegmentStartedAt）。
+        liveSegmentStartedAt,
       ),
     [
       visibleMessages,
@@ -368,69 +346,66 @@ export const MessageList = forwardRef<
       earlierTruncated,
       hasEarlier,
       isCompacting,
+      liveSegmentStartedAt,
     ],
   );
-  /**
-   * 改动条的两处落点（spec desktop/desktop-session-rail.md「对话流本轮的改动条」）：
-   *
-   * - **当前轮**固定渲染在列表最后一行（场景 34）。挂在轮尾正文那一行里时，
-   *   卡片占住的那段高度不属于任何 `.timeline-row`、没有时间线竖线；本轮后面再
-   *   出现一行（「正在压缩对话」的临时块、落地的摘要块）就会被它顶到卡片下方，
-   *   竖线在卡片那一截断开。作为独立的一行排在末尾，线从轮尾机身一路接到压缩块，
-   *   卡片退到整条时间线的最下面。
-   * - **历史轮**挂在自己那一轮最后一条助手消息的虚拟行里（场景 33，见下面的
-   *   `turnChangesByRow`），跟着那一轮一起滚。
-   *
-   * 两拨从**同一次扫描**里分出来：`current` 由 `collectTurnChangesByTail` 判，
-   * 各扫一遍的话「哪一轮是当前轮」会变成两份判据、迟早分叉。
-   */
-  const turnChangesBars = useMemo(() => {
-    const byRow = new Map<number, TurnChangesBar>();
-    // 改动条只在桌面端存在（spec「仅桌面端」）：插件端 IDE 自带 diff 视图、远控页
-    // 看不到 diff，这两端整条不渲染。交一张空表就同时管住渲染、估高与实测行高
-    // —— 三处读的都是这张表，不必各自再套一次宿主判断。
-    if (!showTurnChanges) return { tail: undefined, byRow };
-    const entries = collectTurnChangesByTail(visibleMessages);
-    const current = entries.find((entry) => entry.current);
-    for (const entry of entries) {
-      // 当前轮的条在列表末尾自成一行，其余按轮尾消息的虚拟行号入表。
-      if (entry === current) continue;
-      // 这一轮最后一条消息的**最后一行**：折叠后一条消息可能被切成多段，
-      // 改动条属于这一轮结果的收尾，要挂在轮末而不是某一段的中间。
-      const rowIndex = focusLayout.lastRowByMessageIndex[entry.messageIndex];
-      if (rowIndex === undefined || rowIndex < 0) continue;
-      byRow.set(rowIndex, { key: entry.key, changes: entry.changes });
-    }
-    // 这一轮**还在生成**时整条不出现（spec「时机」）：条是这一轮的结果汇总，
-    // 摆在一个还在长的回合里，每完成一次写文件就多一行、条自身的高度也跟着变，
-    // 正在读的内容被它顶来顶去。判据是宿主的运行时信号 `isStreaming`，不按消息
-    // 形状推断 —— 用户按 Esc 中断时 SDK 不会再补消息，按形状判会让那一轮永远停在
-    // 「没结束」、条再也不出现（#3159 同款坑）。中断 / 出错同样算一轮结束，此时
-    // 按这一轮已经成功完成的写调用出条。
-    return {
-      tail:
-        current === undefined || isStreaming
-          ? undefined
-          : { key: current.key, changes: current.changes },
-      byRow,
-    };
-  }, [visibleMessages, focusLayout, showTurnChanges, isStreaming]);
+  const items = focusLayout.items;
 
-  const items = useMemo<FocusItem[]>(
-    () =>
-      turnChangesBars.tail === undefined
-        ? focusLayout.items
-        : [
-            ...focusLayout.items,
-            {
-              kind: "turn-changes" as const,
-              key: "turn-changes",
-              expandKey: turnChangesBars.tail.key,
-              changes: turnChangesBars.tail.changes,
-            },
-          ],
-    [focusLayout, turnChangesBars.tail],
-  );
+  // 这一轮还在跑的时候，尾部那一行（正在长的那段）不算「收尾」：它后面还会
+  // 长出工具调用，操作条会「出现—消失」闪一下。其余历史轮次不受影响。
+  const liveMessageId = useMemo(() => {
+    if (!isStreaming) return undefined;
+    for (let i = items.length - 1; i >= 0; i--) {
+      const item = items[i];
+      if (item.kind === "message") return item.message.id;
+    }
+    return undefined;
+  }, [isStreaming, items]);
+
+  /**
+   * 「消息操作条」贴在哪几行上（spec `ui/message-actions.md` 故事 1 场景 4、
+   * 故事 4 场景 1）：**每一轮最后那一行**，且那一行是以正文收尾的助手消息。
+   *
+   * 判据按**布局项**走而不是按消息走：聚焦视图里一条消息会被切成 `a1:b0`
+   * 这种片段行，折叠卡头 / 卡内「收起」/ 压缩中的临时块也是真实的行（见
+   * utils/focusItems）。按原始消息 id 算会和渲染出来的行对不上。
+   *
+   * 单条消息看不见邻居，所以判据放在这里：从尾往前走，收下遇到的第一个
+   * assistant（那就是这一轮的收尾），碰到 user 说明进了上一轮、重新等下一个；
+   * 非消息行（折叠卡头等）同样是这一轮的一行 —— 它落在末尾时这一轮就不是
+   * 「以正文收尾」，前面那条正文也拿不到操作条（同一条规则，不开特例）。
+   *
+   * 三条判据（轮末收尾 / 不是在长的那段 / 正文收尾）合起来就是「这一行真会
+   * 渲染出操作条」的那一批，只此一份：渲染侧 `showReplyActions` 直接查它，
+   * 几何侧两处也查它：`estimate` 按 REPLY_ACTIONS_ROW_HEIGHT 给未挂载的行补这份
+   * 行高（否则滚动中高度会跳）；`timelineRuns` 给这一行换一个下内衬
+   * （AFTER_REPLY_ACTIONS_GAP 16，不是 29）。两处各算一套的话，「算进去但没渲染」
+   * 的行会白丢一份留白。
+   */
+  const replyToolbarIds = useMemo(() => {
+    const ids = new Set<string>();
+    let expectTurnFinal = true;
+    for (let i = items.length - 1; i >= 0; i--) {
+      const item = items[i];
+      const message = item.kind === "message" ? item.message : null;
+      if (message && message.role === "user") {
+        expectTurnFinal = true;
+        continue;
+      }
+      if (!expectTurnFinal) continue;
+      expectTurnFinal = false;
+      if (
+        message &&
+        message.role === "assistant" &&
+        message.id !== liveMessageId &&
+        replyTextOf(message) !== null
+      ) {
+        ids.add(message.id);
+      }
+    }
+    return ids;
+  }, [items, liveMessageId]);
+
   const itemsRef = useRef<FocusItem[]>(items);
   itemsRef.current = items;
   const rowIndexByMessageIndexRef = useRef<number[]>(
@@ -439,14 +414,6 @@ export const MessageList = forwardRef<
   rowIndexByMessageIndexRef.current = focusLayout.rowIndexByMessageIndex;
 
   const keys = useMemo(() => items.map((item) => item.key), [items]);
-
-  /**
-   * **历史轮次**的改动条，按行号索引：挂在那一轮最后一条助手消息所在的虚拟行里，
-   * 行内挂件跟着那一行走、行高由 measureRow 一起量。收起态的折叠卡把整轮收成
-   * 一行：那时这一轮所有消息的行坐标都指向卡头/卡外答复那一行，改动条自然落在
-   * 整张卡的末尾。
-   */
-  const turnChangesByRow = turnChangesBars.byRow;
 
   /**
    * 正文列的实际宽度。估算必须按它折行——同一个「62 字/行」的常量在手机列上会
@@ -586,16 +553,6 @@ export const MessageList = forwardRef<
         // 第一条消息自己）。
         return;
       }
-      if (item.kind === "turn-changes") {
-        // 本轮改动条是这一轮结果的收尾，不是时间线上的一个节点：它是 run 之后的
-        // 独立一行，竖线在上一条消息上收口，轮间留白也移给这一行（卡片贴着正文、
-        // 底下的留白交给它），否则卡片左边会拖出一段通向空处的线。
-        flushRun(i - 1);
-        classes[i] = "";
-        if (i > 0) paddings[i - 1] = 0;
-        paddings[i] = AFTER_TURN_GAP;
-        return;
-      }
       if (item.kind === "compaction") {
         // 临时压缩块也是一颗真实的点：竖线因此一路接到它身上，摘要块落地时线
         // 不会突然长出来。它折进卡里时按卡内活动行那套算起收（下面 cardRows），
@@ -612,6 +569,12 @@ export const MessageList = forwardRef<
         if (runStart === -1) runStart = i;
         return;
       }
+      if (item.kind === "foldEnd") {
+        // 收尾行是卡的一部分、不是一次活动：与卡头同一口径 —— 记 run 的起点，
+        // 不记圆点。否则卡外那条轮尾答复也会被顶成两颗点，single 判据跟着失准。
+        if (runStart === -1) runStart = i;
+        return;
+      }
       const message = item.message;
       if (message.role === "assistant") {
         if (runStart === -1) runStart = i;
@@ -625,8 +588,18 @@ export const MessageList = forwardRef<
       }
     });
     flushRun(items.length - 1);
+    // 带操作条的那一行：下内衬换成 AFTER_REPLY_ACTIONS_GAP（16）。
+    // 既不整份给（29 + 28 = 57，按钮看不见时这一轮比邻轮松一大截），也不从留白里
+    // 扣它的 28（`29 - 28 = 1`，按钮底边紧贴下一条用户消息 —— 2026-12-09 远控页
+    // 真机反馈的那个 bug）。16 是「按钮底边到下一条消息」的呼吸，这一轮总高
+    // 28 + 16 = 44；不带操作条的行（流式中的 live 轮、以工具块收尾的轮）仍是 29。
+    items.forEach((item, i) => {
+      if (item.kind !== "message") return;
+      if (!replyToolbarIds.has(item.message.id)) return;
+      paddings[i] = AFTER_REPLY_ACTIONS_GAP;
+    });
     return { classes, paddings };
-  }, [items]);
+  }, [items, replyToolbarIds]);
 
   const estimate = useCallback(
     (index: number) => {
@@ -635,32 +608,35 @@ export const MessageList = forwardRef<
       // 只估**内容**高度：行间距由 `pads` 单独记账（见 `useVirtualRows` 的同名
       // 选项），账本会把两者相加。别在这里再加 `padding-bottom`，否则会和账本
       // 里加回来的那一份重复。
-      // 这一行里还挂着本轮改动条时，它的高度也算进来（实测仍由 measureRow
-      // 校正，这里只是让未挂载的行估得准一点）。
-      const bar = turnChangesByRow.get(index);
-      const changesHeight =
-        bar === undefined ? 0 : estimateTurnChangesHeight(bar.changes.length);
       if (item.kind === "message") {
-        return estimateRowHeight(item.message, { textWidth }) + changesHeight;
+        // 带操作条的行真占 REPLY_ACTIONS_ROW_HEIGHT（流内的一行，见 Message.tsx），
+        // 而 estimateRowHeight 只估正文与块。不补回来的话，还没挂载的那批行少算
+        // 28px：滚到它们时内容把 spacer 撑开，位置会跳一下。
+        const actions = replyToolbarIds.has(item.message.id)
+          ? REPLY_ACTIONS_ROW_HEIGHT
+          : 0;
+        return estimateRowHeight(item.message, { textWidth }) + actions;
       }
       if (item.kind === "notice") return TRUNCATED_NOTICE_HEIGHT_PX;
       if (item.kind === "compaction") return COMPACTION_HINT_HEIGHT_PX;
-      // 尾行自身的行顶内衬（CSS 里这一行的 12px）比
-      // estimateTurnChangesHeight 计入的 GAP（6px）多 6px：这里按后者估，
-      // 差额由 measureRow 的实测校正。
-      if (item.kind === "turn-changes") {
-        return estimateTurnChangesHeight(item.changes.length);
-      }
       // 卡头恒为一行：展开态的活动各自是独立的行，高度由各自的消息估算与实测
       // 负责。把整轮的消息高度加起来当一行的估高，既估不准（工具输出差着数量
       // 级），也让整轮只有一行 —— 虚拟列表没得窗口化。
-      return FOCUS_FOLD_HEAD_HEIGHT_PX + changesHeight;
+      return FOCUS_FOLD_HEAD_HEIGHT_PX;
     },
-    [items, textWidth, turnChangesByRow],
+    // `replyToolbarIds` 决定哪些行多出操作条那 28px，估高必须跟着它一起重算。
+    [items, textWidth, replyToolbarIds],
   );
 
   /** 行的定位容器，手势期的视觉补偿写在这上面（见 useVirtualRows）。 */
   const canvasRef = useRef<HTMLDivElement | null>(null);
+
+  /**
+   * 待确认卡那一段 DOM 的引用。卡排在虚拟 spacer 之后、不在账本里，交给内核当
+   * 尾部内容去算内容底（见 useVirtualRows 的 `tailExtraRef`）——否则贴底会正好
+   * 差出一张卡的高度。
+   */
+  const confirmationRowRef = useRef<HTMLDivElement | null>(null);
 
   // 虚拟化内核（自研，见 `src/virtual/`）。它自己管滚动分类、钉底状态与锚点补偿；
   // 这里只管「什么时候该钉/松手」和行内渲染。
@@ -679,6 +655,7 @@ export const MessageList = forwardRef<
     // 列的 padding 是均匀的 10px：底部那一圈也要算进内容底，否则贴底永远少滚 10px。
     bottomOffsetPx: COLUMN_PADDING_PX,
     canvasRef,
+    tailExtraRef: confirmationRowRef,
   });
   const {
     containerRef,
@@ -686,6 +663,7 @@ export const MessageList = forwardRef<
     totalSize,
     measureRow,
     scrollToEnd,
+    resnap,
     scrollToIndex,
     indexAtOffset,
     rowStart,
@@ -707,6 +685,33 @@ export const MessageList = forwardRef<
       onToggleFold(key);
     },
     [unpin, onToggleFold],
+  );
+
+  /**
+   * 收起展开的卡，并把焦点交回卡头（spec ui/focus-view.md 场景 4）。
+   *
+   * 收起行随卡内内容一起消失：被点的那颗按钮下一帧就不在了，焦点会掉到 body，
+   * 键盘用户下一次 Tab 得从整页开头重新数。所以收起后按卡 key 找回同一张卡的
+   * 卡头（参考实现 Claude Code VS Code 扩展 2.1.333 同款）。
+   *
+   * 等两帧再找：收起会改变行数，虚拟列表下一帧才重排；卡头若已被滚出窗口、
+   * 不在 DOM 里就找不到 —— 那种情况下视口里本来也没有它可聚焦，跳过即可。
+   */
+  const collapseFold = useCallback(
+    (key: string) => {
+      toggleFold(key);
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          const head = Array.from(
+            document.querySelectorAll<HTMLElement>(
+              '[data-testid="focus-fold-head"]',
+            ),
+          ).find((el) => el.dataset.foldKey === key);
+          head?.focus();
+        });
+      });
+    },
+    [toggleFold],
   );
 
   /**
@@ -784,6 +789,9 @@ export const MessageList = forwardRef<
         onOpenBackgroundTask={onOpenBackgroundTask}
         hasBackgroundTask={hasBackgroundTask}
         isLastMessage={isLastMessage}
+        onForkFromMessage={onForkFromMessage}
+        forkDisabled={forkDisabled}
+        showReplyActions={replyToolbarIds.has(message.id)}
         workdir={workdir}
         onOpenPreview={onOpenPreview}
         onOpenFile={onOpenFile}
@@ -798,6 +806,9 @@ export const MessageList = forwardRef<
       onBackgroundCurrentTask,
       onOpenBackgroundTask,
       hasBackgroundTask,
+      onForkFromMessage,
+      forkDisabled,
+      replyToolbarIds,
       workdir,
       onOpenPreview,
       onOpenFile,
@@ -1023,22 +1034,6 @@ export const MessageList = forwardRef<
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
-
-  // 侧栏「内容命中」跳进来（spec desktop/desktop-sessions.md 场景 6）：把种子变成
-  // 一次真正的查找。`nonce` 让连点同一处也能重新落位。消息还没到时 `findHits` 为空、
-  // 落位那一步会因为找不到行直接返回且不记 key，等数据到齐后会自己补上。
-  const initialFindNonceRef = useRef<number | null>(null);
-  useEffect(() => {
-    if (!initialFind) return;
-    if (initialFindNonceRef.current === initialFind.nonce) return;
-    initialFindNonceRef.current = initialFind.nonce;
-    setFind((prev) => ({
-      ...prev,
-      open: true,
-      query: initialFind.query,
-      current: initialFind.hitIndex + 1,
-    }));
-  }, [initialFind]);
 
   // 上翻的开关与回调也走 ref：滚动 handler 挂在 effect 里、依赖里没有它们，
   // 直接闭包会读到挂载那一刻的值（hasEarlier 要到首屏回包之后才翻真）。
@@ -1361,6 +1356,36 @@ export const MessageList = forwardRef<
   );
 
   /**
+   * 待确认卡入流时跟到它（spec ui/confirm-ui.md「确认卡长在消息流里」场景 4）：
+   * 新的一张卡——第一次出现，或队列里前一条答完、下一条接上来——在读者钉着底部
+   * 时把视口带过去；读者已经上翻在别处就一动不动，审批请求不该把人从正在读的
+   * 上下文里拽走。判据仍然只有 followToBottom 里那一个：钉着没有。
+   */
+  const prevConfirmationIdRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const id = pendingConfirmationId;
+    const isNew = !!id && id !== prevConfirmationIdRef.current;
+    prevConfirmationIdRef.current = id;
+    if (isNew) followToBottom("smooth");
+  }, [pendingConfirmationId, followToBottom]);
+
+  /**
+   * 卡片**自己长高**时贴底得跟上（spec ui/confirm-ui.md「确认卡长在消息流里」
+   * 场景 6）：点「修改…」展开意见框、切题、展开差异区都不改上面那几个跟随信号，
+   * 而行量测那套 ResizeObserver 只盯着账本里的虚拟行 —— 卡不在账本里，谁也不会
+   * 替它重算落点。结果是新长出来的那一截（意见框、`[返回] [修改]`）落在视口下沿
+   * 外，用户点完什么也看不见。观察卡本身，尺寸一变就按真实布局补一次落点；
+   * 判据与 followToBottom 同一个：钉着底才动，读者已经上翻就一动不动。
+   */
+  useEffect(() => {
+    const node = confirmationRowRef.current;
+    if (!node || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => resnap());
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [pendingConfirmationId, resnap]);
+
+  /**
    * 「回到最新」入口的显示判据：视口底到内容末尾的距离。取 200px 与参考物
    * （Claude 桌面端的 jump-to-latest）同档——比「已离开底部」的个位数阈值宽得多，
    * 因为这里问的不是「要不要继续跟随」，而是「读者离末尾是不是已经远到需要一个
@@ -1441,7 +1466,7 @@ export const MessageList = forwardRef<
       scrollToMessage(id);
     },
     /**
-     * 用户在确认弹窗里作答（提交回答 / 批准 / 拒绝 / 提供反馈）：视口回到底部并
+     * 用户在确认弹窗里作答（提交回答 / 批准 / 拒绝）：视口回到底部并
      * 重新钉上。作答与「自己发新消息」同属用户主动把对话推下去，所以它不受上滚
      * 的阅读位置锁约束（spec ui/message-rendering-system.md 场景 6）——否则答案
      * 落进下方工具块、用户在屏幕上看不到就等于白答。
@@ -1811,7 +1836,6 @@ export const MessageList = forwardRef<
               {rows.map((row) => {
                 const item: FocusItem | undefined = items[row.index];
                 const runClass = timelineRuns.classes[row.index];
-                const rowChanges = turnChangesByRow.get(row.index);
                 return (
                   <div
                     key={row.key}
@@ -1875,34 +1899,16 @@ export const MessageList = forwardRef<
                           </div>
                         </div>
                       </div>
-                    ) : item?.kind === "turn-changes" ? (
-                      // 本轮的改动条：列表最后一行，排在「正在压缩对话」这类
-                      // 属于轮后、但不属于该轮正文的进行态行之下（spec 场景 34）。
-                      // 行顶留白写在这一行上 —— 行高按 border box 量，卡片的
-                      // margin 不计入账本。
-                      <div
-                        className="turn-changes-tail"
-                        data-testid="turn-changes-tail"
-                        data-fold-indent={
-                          followsFoldActivity(items, row.index) ? "" : undefined
-                        }
-                      >
-                        <TurnChanges
-                          changes={item.changes}
-                          expanded={expandedTurnChanges.has(item.expandKey)}
-                          onToggleExpanded={(next) =>
-                            setTurnChangesExpanded(item.expandKey, next)
-                          }
-                          onOpenFile={onOpenTurnChangesFile ?? onOpenFile}
-                          onUndo={onUndoTurnChanges}
-                          roots={turnChangesRoots}
-                        />
-                      </div>
                     ) : item?.kind === "fold" ? (
                       <FocusFoldRow
                         item={item}
                         expanded={expandedFolds.has(item.key)}
                         onToggle={() => toggleFold(item.key)}
+                      />
+                    ) : item?.kind === "foldEnd" ? (
+                      <FocusFoldEndRow
+                        item={item}
+                        onCollapse={() => collapseFold(item.foldKey)}
                       />
                     ) : item?.kind === "message" ? (
                       // 折叠把一条消息切成多段后，「转后台」这类消息级操作只挂在
@@ -1910,27 +1916,27 @@ export const MessageList = forwardRef<
                       // 会出现几颗同样的按钮。
                       renderMessageNode(item.message, item.messageTail === true)
                     ) : null}
-                    {/* 本轮的改动条：挂在最后一条助手消息下面（收起态的折叠卡
-                        则挂在整张卡末尾），随这一行走、跟着滚，不是吸在输入框
-                        上方的常驻条。 */}
-                    {rowChanges && (
-                      <TurnChanges
-                        changes={rowChanges.changes}
-                        expanded={expandedTurnChanges.has(rowChanges.key)}
-                        onToggleExpanded={(next) =>
-                          setTurnChangesExpanded(rowChanges.key, next)
-                        }
-                        // 桌面端打开差异面板并聚焦这个文件，其余宿主打开文件
-                        //（spec desktop/desktop-session-rail.md 场景 30）。
-                        onOpenFile={onOpenTurnChangesFile ?? onOpenFile}
-                        onUndo={onUndoTurnChanges}
-                        roots={turnChangesRoots}
-                      />
-                    )}
                   </div>
                 );
               })}
             </div>
+            {/* 待确认卡：消息流的最后一行（spec ui/confirm-ui.md「确认卡长在
+                消息流里」）。刻意不进虚拟行那一套 —— 永远只有一张、永远在末尾，
+                做成普通流内节点后它随列表一起滚、自己长高也不动行高账本；同理也
+                不进 focusItems（大纲、折叠分组、粘性条都不该收它）。它排在
+                spacer 之后，所以落点正好在所有虚拟行下方。 */}
+            {/* 窗口停在历史页时不渲染（spec 场景 5）：卡片属于**流尾**，而这一页
+                的末尾是历史中间某个位置 —— 挂在这里会读成「这张卡发生在这些旧消息
+                之后」。回到流尾（「回到最新」重新取尾页）它就回来。 */}
+            {confirmationRow && !hasLater && (
+              <div
+                ref={confirmationRowRef}
+                className="confirmation-row"
+                data-testid="confirmation-row"
+              >
+                {confirmationRow}
+              </div>
+            )}
           </>
         </div>
         {/* 「回到最新」入口（spec: 离开底部时的「回到最新」入口）。它不属于消息

@@ -18,6 +18,17 @@ vi.mock("@/services/leanPrompt.js", () => ({
   isLeanPromptEnabled,
 }));
 
+// 本文件断言的是 `Read` 扁平声明时的描述文本（lean vs full）。七剑默认进池、
+// 不在 `tools[]` 之后，那个形态只在显式关掉二级开关时出现，所以在这里说清楚，
+// 而不是跟着代码默认值走（常量仍照实报 true）。
+vi.mock("@/services/replAvailability.js", () => ({
+  REPL_DEFAULT_ENABLED: true,
+  REPL_CORE_TOOLS_DEFAULT_ENABLED: true,
+  isReplEnabled: () => true,
+  isReplCoreToolsEnabled: () => false,
+  getNonDeferrableBuiltins: () => new Set<string>(),
+}));
+
 function createManager(): ToolManager {
   const container = new Container();
   container.register("PermissionManager", {

@@ -39,6 +39,7 @@ import {
   readUserPreferenceView,
   rememberRecentWorkdir,
 } from "wave-agent-sdk";
+import { isFocusViewMode } from "wave-agent-sdk/constants";
 import {
   hostSlashCommandsFor,
   toSlashCommandInfo,
@@ -119,6 +120,15 @@ export interface RemoteControlCliSession {
   renameSession(title: string): void | Promise<void>;
   /** Compact this conversation, optionally with custom instructions. */
   compact(customInstructions?: string): void | Promise<void>;
+  /**
+   * 从这条消息派生一条新会话（spec `ui/message-actions.md` 故事 3）：复制转录、
+   * 切过去都由 SDK 的 `branchSession` 做，这里只负责把会话状态换到新的那条。
+   * 这条宿主只有**一条会话槽位**（服务终端里那一条），正在跑一轮时走
+   * `"interrupt"` 档：先中断再切；空对话返回 null，页面说「暂时不能 Fork」。
+   */
+  branchSession(
+    upToMessageId?: string,
+  ): Promise<{ sessionId: string; title: string } | null>;
   /**
    * The slash commands this session offers (skills / custom commands). The
    * page renders these as a menu; the SDK's own list is exactly what a phone
@@ -214,11 +224,11 @@ export class RemoteControlCliHost implements RemoteControlHost {
       // 代为持盘），直接读用户级文件 —— 判据与 `getRecentWorkdirs` 同一档：
       // 「本机的事实」不必问会话。**只读**：远控页的写入口只有 `/focus`（会话级、
       // 不落盘），持久默认由桌面端/插件端设置页改，所以没有 `setViewMode`。
-      // 只认 `focus` / `default`：`verbose` 是读兼容档。
+      // 只有 `focus` / `verbose` 两档；没写这个键即缺省档 `focus`。
       case "getViewMode":
-        return readUserPreferenceView().values.viewMode === "focus"
+        return isFocusViewMode(readUserPreferenceView().values.viewMode)
           ? "focus"
-          : "default";
+          : "verbose";
       case "compact":
         await this.session.compact(
           typeof p.customInstructions === "string"
@@ -226,6 +236,14 @@ export class RemoteControlCliHost implements RemoteControlHost {
             : undefined,
         );
         return null;
+      // Fork：与另外三个宿主同一条 RPC（spec `ui/message-actions.md` 故事 3）。
+      // 白名单早就放行了这个方法；不实现的话，页面上那颗按钮在**前台 CLI 会话**
+      // 上恒定落到 `hostUnsupported`（「白名单放行 ≠ 宿主实现」这份规格已经踩过
+      // 两次，见上面 getImagePreview 的注释）。
+      case "branchSession":
+        return this.session.branchSession(
+          typeof p.upToMessageId === "string" ? p.upToMessageId : undefined,
+        );
       case "getSlashCommands":
         return {
           // Narrowed to what the page renders, like the desktop host does: the

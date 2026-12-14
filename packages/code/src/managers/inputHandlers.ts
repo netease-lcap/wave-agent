@@ -403,8 +403,6 @@ export const handleCommandSelect = (
           await callbacks.onCompact?.();
         } else if (command === "reload-plugins") {
           await callbacks.onReloadPlugins?.();
-        } else if (command === "add-dir") {
-          await callbacks.onAddDir?.();
         } else if (command === "rename") {
           await callbacks.onRenameSession?.();
         } else if (command === "remote-control") {

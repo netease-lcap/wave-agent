@@ -961,7 +961,7 @@ async function openPage(): Promise<Harness> {
   page.replyTo("listPendingPermissions", { requests: [] });
   await flush();
   // 默认视图档位是快照里第四个并行读（机器级偏好，与看哪条会话无关）。
-  page.replyTo("getViewMode", "default");
+  page.replyTo("getViewMode", "verbose");
   await flush();
   return page;
 }
@@ -1972,6 +1972,90 @@ describe("remote page shim — the second batch", () => {
     expect(lastPost(page, "rewindCheckpoints")).toMatchObject({
       checkpoints: [],
     });
+  });
+
+  it("fork: branches at that message, then repaints from the new conversation", async () => {
+    const page = await openPage();
+    const asked = page.requests().length;
+
+    page.post({ command: "forkSession", messageId: "a1", requestId: "f1" });
+    await flush();
+    expect(lastRequest(page)).toMatchObject({
+      method: "branchSession",
+      params: { upToMessageId: "a1" },
+    });
+
+    page.reply({ sessionId: "new-session", title: "原标题 (Branch)" });
+    await flush();
+
+    expect(lastPost(page, "forkResult")).toMatchObject({
+      requestId: "f1",
+      messageId: "a1",
+      ok: true,
+    });
+    // 换的是另一段对话：影子列表整份丢掉重拉，不是在本地截断（回滚才那么做）。
+    // 一次快照先读会话表，再按 sessionId 拉第一页——两步都走到了才算真重画。
+    page.reply({
+      sessions: [
+        {
+          sessionId: "new-session",
+          sessionCwd: "/repo",
+          lastActiveAt: "2026-12-04T08:00:00.000Z",
+        },
+      ],
+    });
+    await flush();
+
+    const later = page.requests().slice(asked);
+    const pull = later.filter((frame) => frame.method === "getMessages");
+    expect(pull).toHaveLength(1);
+    expect(pull[0].sessionId).toBe("new-session");
+  });
+
+  it("fork: a machine that declines (no new session) says so and stays put", async () => {
+    const page = await openPage();
+
+    page.post({ command: "forkSession", messageId: "a1", requestId: "f2" });
+    await flush();
+    // 引擎不受理（会话里没有消息）时回包是空——「正在回复」不再是拒绝的理由，
+    // 宿主按自己的会话承载能力决定要不要先中断那一轮（spec ui/message-actions.md
+    // 故事 3 场景 8）。
+    page.reply(null);
+    await flush();
+
+    expect(lastPost(page, "forkResult")).toMatchObject({
+      requestId: "f2",
+      ok: false,
+    });
+    expect(page.banner()).toContain("Fork 失败：这条对话还没有可复制的消息");
+  });
+  it("branch: 没有切点时请求里不带 upToMessageId，成功后状态条点名新标题", async () => {
+    const page = await openPage();
+
+    // 输入框里的 `/branch`：整段复制，页面不知道切点（spec
+    // commands/branch-command.md「在界面里也能整段另开一条」场景 1）。
+    page.post({ command: "forkSession", requestId: "b1" });
+    await flush();
+    expect(lastRequest(page)).toMatchObject({
+      method: "branchSession",
+      params: {},
+    });
+    // 键干脆不出现：宿主按「有没有这个字段」分辨「从末尾」与「从某条消息」。
+    expect(lastRequest(page).params).not.toHaveProperty("upToMessageId");
+
+    page.reply({ sessionId: "new-session", title: "原标题 (Branch)" });
+    await flush();
+    // 回执里的 messageId 也缺席（页面不按它定位），title 才有。
+    expect(lastPost(page, "forkResult")).toMatchObject({
+      requestId: "b1",
+      ok: true,
+      title: "原标题 (Branch)",
+    });
+    expect(lastPost(page, "forkResult")).not.toHaveProperty("messageId");
+    // 这一端的承载物是状态条：换成哪一条 + 源对话还在 + 回哪儿找（场景 5 / 7）。
+    expect(page.banner()).toContain("已复制为「原标题 (Branch)」");
+    expect(page.banner()).toContain("源对话还在");
+    expect(page.banner()).toContain("/resume");
   });
 
   it("/clear is clearMessages, and a host that cannot says so", async () => {

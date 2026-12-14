@@ -23,6 +23,7 @@ import { LineCommentBox } from "./LineCommentBox";
 import { PanePlaceholder, PaneShell } from "./PaneShell";
 import { Tooltip } from "./Tooltip";
 import { isDesktopHost } from "../utils/platform";
+import { toAbsoluteFilePath } from "../utils/messageUtils";
 import "../styles/DiffViewer.css";
 import "../styles/DiffPane.css";
 
@@ -80,6 +81,11 @@ type DiffState =
   | { kind: "transient"; operation: TransientGitOperation }
   | {
       kind: "ok";
+      /**
+       * 仓库 toplevel —— `files[].path` 的基准。老宿主不带这个字段，回落到本
+       * 面板自己的数据根（`workdir`，即会话工作根）。
+       */
+      root?: string;
       base?: WorkspaceDiffBase;
       scope?: WorkspaceDiffScope;
       commits: WorkspaceDiffCommit[];
@@ -137,11 +143,15 @@ export interface DiffPaneProps {
   /** Viewing range (all changes / uncommitted / one commit) — per-session. */
   selection: DiffSelection;
   onSelectionChange: (selection: DiffSelection) => void;
-  /** 一次性定位请求：展开这个文件的 diff 块、树里选中它并滚过去（对话流的
-   *  本轮改动条点了某一行，spec desktop/desktop-session-rail.md 场景 30）。
-   *  消费后由 `onFocusConsumed` 清掉，切走会话再回来仍落在面板自己的默认态。 */
-  focus?: { path: string };
-  onFocusConsumed?: () => void;
+  /**
+   * 打开某个改动文件的全文（桌面端 → 文件面板的一级 tab；插件端 → 宿主编辑器）。
+   * 收到的是**已经按仓库 toplevel 解成绝对路径**的地址：diff 里的 `files[].path`
+   * 是仓库相对，而收方默认按会话 cwd 解析，那个 cwd 会被 bash `cd` 挪走、也可能
+   * 本身就是仓库子目录（`.wave/rules/workdir.md` 里「会动的那个」）。
+   * 省略时不渲染文件头上那颗入口：没有文件面板/编辑器可跳的宿主不该有一扇点了
+   * 没反应的门（spec「从差异面板打开文件」场景 1）。
+   */
+  onOpenFile?: (path: string) => void;
 }
 
 /**
@@ -162,8 +172,7 @@ export const DiffPane: React.FC<DiffPaneProps> = ({
   onTreeVisibleChange,
   selection,
   onSelectionChange,
-  focus,
-  onFocusConsumed,
+  onOpenFile,
 }) => {
   // Mutual-exclusion accordion: at most one file is expanded at a time, so the
   // DOM holds every file header but only one file's hunks (bounded rendering
@@ -360,6 +369,9 @@ export const DiffPane: React.FC<DiffPaneProps> = ({
       const collapseAll = totalChangedLines(files) > DIFF_COLLAPSE_THRESHOLD;
       setLoadedState({
         kind: "ok",
+        // 仓库 toplevel 一起落地：文件头上的「打开文件」要靠它把仓库相对的
+        // files[].path 拼回真地址（见 renderFile 里的注释）。
+        root: result.root,
         base: result.base,
         scope: result.scope,
         commits: result.commits ?? [],
@@ -432,34 +444,6 @@ export const DiffPane: React.FC<DiffPaneProps> = ({
     stateContextKey === contextKey ? loadedState : { kind: "loading" };
 
   const files = state.kind === "ok" ? state.files : [];
-  // 一次性定位请求（对话流本轮的改动条点了某一行，spec desktop-session-rail.md
-  // 场景 30）：与在文件树里点同一个文件同一条落点 —— 展开它、选中它、滚到它。
-  // 同一个请求只采纳一次（`appliedFocusRef`），且采纳放在 render 期 —— React 的
-  // 「props 变了就调整自己的 state」，比 effect 早一帧（写法同
-  // useBackgroundTaskDetail 的 focus 处理）；effect 里只留「告诉 owner 请求已
-  // 消费」这一个副作用。结果还没到就先等着（别提前消费掉请求）；结果里没有这个
-  // 文件（本轮改动已被提交或回退）时只消费请求，面板停在当前范围，不假装有它。
-  const appliedFocusRef = useRef<{ path: string } | null>(null);
-  const onFocusConsumedRef = useRef(onFocusConsumed);
-  onFocusConsumedRef.current = onFocusConsumed;
-  if (
-    focus !== undefined &&
-    state.kind !== "loading" &&
-    appliedFocusRef.current !== focus
-  ) {
-    appliedFocusRef.current = focus;
-    if (files.some((file) => file.path === focus.path)) {
-      if (focus.path !== expandedPath) {
-        pendingScrollRef.current = focus.path;
-        setExpandedPath(focus.path);
-      }
-    }
-  }
-  useEffect(() => {
-    if (focus === undefined) return;
-    if (state.kind === "loading") return;
-    onFocusConsumedRef.current?.();
-  }, [focus, state.kind]);
 
   const scope = state.kind === "ok" ? state.scope : undefined;
   const base = state.kind === "ok" ? state.base : undefined;
@@ -511,28 +495,70 @@ export const DiffPane: React.FC<DiffPaneProps> = ({
           else fileRefs.current.delete(file.path);
         }}
       >
-        <button
-          className="diff-file-header"
-          aria-expanded={isExpanded}
-          onClick={() => toggleFile(file.path)}
-        >
-          <i
-            className={`codicon codicon-chevron-${isExpanded ? "down" : "right"}`}
-          />
-          <span className={`diff-file-status diff-file-status-${file.status}`}>
-            {STATUS_LABEL[file.status]}
-          </span>
-          <span
-            className="diff-file-path"
-            title={file.oldPath ? `${file.oldPath} → ${file.path}` : file.path}
+        <div className="diff-file-header-row">
+          <button
+            className="diff-file-header"
+            aria-expanded={isExpanded}
+            onClick={() => toggleFile(file.path)}
           >
-            {file.path}
-          </span>
-          <span className="diff-file-stats">
-            <span className="diff-file-stats-add">+{file.additions}</span>
-            <span className="diff-file-stats-del">-{file.deletions}</span>
-          </span>
-        </button>
+            <i
+              className={`codicon codicon-chevron-${isExpanded ? "down" : "right"}`}
+            />
+            <span
+              className={`diff-file-status diff-file-status-${file.status}`}
+            >
+              {STATUS_LABEL[file.status]}
+            </span>
+            <span
+              className="diff-file-path"
+              title={
+                file.oldPath ? `${file.oldPath} → ${file.path}` : file.path
+              }
+            >
+              {file.path}
+            </span>
+            <span className="diff-file-stats">
+              <span className="diff-file-stats-add">+{file.additions}</span>
+              <span className="diff-file-stats-del">-{file.deletions}</span>
+            </span>
+          </button>
+          {/* 全文入口与折叠是兄弟按钮：button 不能包 button（spec「从差异面板
+            打开文件」场景 3——点它只打开文件，不切换折叠态）。删除的改动不给
+            入口（同场景 4）。
+
+            路径必须先按**仓库 toplevel** 解成绝对路径：`file.path` 是仓库相对，
+            而收方默认按会话 cwd 拼 —— 那个 cwd 会被 bash 里的 `cd` 挪走，也可能
+            本身就是仓库子目录（monorepo 里把子包当项目打开），两种都会拼出不存在
+            的路径。回包带的 `root` 才是这个基（老宿主没有时退到本面板的数据根）。
+
+            气泡必须 `portal`：这颗按钮的包裹层（`.diff-file-header-row >
+            .tooltip-container`）靠 `transform: translateY(-50%)` 在行内垂直居中，
+            而 `transform` 会给 `position: fixed` 的气泡换一个包含块——不开 portal
+            时气泡按那一层算 left/top，落到视口外（实测 x=1996，视口宽 1280），
+            hover 上去什么都看不到。 */}
+          {onOpenFile && file.status !== "deleted" && (
+            <Tooltip text="打开文件" position="bottom" portal>
+              <button
+                type="button"
+                className="diff-file-open"
+                data-testid={`diff-file-open-${file.status}`}
+                aria-label={`打开文件 ${file.path}`}
+                onClick={() =>
+                  onOpenFile(
+                    toAbsoluteFilePath(
+                      file.path,
+                      (loadedState.kind === "ok"
+                        ? loadedState.root
+                        : undefined) ?? workdir,
+                    ) ?? file.path,
+                  )
+                }
+              >
+                <i className="codicon codicon-go-to-file" aria-hidden="true" />
+              </button>
+            </Tooltip>
+          )}
+        </div>
         {isExpanded && (
           <div className="diff-file-body">
             {file.binary ? (

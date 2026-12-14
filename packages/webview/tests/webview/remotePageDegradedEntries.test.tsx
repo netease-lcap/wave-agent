@@ -732,6 +732,8 @@ describe("entries that can only fail on the page", () => {
       "/hooks",
       "/plan",
       "/remote-control",
+      // 打开设置页的记忆视图，与上面几条同一个理由（远控页没有设置页）。
+      "/memory",
     ];
 
     for (const text of hostLocal) {

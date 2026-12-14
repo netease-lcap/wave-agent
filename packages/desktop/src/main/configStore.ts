@@ -60,9 +60,9 @@ export interface DesktopConfigData {
    */
   enableReplCoreTools?: boolean;
   /**
-   * 用户偏好：默认视图档位（顶层 `viewMode`，缺省为 `default`；`focus` = 聚焦
-   * 视图，`verbose` 只为读 CC 的配置文件而接受）。设置页那颗「聚焦视图」开关
-   * 写的就是这一键（spec ui/focus-view.md 场景 1）。
+   * 用户偏好：默认视图档位（顶层 `viewMode`，缺省为 `focus`；`verbose` = 完整
+   * 转录）。设置页「视图档位」下拉写的就是这一键（spec ui/focus-view.md
+   * 场景 1）。
    */
   viewMode?: ViewMode;
   /**
@@ -152,16 +152,41 @@ export interface SessionIndexEntry {
 }
 
 /**
- * 创作集分类的本机存储（一个账号一份）。
+ * A worktree directory the user asked us to delete, but that did not go away
+ * (spec desktop-sessions.md「删除 worktree 会话失败后的自动回收」).
  *
- * 分类是**本机数据**而不是服务端模型（spec desktop-artifacts.md「非功能需求 /
- * 写动作的口径」）：换机器看不到自己的分类，但也不需要服务端改动。`assignments`
- * 是 slug → 分类 id，一个文件最多一个分类；分类被删后残留的 slug 记录无害
- * （渲染时按「分类不存在即不显示」处理）。
+ * It lives beside the session index rather than inside it on purpose: the same
+ * delete flow removes the index entry, so this record is the only thing left on
+ * disk that still names the leftover. `state: "removing"` is the write-ahead
+ * intent — written before the attempt, so a record still in that state at
+ * startup means the app quit or crashed mid-flight and the outcome is unknown
+ * (not "failed", and not "succeeded").
  */
-export interface ArtifactCategoryRecord {
-  categories: Array<{ id: string; name: string }>;
-  assignments: Record<string, string>;
+export interface PendingWorktreeRemoval {
+  /** Host the directory lives on ('local' or an ssh config host name). */
+  host: string;
+  path: string;
+  branch: string;
+  repoRoot: string;
+  hookBased?: boolean;
+  state: "removing" | "failed";
+  /** When the user confirmed the delete — the intent is written at that moment. */
+  startedAt: number;
+  /** Failed attempts so far (0 while the first one is still in flight). */
+  attempts: number;
+  lastError?: string;
+  /** Backoff: no retry before this instant. Absent = due on the next sweep. */
+  nextAttemptAt?: number;
+}
+
+/** 保活三开关（spec desktop-keep-awake.md）：一个总开关 + 两个细化项。 */
+export interface KeepAwakeSettings {
+  /** 总开关：允许应用阻止空闲休眠（默认关）。 */
+  enabled: boolean;
+  /** 工作时保持（默认开，总开关关着时不生效）。 */
+  whileWorking: boolean;
+  /** 电池供电时也保持（默认开，总开关关着时不生效）。 */
+  onBattery: boolean;
 }
 
 interface StoreData {
@@ -176,9 +201,25 @@ interface StoreData {
   notificationSound: NotificationSound;
   /** 「通知时提醒我」(故事 3 场景 6): 闪烁 / 弹跳的总开关. Defaults to false. */
   notificationDrawAttention: boolean;
+  /**
+   * 保活总开关（spec desktop-keep-awake.md 故事 1）：默认关。关着时另外两项
+   * 不生效、设置页把它们置灰；打开只表示「允许应用阻止空闲休眠」，本身不产生
+   * 占用（边界「总开关只放行，不自己占用」）。
+   */
+  keepAwakeEnabled: boolean;
+  /** 「工作时保持电脑唤醒」（故事 2）：默认开，只在总开关打开后生效。 */
+  keepAwakeWhileWorking: boolean;
+  /** 「电池供电时也保持」（故事 3）：默认开，只在总开关打开后生效。 */
+  keepAwakeOnBattery: boolean;
   /** Disk form: WorkdirRef, or legacy plain strings migrated to {host:'local', path} on load. */
   recentWorkdirs: Array<string | WorkdirRef>;
   sessions: SessionIndexEntry[];
+  /**
+   * Worktree directories a delete asked for but did not get (spec
+   * desktop-sessions.md「删除 worktree 会话失败后的自动回收」). Kept beside the
+   * session index — see `PendingWorktreeRemoval`.
+   */
+  pendingWorktreeRemovals: PendingWorktreeRemoval[];
   /**
    * Saved SSH connections — the picker's host list (spec desktop-remote.md
    * 场景 1/5). Entries live here (not in `~/.ssh/config`, which the app never
@@ -187,8 +228,6 @@ interface StoreData {
   sshConnections: SshConnection[];
   /** One-time upgrade import of the old `~/.ssh/config` host list (场景 32). */
   sshConnectionsMigrated: boolean;
-  /** 创作集分类：按账号（邮箱）隔离命名空间。 */
-  artifactCategories?: Record<string, ArtifactCategoryRecord>;
 }
 
 const MAX_RECENT_WORKDIRS = 10;
@@ -218,6 +257,9 @@ export class ConfigStore {
         ),
         notificationSound: parseNotificationSound(parsed.notificationSound),
         notificationDrawAttention: parsed.notificationDrawAttention === true,
+        keepAwakeEnabled: parsed.keepAwakeEnabled === true,
+        keepAwakeWhileWorking: parsed.keepAwakeWhileWorking !== false,
+        keepAwakeOnBattery: parsed.keepAwakeOnBattery !== false,
         // Legacy plain-string entries (pre-remote) become local-host refs.
         // Deduped on load so older data where one directory was persisted with
         // two slash styles (e.g. `C:\a` and `C:/a`) collapses into one entry.
@@ -244,12 +286,10 @@ export class ConfigStore {
                     : s.lastActiveAt,
               }))
           : [],
-        // 分类是本机数据：读不出来就按空集合处理，不影响其它字段。
-        artifactCategories:
-          parsed.artifactCategories &&
-          typeof parsed.artifactCategories === "object"
-            ? parsed.artifactCategories
-            : {},
+        // 坏条目跳过、其余照常可用（spec 场景 9「单条顽固记录不得拖垮其它记录」）。
+        pendingWorktreeRemovals: sanitizePendingWorktreeRemovals(
+          parsed.pendingWorktreeRemovals,
+        ),
         // 坏条目跳过、其余照常可用（spec 边界「连接库文件损坏」）。
         sshConnections: sanitizeSshConnections(parsed.sshConnections),
         sshConnectionsMigrated: parsed.sshConnectionsMigrated === true,
@@ -263,9 +303,12 @@ export class ConfigStore {
         notificationLevels: { ...DEFAULT_NOTIFICATION_LEVELS },
         notificationSound: DEFAULT_NOTIFICATION_SOUND,
         notificationDrawAttention: DEFAULT_NOTIFICATION_DRAW_ATTENTION,
+        keepAwakeEnabled: false,
+        keepAwakeWhileWorking: true,
+        keepAwakeOnBattery: true,
         recentWorkdirs: [],
         sessions: [],
-        artifactCategories: {},
+        pendingWorktreeRemovals: [],
         sshConnections: [],
         sshConnectionsMigrated: false,
       };
@@ -315,33 +358,6 @@ export class ConfigStore {
   /** Persist the appearance preference (desktop host applies it to nativeTheme). */
   setThemeSource(source: ThemeSource): void {
     this.data.theme = source;
-    this.save();
-  }
-
-  /**
-   * 创作集分类（本机存储，按账号隔离）。账号取自当前登录用户邮箱；未登录时
-   * 读不到列表、也就不会写分类，这里的 fallback 只保证类型安全。
-   */
-  getArtifactCategories(account: string): ArtifactCategoryRecord {
-    const record = this.data.artifactCategories?.[account];
-    return {
-      categories: Array.isArray(record?.categories)
-        ? record.categories.filter(
-            (c) => typeof c?.id === "string" && typeof c?.name === "string",
-          )
-        : [],
-      assignments:
-        record?.assignments && typeof record.assignments === "object"
-          ? { ...record.assignments }
-          : {},
-    };
-  }
-
-  setArtifactCategories(account: string, record: ArtifactCategoryRecord): void {
-    this.data.artifactCategories = {
-      ...(this.data.artifactCategories ?? {}),
-      [account]: record,
-    };
     this.save();
   }
 
@@ -396,6 +412,30 @@ export class ConfigStore {
   /** Persist the attention switch (the host reads it per confirmation). */
   setNotificationDrawAttention(on: boolean): void {
     this.data.notificationDrawAttention = on;
+    this.save();
+  }
+
+  // ── 保活（spec desktop-keep-awake.md）──────────────────────────
+
+  /** 三个保活开关的当前值（缺省：总开关关、两个细化项开）。返回副本。 */
+  getKeepAwakeSettings(): KeepAwakeSettings {
+    return {
+      enabled: this.data.keepAwakeEnabled,
+      whileWorking: this.data.keepAwakeWhileWorking,
+      onBattery: this.data.keepAwakeOnBattery,
+    };
+  }
+
+  /**
+   * 合并写入：只改载荷里在场的键——设置页一次只动一个开关，不能把另外两个
+   * 用户选择抹回默认（与 setNotificationLevels 同一语义）。
+   */
+  setKeepAwakeSettings(patch: Partial<KeepAwakeSettings>): void {
+    if (patch.enabled !== undefined) this.data.keepAwakeEnabled = patch.enabled;
+    if (patch.whileWorking !== undefined)
+      this.data.keepAwakeWhileWorking = patch.whileWorking;
+    if (patch.onBattery !== undefined)
+      this.data.keepAwakeOnBattery = patch.onBattery;
     this.save();
   }
 
@@ -533,6 +573,70 @@ export class ConfigStore {
     this.save();
     return removed;
   }
+
+  // ── Worktree removal ledger (spec desktop-sessions.md「删除 worktree 会话失败后的自动回收」) ──
+
+  listPendingWorktreeRemovals(): PendingWorktreeRemoval[] {
+    return this.data.pendingWorktreeRemovals.map((entry) => ({
+      ...entry,
+    }));
+  }
+
+  /**
+   * Write-ahead intent: called **before** the removal is attempted, so a quit
+   * mid-flight leaves a record instead of a directory nothing names. Re-writing
+   * the same target restarts it (a fresh delete of the same path wins over a
+   * stale failure).
+   */
+  beginPendingWorktreeRemoval(entry: {
+    host: string;
+    path: string;
+    branch: string;
+    repoRoot: string;
+    hookBased?: boolean;
+  }): void {
+    const next = normalizePendingWorktreeRemoval({
+      ...entry,
+      state: "removing",
+      startedAt: Date.now(),
+      attempts: 0,
+    });
+    this.data.pendingWorktreeRemovals =
+      this.data.pendingWorktreeRemovals.filter(
+        (existing) => !samePendingRemoval(existing, next),
+      );
+    this.data.pendingWorktreeRemovals.push(next);
+    this.save();
+  }
+
+  /** Record one failed attempt and hold the record back until `nextAttemptAt`. */
+  failPendingWorktreeRemoval(
+    host: string,
+    worktreePath: string,
+    lastError: string,
+    retryAfterMs: number,
+  ): void {
+    const entry = this.data.pendingWorktreeRemovals.find((existing) =>
+      samePendingRemoval(existing, { host, path: worktreePath }),
+    );
+    if (!entry) return;
+    entry.state = "failed";
+    entry.attempts += 1;
+    entry.lastError = lastError;
+    entry.nextAttemptAt = Date.now() + retryAfterMs;
+    this.save();
+  }
+
+  /** The directory is gone (or the user no longer has that session) — drop the record. */
+  dropPendingWorktreeRemoval(host: string, worktreePath: string): void {
+    const before = this.data.pendingWorktreeRemovals.length;
+    this.data.pendingWorktreeRemovals =
+      this.data.pendingWorktreeRemovals.filter(
+        (existing) =>
+          !samePendingRemoval(existing, { host, path: worktreePath }),
+      );
+    if (this.data.pendingWorktreeRemovals.length !== before) this.save();
+  }
 }
 
 /** Accepts either disk form; returns null for malformed entries. */
@@ -603,6 +707,83 @@ function normalizeSessionEntry(entry: SessionIndexEntry): SessionIndexEntry {
         }
       : entry.worktree,
   };
+}
+
+/**
+ * Drop malformed ledger entries instead of losing the whole ledger (same rule as
+ * the SSH connection list): one corrupt record must not make every other
+ * leftover disappear. Entries that name the same (host, path) collapse into the
+ * last one — that pair is the identity a record is looked up and dropped by.
+ */
+function sanitizePendingWorktreeRemovals(
+  value: unknown,
+): PendingWorktreeRemoval[] {
+  if (!Array.isArray(value)) return [];
+  const out: PendingWorktreeRemoval[] = [];
+  for (const raw of value) {
+    if (typeof raw !== "object" || raw === null) continue;
+    const entry = raw as Partial<PendingWorktreeRemoval>;
+    if (
+      typeof entry.host !== "string" ||
+      typeof entry.path !== "string" ||
+      typeof entry.branch !== "string" ||
+      typeof entry.repoRoot !== "string"
+    ) {
+      continue;
+    }
+    const normalized = normalizePendingWorktreeRemoval({
+      host: entry.host || LOCAL_HOST,
+      path: entry.path,
+      branch: entry.branch,
+      repoRoot: entry.repoRoot,
+      ...(entry.hookBased === true ? { hookBased: true } : {}),
+      // Anything but an explicit "failed" is the write-ahead state: unknown
+      // outcome is treated as "the previous attempt never reported back".
+      state: entry.state === "failed" ? "failed" : "removing",
+      startedAt: typeof entry.startedAt === "number" ? entry.startedAt : 0,
+      attempts: typeof entry.attempts === "number" ? entry.attempts : 0,
+      ...(typeof entry.lastError === "string"
+        ? { lastError: entry.lastError }
+        : {}),
+      ...(typeof entry.nextAttemptAt === "number"
+        ? { nextAttemptAt: entry.nextAttemptAt }
+        : {}),
+    });
+    const idx = out.findIndex((existing) =>
+      samePendingRemoval(existing, normalized),
+    );
+    if (idx >= 0) out[idx] = normalized;
+    else out.push(normalized);
+  }
+  return out;
+}
+
+/**
+ * Same shape as `normalizeSessionEntry`: only the local host's Windows
+ * spellings are unified, so the paths the ledger hands back to git are exactly
+ * the ones it was given.
+ */
+function normalizePendingWorktreeRemoval(
+  entry: PendingWorktreeRemoval,
+): PendingWorktreeRemoval {
+  if (entry.host !== LOCAL_HOST) return entry;
+  return {
+    ...entry,
+    path: normalizeLocalPath(entry.path),
+    repoRoot: normalizeLocalPath(entry.repoRoot),
+  };
+}
+
+/** Ledger identity: (host, path). Two records naming one directory are one record. */
+function samePendingRemoval(
+  a: { host: string; path: string },
+  b: { host: string; path: string },
+): boolean {
+  const host = a.host || LOCAL_HOST;
+  if (host !== (b.host || LOCAL_HOST)) return false;
+  const pathOf = (p: string) =>
+    host === LOCAL_HOST ? normalizeLocalPath(p) : p;
+  return pathOf(a.path) === pathOf(b.path);
 }
 
 /**

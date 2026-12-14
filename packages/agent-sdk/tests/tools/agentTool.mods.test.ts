@@ -102,6 +102,7 @@ const call = (context: ToolContext, extra: Record<string, unknown> = {}) =>
       description: "Look around",
       prompt: "Read the README.",
       subagent_type: "general-purpose",
+      run_in_background: false,
       ...extra,
     },
     context,
@@ -163,14 +164,14 @@ describe("Agent 工具与 agent.offer / agent.spawn", () => {
         prompt: "只读，别改文件。",
         description: "Read only",
       }),
-      undefined,
+      false,
       expect.any(Function),
     );
     expect(vi.mocked(subagentManager.executeAgent)).toHaveBeenCalledWith(
       expect.anything(),
       "只读，别改文件。",
       context.abortSignal,
-      undefined,
+      false,
     );
   });
 
@@ -204,7 +205,7 @@ describe("Agent 工具与 agent.offer / agent.spawn", () => {
       expect.anything(),
       "Read the README.",
       plain.abortSignal,
-      undefined,
+      false,
     );
   });
 });

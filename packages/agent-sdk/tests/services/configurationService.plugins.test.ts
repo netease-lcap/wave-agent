@@ -3,15 +3,36 @@ import * as os from "os";
 import { existsSync, readFileSync, promises as fs } from "fs";
 import * as path from "path";
 import { ConfigurationService } from "../../src/services/configurationService.js";
-import { getRemoteSettingsSync } from "../../src/services/remoteSettingsService.js";
-import { WaveConfiguration } from "../../src/types/configuration.js";
+import {
+  getManagedEnabledPlugins,
+  getManagedPluginPreferences,
+  getRemoteSettingsSync,
+} from "../../src/services/remoteSettingsService.js";
+import {
+  RemoteManagedSettings,
+  WaveConfiguration,
+} from "../../src/types/configuration.js";
 
 // 托管层来自远端设置的磁盘缓存（spec enterprise server-managed-config）；默认
 // 返回 null = 从未同步过，本机配置说了算，不影响本文件其余用例。
-vi.mock("../../src/services/remoteSettingsService.js", () => ({
-  getRemoteSettingsSync: vi.fn(),
-  mergeRemoteSettings: vi.fn(),
-}));
+vi.mock(
+  "../../src/services/remoteSettingsService.js",
+  async (importOriginal) => {
+    const actual =
+      await importOriginal<
+        typeof import("../../src/services/remoteSettingsService.js")
+      >();
+    return {
+      getRemoteSettingsSync: vi.fn(),
+      mergeRemoteSettings: vi.fn(),
+      // 四档偏好的归一与叠加是纯函数，被测对象（ConfigurationService）只做委托，
+      // 这里用真实实现——不然这条测试等于在验证自己的 mock。
+      getManagedPluginPreferences: vi.fn(),
+      getManagedEnabledPlugins: vi.fn(),
+      applyManagedPluginPreferences: actual.applyManagedPluginPreferences,
+    };
+  },
+);
 
 vi.mock("fs", async () => {
   return {
@@ -387,44 +408,74 @@ describe("ConfigurationService - Plugins", () => {
 
     beforeEach(() => {
       vi.mocked(getRemoteSettingsSync).mockReturnValue(null);
+      vi.mocked(getManagedPluginPreferences).mockReturnValue(null);
+      vi.mocked(getManagedEnabledPlugins).mockReturnValue(null);
     });
 
-    it("merges per key: managed wins on a clash, local-only keys survive", () => {
+    it("applies the four-tier preferences onto the local map, key by key", () => {
       vi.mocked(existsSync).mockImplementation(
         (p) => p === userConfigPath || p === workdir || p === userHome,
       );
       vi.mocked(readFileSync).mockReturnValue(
         JSON.stringify({
-          enabledPlugins: { "local-only@mkt": true, "managed@mkt": false },
+          enabledPlugins: {
+            "local-only@mkt": true,
+            // 用户曾经自己把这个组织下发的插件关掉过
+            "optional@mkt": false,
+            "pinned@mkt": false,
+            "forced@mkt": false,
+          },
           marketplaces: {
             shared: { source: "local-url" },
             "local-only": { source: "local-url" },
           },
         }),
       );
+      vi.mocked(getManagedPluginPreferences).mockReturnValue({
+        // 组织默认启用，但用户自己关过 → 用户赢
+        "optional@mkt": "auto_install",
+        // 组织钉死启用 → 本机写 false 也不生效
+        "pinned@mkt": "required",
+        // 组织禁止使用 → 恒为不加载
+        "blocked@mkt": "not_available",
+      });
+      // 另一条通道：布尔开关（与本机同值域）。旧下发只有这一种，所以它必须照样
+      // 压过本机值；没配策略时记成 true 的插件成员仍可自行停用（本用例不测闸门）。
+      vi.mocked(getManagedEnabledPlugins).mockReturnValue({
+        "switch-only@mkt": true,
+        // 组织显式把开关定成开：本机 false 也要被压过（老口径，与本机同值域）
+        "forced@mkt": true,
+      });
       vi.mocked(getRemoteSettingsSync).mockReturnValue({
-        enabledPlugins: { "managed@mkt": true },
         marketplaces: { shared: { source: "remote-url" } },
-      } as unknown as WaveConfiguration);
+      } as unknown as RemoteManagedSettings);
 
-      // 管理者只下发一个插件，成员本机已有的插件与市场照常生效
+      // 管理者只下发几个插件，成员本机已有的插件与市场照常生效
       expect(configService.getMergedEnabledPlugins(workdir)).toEqual({
         "local-only@mkt": true,
-        "managed@mkt": true,
+        // 组织只给了 auto_install 策略（没说开关），用户自己关过 → 用户赢
+        "optional@mkt": false,
+        // 组织显式下发 true → 本机 false 被压过
+        "forced@mkt": true,
+        "pinned@mkt": true,
+        "blocked@mkt": false,
+        "switch-only@mkt": true,
       });
       expect(configService.getMergedMarketplaces(workdir)).toEqual({
         shared: { source: "remote-url" },
         "local-only": { source: "local-url" },
       });
       // 托管取值单独可取：判定「是否受组织管理」只看这一份
-      expect(configService.getManagedEnabledPlugins()).toEqual({
-        "managed@mkt": true,
+      expect(configService.getManagedPluginPreferences()).toEqual({
+        "optional@mkt": "auto_install",
+        "pinned@mkt": "required",
+        "blocked@mkt": "not_available",
       });
     });
 
     it("reports no managed entries when the remote cache is empty", () => {
       // 缓存未加载（未登录 / 从未同步）时托管层不存在，本机配置说了算
-      expect(configService.getManagedEnabledPlugins()).toBeNull();
+      expect(configService.getManagedPluginPreferences()).toBeNull();
       expect(configService.getManagedMarketplaces()).toBeNull();
     });
   });

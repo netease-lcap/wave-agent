@@ -62,6 +62,7 @@ describe("ToolManager undeclared tool call", () => {
       getCurrentEffectiveMode: vi
         .fn()
         .mockImplementation((mode) => mode || "default"),
+      takePermissionDecision: vi.fn().mockReturnValue(undefined),
     } as unknown as Record<string, unknown>);
     for (const key of [
       "TaskManager",

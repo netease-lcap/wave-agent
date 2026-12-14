@@ -38,11 +38,18 @@ export const HEADERS_HELPER_TIMEOUT_MS = 30_000;
 export const HEADERS_HELPER_REFRESH_MS = 1_740_000;
 
 /**
- * Env override for the refresh interval (milliseconds). Aligned with Claude
- * Code's name for the same knob, so one machine's telemetry vocabulary works
- * for both tools.
+ * Env override for the refresh interval (milliseconds). Spells out the whole
+ * knob — Claude Code calls it `CLAUDE_CODE_OTEL_HEADERS_HELPER_DEBOUNCE_MS`;
+ * we drop the product prefix and keep the rest verbatim.
  */
-export const HEADERS_HELPER_REFRESH_ENV = "OTEL_HEADERS_DEBOUNCE_MS";
+export const HEADERS_HELPER_REFRESH_ENV = "OTEL_HEADERS_HELPER_DEBOUNCE_MS";
+
+/**
+ * The name this knob shipped under before it was aligned. Still read, one step
+ * behind the current name, so an existing `settings.json` keeps working; drop
+ * it in the next minor release.
+ */
+export const HEADERS_HELPER_REFRESH_ENV_LEGACY = "OTEL_HEADERS_DEBOUNCE_MS";
 
 /** Why a helper run produced no usable headers. */
 export type HeadersHelperFailureKind =
@@ -104,8 +111,12 @@ interface HelperRunResult {
 /** Read the refresh interval, letting the env var override the default. */
 function resolveRefreshMs(override?: number): number {
   if (override !== undefined) return override;
-  const envValue = process.env[HEADERS_HELPER_REFRESH_ENV];
-  if (envValue) {
+  for (const envName of [
+    HEADERS_HELPER_REFRESH_ENV,
+    HEADERS_HELPER_REFRESH_ENV_LEGACY,
+  ]) {
+    const envValue = process.env[envName];
+    if (!envValue) continue;
     const parsed = Number.parseInt(envValue, 10);
     if (Number.isFinite(parsed) && parsed > 0) return parsed;
   }

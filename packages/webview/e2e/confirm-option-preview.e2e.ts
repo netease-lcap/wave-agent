@@ -86,20 +86,31 @@ const asciiQuestions = [
 ];
 
 /**
- * 选项多到选项列自己滚的那一档（折叠用例专用）。
- * 堆叠档里选项列吃满整条卡片宽度，行矮、两行不再溢出 —— 但「折叠前后两栏的
- * 滚动位置都保持」这条还得有会滚的列表才验得出来，所以这里给足六行。
+ * 超宽 ASCII 稿：70 列，宽于并排档预览面板可用宽度（414px ÷ 约 7.2px ≈ 57 列）。
+ * 段落里 `pre-wrap` 会把它每行折成两行（8 行 → 16 个视觉行）、框线直接断开；
+ * 现在按 CC 口径 `white-space: pre`，超宽部分由预览面板横向滚。
  */
-const crowdedQuestions = [
+const WIDE_ASCII = [
+  "+--------------------------------------------------------------+",
+  "|  Wave Agent                                    [登录]  [设置] |",
+  "+-----------------+--------------------------------------------+",
+  "|  会话列表        |  聊天区                                     |",
+  "|  - 今天          |  用户：帮我看看这个页面                       |",
+  "|  - 昨天          |  AI：好的，我先读一下代码                     |",
+  "|                 |                                            |",
+  "+-----------------+--------------------------------------------+",
+].join("\n");
+
+const wideAsciiQuestions = [
   {
-    question: "选哪个版式？",
+    question: "哪张线框图更接近？",
     options: [
-      { label: "方案 A", description: "纵向列表", preview: LONG_PREVIEW },
-      { label: "方案 B", description: "两栏并排", preview: SHORT_PREVIEW },
-      { label: "方案 C", description: "折叠卡片", preview: SHORT_PREVIEW },
-      { label: "方案 D", description: "紧凑行距", preview: SHORT_PREVIEW },
-      { label: "方案 E", description: "卡片横排", preview: SHORT_PREVIEW },
-      { label: "方案 F", description: "侧边抽屉", preview: SHORT_PREVIEW },
+      { label: "无围栏", description: "段落里的 ASCII", preview: WIDE_ASCII },
+      {
+        label: "围栏",
+        description: "代码块里的 ASCII",
+        preview: ["```", WIDE_ASCII, "```"].join("\n"),
+      },
     ],
     multiSelect: false,
   },
@@ -173,27 +184,12 @@ async function measure(page: import("@playwright/test").Page) {
       // 断点量的容器：.question-item（= 卡片内宽，CSS 里 container-type 挂它）
       container: geom(".question-item"),
       card: geom(".confirmation-dialog-inner"),
-      notes: geom(".option-notes"),
+      actions: geom(".question-navigation"),
       reachBottom,
       previewText: previewEl?.textContent ?? "",
-      notesVisible: !!document.querySelector(".option-notes"),
       otherVisible: !!document.querySelector(".other-option"),
     };
   });
-}
-
-/**
- * 只量卡片高度。折叠/展开那一路要用它而不是上面的 measure()：
- * measure() 为了验「预览能不能滚到底」会把预览面板滚到底再归零，
- * 拿它量高度会顺手抹掉折叠前后要对比的滚动位置。
- */
-async function cardHeight(page: import("@playwright/test").Page) {
-  return page.evaluate(
-    () =>
-      (
-        document.querySelector(".confirmation-dialog-inner") as HTMLElement
-      ).getBoundingClientRect().height,
-  );
 }
 
 async function openPreviewQuestion(
@@ -246,12 +242,11 @@ test.describe("AskUserQuestion option preview", () => {
     expect(wide.list!.right).toBeLessThanOrEqual(wide.preview!.left + 1);
     expect(wide.preview!.width).toBeGreaterThan(0);
     expect(wide.list!.clientHeight).toBeGreaterThanOrEqual(OPTION_MIN_HEIGHT);
-    // 预览态下没有「其他」，备注常驻
-    expect(wide.otherVisible).toBe(false);
-    expect(wide.notesVisible).toBe(true);
-    // 预览自己滚（面板高度被容器夹住），不许溢出盖到备注行上、也不许把弹窗
-    // 撑破 —— 长预览按内容高度长出去时，正是这两条先坏。
-    expect(wide.preview!.bottom).toBeLessThanOrEqual(wide.notes!.top);
+    // 预览态也保留「其他」（答案通道），备注输入已移除。
+    expect(wide.otherVisible).toBe(true);
+    // 预览自己滚（面板高度被容器夹住），不许溢出盖到底部按钮栏上、也不许把
+    // 弹窗撑破 —— 长预览按内容高度长出去时，正是这两条先坏。
+    expect(wide.preview!.bottom).toBeLessThanOrEqual(wide.actions!.top);
     expect(wide.card!.scrollHeight).toBe(wide.card!.clientHeight);
 
     await webviewPage.setViewportSize(NARROW);
@@ -265,15 +260,13 @@ test.describe("AskUserQuestion option preview", () => {
     expect(narrow.preview!.top).toBeGreaterThanOrEqual(narrow.list!.bottom - 1);
     expect(narrow.preview!.width).toBeGreaterThan(0);
     expect(narrow.list!.clientHeight).toBeGreaterThanOrEqual(OPTION_MIN_HEIGHT);
-    expect(narrow.preview!.bottom).toBeLessThanOrEqual(narrow.notes!.top);
+    expect(narrow.preview!.bottom).toBeLessThanOrEqual(narrow.actions!.top);
     expect(narrow.card!.scrollHeight).toBe(narrow.card!.clientHeight);
     // 半行裁切是「按比例切高度」的产物（早前窄档选项区固定拿 45%，第二个选项的
-    // 底部越过列表盒 33px，看着像被预览面板盖住）。堆叠档让选项列表走自然高度，
-    // 两行选项都要完整可见、列表自己一格都不滚（1px 的分数取整同上）。
-    expect(narrow.optionsFullyVisible).toEqual([true, true]);
-    expect(narrow.list!.scrollHeight).toBeLessThanOrEqual(
-      narrow.list!.clientHeight + 1,
-    );
+    // 底部越过列表盒 33px，看着像被预览面板盖住）。堆叠档让选项列表走自然高度、
+    // 超出 30vh 时在列表内部滚，但每一行都不被裁成半行：两个真实选项一屏内完整
+    // 可见，第三行「其他」滚一下就到（预览面板也保留了自己那一份高度）。
+    expect(narrow.optionsFullyVisible.slice(0, 2)).toEqual([true, true]);
   });
 
   test("scrolls the long preview on its own and keeps a whole option visible", async ({
@@ -365,11 +358,75 @@ test.describe("AskUserQuestion option preview", () => {
 
     // 等宽：ASCII 稿的列位置才对得上（比例字体下 +----+ 的角就对不齐了）。
     expect(ascii.fontFamily).toMatch(/mono/i);
-    // 换行与缩进保住：三个源行渲染成三个视觉行。
-    expect(ascii.whiteSpace).toBe("pre-wrap");
+    // 换行与缩进保住、且超宽行不折回：三个源行渲染成三个视觉行
+    // （`pre` 而不是 `pre-wrap` —— 后者会把超宽行折成两行，见「宽 ASCII 稿」用例）。
+    expect(ascii.whiteSpace).toBe("pre");
     expect(ascii.paraHeight).toBeGreaterThan(ascii.lineHeight * 2.5);
     // 前导空格没被吞（缩进还在 ⇒ 三行宽度对得上）。
     expect(ascii.text).toContain("  | 左栏");
+  });
+
+  test("keeps a wide ASCII layout on one line and scrolls the panel, not the code block", async ({
+    webviewPage,
+  }) => {
+    await webviewPage.setViewportSize(WIDE);
+    await openPreviewQuestion(
+      webviewPage,
+      "preview-wide-ascii",
+      wideAsciiQuestions,
+    );
+
+    const sourceLines = WIDE_ASCII.split("\n").length;
+    const probe = () =>
+      webviewPage.evaluate(() => {
+        const pane = document.querySelector(
+          "[data-testid='option-preview']",
+        ) as HTMLElement;
+        const body = pane.querySelector(".option-preview-body") as HTMLElement;
+        const para = body.querySelector("p");
+        const pre = body.querySelector("pre");
+        /** 视觉行数：把节点内容摊成矩形、按 top 去重（软换行会让它翻倍）。 */
+        const visualLines = (el: Element | null) => {
+          if (!el) return 0;
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          return new Set(
+            [...range.getClientRects()].map((r) => Math.round(r.top)),
+          ).size;
+        };
+        // 面板能不能真的横向滚：滚到最右看 scrollLeft 前进了多少。
+        pane.scrollLeft = 0;
+        pane.scrollLeft = 9999;
+        const paneScrollX = pane.scrollLeft;
+        pane.scrollLeft = 0;
+        return {
+          paneScrollWidth: pane.scrollWidth,
+          paneClientWidth: pane.clientWidth,
+          paneScrollX,
+          paraLines: visualLines(para),
+          paraScrollWidth: para?.scrollWidth ?? 0,
+          paraClientWidth: para?.clientWidth ?? 0,
+          preLines: visualLines(pre),
+          preOverflowX: pre ? getComputedStyle(pre).overflowX : null,
+        };
+      });
+
+    // 无围栏段落：8 行源码就是 8 个视觉行（pre-wrap 下是 16 行、框线断开）。
+    const unfenced = await probe();
+    expect(unfenced.paraLines).toBe(sourceLines);
+    // 内容确实超宽 —— 否则上面那条行数断言什么都没验证到。
+    expect(unfenced.paraScrollWidth).toBeGreaterThan(unfenced.paraClientWidth);
+    // 超宽部分由面板横向滚，不裁掉。
+    expect(unfenced.paneScrollWidth).toBeGreaterThan(unfenced.paneClientWidth);
+    expect(unfenced.paneScrollX).toBeGreaterThan(0);
+
+    // 围栏代码块：同样不折行，但**不在块内自滚** —— 横向滚动只有面板这一条轴。
+    await webviewPage.locator('.option-item[data-option-index="1"]').focus();
+    await expect.poll(async () => (await probe()).preLines).toBe(sourceLines);
+    const fenced = await probe();
+    expect(fenced.preOverflowX).toBe("visible");
+    expect(fenced.paneScrollWidth).toBeGreaterThan(fenced.paneClientWidth);
+    expect(fenced.paneScrollX).toBeGreaterThan(0);
   });
 
   test("sizes the preview panel from the longest preview, so switching options never resizes the card", async ({
@@ -394,7 +451,6 @@ test.describe("AskUserQuestion option preview", () => {
     expect(lines).toBeGreaterThan(40);
     const capOf = (viewport: { height: number }, ratio: number) =>
       Math.min(lines * 18 + 20, viewport.height * ratio);
-    const cardCap = Math.min(WIDE.height * 0.7, 560);
 
     // 40 行长预览在焦点上：面板停在上限处、内容在面板内滚。
     const longFocus = await measure(webviewPage);
@@ -403,12 +459,12 @@ test.describe("AskUserQuestion option preview", () => {
     expect(longFocus.preview!.scrollHeight).toBeGreaterThan(
       longFocus.preview!.clientHeight,
     );
-    // 卡片跟内容走：旧封顶（`min(70vh, 560px)`）会把它钉在 560，现在内容多高就
-    // 多高 —— 这一档实测**高于** 560，正是「上限已放开」的直接证据；同时不出现
-    // 卡内滚动（高度就是「题干 + 选项 + 有上限的面板 + 备注」）。
-    expect(longFocus.card!.height).toBeGreaterThan(cardCap);
+    // 卡片跟内容走：高度就是「题干 + 选项 + 有上限的面板 + 底部按钮栏」，
+    // 不出现卡内滚动（旧封顶 `min(70vh, 560px)` 会把它钉住并让卡内滚起来）。
     expect(longFocus.card!.scrollHeight).toBe(longFocus.card!.clientHeight);
-    expect(longFocus.preview!.bottom).toBeLessThanOrEqual(longFocus.notes!.top);
+    expect(longFocus.preview!.bottom).toBeLessThanOrEqual(
+      longFocus.actions!.top,
+    );
 
     // 焦点切到只有几行的短预览：上限按**整题最长那条**算，所以面板高度不变、
     // 卡片也不变 —— 长 → 短预览不会让整张卡片突然塌下去（spec 场景 2）。
@@ -423,7 +479,7 @@ test.describe("AskUserQuestion option preview", () => {
     );
     expect(shortFocus.card!.height).toBeCloseTo(longFocus.card!.height, 0);
     expect(shortFocus.preview!.bottom).toBeLessThanOrEqual(
-      shortFocus.notes!.top,
+      shortFocus.actions!.top,
     );
 
     // 堆叠档同一套口径：面板仍被同一上限夹住，换选项高度同样不变，选项一行都不裁。
@@ -437,9 +493,9 @@ test.describe("AskUserQuestion option preview", () => {
     expect(stackedLong.preview!.height).toBeLessThanOrEqual(
       capOf(NARROW, 0.35) + 1,
     );
-    expect(stackedLong.optionsFullyVisible).toEqual([true, true]);
+    expect(stackedLong.optionsFullyVisible.slice(0, 2)).toEqual([true, true]);
     expect(stackedLong.preview!.bottom).toBeLessThanOrEqual(
-      stackedLong.notes!.top,
+      stackedLong.actions!.top,
     );
 
     await webviewPage.locator('.option-item[data-option-index="1"]').focus();
@@ -451,72 +507,9 @@ test.describe("AskUserQuestion option preview", () => {
       stackedLong.preview!.height,
       0,
     );
-    expect(stackedShort.optionsFullyVisible).toEqual([true, true]);
+    expect(stackedShort.optionsFullyVisible.slice(0, 2)).toEqual([true, true]);
     expect(stackedShort.preview!.bottom).toBeLessThanOrEqual(
-      stackedShort.notes!.top,
+      stackedShort.actions!.top,
     );
-  });
-
-  test("collapsing hides the preview panel together with the option list", async ({
-    webviewPage,
-  }) => {
-    await webviewPage.setViewportSize(NARROW);
-    await openPreviewQuestion(
-      webviewPage,
-      "preview-collapse",
-      crowdedQuestions,
-    );
-
-    await expect(
-      webviewPage.locator("[data-testid='option-preview']"),
-    ).toBeVisible();
-
-    // display:none 会丢掉滚动位置：折叠前把预览面板与选项列都滚走，展开后要回到
-    // 原处。选项列这一档**会**滚 —— 六行选项超过它的 30vh 上限，正是「选项多时
-    // 列表自己在内部滚」那条新口径的现场（以前它不封顶，靠外层卡片滚）。
-    const scrolled = await webviewPage.evaluate(() => {
-      const list = document.querySelector(".options-list") as HTMLElement;
-      const preview = document.querySelector(
-        "[data-testid='option-preview']",
-      ) as HTMLElement;
-      preview.scrollTop = 120;
-      list.scrollTop = 30;
-      return {
-        listScrollable: list.scrollHeight > list.clientHeight + 1,
-        list: list.scrollTop,
-        preview: preview.scrollTop,
-      };
-    });
-    expect(scrolled.listScrollable).toBe(true);
-    expect(scrolled.list).toBeGreaterThan(0);
-    expect(scrolled.preview).toBeGreaterThan(0);
-
-    const expandedCard = await cardHeight(webviewPage);
-    await webviewPage.getByRole("button", { name: "折叠选项" }).click();
-    await expect(
-      webviewPage.locator("[data-testid='option-preview']"),
-    ).toBeHidden();
-
-    // 折叠是「把空间还回去」：卡片高度跟着内容回落（问句卡本来就跟内容走，
-    // 收起选项交互区之后自然矮下去），消息区拿回高度。
-    const collapsedCard = await cardHeight(webviewPage);
-    expect(collapsedCard).toBeLessThan(expandedCard - 80);
-
-    await webviewPage.getByRole("button", { name: "展开选项" }).click();
-    await expect(
-      webviewPage.locator("[data-testid='option-preview']"),
-    ).toBeVisible();
-
-    // 展开后高度回到与折叠前相同（同一份内容 ⇒ 同一高度）。
-    expect(await cardHeight(webviewPage)).toBeCloseTo(expandedCard, 0);
-
-    const restored = await webviewPage.evaluate(() => ({
-      preview: (
-        document.querySelector("[data-testid='option-preview']") as HTMLElement
-      ).scrollTop,
-      list: (document.querySelector(".options-list") as HTMLElement).scrollTop,
-    }));
-    expect(restored.preview).toBe(scrolled.preview);
-    expect(restored.list).toBe(scrolled.list);
   });
 });

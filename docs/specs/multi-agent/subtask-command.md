@@ -14,7 +14,7 @@ order: 96
 
 本规格补一条用户级入口：**`/subtask <task>`**——把当前对话的完整上下文连同这句任务描述派给一个后台 subagent，当前对话**不中断**、可以继续聊，子任务跑完后结果以 task notification 回到当前对话。
 
-对齐 Claude Code 2.1.325 的同名命令（二进制里的定义）：
+对齐 Claude Code 2.1.325 的同名命令：
 
 ```js
 { type:"local-jsx", name:"subtask",
@@ -22,7 +22,7 @@ order: 96
   argumentHint:"<task>" }
 ```
 
-底层是 CC 的 fork 型 subagent（`subagent_type: "fork"`），二进制里的契约：
+底层是 CC 的 fork 型 subagent（`subagent_type: "fork"`），契约：
 
 - `A type of "fork" forks yourself, allowing the fork to inherit your full conversation and context, and ensuring that it runs on the same model that you are running on (a model override is ignored for forks)`
 - `Any agent other than a fork starts with zero context.`
@@ -30,7 +30,7 @@ order: 96
 - `After launching a background fork, you know nothing about what it found.`（结果靠通知回传，不是同步返回值）
 - `Cannot start a subtask before the first conversation turn`
 
-**非目标（本轮不做）**：`/fork`（把整段对话复制成一个新的后台会话、当前继续）、`/branch`（在当前消息处开对话分支）、`/background`（daemon 托管 + 释放终端）、把 fork 型 agent 暴露成 Agent 工具的 `subagent_type` 选项、跨进程/跨机器子任务、子任务之间的消息互通。
+**非目标（本轮不做）**：`/fork`（把整段对话复制成一个新的后台会话、当前继续）、`/branch`（在当前消息处开对话分支）、`/background`（daemon 托管 + 释放终端）、跨进程/跨机器子任务、子任务之间的消息互通。把 fork 型 agent 暴露成 Agent 工具的 `subagent_type` 已由 `fork-subagent-tool.md` 单独立规：同一套继承语义，入口从用户命令换成模型调工具。两条入口共用同一个 fork 身份，所以那条边界对本命令同样生效 —— `/subtask` 派出的子任务也不能再用 `subagent_type: "fork"` 往下 fork（它派具名子代理不受影响）；其余行为不因此改变。
 
 **与既有能力的分工**：`task-background-execution.md` 的 Ctrl+B / `/tasks` 管的是「让已经在跑的工具调用脱离当前回合」；`subagent.md` / `general-purpose-agent.md` 是模型经 Agent 工具发起的零上下文子代理。本规格是唯一一条**用户发起、带父上下文**的入口。
 
@@ -54,8 +54,9 @@ order: 96
 6. **假设** 用户在新的会话里（还没有任何一轮对话）执行 `/subtask <task>`，**当** 命令执行时，**则** 拒绝执行并说明「第一轮对话之后才能派发子任务」（对齐 CC 的 `Cannot start a subtask before the first conversation turn`）。
 7. **假设** 子任务正在跑，**当** 用户在 `/tasks`（或 `/agents`）里查看时，**则** 能找到它、看到状态与输出，并能用已有的停止手段把它停掉（复用 `BackgroundTaskManager` 既有能力，不新增入口）。
 8. **假设** 用户在主对话里执行 `/clear` 或 `/compact`，**当** 子任务仍在跑时，**则** 子任务继续跑完并照常回报（对齐 `/clear` 不会杀掉后台任务的既有语义）。
-9. **假设** 子任务派发成功，**当** 命令返回时，**则** 主对话里立刻出现一行回执 `⑂ forked <title>（<子任务 id 尾 4 位>）`（`title` 即任务首行、超长截断）；它是**一次已经结束的派发动作**，不是进行中的工具调用——不进 loading、没有 spinner、不可展开、不随子任务进度变化；结果仍然只由完成时的 task notification 回传。对齐 CC 桌面端可见的那一行 `⑂ forked …`；CC 的 CLI 默认视图因该行 `level:"info"` 而不显示，我方**不跟着隐藏**——桌面端派发后毫无痕迹才是要修的问题。
-10. **假设** 子任务派发成功，**当** 主对话进入下一轮时，**则** 模型也知道有一个子任务被派到后台了：同一行回执另以 `isMeta` 用户消息写入上下文，措辞明确「用户已把这个任务派到后台、结果会以后台任务通知回来」，不让模型误以为是用户刚说了一句话；界面上不再重复显示这一条。
+9. **假设** 子任务派发成功，**当** 命令返回时，**则** 这条命令在对话里留下与 `!cmd`（bash 模式）、手动触发的 fork 技能同一种形态的痕迹：一条用户消息（正文 `/subtask <task>`）挂着一个**立即收尾**的工具块（工具名 `Agent`、参数为任务描述、`stage` 直接进入 `end`），卡上是派发回执（`<title>` 即任务首行、超长截断，加子任务 id 尾 4 位）。它是**一次已经结束的派发动作**，不是进行中的工具调用——不进 loading、没有 spinner、不随子任务进度变化，也**不会触发主对话的一轮模型回复**；结果仍然只由完成时的 task notification 回传。
+10. **假设** 子任务派发成功，**当** 主对话进入下一轮时，**则** 模型也知道有一个子任务被派到后台了：这个工具块的结果按既有规则转成 `<local-command-stdout>` 文本进上下文，内容是派发回执加上「它带着完整上下文在跑、结果会以后台任务通知回来、不用等它也不要重复做这件事」，不再另写一条 `isMeta` 用户消息。
+11. **假设** 派发本身失败（子代理配置缺失、子代理管理器不可用等），**当** 命令返回时，**则** 只留一条错误提示，不出现派发卡——卡只表示「已经派发出去了」这个事实。
 
 ---
 
@@ -99,8 +100,8 @@ order: 96
 ### 边界情况
 
 - **上下文大小**：父对话接近上下文上限时派发子任务，继承的快照可能让子 agent 第一次请求就超限；此时报错并说明原因，不静默截断历史（要不要截断留给以后）。
-- **重复派发**：同一段对话可以连派多个 `/subtask`，每个子任务拿到的是各自派发时刻的快照，彼此不知道对方；每次派发各留一行回执。
-- **回执不是结果**：派发时那行回执只说明「已派出去了」，不代表跑成功；完成、失败、被中断各自另有 task notification，两者不合并、也不同时省略。
+- **重复派发**：同一段对话可以连派多个 `/subtask`，每个子任务拿到的是各自派发时刻的快照，彼此不知道对方；每次派发各留一张派发卡。
+- **回执不是结果**：派发卡只说明「已派出去了」，不代表跑成功；完成、失败、被中断各自另有 task notification，两者不合并、也不同时省略。
 - **worktree**：子任务默认在父会话的当前工作目录里跑，不自动开 worktree；要隔离由用户在任务描述里自行说明（本轮不提供 `/subtask --worktree`）。
 - **子任务的续聊**：本轮不支持「继续跟这个子任务对话」；它是一次性派发，结果回来就结束。
 - **父会话被关闭**：CLI 退出时按既有 `Agent.destroy()` 语义处理后台任务（中止并落盘），子任务不跨进程存活——需要跨进程存活用 daemon 那套（`daemon-command.md`），不在本规格范围。

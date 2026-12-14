@@ -325,6 +325,16 @@ export class MessageHandler {
           windowId,
         );
         break;
+      case "forkSession":
+        await this.handleForkSession(
+          // 不带切点 = 输入框里的 `/branch`（整段复制）；带了就是消息上那颗
+          // Fork（复制到该条所在轮的末尾）。
+          msg.messageId as string | undefined,
+          msg.requestId as string | undefined,
+          viewType,
+          windowId,
+        );
+        break;
       case "loadEarlierMessages": {
         // 上翻取更早（spec ui/message-rendering-system.md「首屏一页，上翻按需取更
         // 早」）：SDK 从转录读一页，宿主原样转回去，自己一个字段都不留。
@@ -525,6 +535,31 @@ export class MessageHandler {
         break;
       case "disconnectMcpServer":
         await this.handleDisconnectMcpServer(
+          msg.serverName as string,
+          viewType,
+          windowId,
+        );
+        break;
+      // 授权交互（spec ecosystem/mcp.md「远程 MCP 服务器的 OAuth 授权」场景 28）：
+      // 粘贴回调、重新授权、清除授权。started 在本端，所以必须落到本端会话的
+      // agent 上（回调端口属于它），不能另起一个 McpOAuthService。
+      case "mcpCompleteAuth":
+        await this.handleCompleteMcpAuthorization(
+          msg.serverName as string,
+          msg.value as string,
+          viewType,
+          windowId,
+        );
+        break;
+      case "mcpReauthorize":
+        await this.handleReauthorizeMcpServer(
+          msg.serverName as string,
+          viewType,
+          windowId,
+        );
+        break;
+      case "mcpClearAuth":
+        await this.handleClearMcpAuthorization(
           msg.serverName as string,
           viewType,
           windowId,
@@ -942,6 +977,23 @@ export class MessageHandler {
             }）`,
         );
         break;
+      // 启停（spec ecosystem/plugin A-025）：只写当前作用域那一层的 enabledPlugins，
+      // 不动安装记录——「关掉」与「卸载」是两个动作。成功后刷新列表**只**给一句
+      // 「待应用」提示，不给结果文案（与桌面端口径一致：原型未定义启停的结果文案）。
+      case "enablePlugin":
+        await this.handleSettingsPluginToggle(
+          msg.pluginId as string,
+          msg.scope as Scope | undefined,
+          true,
+        );
+        break;
+      case "disablePlugin":
+        await this.handleSettingsPluginToggle(
+          msg.pluginId as string,
+          msg.scope as Scope | undefined,
+          false,
+        );
+        break;
       case "uninstallPlugin":
         await this.applyPluginChange(
           () =>
@@ -965,20 +1017,6 @@ export class MessageHandler {
               ? `已更新「${name}」至 v${version}`
               : `已更新「${name}」`;
           },
-        );
-        break;
-      case "setPluginScope":
-        await this.applyPluginChange(
-          () =>
-            this.pluginService.setPluginScope(
-              msg.pluginId as string,
-              msg.scope as Scope,
-            ),
-          "更换安装作用域失败",
-          (result) =>
-            `已更新「${pluginName(msg.pluginId as string, result)}」的作用域：${
-              (msg.scope as Scope | undefined) ?? "user"
-            }`,
         );
         break;
       case "addMarketplace":
@@ -1055,6 +1093,20 @@ export class MessageHandler {
         break;
       case "disconnectMcpServer":
         await this.handleSettingsDisconnectMcpServer(msg.serverName as string);
+        break;
+      case "mcpCompleteAuth":
+        await this.handleSettingsCompleteMcpAuthorization(
+          msg.serverName as string,
+          msg.value as string,
+        );
+        break;
+      case "mcpReauthorize":
+        await this.handleSettingsReauthorizeMcpServer(msg.serverName as string);
+        break;
+      case "mcpClearAuth":
+        await this.handleSettingsClearMcpAuthorization(
+          msg.serverName as string,
+        );
         break;
       case "removeMcpServer":
         await this.handleSettingsRemoveMcpServer(
@@ -1405,6 +1457,30 @@ export class MessageHandler {
     } catch (error) {
       console.error("修改项目设置失败:", error);
       vscode.window.showErrorMessage("修改项目设置失败: " + error);
+    }
+  }
+
+  /**
+   * 插件行的启用开关（spec ecosystem/plugin A-025）：写当前作用域那一层的
+   * `enabledPlugins`，安装记录与缓存目录不动。成功后刷新设置页列表，只提示
+   * 「待应用」——启停没有结果文案（原型未定义，桌面端同口径）。
+   */
+  private async handleSettingsPluginToggle(
+    pluginId: string,
+    scope: Scope | undefined,
+    enabled: boolean,
+  ): Promise<void> {
+    try {
+      if (enabled) {
+        await this.pluginService.enablePlugin(pluginId, scope);
+      } else {
+        await this.pluginService.disablePlugin(pluginId, scope);
+      }
+      await this.handleSettingsListPlugins();
+      vscode.window.showInformationMessage(PLUGIN_CHANGE_PENDING_MESSAGE);
+    } catch (error) {
+      console.error("启停插件失败:", error);
+      vscode.window.showErrorMessage(`启停插件失败: ${error}`);
     }
   }
 
@@ -1794,6 +1870,70 @@ export class MessageHandler {
     }
   }
 
+  private async handleSettingsCompleteMcpAuthorization(
+    serverName: string,
+    value: string,
+  ): Promise<void> {
+    try {
+      const session = this.getSettingsSession();
+      const result = await session.completeMcpAuthorization(serverName, value);
+      if (!result.ok && result.error) {
+        vscode.window.showErrorMessage(`授权未完成：${result.error}`);
+      }
+      const servers = await session.getMcpServers();
+      this.context.postSettingsMessage({
+        command: "mcpServersResponse",
+        servers,
+      });
+    } catch (error) {
+      console.error("完成 MCP 授权失败:", error);
+      vscode.window.showErrorMessage("完成 MCP 授权失败: " + error);
+    }
+  }
+
+  private async handleSettingsReauthorizeMcpServer(
+    serverName: string,
+  ): Promise<void> {
+    try {
+      const session = this.getSettingsSession();
+      await session.reauthorizeMcpServer(serverName);
+      const servers = await session.getMcpServers();
+      this.context.postSettingsMessage({
+        command: "mcpServersResponse",
+        servers,
+      });
+    } catch (error) {
+      console.error("重新授权 MCP 服务器失败:", error);
+      vscode.window.showErrorMessage("重新授权 MCP 服务器失败: " + error);
+    }
+  }
+
+  private async handleSettingsClearMcpAuthorization(
+    serverName: string,
+  ): Promise<void> {
+    try {
+      const session = this.getSettingsSession();
+      const result = await session.clearMcpAuthorization(serverName);
+      // Only a server-confirmed revocation may be reported as 撤销.
+      const message = !result.ok
+        ? `清除 MCP 授权失败：${result.error ?? "未知错误"}`
+        : result.revoked
+          ? `已清除 MCP 服务器 "${serverName}" 的授权，并在授权服务器上撤销了它`
+          : (result.note ??
+            `已清除 MCP 服务器 "${serverName}" 在本机的授权凭据`);
+      if (result.ok) vscode.window.showInformationMessage(message);
+      else vscode.window.showErrorMessage(message);
+      const servers = await session.getMcpServers();
+      this.context.postSettingsMessage({
+        command: "mcpServersResponse",
+        servers,
+      });
+    } catch (error) {
+      console.error("清除 MCP 授权失败:", error);
+      vscode.window.showErrorMessage("清除 MCP 授权失败: " + error);
+    }
+  }
+
   private async handleSettingsRemoveMcpServer(
     scope: "user" | "project",
     serverName: string,
@@ -1940,6 +2080,71 @@ export class MessageHandler {
         );
       }
       vscode.window.showErrorMessage("回滚失败: " + error);
+    }
+  }
+
+  /**
+   * Fork 新会话：切点由 webview 给（spec ui/message-actions.md 故事 3），SDK 会把
+   * 它挪到那一轮的末尾再复制，所以这里不校验、也不再往上找一个消息。**不给切点**
+   * 就是输入框里的 `/branch`——从末尾整段复制（spec
+   * commands/branch-command.md「在界面里也能整段另开一条」）。
+   *
+   * 成功后与回滚同一条收尾路线 —— 列表由 `handleWebviewReady` 按首屏现取，
+   * 因为此时当前会话已经是新的那一个了；插件端不开第二个面板，`handleWebviewReady`
+   * 把**当前这个**面板重绑到新会话上（就是这条路线自然的结果）。
+   */
+  private async handleForkSession(
+    messageId: string | undefined,
+    requestId?: string,
+    viewType?: "sidebar" | "tab" | "window",
+    windowId?: string,
+  ) {
+    const session = this.context.getChatSession(viewType || "tab", windowId);
+    try {
+      const created = await session.branchSession(messageId);
+      if (requestId) {
+        this.context.postMessage(
+          {
+            command: "forkResult",
+            requestId,
+            ...(messageId !== undefined ? { messageId } : {}),
+            ok: true,
+            // 页面用它在提示里点名「已复制为「X」」。
+            title: created.title,
+          },
+          viewType,
+          windowId,
+        );
+      }
+      // Fork 到这里已经成功（ok:true 已发出）：下面的收尾失败不能回 ok:false，
+      // 否则页面以为没切成、用户再点一次，真的多出一条会话。
+      try {
+        await this.handleWebviewReady(viewType, windowId);
+        this.context.postMessage({ command: "focusInput" }, viewType, windowId);
+        this.context.postMessage(
+          { command: "scrollToBottom" },
+          viewType,
+          windowId,
+        );
+      } catch (tailError) {
+        console.error(`Fork ${viewType} 已成功，刷新 webview 失败:`, tailError);
+      }
+    } catch (error) {
+      console.error(`Fork ${viewType} 会话失败:`, error);
+      if (requestId) {
+        this.context.postMessage(
+          {
+            command: "forkResult",
+            requestId,
+            ...(messageId !== undefined ? { messageId } : {}),
+            ok: false,
+            error: error instanceof Error ? error.message : String(error),
+          },
+          viewType,
+          windowId,
+        );
+      }
+      vscode.window.showErrorMessage("Fork 失败: " + error);
     }
   }
 
@@ -2267,6 +2472,19 @@ export class MessageHandler {
     windowId?: string,
   ) {
     const session = this.context.getChatSession(viewType || "tab", windowId);
+    // 中断 = 这一轮作废，挂在它身上的待确认也一起作废（spec ui/confirm-ui.md
+    // 边界「中断本轮之后那张卡会残留吗」）：卡片现在是消息流里的一行，不撤就是
+    // 一张「本轮已经结束、卡还在等」的僵尸卡。收尾与「别处已答完」同款：删记录、
+    // 用 undefined 了结 promise（本端不再回包）、让 webview 收卡。
+    for (const [confirmationId, pending] of session.pendingConfirmations) {
+      session.pendingConfirmations.delete(confirmationId);
+      pending.resolve(undefined);
+      this.context.postMessage(
+        { command: "hideConfirmation", confirmationId },
+        viewType,
+        windowId,
+      );
+    }
     await session.abortMessage();
   }
 
@@ -3467,6 +3685,87 @@ export class MessageHandler {
     } catch (error) {
       console.error("连接 MCP 服务器失败:", error);
       vscode.window.showErrorMessage("连接 MCP 服务器失败: " + error);
+    }
+  }
+
+  /**
+   * The user pasted the redirect URL back into the panel.
+   *
+   * The failure is shown in the webview (via `mcpServersResponse`, whose `auth`
+   * field carries the reason) *and* as an editor toast: the panel's paste box has
+   * to say "that did not work" without the list round-trip being the only witness.
+   */
+  private async handleCompleteMcpAuthorization(
+    serverName: string,
+    value: string,
+    viewType?: "sidebar" | "tab" | "window",
+    windowId?: string,
+  ) {
+    const session = this.context.getChatSession(viewType || "tab", windowId);
+    try {
+      const result = await session.completeMcpAuthorization(serverName, value);
+      if (!result.ok && result.error) {
+        vscode.window.showErrorMessage(`授权未完成：${result.error}`);
+      }
+      const servers = await session.getMcpServers();
+      this.context.postMessage(
+        { command: "mcpServersResponse", servers },
+        viewType,
+        windowId,
+      );
+    } catch (error) {
+      console.error("完成 MCP 授权失败:", error);
+      vscode.window.showErrorMessage("完成 MCP 授权失败: " + error);
+    }
+  }
+
+  private async handleReauthorizeMcpServer(
+    serverName: string,
+    viewType?: "sidebar" | "tab" | "window",
+    windowId?: string,
+  ) {
+    const session = this.context.getChatSession(viewType || "tab", windowId);
+    try {
+      await session.reauthorizeMcpServer(serverName);
+      const servers = await session.getMcpServers();
+      this.context.postMessage(
+        { command: "mcpServersResponse", servers },
+        viewType,
+        windowId,
+      );
+    } catch (error) {
+      console.error("重新授权 MCP 服务器失败:", error);
+      vscode.window.showErrorMessage("重新授权 MCP 服务器失败: " + error);
+    }
+  }
+
+  private async handleClearMcpAuthorization(
+    serverName: string,
+    viewType?: "sidebar" | "tab" | "window",
+    windowId?: string,
+  ) {
+    const session = this.context.getChatSession(viewType || "tab", windowId);
+    try {
+      const result = await session.clearMcpAuthorization(serverName);
+      // The honest sentence, chosen by what the server actually confirmed: only
+      // `revoked` earns 撤销 (see `McpManager.clearAuthorization`).
+      const message = !result.ok
+        ? `清除 MCP 授权失败：${result.error ?? "未知错误"}`
+        : result.revoked
+          ? `已清除 MCP 服务器 "${serverName}" 的授权，并在授权服务器上撤销了它`
+          : (result.note ??
+            `已清除 MCP 服务器 "${serverName}" 在本机的授权凭据`);
+      if (result.ok) vscode.window.showInformationMessage(message);
+      else vscode.window.showErrorMessage(message);
+      const servers = await session.getMcpServers();
+      this.context.postMessage(
+        { command: "mcpServersResponse", servers },
+        viewType,
+        windowId,
+      );
+    } catch (error) {
+      console.error("清除 MCP 授权失败:", error);
+      vscode.window.showErrorMessage("清除 MCP 授权失败: " + error);
     }
   }
 

@@ -524,7 +524,10 @@ describe("RemoteControlService", () => {
     // The chat methods + conversation upkeep + new-session + the second batch
     // (rewind / clear / model / queue / background work / file search / prompt
     // history) + `/btw` (a one-round side question: same session, no editor, no
-    // filesystem) + session deletion (`destroy` with its optional worktree param,
+    // filesystem) + fork (`branchSession`: the reply's toolbar derives a new
+    // session from that point; exactly one parameter — the cut message id — and
+    // the session comes from the envelope, so the source conversation is never
+    // truncated by a phone) + session deletion (`destroy` with its optional worktree param,
     // and the session-scoped change count the delete card needs) plus an
     // on-demand image read for one click on a screenshot path (`getImagePreview`
     // — read-only, size-capped, and judged by the decoded container), the same
@@ -548,6 +551,7 @@ describe("RemoteControlService", () => {
       "abortMessage",
       "askBtw",
       "backgroundCurrentTask",
+      "branchSession",
       "clearMessages",
       "closeBtw",
       "compact",

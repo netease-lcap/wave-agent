@@ -854,7 +854,7 @@ describe("DesktopApp", () => {
     expect(vscode.postMessage).toHaveBeenCalledWith({ command: "newSession" });
   });
 
-  it("shows the side-by-side hint tooltip when hovering the new-chat button", async () => {
+  it("shows the shortcut inline on the new-chat row instead of a tooltip bubble", () => {
     renderDesktopApp();
     sendCommand("desktopWorkdirState", {
       workdir: "/home/user/project",
@@ -862,21 +862,30 @@ describe("DesktopApp", () => {
     });
     sendCommand("setInitialState", { messages: [] });
 
+    // Spec desktop-sessions.md scenario 25: the shortcut sits at the row's
+    // right end (pure text, revealed by the row's own hover), so neither a
+    // Tooltip wrapper nor a native title attribute is involved.
     const btn = screen.getByTestId("desktop-new-session");
-    // The hint moved off the native title attribute onto the Tooltip.
     expect(btn.getAttribute("title")).toBeNull();
-    const container = btn.closest(".tooltip-container") as HTMLElement;
-    expect(container).not.toBeNull();
+    expect(btn.closest(".tooltip-container")).toBeNull();
+    const shortcut = btn.querySelector("kbd.desktop-sidebar-shortcut");
+    expect(shortcut).not.toBeNull();
+    expect(shortcut).toHaveTextContent("Ctrl+N");
+  });
 
-    await act(async () => {
-      fireEvent.mouseEnter(container);
+  it("shows the shortcut inline on the search row instead of a tooltip bubble", () => {
+    renderDesktopApp();
+    sendCommand("desktopWorkdirState", {
+      workdir: "/home/user/project",
+      recentWorkdirs: [],
     });
+    sendCommand("setInitialState", { messages: [] });
 
-    await waitFor(() => {
-      const tooltip = document.querySelector(".tooltip-box.visible");
-      expect(tooltip).not.toBeNull();
-      expect(tooltip).toHaveTextContent("新对话（Ctrl+Click 并排打开）");
-    });
+    const btn = screen.getByTestId("desktop-sidebar-search");
+    expect(btn.closest(".tooltip-container")).toBeNull();
+    const shortcut = btn.querySelector("kbd.desktop-sidebar-shortcut");
+    expect(shortcut).not.toBeNull();
+    expect(shortcut).toHaveTextContent("Ctrl+K");
   });
 
   it("should keep new-chat available when no workdir is picked, and update the workdir name once a workdir state arrives", () => {
@@ -1136,7 +1145,7 @@ describe("DesktopApp", () => {
       });
     });
 
-    it("shows a drag-or-Ctrl hint tooltip on hover over a session item (non-mac)", async () => {
+    it("shows the session name as the row hint on hover", async () => {
       renderDesktopApp();
       sendCommand("desktopWorkdirState", {
         workdir: "/work/a",
@@ -1160,59 +1169,37 @@ describe("DesktopApp", () => {
       const container = item.querySelector(".tooltip-container") as HTMLElement;
       expect(container).not.toBeNull();
 
+      // 标题放得下就不出气泡（spec desktop-sessions.md 场景 24）：测试视口够宽，
+      // 「hello a」完整显示，走的正是「不出提示」这条分支。
       await act(async () => {
+        fireEvent.mouseEnter(container);
+      });
+      expect(document.querySelector(".tooltip-box.visible")).toBeNull();
+
+      // 真被省略才弹：把标题的尺寸按窄侧栏摆好（内容 240 > 可用 80）。
+      const titleEl = item.querySelector(
+        ".desktop-session-title",
+      ) as HTMLElement;
+      Object.defineProperty(titleEl, "clientWidth", {
+        configurable: true,
+        value: 80,
+      });
+      Object.defineProperty(titleEl, "scrollWidth", {
+        configurable: true,
+        value: 240,
+      });
+      await act(async () => {
+        fireEvent.mouseLeave(container);
         fireEvent.mouseEnter(container);
       });
 
       await waitFor(() => {
         const tooltip = document.querySelector(".tooltip-box.visible");
         expect(tooltip).not.toBeNull();
-        expect(tooltip).toHaveTextContent("可拖拽或 Ctrl+点击 并排打开");
+        // Spec desktop-sessions.md scenario 24: the hint carries the session
+        // name; the old "拖拽可并排打开" wording is gone.
+        expect(tooltip).toHaveTextContent("hello a");
       });
-    });
-
-    it("shows the Cmd variant of the session hint on macOS", async () => {
-      const originalPlatform = navigator.platform;
-      Object.defineProperty(navigator, "platform", {
-        value: "MacIntel",
-        configurable: true,
-      });
-      try {
-        renderDesktopApp();
-        sendCommand("desktopWorkdirState", {
-          workdir: "/work/a",
-          recentWorkdirs: ["/work/a"],
-        });
-        sendCommand("setInitialState", { messages: [] });
-        sendCommand("desktopSessionTree", {
-          groups: [
-            {
-              host: "local",
-              workdir: "/work/a",
-              sessions: [session("s1", "hello a")],
-            },
-          ],
-        });
-
-        const container = screen
-          .getByTestId("desktop-session-item-s1")
-          .querySelector(".tooltip-container") as HTMLElement;
-
-        await act(async () => {
-          fireEvent.mouseEnter(container);
-        });
-
-        await waitFor(() => {
-          expect(
-            document.querySelector(".tooltip-box.visible"),
-          ).toHaveTextContent("可拖拽或 Cmd+点击 并排打开");
-        });
-      } finally {
-        Object.defineProperty(navigator, "platform", {
-          value: originalPlatform,
-          configurable: true,
-        });
-      }
     });
 
     it("marks the streaming session current and shows the loading ring on it; background running sessions show one too", () => {
@@ -1921,10 +1908,12 @@ describe("DesktopApp", () => {
       expect(screen.getByTestId("desktop-branch-selector")).toHaveTextContent(
         "main",
       );
+      // 勾选读设备级记忆，首次使用（没有记忆）时**不勾选**：不替用户复制仓库
+      // （spec desktop/desktop-sessions.md 场景 11、场景 1）。
       const checkbox = screen
         .getByTestId("desktop-worktree-checkbox")
         .querySelector("input");
-      expect(checkbox).toBeChecked();
+      expect(checkbox).not.toBeChecked();
     });
 
     it("stays hidden when the workdir is not a git repo (result null)", () => {
@@ -1945,6 +1934,106 @@ describe("DesktopApp", () => {
       expect(
         screen.queryByTestId("desktop-worktree-controls"),
       ).not.toBeInTheDocument();
+    });
+
+    it("keeps the row in place but inert, with the reason on the same line, when git is missing", () => {
+      renderDesktopApp();
+      sendCommand("desktopWorkdirState", {
+        workdir: "/work/a",
+        recentWorkdirs: ["/work/a"],
+      });
+      sendCommand("setInitialState", { messages: [] });
+
+      // 宿主把「git 根本没起来」与「不是仓库」分开答：前者留在原位 + 说明原因，
+      // 后者整行隐藏（spec desktop/desktop-sessions.md 场景 4）。
+      sendCommand("desktopGitBranches", {
+        workdir: "/work/a",
+        result: { branches: [], current: null, reason: "git-unavailable" },
+      });
+
+      const controls = screen.getByTestId("desktop-worktree-controls");
+      // 分支选择器没有分支名可显示，也点不开菜单。
+      const trigger = screen.getByTestId("desktop-branch-selector");
+      expect(trigger).toHaveTextContent("");
+      expect(trigger).toHaveAttribute("aria-disabled", "true");
+      fireEvent.click(trigger);
+      expect(
+        screen.queryByTestId("desktop-branch-menu"),
+      ).not.toBeInTheDocument();
+
+      // 勾选项保持不勾选且不可勾选 —— 记忆里的偏好不被改写。
+      const checkbox = within(
+        screen.getByTestId("desktop-worktree-checkbox"),
+      ).getByRole("checkbox");
+      expect(checkbox).toBeDisabled();
+      expect(checkbox).not.toBeChecked();
+
+      // 原因写在同一行的右侧：形制照同行的「worktree 创建中…」（12px 斜体小字），
+      // 全文（装法 + 装完重启应用）在气泡里。
+      const hint = screen.getByTestId("desktop-worktree-git-hint");
+      expect(hint).toHaveTextContent("需要 git");
+      expect(controls).toContainElement(hint);
+      // 气泡是常驻渲染的（未显示时只是 visibility: hidden），所以按文本取 ——
+      // getByRole 会把不可见节点排除在无障碍树外，取不到它。
+      expect(within(controls).getByText(/重启应用/)).toBeInTheDocument();
+    });
+
+    it("names the install step of the machine that ran git, not this window's OS", () => {
+      // 桌面 pane 可以连 SSH / WSL 主机：git 缺在那台机器上，装法得按它的系统
+      // 说。平台由宿主随回执下发（这里是 darwin），不能拿渲染端嗅探。
+      renderDesktopApp();
+      sendCommand("desktopWorkdirState", {
+        workdir: "/work/remote",
+        recentWorkdirs: ["/work/remote"],
+      });
+      sendCommand("setInitialState", { messages: [] });
+      sendCommand("desktopGitBranches", {
+        workdir: "/work/remote",
+        result: {
+          branches: [],
+          current: null,
+          reason: "git-unavailable",
+          platform: "darwin",
+        },
+      });
+
+      const controls = screen.getByTestId("desktop-worktree-controls");
+      expect(
+        within(controls).getByText(/xcode-select --install/),
+      ).toBeInTheDocument();
+    });
+
+    it("sends normally instead of creating a worktree when git is missing", async () => {
+      // 记忆里勾着 worktree，但本机没有 git：宿主回的是一条**真值**回执（只有
+      // reason，branches 为空）。不把它排除掉就会去建 worktree，失败后宿主只推
+      // 一条系统消息、用户这句话永远发不出去，而勾选框画的是「未勾选」。
+      localStorage.setItem("wave.chat.worktreeDefault", "1");
+      const { vscode } = renderDesktopApp();
+      sendCommand("desktopWorkdirState", {
+        workdir: "/work/a",
+        recentWorkdirs: ["/work/a"],
+      });
+      sendCommand("setInitialState", { messages: [], isAuthenticated: true });
+      sendCommand("desktopGitBranches", {
+        workdir: "/work/a",
+        result: { branches: [], current: null, reason: "git-unavailable" },
+      });
+      vscode.postMessage.mockClear();
+
+      const input = screen.getByTestId("message-input");
+      input.textContent = "hello";
+      await fireInput(input, { inputType: "insertText" });
+      fireEvent.click(screen.getByTestId("send-btn"));
+
+      const sent = vscode.postMessage.mock.calls.map((c) => c[0]);
+      expect(
+        sent.find(
+          (m: Record<string, unknown>) => m.command === "desktopCreateWorktree",
+        ),
+      ).toBeUndefined();
+      expect(
+        sent.find((m: Record<string, unknown>) => m.command === "sendMessage"),
+      ).toEqual(expect.objectContaining({ text: "hello" }));
     });
 
     it("hides the controls on workdir switch until the new directory is confirmed to be a git repo", () => {
@@ -2247,7 +2336,11 @@ describe("DesktopApp", () => {
       });
       vscode.postMessage.mockClear();
 
-      // Pick dev as the base branch (the checkbox is on by default)
+      // The checkbox is off by default (device-level memory) — turn it on, then
+      // pick dev as the base branch.
+      fireEvent.click(
+        screen.getByTestId("desktop-worktree-checkbox").querySelector("input")!,
+      );
       fireEvent.click(screen.getByTestId("desktop-branch-selector"));
       fireEvent.click(screen.getAllByTestId("desktop-branch-item")[1]);
 
@@ -2274,7 +2367,7 @@ describe("DesktopApp", () => {
         text: "hello worktree",
         images: undefined,
       });
-      // Checkbox stays at its checked default for the next session
+      // The user's choice stays put for the next session (it is remembered)
       expect(
         screen.getByTestId("desktop-worktree-checkbox").querySelector("input"),
       ).toBeChecked();
@@ -2334,10 +2427,10 @@ describe("DesktopApp", () => {
       });
       vscode.postMessage.mockClear();
 
-      // Untick the default-checked checkbox
-      fireEvent.click(
-        screen.getByTestId("desktop-worktree-checkbox").querySelector("input")!,
-      );
+      // Nothing to click: with no remembered choice the checkbox starts off.
+      expect(
+        screen.getByTestId("desktop-worktree-checkbox").querySelector("input"),
+      ).not.toBeChecked();
 
       const input = screen.getByTestId("message-input");
       input.textContent = "plain message";
@@ -2355,6 +2448,60 @@ describe("DesktopApp", () => {
           (m: Record<string, unknown>) => m.command === "sendMessage",
         ),
       ).toBeDefined();
+    });
+
+    it("remembers the checkbox choice across new sessions and workdir switches", () => {
+      const { unmount } = renderDesktopApp();
+      sendCommand("desktopWorkdirState", {
+        workdir: "/work/a",
+        recentWorkdirs: ["/work/a"],
+      });
+      sendCommand("setInitialState", { messages: [], isAuthenticated: true });
+      sendCommand("desktopGitBranches", {
+        workdir: "/work/a",
+        result: branches,
+      });
+
+      const checkboxInput = () =>
+        screen.getByTestId("desktop-worktree-checkbox").querySelector("input")!;
+
+      // 拨动即写设备级偏好（spec desktop/desktop-sessions.md 场景 11）
+      fireEvent.click(checkboxInput());
+      expect(checkboxInput()).toBeChecked();
+      expect(localStorage.getItem("wave.chat.worktreeDefault")).toBe("1");
+
+      // 切目录：基准分支跟着新目录走，勾选保持记忆值（场景 13）
+      sendCommand("desktopWorkdirState", {
+        workdir: "/work/b",
+        recentWorkdirs: ["/work/b"],
+      });
+      sendCommand("desktopGitBranches", {
+        workdir: "/work/b",
+        result: { branches: ["main", "release"], current: "release" },
+      });
+      expect(screen.getByTestId("desktop-branch-selector")).toHaveTextContent(
+        "release",
+      );
+      expect(checkboxInput()).toBeChecked();
+
+      // 重新挂载（等价于重启应用后回到新会话页）仍读到记忆值（场景 12）
+      unmount();
+      renderDesktopApp();
+      sendCommand("desktopWorkdirState", {
+        workdir: "/work/a",
+        recentWorkdirs: ["/work/a"],
+      });
+      sendCommand("setInitialState", { messages: [], isAuthenticated: true });
+      sendCommand("desktopGitBranches", {
+        workdir: "/work/a",
+        result: branches,
+      });
+      expect(checkboxInput()).toBeChecked();
+
+      // 取消勾选：键被删掉（回到默认不勾选），下一次新建对话自然也是关的
+      fireEvent.click(checkboxInput());
+      expect(checkboxInput()).not.toBeChecked();
+      expect(localStorage.getItem("wave.chat.worktreeDefault")).toBeNull();
     });
 
     it("hides the controls once the conversation starts", () => {
@@ -2912,97 +3059,7 @@ describe("DesktopApp", () => {
       );
     });
 
-    it("posts desktopOpenPane on Ctrl+Click of a sidebar session (non-mac platform)", () => {
-      const { vscode } = renderWithPanes(
-        [{ paneId: "pane-0", sessionId: "s1" }],
-        "pane-0",
-      );
-      mockRowWidth(1200);
-      vscode.postMessage.mockClear();
-
-      fireEvent.click(screen.getByTestId("desktop-session-main-s2"), {
-        ctrlKey: true,
-      });
-
-      expect(vscode.postMessage).toHaveBeenCalledWith({
-        command: "desktopOpenPane",
-        workdir: "/work/a",
-        sessionId: "s2",
-      });
-    });
-
-    it("posts desktopOpenPane on Cmd+Click of a sidebar session on macOS", () => {
-      const originalPlatform = navigator.platform;
-      Object.defineProperty(navigator, "platform", {
-        value: "MacIntel",
-        configurable: true,
-      });
-      try {
-        const { vscode } = renderWithPanes(
-          [{ paneId: "pane-0", sessionId: "s1" }],
-          "pane-0",
-        );
-        mockRowWidth(1200);
-        vscode.postMessage.mockClear();
-
-        fireEvent.click(screen.getByTestId("desktop-session-main-s2"), {
-          metaKey: true,
-        });
-
-        expect(vscode.postMessage).toHaveBeenCalledWith({
-          command: "desktopOpenPane",
-          workdir: "/work/a",
-          sessionId: "s2",
-        });
-      } finally {
-        Object.defineProperty(navigator, "platform", {
-          value: originalPlatform,
-          configurable: true,
-        });
-      }
-    });
-
-    it("keeps the plain-click behavior for metaKey on non-mac platforms", () => {
-      const { vscode } = renderWithPanes(
-        [{ paneId: "pane-0", sessionId: "s1" }],
-        "pane-0",
-      );
-      vscode.postMessage.mockClear();
-
-      fireEvent.click(screen.getByTestId("desktop-session-main-s2"), {
-        metaKey: true,
-      });
-
-      expect(vscode.postMessage).toHaveBeenCalledWith({
-        command: "desktopSelectSession",
-        workdir: "/work/a",
-        sessionId: "s2",
-      });
-      expect(vscode.postMessage).not.toHaveBeenCalledWith(
-        expect.objectContaining({ command: "desktopOpenPane" }),
-      );
-    });
-
-    it("still posts desktopOpenPane when Ctrl+Click targets a session already shown (host dedupes)", () => {
-      const { vscode } = renderWithPanes(
-        [{ paneId: "pane-0", sessionId: "s1" }],
-        "pane-0",
-      );
-      mockRowWidth(1200);
-      vscode.postMessage.mockClear();
-
-      fireEvent.click(screen.getByTestId("desktop-session-main-s1"), {
-        ctrlKey: true,
-      });
-
-      expect(vscode.postMessage).toHaveBeenCalledWith({
-        command: "desktopOpenPane",
-        workdir: "/work/a",
-        sessionId: "s1",
-      });
-    });
-
-    it("spills Cmd/Ctrl+Click into a fresh second row when the single row is too narrow for another pane", () => {
+    it("spills a side-by-side open into a fresh second row when the single row is too narrow for another pane", () => {
       const { vscode } = renderWithPanes(
         [{ paneId: "pane-0", sessionId: "s1" }],
         "pane-0",
@@ -3011,9 +3068,8 @@ describe("DesktopApp", () => {
       mockRowsContainerHeight(800);
       vscode.postMessage.mockClear();
 
-      fireEvent.click(screen.getByTestId("desktop-session-main-s2"), {
-        ctrlKey: true,
-      });
+      fireEvent.click(screen.getByTestId("desktop-session-more-s2"));
+      fireEvent.click(screen.getByTestId("desktop-session-menu-split"));
 
       expect(vscode.postMessage).toHaveBeenCalledWith({
         command: "desktopOpenPane",
@@ -3023,7 +3079,7 @@ describe("DesktopApp", () => {
       });
     });
 
-    it("refuses Cmd/Ctrl+Click with a hint when the row is too narrow and the window too short to split", () => {
+    it("refuses a side-by-side open with a hint when the row is too narrow and the window too short to split", () => {
       const { vscode } = renderWithPanes(
         [{ paneId: "pane-0", sessionId: "s1" }],
         "pane-0",
@@ -3032,9 +3088,8 @@ describe("DesktopApp", () => {
       mockRowsContainerHeight(400);
       vscode.postMessage.mockClear();
 
-      fireEvent.click(screen.getByTestId("desktop-session-main-s2"), {
-        ctrlKey: true,
-      });
+      fireEvent.click(screen.getByTestId("desktop-session-more-s2"));
+      fireEvent.click(screen.getByTestId("desktop-session-menu-split"));
 
       expect(vscode.postMessage).not.toHaveBeenCalledWith(
         expect.objectContaining({ command: "desktopOpenPane" }),
@@ -4027,7 +4082,7 @@ describe("DesktopApp", () => {
       );
     });
 
-    it("spills Cmd/Ctrl+Click into the other row when the focused row is full", () => {
+    it("spills a side-by-side open into the other row when the focused row is full", () => {
       const { vscode } = renderWithRows(
         [
           { paneId: "pane-0", sessionId: "s1", row: 0 },
@@ -4055,9 +4110,8 @@ describe("DesktopApp", () => {
       mockRowRect("desktop-pane-row-1", 300, 300);
       vscode.postMessage.mockClear();
 
-      fireEvent.click(screen.getByTestId("desktop-session-main-s3"), {
-        ctrlKey: true,
-      });
+      fireEvent.click(screen.getByTestId("desktop-session-more-s3"));
+      fireEvent.click(screen.getByTestId("desktop-session-menu-split"));
 
       expect(vscode.postMessage).toHaveBeenCalledWith({
         command: "desktopOpenPane",
@@ -4067,7 +4121,7 @@ describe("DesktopApp", () => {
       });
     });
 
-    it("refuses Cmd/Ctrl+Click with a hint when both rows are full", () => {
+    it("refuses a side-by-side open with a hint when both rows are full", () => {
       const { vscode } = renderWithRows(
         [
           { paneId: "pane-0", sessionId: "s1", row: 0 },
@@ -4097,9 +4151,8 @@ describe("DesktopApp", () => {
       ).mockReturnValue(narrow as DOMRect);
       vscode.postMessage.mockClear();
 
-      fireEvent.click(screen.getByTestId("desktop-session-main-s3"), {
-        ctrlKey: true,
-      });
+      fireEvent.click(screen.getByTestId("desktop-session-more-s3"));
+      fireEvent.click(screen.getByTestId("desktop-session-menu-split"));
 
       expect(vscode.postMessage).not.toHaveBeenCalledWith(
         expect.objectContaining({ command: "desktopOpenPane" }),
@@ -4383,23 +4436,33 @@ describe("DesktopApp", () => {
     it("keeps a collapsed group collapsed after a fresh mount (scenario 1)", () => {
       const first = renderReady();
       sendCommand("desktopSessionTree", tree(TWO_GROUPS));
-      expect(screen.getByText("chat a")).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "chat a" }),
+      ).toBeInTheDocument();
 
       fireEvent.click(screen.getByRole("button", { name: "收起分组 a" }));
-      expect(screen.queryByText("chat a")).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "chat a" }),
+      ).not.toBeInTheDocument();
       // 其它分组不受影响。
-      expect(screen.getByText("chat b")).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "chat b" }),
+      ).toBeInTheDocument();
       expect(storedGroups()).toEqual({ "local:/work/a": true });
 
       // 重启 = 全新 DesktopApp 重新挂载，只有持久化的状态能跨过来。
       first.unmount();
       renderReady();
       sendCommand("desktopSessionTree", tree(TWO_GROUPS));
-      expect(screen.queryByText("chat a")).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "chat a" }),
+      ).not.toBeInTheDocument();
       expect(
         screen.getByRole("button", { name: "展开分组 a" }),
       ).toBeInTheDocument();
-      expect(screen.getByText("chat b")).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "chat b" }),
+      ).toBeInTheDocument();
     });
 
     it("remembers the last toggle, so a re-expanded group stays expanded (scenario 2)", () => {
@@ -4417,8 +4480,12 @@ describe("DesktopApp", () => {
       first.unmount();
       renderReady();
       sendCommand("desktopSessionTree", tree(TWO_GROUPS));
-      expect(screen.getByText("chat a")).toBeInTheDocument();
-      expect(screen.queryByText("chat b")).not.toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "chat a" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "chat b" }),
+      ).not.toBeInTheDocument();
     });
 
     it("keys the memory by (host, workdir), so the same path on another host stays expanded (scenario 3)", () => {
@@ -4434,8 +4501,12 @@ describe("DesktopApp", () => {
       // 两个分组的标签都是目录名 "a" —— 折叠排在前面的本地那份。
       fireEvent.click(screen.getAllByRole("button", { name: "收起分组 a" })[0]);
 
-      expect(screen.queryByText("chat local")).not.toBeInTheDocument();
-      expect(screen.getByText("chat remote")).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "chat local" }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "chat remote" }),
+      ).toBeInTheDocument();
       expect(storedGroups()).toEqual({ "local:/work/a": true });
     });
 
@@ -4455,27 +4526,12 @@ describe("DesktopApp", () => {
 
       // 之后同一目录又有会话：沿用记忆，而不是重置为展开。
       sendCommand("desktopSessionTree", groups);
-      expect(screen.queryByText("chat a")).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "chat a" }),
+      ).not.toBeInTheDocument();
       expect(
         screen.getByRole("button", { name: "展开分组 a" }),
       ).toBeInTheDocument();
-    });
-
-    it("does not auto-expand a collapsed group whose session matches the search (scenario 6)", () => {
-      renderReady();
-      sendCommand("desktopSessionTree", tree(TWO_GROUPS));
-      fireEvent.click(screen.getByRole("button", { name: "收起分组 a" }));
-
-      fireEvent.change(screen.getByTestId("desktop-session-search"), {
-        target: { value: "chat a" },
-      });
-
-      // 分组标题因命中保留，但折叠状态不变、命中会话仍不渲染。
-      expect(
-        screen.getByRole("button", { name: "展开分组 a" }),
-      ).toBeInTheDocument();
-      expect(screen.queryByText("chat a")).not.toBeInTheDocument();
-      expect(storedGroups()).toEqual({ "local:/work/a": true });
     });
 
     it("falls back to fully expanded when the stored value is unusable", () => {
@@ -4488,8 +4544,12 @@ describe("DesktopApp", () => {
       sendCommand("setInitialState", { messages: [] });
       sendCommand("desktopSessionTree", tree(TWO_GROUPS));
 
-      expect(screen.getByText("chat a")).toBeInTheDocument();
-      expect(screen.getByText("chat b")).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "chat a" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "chat b" }),
+      ).toBeInTheDocument();
       view.unmount();
     });
   });

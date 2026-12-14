@@ -78,6 +78,39 @@ function stubDesktopChunks(): Plugin {
   };
 }
 
+/**
+ * dev 下把桌面端的 editor chunk（CodeMirror）真的装起来。
+ *
+ * 文件面板的「源码」档依赖 `window.WaveEditor`——生产里它来自桌面构建产出的
+ * dist/editor.js，原型 dev 环境没有这个文件，stubDesktopChunks 只负责把 404
+ * 变成面板上那句「文件内容加载失败」。没有编辑器，行首悬停 ＋、行评论框、
+ * 查找全都看不到，预览就验收不了文件面板。
+ *
+ * 这里直接把 src/editor-entry.ts 当 ESM 引入、挂到同一个全局（形状与
+ * WaveEditorGlobal 一致）。**只在 dev 注入**：build 产物仍是单文件、不含
+ * CodeMirror（发布 artifact 的体积不变）。
+ */
+function devEditorChunk(): Plugin {
+  const entry = path
+    .resolve(WEBVIEW_ROOT, "src/editor-entry.ts")
+    .split(path.sep)
+    .join("/");
+  return {
+    name: "wave-preview-dev-editor-chunk",
+    apply: "serve",
+    transformIndexHtml() {
+      return [
+        {
+          tag: "script",
+          attrs: { type: "module" },
+          children: `import * as ed from "/@fs/${entry}"; window.WaveEditor = ed;`,
+          injectTo: "head",
+        },
+      ];
+    },
+  };
+}
+
 export default defineConfig(({ command }) => {
   const isBuild = command === "build";
   return {
@@ -89,6 +122,7 @@ export default defineConfig(({ command }) => {
       react(),
       rewriteThemeBase(),
       stubDesktopChunks(),
+      devEditorChunk(),
       viteSingleFile(),
     ],
     resolve: {

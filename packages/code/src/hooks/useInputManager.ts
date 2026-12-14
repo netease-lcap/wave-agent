@@ -16,6 +16,7 @@ import {
   PromptHistoryManager,
 } from "wave-agent-sdk";
 import * as handlers from "../managers/inputHandlers.js";
+import { parseMcpIntent } from "../reducers/mcpManagerReducer.js";
 
 export const useInputManager = (
   callbacks: Partial<InputManagerCallbacks> = {},
@@ -57,8 +58,8 @@ export const useInputManager = (
     onClearMessages,
     onCompact,
     onReloadPlugins,
-    onAddDir,
     onRenameSession,
+    onBranchSession,
     onPlanCommand,
     onContextCommand,
     onToggleFocusView,
@@ -249,7 +250,14 @@ export const useInputManager = (
                   payload: true,
                 });
               } else if (command === "mcp") {
-                dispatch({ type: "SET_SHOW_MCP_MANAGER", payload: true });
+                // `/mcp enable|disable [name]` / `/mcp reconnect <name>` carry an
+                // intent to the panel; unreadable arguments just open it, the
+                // way Claude Code falls through to the list (`mcp.tsx:63-84`).
+                dispatch({
+                  type: "SET_SHOW_MCP_MANAGER",
+                  payload: true,
+                  intent: parseMcpIntent(effect.args),
+                });
               } else if (command === "agents") {
                 dispatch({ type: "SET_SHOW_AGENTS_MANAGER", payload: true });
               } else if (command === "rewind") {
@@ -296,10 +304,10 @@ export const useInputManager = (
                 await onCompact?.(effect.args);
               } else if (command === "reload-plugins") {
                 await onReloadPlugins?.();
-              } else if (command === "add-dir") {
-                await onAddDir?.(effect.args);
               } else if (command === "rename") {
                 await onRenameSession?.(effect.args);
+              } else if (command === "branch") {
+                await onBranchSession?.(effect.args);
               } else if (command === "remote-control") {
                 dispatch({ type: "SET_SHOW_REMOTE_CONTROL", payload: true });
               } else if (command === "plan") {
@@ -338,8 +346,8 @@ export const useInputManager = (
     onClearMessages,
     onCompact,
     onReloadPlugins,
-    onAddDir,
     onRenameSession,
+    onBranchSession,
     onPlanCommand,
     onContextCommand,
     onToggleFocusView,
@@ -692,6 +700,7 @@ export const useInputManager = (
     historySearchQuery: state.historySearchQuery,
     showBackgroundTaskManager: state.showBackgroundTaskManager,
     showMcpManager: state.showMcpManager,
+    mcpManagerIntent: state.mcpManagerIntent,
     showAgentsManager: state.showAgentsManager,
     showRewindManager: state.showRewindManager,
     showResumeSelector: state.showResumeSelector,

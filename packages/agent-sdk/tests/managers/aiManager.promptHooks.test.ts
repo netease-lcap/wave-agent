@@ -526,6 +526,23 @@ describe("AIManager 的 prompt.* 钩子", () => {
     ).toBe(true);
   });
 
+  it("用户点名 @agent:fork 时提醒它可用（fork 不是磁盘上的定义，但真能派）", async () => {
+    const { aiManager, messageManager } = buildHarness({
+      messages: [userMessage("@agent:fork 按我们刚讨论的方案去改")],
+      subagentManager: EXPLORE_SUBAGENTS,
+    });
+
+    await aiManager.sendAIMessage();
+
+    const reminder = addedUserMessages(messageManager).find((content) =>
+      content.includes("explicitly named"),
+    );
+    expect(reminder).toContain('"fork"');
+    // Not "no subagent by that name is loaded": the fork exists, it just is not
+    // one of the editable definitions the manager can list.
+    expect(reminder).not.toContain("no subagent by that name is loaded");
+  });
+
   it("prompt.attachment 的 nested_memory 档：压掉子目录 AGENTS.md 那一条", async () => {
     const mods = buildMods({
       rewritePromptAttachment: vi.fn(

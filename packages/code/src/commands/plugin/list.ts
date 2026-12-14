@@ -12,7 +12,10 @@ export async function listPluginsCommand() {
       console.log("Plugins:");
       plugins.forEach((p) => {
         const pluginId = `${p.name}@${p.marketplace}`;
-        const isEnabled = mergedEnabled[pluginId] !== false;
+        // 与加载器同源（spec plugin A-019）：PluginManager 只在值为 true 时装载，
+        // 所以「没有记录」= 没启用。`!== false` 会把没记录的插件印成 [enabled]，
+        // 与插件市场里的「已停用」自相矛盾。
+        const isEnabled = mergedEnabled[pluginId] === true;
         const status = p.installed
           ? isEnabled
             ? "enabled"

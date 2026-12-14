@@ -48,9 +48,20 @@ vi.mock("../../src/utils/shell/shellToolGate.js", () => ({
   resolveShellKind: () => shellKind.current,
 }));
 
+// Whether the session pools the core tools into the REPL decides whether the
+// builtin prompts name a flat tool or a script call. Resolving it for real reads
+// the user settings chain, so pin it per test like the shell above.
+const pooledCoreTools = vi.hoisted(() => ({ current: false }));
+
+vi.mock("../../src/services/replAvailability.js", () => ({
+  isReplCoreToolsEnabled: () => pooledCoreTools.current,
+  isReplEnabled: () => true,
+}));
+
 describe("SubagentParser with Built-ins", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    pooledCoreTools.current = false;
     delete process.env.WAVE_VISION_MODEL;
 
     // Setup default builtin subagents dir mock
@@ -665,6 +676,23 @@ Search with:
       expect(config?.systemPrompt).toContain(
         "- This session has no shell tool",
       );
+      expect(config?.systemPrompt).not.toContain("{{WAVE_");
+    });
+    // Pooled core tools: a flat Read / Grep / Bash call is refused, so the
+    // bullets have to name the script form (the session really has no flat tool).
+    it("names the script form when the core tools are pooled in the REPL", async () => {
+      pooledCoreTools.current = true;
+      const config = await loadExplore(content);
+
+      expect(config?.systemPrompt).toContain("are pooled in REPL");
+      expect(config?.systemPrompt).toContain(
+        "`await tools.Grep({ pattern, path })`",
+      );
+      expect(config?.systemPrompt).toContain(
+        "`await tools.Read({ file_path })`",
+      );
+      expect(config?.systemPrompt).toContain("- Use Bash ONLY for read-only");
+      expect(config?.systemPrompt).not.toContain("- Use `find` in Bash for");
       expect(config?.systemPrompt).not.toContain("{{WAVE_");
     });
   });

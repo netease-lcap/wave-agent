@@ -6,12 +6,15 @@ import type { AIManager } from "@/managers/aiManager.js";
 import type { MemoryService } from "@/services/memory.js";
 import type { ConfigurationService } from "@/services/configurationService.js";
 import { formatMemoryManifest, scanMemoryFiles } from "@/utils/memoryIndex.js";
+import { POLL_TOOL_NAME, REPL_TOOL_NAME } from "@/constants/tools.js";
+import { isReplCoreToolsEnabled } from "@/services/replAvailability.js";
 
 vi.mock("@/managers/messageManager.js");
 vi.mock("@/managers/aiManager.js");
 vi.mock("@/services/memory.js");
 vi.mock("@/services/configurationService.js");
 vi.mock("@/utils/memoryIndex.js");
+vi.mock("@/services/replAvailability.js");
 
 describe("AutoMemoryService", () => {
   let container: Container;
@@ -82,6 +85,9 @@ describe("AutoMemoryService", () => {
     // these. A mocked scan also keeps the extraction path off the real fs.
     vi.mocked(scanMemoryFiles).mockResolvedValue([]);
     vi.mocked(formatMemoryManifest).mockReturnValue("");
+    // The pooled-surface cases below flip this; the rest of the file assumes the
+    // flat tool surface (what a session without the switch sees).
+    vi.mocked(isReplCoreToolsEnabled).mockReturnValue(false);
   });
 
   it("should not run if auto-memory is disabled", async () => {
@@ -282,6 +288,48 @@ describe("AutoMemoryService", () => {
     expect(gate("Task", { subject: "x" })).toBe(false);
   });
 
+  it("allows REPL and Poll in the extraction fork gate — they carry the calls, not the operations", async () => {
+    mockMessageManager.getMessages.mockReturnValue([
+      { id: "msg1", role: "user", blocks: [] },
+    ]);
+    await autoMemoryService.onTurnEnd("/workdir");
+    await autoMemoryService.drain();
+
+    const gate = captureToolGate();
+    expect(
+      gate(REPL_TOOL_NAME, { code: "await tools.Read({ file_path: '/x' })" }),
+    ).toBe(true);
+    expect(gate(POLL_TOOL_NAME, {})).toBe(true);
+    // The rules still apply to what the script calls: the gate is asked again
+    // for every inner call, so an out-of-directory write is still refused.
+    expect(gate("Write", { file_path: "/other/path.md" })).toBe(false);
+  });
+
+  it("describes the pooled surface in the fork prompt when the core tools are pooled", async () => {
+    vi.mocked(isReplCoreToolsEnabled).mockReturnValue(true);
+    mockMessageManager.getMessages.mockReturnValue([
+      { id: "msg1", role: "user", blocks: [] },
+    ]);
+    await autoMemoryService.onTurnEnd("/workdir");
+    await autoMemoryService.drain();
+
+    expect(isReplCoreToolsEnabled).toHaveBeenCalledWith("/workdir");
+    const prompt = mockAiManager.runAutoMemoryFork.mock.calls[0][1] as string;
+    expect(prompt).toContain("call them from a script");
+    expect(prompt).toContain("one script that awaits every Read you need");
+  });
+
+  it("describes flat tools when the core tools are not pooled", async () => {
+    mockMessageManager.getMessages.mockReturnValue([
+      { id: "msg1", role: "user", blocks: [] },
+    ]);
+    await autoMemoryService.onTurnEnd("/workdir");
+    await autoMemoryService.drain();
+
+    const prompt = mockAiManager.runAutoMemoryFork.mock.calls[0][1] as string;
+    expect(prompt).not.toContain("call them from a script");
+    expect(prompt).toContain("issue all Read calls in parallel");
+  });
   it("should allow Write/Edit only inside the memory directory", async () => {
     mockMemoryService.getAutoMemoryDirectory.mockReturnValue("/mock/memory");
     mockMessageManager.getMessages.mockReturnValue([

@@ -237,6 +237,29 @@ describe("AIManager subagent listing", () => {
     );
   });
 
+  it("把内置 fork 作为一条可选子代理下发", async () => {
+    givenAgents(agent("reviewer", "reviews diffs"));
+    const { aiManager, messages } = createHarness();
+
+    await aiManager.sendAIMessage({ recursionDepth: 0 });
+
+    const [listing] = listings(messages);
+    // The fork is synthetic — it never comes out of the definition scan — so
+    // the listing is the only place the model can learn it exists
+    // (spec multi-agent/fork-subagent-tool).
+    expect(textOf(listing)).toContain("- fork: ");
+    expect(textOf(listing)).toContain("inherits the conversation above");
+    // The entry has to arrive whole: the listing is the only place the model
+    // learns what this type is for, and the render cuts anything past the
+    // per-entry ceiling with "…".
+    const line = textOf(listing)
+      .split("\n")
+      .find((row) => row.startsWith("- fork: "));
+    expect(line).toBeDefined();
+    expect(line).not.toContain("…");
+    expect(line).toContain("zero-context searches go to Explore.");
+  });
+
   it("同一份集合只下发一次", async () => {
     givenAgents(agent("reviewer", "reviews diffs"));
     const { aiManager, messages } = createHarness();
@@ -272,7 +295,7 @@ describe("AIManager subagent listing", () => {
     ).toEqual(before);
   });
 
-  it("最后一个子代理被删掉时说一句，而不是留着旧清单", async () => {
+  it("子代理被删掉后重发清单，而不是留着旧清单", async () => {
     givenAgents(agent("reviewer", "reviews diffs"));
     const { aiManager, messages } = createHarness();
 
@@ -282,7 +305,11 @@ describe("AIManager subagent listing", () => {
 
     const all = listings(messages);
     expect(all).toHaveLength(2);
-    expect(textOf(all[1])).toContain("No subagents are currently available");
+    // The built-in fork is always listed, so the set never actually goes empty
+    // (spec multi-agent/fork-subagent-tool); what the second announcement has
+    // to show is that the deleted definition is gone.
+    expect(textOf(all[1])).not.toContain("- reviewer");
+    expect(textOf(all[1])).toContain("- fork: ");
   });
 
   it("agent.offer 说 false 的类型不入清单（清单这一次也算 offer）", async () => {

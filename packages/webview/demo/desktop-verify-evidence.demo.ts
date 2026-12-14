@@ -1,4 +1,4 @@
-import { test, expect } from "../e2e/utils/desktopTestHarness.js";
+import { test } from "../e2e/utils/desktopTestHarness.js";
 import type { Message } from "wave-agent-sdk/types";
 import { seedSidebarSessions } from "./sidebarSeed.js";
 import { MessageInjector } from "../e2e/utils/messageInjector.js";
@@ -99,9 +99,7 @@ test.describe("Desktop /verify evidence", () => {
     ]);
 
     const delivered = webviewPage.locator(".delivered-files");
-    await expect(delivered).toBeVisible();
-    await expect(delivered).toContainText("verify-login-empty-submit.png");
-    await expect(delivered).toContainText("验证证据");
+    await delivered.waitFor({ state: "visible" });
 
     await screenshotWebp(
       webviewPage,

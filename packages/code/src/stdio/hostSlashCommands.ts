@@ -79,6 +79,15 @@ export const HOST_SLASH_COMMANDS: readonly HostSlashCommandSpec[] = [
     runOnSelect: true,
     surfaces: GUIS,
   },
+  {
+    // 记忆的编辑面在设置页（左导航「记忆」）：三档 AGENTS.md 编辑器 + 自动记忆
+    // 规则。它与 `/mcp` `/agents` 同族——「打开某个管理界面」，不是会话内动作，
+    // 所以远控页不列（那一页没有设置页）。
+    id: "memory",
+    description: "编辑记忆文件（AGENTS.md）",
+    runOnSelect: true,
+    surfaces: GUIS,
+  },
 
   // ── 页面也能执行的：背后是会话内的方法，不需要编辑器与文件系统 ──
   {
@@ -167,6 +176,16 @@ export const HOST_SLASH_COMMANDS: readonly HostSlashCommandSpec[] = [
   {
     id: "rewind",
     description: "回退到之前的用户消息",
+    runOnSelect: true,
+    surfaces: ALL,
+  },
+  {
+    // 与操作条上的「Fork」同一个机制，只是不带切点：整段复制到末尾
+    // （spec commands/branch-command.md「在界面里也能整段另开一条」）。
+    // 不带参数——标题按「<原标题> (Branch)」自动取，改名走 /rename；所以也没有
+    // argumentHint（那是「等用户补参数」的插入型才有的东西）。
+    id: "branch",
+    description: "复制整段对话到一条新会话并切过去",
     runOnSelect: true,
     surfaces: ALL,
   },

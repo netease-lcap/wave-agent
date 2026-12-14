@@ -3,13 +3,13 @@ import { MessageInjector } from "./utils/messageInjector.js";
 import { ASK_USER_QUESTION_TOOL_NAME } from "wave-agent-sdk";
 
 /**
- * 提问卡在插件端（VS Code / JetBrains 共用 ChatApp）也走同一条收缩链
- * （ask-user-tool.md「提问卡片高度跟内容、不再固定封顶」场景 2 / 4）。
+ * 提问卡在插件端（VS Code / JetBrains 共用 ChatApp）也跟内容长高
+ * （ask-user-tool.md「提问卡片高度跟内容、不再固定封顶」场景 2 / 4，
+ * confirm-ui.md「确认卡长在消息流里」）。
  *
- * 桌面端早就有「输入区可缩 → 卡片可缩 → 主体内部滚」那条链，插件端没有：
- * `.input-area-container` 是 `min-height: auto`、不可收缩，卡片封顶一放开就会
- * 顶出面板、底部按钮栏够不着。这条链只能在真实浏览器里量（jsdom 不解析外部
- * 样式表），所以断言落在这里。
+ * 卡片进消息流之后就不再有「弹窗可视高度」这个概念 —— 限制它的是列表本身：
+ * 卡片跟着内容长，超高就由消息列表滚过去，卡内各区（选项区、按钮栏）不再
+ * 互相截高。这条只能在真实浏览器里量（jsdom 不解析外部样式表）。
  */
 const VIEWPORT = { width: 400, height: 600 };
 
@@ -24,7 +24,7 @@ const questions = [
   },
 ];
 
-test("an over-long question card stays inside the pane and keeps the action bar reachable", async ({
+test("an over-long question card grows past the pane and is read by scrolling the list", async ({
   webviewPage,
 }) => {
   await webviewPage.setViewportSize(VIEWPORT);
@@ -35,9 +35,8 @@ test("an over-long question card stays inside the pane and keeps the action bar 
     sessions: [],
     permissionMode: "default",
   });
-  // 会话里得有内容：欢迎页那一档 `.ide-chat-main` 是 `flex: none; height: auto`
-  //（品牌标与输入卡整组居中），不在这条收缩链的语义里；真实场景里提问卡是在
-  // 一轮对话中弹出来的，走的是下面的常规布局。
+  // 会话里得有内容：欢迎页那一档没有消息列表，卡片无处可挂；真实场景里提问卡
+  // 是在一轮对话中弹出来的。
   await injector.updateMessages([
     {
       id: "msg-ide-h-u1",
@@ -63,43 +62,50 @@ test("an over-long question card stays inside the pane and keeps the action bar 
       return {
         top: r.top,
         bottom: r.bottom,
+        left: r.left,
+        right: r.right,
         height: r.height,
         clientHeight: el.clientHeight,
         scrollHeight: el.scrollHeight,
-        visible: el.offsetParent !== null && r.height > 0,
       };
     };
+    const container = document.getElementById(
+      "messagesContainer",
+    ) as HTMLElement;
     return {
       viewportHeight: window.innerHeight,
+      viewportWidth: window.innerWidth,
       card: box(".confirmation-dialog-inner"),
       list: box(".options-list"),
-      nav: box(".question-navigation"),
-      // 卡片本身不许溢出：容器 overflow:hidden 夹住它，卡内再滚。
-      cardOverflows: (() => {
-        const el = document.querySelector(
-          ".confirmation-dialog-inner",
-        ) as HTMLElement;
-        return el.scrollHeight > el.clientHeight + 1;
-      })(),
+      container: {
+        clientHeight: container.clientHeight,
+        scrollHeight: container.scrollHeight,
+      },
     };
   });
 
   expect(m.card).not.toBeNull();
-  // 卡片收在视口里（放开封顶前它会把面板顶出去，按钮栏跟着跑出屏外）。
-  expect(m.card!.top).toBeGreaterThanOrEqual(0);
-  expect(m.card!.bottom).toBeLessThanOrEqual(m.viewportHeight + 1);
-  // 底部三按钮仍在屏上可点。
-  expect(m.nav!.visible).toBe(true);
-  expect(m.nav!.bottom).toBeLessThanOrEqual(m.viewportHeight + 1);
-  // 选项区自己滚：滚到底能看到最后一个选项。
-  expect(m.list!.scrollHeight).toBeGreaterThan(m.list!.clientHeight);
-  const lastVisible = await webviewPage.evaluate(() => {
-    const list = document.querySelector(".options-list") as HTMLElement;
-    list.scrollTop = list.scrollHeight;
-    const items = document.querySelectorAll(".option-item");
-    const last = items[items.length - 1].getBoundingClientRect();
-    const listBox = list.getBoundingClientRect();
-    return last.bottom <= listBox.bottom + 1 && last.top >= listBox.top - 1;
+  // 不封顶：卡片比面板还高（放开之前的收缩链会把它夹进面板高度里）。
+  expect(m.card!.height).toBeGreaterThan(m.viewportHeight);
+  // 卡内不滚：整张卡是列表里的一段内容，自己不自建滚动条。
+  expect(m.card!.scrollHeight).toBe(m.card!.clientHeight);
+  // 选项区也不截高：它不负责滚，八个选项都在这一屏内容里。
+  expect(m.list!.clientHeight).toBeGreaterThan(0);
+  expect(m.list!.scrollHeight).toBe(m.list!.clientHeight);
+  // 放不下的高度由消息列表承担。
+  expect(m.container.scrollHeight).toBeGreaterThan(m.container.clientHeight);
+  // 横向不出面板（宽度仍受列表那一列约束）。
+  expect(m.card!.right).toBeLessThanOrEqual(m.viewportWidth + 1);
+  expect(m.card!.left).toBeGreaterThanOrEqual(-1);
+
+  // 滚到底：底部三按钮进视口，够得着（卡片再高也不会有「够不着的按钮」）。
+  await webviewPage.evaluate(() => {
+    const container = document.getElementById(
+      "messagesContainer",
+    ) as HTMLElement;
+    container.scrollTop = container.scrollHeight;
   });
-  expect(lastVisible).toBe(true);
+  await expect(
+    webviewPage.getByRole("button", { name: /提交回答/ }),
+  ).toBeInViewport({ ratio: 1 });
 });

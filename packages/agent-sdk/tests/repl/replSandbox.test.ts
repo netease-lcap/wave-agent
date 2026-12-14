@@ -25,6 +25,8 @@ interface FakeHostOptions {
   behavior?: (name: string, args: unknown) => unknown;
   shell?: (command: string) => unknown;
   ringCap?: number;
+  /** The clock the sync-segment deadlines are measured with (default: real). */
+  now?: () => number;
 }
 
 type FakeHost = ReplSandboxHost & { state: FakeHostState };
@@ -84,7 +86,14 @@ function makeHost(options: FakeHostOptions = {}): FakeHost {
     running: () => [
       { id: 1, snippet: "poll()", state: "running", settled: false },
     ],
-    stepError: () => new Error("REPL script stopped: step budget exhausted"),
+    now: options.now ?? Date.now,
+    // Same shape as the production host's text: which ceiling fired, and its limit.
+    budgetError: (kind, limit) =>
+      new Error(
+        kind === "steps"
+          ? `REPL script stopped: step budget ${limit} steps (loop iterations and calls) ran out`
+          : `REPL script stopped: wall clock ${limit} ms of one uninterrupted synchronous segment ran out`,
+      ),
   };
 }
 
@@ -924,13 +933,13 @@ describe("repl sandbox: termination", () => {
     // the rejection surfaces as an unhandled one the caller never sees (it hit
     // `check (agent-sdk, 2)` once in 400 spins). The counter takes over only
     // after `runInContext` has handed the promise back.
-    let stepErrors = 0;
+    let counterStops = 0;
     const host = makeHost();
     const counting: ReplSandboxHost = {
       ...host,
-      stepError: () => {
-        stepErrors += 1;
-        return host.stepError();
+      budgetError: (kind, limit) => {
+        counterStops += 1;
+        return host.budgetError(kind, limit);
       },
     };
     const sandbox = open(counting);
@@ -947,7 +956,7 @@ describe("repl sandbox: termination", () => {
       expect(spun.error).toContain("wall clock 2 ms");
     }
     // vm stopped every one of them: the counter never fired in the sync phase.
-    expect(stepErrors).toBe(0);
+    expect(counterStops).toBe(0);
 
     const after = await sandbox.run("return before", opts());
     expect(after.value).toBe("1");
@@ -961,7 +970,10 @@ describe("repl sandbox: termination", () => {
       timeoutMs: 5_000,
     });
     expect(result.ok).toBe(false);
-    expect(result.error).toContain("step budget");
+    // The ceiling that fired is named with its limit: this one is the counter's
+    // step budget, not the wall clock it also enforces.
+    expect(result.error).toContain("step budget 2000 steps");
+    expect(result.error).not.toContain("wall clock");
   });
 
   it("stops a spin that starts after an await, where vm's timeout no longer applies", async () => {
@@ -971,33 +983,59 @@ describe("repl sandbox: termination", () => {
       timeoutMs: 100,
     });
     expect(result.ok).toBe(false);
-    // The message is the host's step error, not vm's ERR_SCRIPT_EXECUTION_TIMEOUT:
-    // proof that the injected counter stopped it.
-    expect(result.error).toContain("step budget");
-    expect(result.error).not.toContain("wall clock");
+    // The counter enforces the same ceiling vm does, but its message names the
+    // clock it watched, and only the counter's stop carries the "Thrown at"
+    // quote (spec: a budget stop quotes the statements it stopped in). Both
+    // together are what distinguish it from vm's ERR_SCRIPT_EXECUTION_TIMEOUT.
+    expect(result.error).toContain(
+      "wall clock 100 ms of one uninterrupted synchronous segment",
+    );
+    expect(result.error).toContain("Thrown at");
   });
 
   it("counts only the synchronous segments against the timeout", async () => {
+    // Time is injected, so the two facts this case is about are exact and the run
+    // costs no real time. Measured against a real clock they were neither: the
+    // budget had to dwarf a scheduling stall the process might or might not take,
+    // and the case still lost a run about once in 30 on a loaded shard (the
+    // merge-time failures of PR #3363 and #3374).
+    //
+    //  - While the host owns the run, 5000 ms of the injected clock pass — well
+    //    past the 2000 ms budget, so a deadline left over from before the await
+    //    is already spent.
+    //  - The segment after it reads the same clock and consumes none of it, so a
+    //    deadline refreshed when the host handed control back cannot trip.
+    //
+    // 2048 iterations is one full window of the step counter's clock check (every
+    // 1024 steps), which is what guarantees the refreshed deadline is read at
+    // least once. There is deliberately no sleep: waiting is what made this case
+    // a load test.
+    //
+    // Note what is NOT on this clock: `runInContext({ timeout })` is a real
+    // thread watchdog, so the segment before the await still has to be short in
+    // real time. It is — it only calls the fake host.
+    let clock = 1_000_000;
     const host = makeHost({
+      now: () => clock,
       behavior: async () => {
-        await sleep(120);
+        // Time passes while the host owns the run (an approval dialog, a slow
+        // server); none of it belongs to the script's own sync segment.
+        clock += 5_000;
         return { ok: true };
       },
     });
     const sandbox = open(host);
-    // The call takes longer than `timeoutMs`, and the work after it would trip a
-    // deadline that had not been refreshed when the host handed control back.
     const result = await sandbox.run(
       [
         "const out = await Slow({});",
         "let total = 0;",
-        "for (let k = 0; k < 20000; k++) { total += k }",
+        "for (let k = 0; k < 2048; k++) { total += k }",
         "return out.ok + ':' + total",
       ].join("\n"),
-      { toolNames: ["Slow"], timeoutMs: 50 },
+      { toolNames: ["Slow"], timeoutMs: 2000 },
     );
-    expect(result.ok).toBe(true);
-    expect(result.value).toBe("true:199990000");
+    expect(result.ok, `repl run failed: ${result.error}`).toBe(true);
+    expect(result.value).toBe("true:2096128");
   });
 
   it("returns as soon as the run is aborted, without disposing the context", async () => {

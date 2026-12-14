@@ -53,7 +53,7 @@
   --cc-text-placeholder: #8b8f95; /* 占位 */
   --cc-text-disabled: #bec1c6; /* 禁用 */
   /* diff 计数文字色：skill tokens/tokens.css:189-192（浅）。此前仓库没有这两枚，
-     改动条的 +N/−N 只能借宿主的 gitDecoration（文件树装饰色）——两个不同语义。
+     产出卡的 +N/−N 只能借宿主的 gitDecoration（文件树装饰色）——两个不同语义。
      深色档见 dark 块（宿主的 gitDecoration 红在 #202020 上只有 3.55:1）。 */
   --cc-diff-added-text: #356b22;
   --cc-diff-removed-text: #a31f24;
@@ -442,6 +442,14 @@
   padding: 0 4px;
 }
 
+/* 桌面端环恒不写数字（spec ui/context-usage-indicator.md 场景 8）：它是一枚纯
+   图标按钮，按底栏同排图标按钮的 32×32 定宽 —— 下面那条「59×32」的 Figma 尺寸算的
+   是「环 + 百分比」两段的宽度，少了数字再沿用就只剩一条窄边。 */
+[data-host="desktop"] .compress-context-button.is-icon-only {
+  width: 32px;
+  justify-content: center;
+}
+
 /* ── 第三十六轮：context-usage 环形进度对齐 Figma 13438:8668「功能」组件集 ──
    类型=压缩上下文（59×32）：图标 16×16（track 半环 #D4D7DE + fill 弧 #565A60）、
    文字 14px/400 #565A60（原 base 11px/vscode-foreground 过小过深，与
@@ -457,6 +465,19 @@
 }
 [data-host="desktop"] .compress-context-ring-fill {
   stroke: #565a60;
+}
+/* 分档着色要走描边：桌面端把 fill 的 stroke 钉在上面的固定色，base 那条
+   `stroke: currentColor` 被它盖掉了 —— 不补这两条，环在 84% 仍是 #565a60，
+   只有卡头变色（2026-12-08 真机截图发现）。normal 档不写规则，沿用上面的固定色。 */
+[data-host="desktop"]
+  .compress-context-button.is-warning
+  .compress-context-ring-fill {
+  stroke: var(--vscode-list-warningForeground, #e5ba7d);
+}
+[data-host="desktop"]
+  .compress-context-button.is-danger
+  .compress-context-ring-fill {
+  stroke: var(--vscode-errorForeground, #f48771);
 }
 [data-host="desktop"] .compress-context-pct {
   font-size: 14px;
@@ -982,11 +1003,11 @@
    `--cc-fill-nav-selected` #E0E3E8（对底 7.5），两态差 2.2。这两档的归属见文件头 token
    块（1126 方案 A：把导航面的选中 / 叠层按钮两档补进 token 体系，不再写散值）。
    深色不动：半透明白 8% / 12% 合成后对底本来就分得开。 */
-[data-host="desktop"][data-theme="light"] .desktop-session-group-header:hover,
+[data-host="desktop"][data-theme="light"] .desktop-session-group-titlebar:hover,
 [data-host="desktop"][data-theme="light"] .desktop-session-item:hover {
   background: var(--cc-fill-pressed, #e7e9ed);
 }
-[data-host="desktop"][data-theme="dark"] .desktop-session-group-header:hover,
+[data-host="desktop"][data-theme="dark"] .desktop-session-group-titlebar:hover,
 [data-host="desktop"][data-theme="dark"] .desktop-session-item:hover {
   background: rgba(255, 255, 255, 0.08);
 }
@@ -1041,7 +1062,7 @@
    间距挂在「后一个分组」的 margin-top 上，所以这里按**上面那个**分组的展开态取值。 */
 [data-host="desktop"]
   .desktop-session-group:has(
-    > .desktop-session-group-header[aria-expanded="false"]
+    .desktop-session-group-header[aria-expanded="false"]
   )
   + .desktop-session-group {
   margin-top: 2px;
@@ -1126,8 +1147,10 @@
    颜色跟随 --dot-color（工具运行蓝/流式橙/成功绿/失败红，F-08 起由
    statusColors.ts 注入 --cc-state-* 语义 token），无状态时回落
    --cc-state-succeeded（浅色档即 Figma 绿 #16A34A）。 */
-[data-host="desktop"] .timeline-row {
-  padding-left: 20px;
+/* 行左内衬抽成变量：节点 12 + 间距 8。`.timeline-row` 与展开态末尾那条「收起」
+   行（FocusFoldRow.css）都读它，换档只改这一处。 */
+[data-host="desktop"] {
+  --timeline-row-inset: 20px;
 }
 [data-host="desktop"] .timeline-row::before {
   width: 12px;
@@ -1728,10 +1751,20 @@
    顶角圆角改由首行数据单元格承担，否则表格上边是直角、下边是 12px 圆角。
    选择器用 `table > tbody:first-child` 精确限定「没有 thead 的表格」—— 有表头时
    thead 占着 first-child，这两条不命中，不影响既有外观。 */
-[data-host="desktop"] .markdown-content table > tbody:first-child > tr:first-child > td:first-child {
+[data-host="desktop"]
+  .markdown-content
+  table
+  > tbody:first-child
+  > tr:first-child
+  > td:first-child {
   border-top-left-radius: 12px;
 }
-[data-host="desktop"] .markdown-content table > tbody:first-child > tr:first-child > td:last-child {
+[data-host="desktop"]
+  .markdown-content
+  table
+  > tbody:first-child
+  > tr:first-child
+  > td:last-child {
   border-top-right-radius: 12px;
 }
 [data-host="desktop"] .markdown-content tbody tr:last-child td:first-child {
@@ -1807,14 +1840,11 @@
    ① 列表编号溢出：ol/ul padding-left 20px < outside marker 总宽
      （「1.」+ 后缀空格约 28px，双位数字更宽）→ 编号渲染在 ol 左边界
      左侧，溢出列表区域 → 加大 padding 到 28px 完整容纳 marker。
+     （2026-12-12 收进 base：Message.css 按最宽的等宽字体两位数算到
+     2.6em，插件端与远控页同样受益，这里不再单独覆盖。）
    ② diff-viewer-container 圆角 base 4px → 12px，与 bash/write/pre 统一。
    ③ compact-params 字号 base 11px → 12px（Figma 文件统计同档）。
    ④ write-preview-content 字号 base 12px → 13px，与 bash 输出 13px 统一。 */
-
-[data-host="desktop"] .markdown-content ul,
-[data-host="desktop"] .markdown-content ol {
-  padding-left: 28px;
-}
 
 [data-host="desktop"] .diff-viewer-container {
   border-radius: 12px;
@@ -1988,27 +2018,25 @@
   gap: 8px;
 }
 
-/* 新对话按钮与品牌行间距：Figma 17094 itemSpacing 12（base margin-top 4） */
-[data-host="desktop"] .desktop-sidebar-new-chat {
+/* 侧栏导航入口组（新对话 / 搜索 / 插件市场 / 创作集）：这四颗是同一组行，行距由
+   容器的 gap 一处给出 = 2px —— 设计师 0921「插件市场距离新对话 2px」、1022「创作集
+   距离插件市场过远」两次评论定的值，也正是会话树的行距（DesktopApp.css
+   `.desktop-session-items` gap: 2px）。与品牌行 12px（Figma 17094 itemSpacing）、与
+   会话树 4px 挂在容器自己的 margin 上；入口各自不带纵向 margin，所以往这条带里再加
+   一颗入口只需多一个子元素，不用再写「谁紧挨着谁」的相邻选择器去补间距。 */
+[data-host="desktop"] .desktop-sidebar-nav {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   margin: 12px 0 4px;
 }
-
-/* 设计师 0921 评论：「插件市场距离新对话 2px」。上一条 margin 是两个固定入口
-   共用的（新对话行下边距 4 + 插件市场行上边距 12），实得行距 16px；会话树同款
-   行距是 2px（DesktopApp.css `.desktop-session-items` gap:2px）→ 插件市场入口用
-   -2px 抵消自己的 12px 上边距，落到 2px。只改这两个入口之间的关系：新对话行到
-   品牌行的 12px、插件市场行到会话树的 4px 均不变（行高 30 / r8 也不动）。
-
-   设计师 2026-10-22 评论（「创作集」入口）：「创作集选项位置距离插件市场过远，
-   参考新对话到插件市场的间距」—— 0921 那条只认「新对话的 tooltip 包裹层 +
-   紧邻按钮」，创作集是**插件市场之后的兄弟**，没吃到 -2px，实得 16px（4 + 12）。
-   这里把「紧邻的下一个固定入口」一并纳入：插件市场 → 创作集也落到 2px，与
-   新对话 → 插件市场同值；创作集 → 会话树仍是 4px，行高 30 / r8 不动。 */
-[data-host="desktop"]
-  .desktop-sidebar-new-chat-tooltip
-  + .desktop-sidebar-new-chat,
-[data-host="desktop"] .desktop-sidebar-new-chat + .desktop-sidebar-new-chat {
-  margin-top: -2px;
+/* 入口自身的纵向 margin 归零：包裹层与按钮都算（base 的 `margin: 4px 0` 也被这条
+   覆盖），间距只剩容器的 gap。 */
+[data-host="desktop"] .desktop-sidebar-nav > *,
+[data-host="desktop"] .desktop-sidebar-nav .desktop-sidebar-new-chat {
+  margin-top: 0;
+  margin-bottom: 0;
 }
 
 /* 账户区分隔线：Figma Sidebar 底部分隔 #EBEEF5（codechat --cc-border-lighter），
@@ -2391,7 +2419,7 @@
    文本一致（契约里 UI 文本只有正文档 14 与辅助档 12，13 只属等宽代码角色）。
 
    2026-11-17 评论（她点 `input.file-tree-filter`）：「按输入框规范优化这里的样式，
-   这里可以不用加搜索按钮，需要支持清空，参考 `div.desktop-sidebar-search-field`
+   这里可以不用加搜索按钮，需要支持清空，参考 `div.desktop-sidebar-search-field`（已删）
    这里」⇒ 外框从 input 移到外面包的 `.file-tree-filter-field`，按桌面表单字段族
    （`--cc-field-*`）重做，与侧栏「搜索会话」字段 / 设置页插件市场搜索框同一套。
    改前实测（188×28 盒，树列 201）：
@@ -2447,7 +2475,7 @@
   color: var(--cc-field-placeholder);
   opacity: 1;
 }
-/* 清空键：形态同 `.desktop-sidebar-search-clear` / 设置页插件搜索框那一颗 ——
+/* 清空键：形态同设置页插件搜索框那一颗（旧侧栏那颗 .desktop-sidebar-search-clear 已删）——
    16×16 命中盒 / 12×12 墨水 / 1.5 描边 / r4，有内容才出现；点它不搬焦点
    （`onMouseDown` 拦默认），清空后焦点交还输入框。 */
 [data-host="desktop"] .file-tree-filter-clear {
@@ -2526,7 +2554,8 @@
 }
 /* 文件夹 / 文件图标（1029 第十三轮）：原先和箭头一样是 codicon 字体字形，
    设计师评论「展开收起文件夹和以下保持一致」「文件图标和以下保持一致」——分别指
-   侧栏会话分组头的 FolderIcon 与文件标签页的 PanelKindIcon kind="file"。现在两处
+   侧栏会话分组头的 FolderIcon 与文件标签页的 PanelKindIcon kind="file"（分组头那颗
+   已在 2026-12-14 随「组头对齐 CC」移除，本文件树的两颗仍是同一套矢量）。现在两处
    直接用那两颗官方矢量（同一个组件、同一份设计源路径、同一 1.4 描边）。
    几何零变化：改前 codicon 的被 globals.css 的 `.codicon{font-size:16px}` 覆盖
    （FilePane.css 的 13px 实际没生效），盒本来就是 16×16 —— 实测名字 x 与行高逐值
@@ -2686,7 +2715,7 @@
    全局桥接（`--vscode-descriptionForeground: var(--cc-text-secondary)` 写进
    浅色块）会让浅色档**所有**吃该变量的地方一起变浅，实测连带 3 处控件从
    #606060 → #6C7076 后掉到 **4.44:1**（`.diff-view-option` 的「并排」「未提交
-   改动」12px·500、`.artifacts-segment-btn` 的「自定义视图」14px·500 —— 它们
+   改动」12px·500 —— 与同页其它列表一致。 它们
    压在 `--cc-fill` 灰面上，本来只是勉强过线）。那属于分段控件、不是空态，不在
    本轮范围内；要动应把它们换到 `--cc-text-regular`（#565A60），需另行确认。
    所以这里把桥接收在空态族本身（元素级声明，覆盖 :root 继承），影响面 = 空态
@@ -3573,7 +3602,9 @@
   line-height: 20px;
   color: var(--cc-text-placeholder);
 }
-[data-host="desktop"][data-theme="dark"] .history-search-item .history-item-time {
+[data-host="desktop"][data-theme="dark"]
+  .history-search-item
+  .history-item-time {
   color: #727577;
 }
 
@@ -3605,7 +3636,8 @@
   background-color: rgba(255, 255, 255, 0.08);
   color: var(--cc-text-primary);
 }
-[data-host="desktop"][data-theme="dark"] .history-search-item.selected:not(:hover) {
+[data-host="desktop"][data-theme="dark"]
+  .history-search-item.selected:not(:hover) {
   background-color: rgba(255, 255, 255, 0.12);
   color: var(--cc-text-primary);
 }
@@ -3617,8 +3649,12 @@
   color: var(--cc-text-placeholder);
   opacity: 1;
 }
-[data-host="desktop"][data-theme="dark"] .history-search-item:hover .history-item-time,
-[data-host="desktop"][data-theme="dark"] .history-search-item.selected .history-item-time {
+[data-host="desktop"][data-theme="dark"]
+  .history-search-item:hover
+  .history-item-time,
+[data-host="desktop"][data-theme="dark"]
+  .history-search-item.selected
+  .history-item-time {
   color: #727577;
 }
 
@@ -3626,21 +3662,20 @@
 
 /* 卡片：codechat approval-dialog —— padding 16 / 边框 --cc-border-light #e4e7ed /
    radius 12 / 阴影 --cc-shadow-approval 0 18px 48px rgb(31 35 41 / 18%)；
-   宽度上限 768（codechat 弹窗 = min(--cc-conversation-max-width 768, 面板-48)）；
+   宽度跟消息列走、不再单独封顶（codechat 那条 768 现在与列内容宽相等，留着
+   只会在更宽的窗口里让卡面比消息窄 12px，见 ConfirmationDialog.css 同名注释）；
    深色沿用第十三轮面板族 #27292B + 12% 白边框 + 40% 柔影。 */
 [data-host="desktop"][data-theme="light"] .confirmation-dialog-inner {
   background-color: #ffffff;
   border-color: #e4e7ed;
   box-shadow: 0 18px 48px rgb(31 35 41 / 18%);
   padding: 16px;
-  max-width: 768px;
 }
 [data-host="desktop"][data-theme="dark"] .confirmation-dialog-inner {
   background-color: var(--cc-bg-overlay);
   border-color: rgba(255, 255, 255, 0.12);
   box-shadow: 0 18px 48px rgb(0 0 0 / 40%);
   padding: 16px;
-  max-width: 768px;
 }
 
 /* 标题：codechat approval-header h2 16px（--cc-font-size-lg）/ lh 32 */
@@ -3673,20 +3708,15 @@
 
 /* ── 第二十二轮：确认弹窗对齐 codechat approval-dialog（用户反馈：多了灰色背景/按钮布局/关闭按钮错位/间距） ── */
 
-/* ① 弹窗外围灰色背景：input-area-container 桌面统一 padding 16 在弹窗模式下
-   透出容器底（dark #191A1B 环境灰围住卡片）→ 弹窗容器 padding 归零，卡片贴满，
-   外围灰缝消失（codechat approval-layer 无背景、弹窗悬浮于对话区）。 */
-[data-host="desktop"] .input-area-container--confirm {
-  padding: 0;
-}
-
 /* ② 按钮布局：按钮保持水平并排（用户拍板：工具确认弹窗按钮维持既有水平对齐，
    不随 codechat approval-dialog 改竖排全宽——2026-09-02 反馈）；其余视觉按
    codechat 节奏：margin-top 16、按钮 min-height 32 / pad 0 12 / 字重 500 /
-   r6、secondary/primary/ghost 三态配色（见下）。DOM 顺序即视觉顺序（水平
-   从左到右）：提供反馈(ghost) → 自动类(secondary) → 批准并继续(primary)
-   最右（对齐 Claude 确认 UI primary-last，spec confirm-ui.md 场景 1；
-   第 30 轮为竖排布局把提供反馈移到末尾的 DOM 位移已随水平布局恢复撤销）。 */
+   r6、secondary/primary 两态配色（见下）。DOM 顺序即视觉顺序（水平从左
+   到右）：否决侧（提供反馈 / 修改… / 不，现在开始实现）→ 放宽档平铺
+   （是，并跳过权限确认 / 是，且不再询问… / 是，且允许本会话编辑 X/ / 批准并
+   自动接受后续修改）→ 批准并继续(primary)（对齐 Claude 确认 UI primary-last，
+   spec confirm-ui.md 场景 1）。计划卡第一步多一颗 `[修改…](secondary)`，第二步
+   换成 `[返回](secondary) [修改](reject)`，同一条「次 → 主」。 */
 [data-host="desktop"] .confirmation-actions {
   gap: 8px;
   margin-top: 16px;
@@ -3697,12 +3727,22 @@
   font-weight: 500;
   justify-content: center;
 }
-/* secondary 档（是，并跳过权限确认 / 自动接受）：设计师 0922 点名两颗「是…」按钮
-   「这里两个是的按钮也一样改」→ 追问后裁定「按『上一个 / 下一个』那套再改」：
-   正常态去底色 + 1px 边框线（--cc-border-light）+ 字色 1 级（--vscode-foreground），
-   hover 与尺寸 / 圆角 / 字重不变 —— 与提问弹窗 .confirmation-btn-secondary、
-   设置页弹窗 .settings-row-btn 同一套口径（codechat 次级按钮 = 透明底 + 描边）。
-   .confirmation-btn-reject（「不，现在开始实现」/「取消」）本轮未点名，维持原填充档。 */
+/* 窄卡收口（同 ConfirmationDialog.css 的同名 @container）：计划卡那 4 颗在
+   328px 宽的卡里差 2px 就会折行，▾ 一掉下去就不像是「主按钮 + 下拉」了。
+   348 = 380 − 32：容器查询量 content box，卡面那圈横向内衬已归零（见
+   ConfirmationDialog.css），触发点因此不变。 */
+@container (max-width: 348px) {
+  [data-host="desktop"] .confirmation-actions .confirmation-btn {
+    min-width: 0;
+    padding-left: 10px;
+    padding-right: 10px;
+  }
+}
+/* 「是，并跳过权限确认 / 是，且不再询问… / 是，且允许本会话编辑 X/ / 批准并自动接受
+   后续修改」这几档平铺在操作条里（曾经收进主按钮右侧的「更多允许选项」▾ 菜单，
+   2026-12-09 回滚成平铺）。它们统一走 `.confirmation-btn-auto`：透明底 + 描边，
+   与提问弹窗 `.confirmation-btn-secondary`、设置页 `.settings-row-btn` 同一套口径
+   （codechat 次级按钮 = 透明底 + 描边）；`.confirmation-btn-reject` 维持填充档。 */
 [data-host="desktop"][data-theme="light"] .confirmation-btn-auto {
   background-color: transparent;
   border-color: var(--cc-border-light, #e4e7ed);
@@ -3760,10 +3800,34 @@
   outline-offset: 2px;
 }
 
-/* 同族（设计师 0917「同类的也一并修改」）：问题卡片的选项卡 / 「其他」输入框 /
-   反馈输入框三处基础样式同为 `:focus` + 紧贴自身 1px 描边的环
-   （option-item:215 与 other-text-input:328 用 offset -1，feedback-textarea:406 是
-   outline + border-color 双保险 ≈ 2px 粗）。按桌面既有的「两种语言」分派：
+/* 反馈输入框未点名，保持原档（`--cc-border-focus` 落自身描边）。 */
+[data-host="desktop"] .feedback-textarea:focus {
+  outline: none;
+  border-color: var(--cc-border-focus, var(--vscode-focusBorder, #005fb8));
+}
+
+/* ghost（提供反馈）：透明底 + 1 级字色（codechat approval-ghost）。 */
+[data-host="desktop"][data-theme="light"] .confirmation-btn-feedback {
+  background-color: transparent;
+  border-color: transparent;
+  color: #565a60;
+}
+[data-host="desktop"][data-theme="light"] .confirmation-btn-feedback:hover {
+  background-color: #eef0f3;
+  color: #565a60;
+}
+[data-host="desktop"][data-theme="dark"] .confirmation-btn-feedback {
+  background-color: transparent;
+  border-color: transparent;
+  color: #9a9ea5;
+}
+[data-host="desktop"][data-theme="dark"] .confirmation-btn-feedback:hover {
+  background-color: rgb(255 255 255 / 8%);
+  color: #9a9ea5;
+}
+
+/* 同族（设计师 0917「同类的也一并修改」）：问题卡片的选项卡 / 「其他」输入框两处
+   基础样式同为 `:focus` + 紧贴自身 1px 描边的环（offset -1）。按桌面既有的「两种语言」分派：
    输入类（光标在里面，鼠标点也算）→ 聚焦即焦点色落自身描边；按钮/卡片类 → 只给键盘，
    鼠标点击不亮。 */
 [data-host="desktop"] .option-item:focus {
@@ -3796,34 +3860,6 @@
   outline: 2px solid
     var(--cc-action-primary, var(--vscode-focusBorder, #1f2329));
   outline-offset: -2px;
-}
-
-/* 「其他」输入框 2026-11-16 起改走表单字段族（`--cc-field-*`，见下方
-   `other-text-input` 那节），焦点色不再是这里的 `--cc-border-focus`；
-   反馈输入框未点名，保持原档。 */
-[data-host="desktop"] .feedback-textarea:focus {
-  outline: none;
-  border-color: var(--cc-border-focus, var(--vscode-focusBorder, #005fb8));
-}
-
-/* ghost（提供反馈）：透明底 + --cc-text-regular #565A60（codechat approval-ghost） */
-[data-host="desktop"][data-theme="light"] .confirmation-btn-feedback {
-  background-color: transparent;
-  border-color: transparent;
-  color: #565a60;
-}
-[data-host="desktop"][data-theme="light"] .confirmation-btn-feedback:hover {
-  background-color: #eef0f3;
-  color: #565a60;
-}
-[data-host="desktop"][data-theme="dark"] .confirmation-btn-feedback {
-  background-color: transparent;
-  border-color: transparent;
-  color: #9a9ea5;
-}
-[data-host="desktop"][data-theme="dark"] .confirmation-btn-feedback:hover {
-  background-color: rgb(255 255 255 / 8%);
-  color: #9a9ea5;
 }
 
 /* 问题卡片「上一个 / 下一个」：透明底 + 1px 边框线 + 1 级字色（设计师 0922 两轮评论）。
@@ -3874,22 +3910,18 @@
 /* ③ 关闭按钮对齐：标题 16px/lh32 + 卡片 pad 16 → 标题行中心 = 32px，
    按钮 20×20 → top 22 / right 16（= padding，右缘与内容右端对齐）；
    原来 top 8/right 12 是 base 12px padding 时代的旧值，偏上偏外。
-   角标落在按钮组上（关闭键现在是组内最后一个 flex 项，右缘 = 组右缘，
-   对齐关系不变；组内左侧多出的折叠键只占 AskUserQuestion 的头部）。 */
+   角标落在按钮组上（组内只剩提问卡的关闭键，右缘 = 组右缘）。 */
 [data-host="desktop"] .confirmation-header-actions {
   top: 22px;
   right: 16px;
 }
-[data-host="desktop"] .confirmation-collapse-btn,
 [data-host="desktop"] .confirmation-close-btn {
   border-radius: var(--cc-radius-md, 8px);
 }
-[data-host="desktop"][data-theme="light"] .confirmation-collapse-btn:hover,
 [data-host="desktop"][data-theme="light"] .confirmation-close-btn:hover {
   background-color: #eef0f3;
   color: #1f2329;
 }
-[data-host="desktop"][data-theme="dark"] .confirmation-collapse-btn:hover,
 [data-host="desktop"][data-theme="dark"] .confirmation-close-btn:hover {
   background-color: rgb(255 255 255 / 8%);
   color: #ffffff;
@@ -4289,7 +4321,6 @@
 [data-host="desktop"] .desktop-pane-close,
 [data-host="desktop"] .write-preview-open,
 [data-host="desktop"] .toast-close,
-[data-host="desktop"] .confirmation-collapse-btn,
 [data-host="desktop"] .confirmation-close-btn,
 [data-host="desktop"] .desktop-session-group-header .codicon,
 [data-host="desktop"] .desktop-workdir-trigger .desktop-branch-icon {
@@ -4305,7 +4336,6 @@
 [data-host="desktop"][data-theme="dark"] .desktop-pane-close,
 [data-host="desktop"][data-theme="dark"] .write-preview-open,
 [data-host="desktop"][data-theme="dark"] .toast-close,
-[data-host="desktop"][data-theme="dark"] .confirmation-collapse-btn,
 [data-host="desktop"][data-theme="dark"] .confirmation-close-btn,
 [data-host="desktop"][data-theme="dark"] .desktop-session-group-header .codicon,
 [data-host="desktop"][data-theme="dark"]
@@ -4786,12 +4816,6 @@
   font-size: 14px;
   font-weight: 500;
   line-height: 22px;
-}
-/* 题干封顶的高度按桌面行高换算（6 行 = 22 × 6，对齐 base 的 18 × 6）——
-   同一条规则在 base 里写的是 108px，字号换档后不跟着换算就只剩 4.9 行。
-   见 ConfirmationDialog.css 的 .question-header-chip。 */
-[data-host="desktop"] .question-header-chip {
-  max-height: 132px;
 }
 [data-host="desktop"] .option-label {
   font-size: 14px;
@@ -5477,7 +5501,7 @@
     .desktop-sidebar-more-btn:not(.is-active),
     .desktop-sidebar-new-chat,
     .desktop-session-more-btn,
-    .desktop-session-group-header,
+    .desktop-session-group-titlebar,
     .account-card-more-btn,
     .account-card-usage-btn,
     .header-button:not(.active),
@@ -5494,7 +5518,7 @@
     .desktop-sidebar-more-btn:not(.is-active),
     .desktop-sidebar-new-chat,
     .desktop-session-more-btn,
-    .desktop-session-group-header,
+    .desktop-session-group-titlebar,
     .account-card-more-btn,
     .account-card-usage-btn,
     .header-button:not(.active),
@@ -5515,7 +5539,7 @@
     .desktop-sidebar-more-btn:not(.is-active),
     .desktop-sidebar-new-chat,
     .desktop-session-more-btn,
-    .desktop-session-group-header,
+    .desktop-session-group-titlebar,
     .account-card-more-btn,
     .account-card-usage-btn,
     .header-button:not(.active),
@@ -5533,7 +5557,7 @@
     .desktop-sidebar-more-btn:not(.is-active),
     .desktop-sidebar-new-chat,
     .desktop-session-more-btn,
-    .desktop-session-group-header,
+    .desktop-session-group-titlebar,
     .account-card-more-btn,
     .account-card-usage-btn,
     .header-button:not(.active),
@@ -5547,6 +5571,26 @@
     .settings-nav-item:not(.is-active)
   ):hover
   :is(svg, .codicon) {
+  color: #ffffff;
+}
+
+/* 分组头文字跟着同一族一起提亮（2026-12-09 预览评论，点 span.desktop-session-group-name
+   「CC02」：「hover 后文字也变 1 级字体颜色」）。上面那两族提亮只管「控件自身」与它
+   里面的 svg / .codicon —— 分组头的文字吃不到：.desktop-session-group-header 自己有一条
+   color 声明（4 级字色 --cc-text-placeholder，见上方「分组头文字色」那对规则），直接声明
+   永远压过父级 titlebar 继承下来的色。实测 hover 时箭头已到 rgb(31,35,41) / rgb(255,255,255)，
+   项目名却钉在 rgb(139,143,149) / rgb(133,139,143)。
+   ⇒ 把组头文字显式并进同一档（浅 #1f2329 / 深 #ffffff，与箭头、行尾加号同时变）。
+   「目录名 · 主机名」是同一段文字（主机名继承本按钮的 color），所以一起提亮，不做两色拼接。
+   只换字色：13px / 400 / 行高 22 / 盒几何 / hover 底一律不动。特异性 0,5,0 > 静止档的 0,3,0。 */
+[data-host="desktop"][data-theme="light"]
+  .desktop-session-group-titlebar:hover
+  .desktop-session-group-header {
+  color: #1f2329;
+}
+[data-host="desktop"][data-theme="dark"]
+  .desktop-session-group-titlebar:hover
+  .desktop-session-group-header {
   color: #ffffff;
 }
 
@@ -5735,8 +5779,8 @@
    规则，不受本条的 `inherit` 影响（实测按钮内 `<i class="codicon">` 仍为 codicon 字体）。 */
 [data-host="desktop"]
   :is(
-    /* 她点名的两颗：作用域胶囊 + 行操作（安装 / 更新） */
-    .settings-scope-pill,
+    /* 她点名的两颗：作用域胶囊 + 行操作（安装 / 更新）；作用域胶囊已随「更换安装
+       作用域」移除而变成描述行的只读文字，不再需要字体族修正 */
     .settings-plugin-act,
     /* 同页插件市场其余按钮 */
     .settings-tab,
@@ -5758,11 +5802,10 @@
     .settings-modal-seg-item,
     .settings-save-btn,
     /* 确认弹窗（她点名 `button.confirmation-btn.confirmation-btn-auto`「是，并跳过权限
-       确认」：「这里两个是的按钮也一样改」）—— 本弹窗里两颗「是…」同属这一类：
-       「是，并跳过权限确认」/「是，且不再询问：npm」，另有 Edit 越界的
-       「是，且允许本会话编辑 X/」与 ExitPlanMode 的「批准并自动接受后续修改」。
-       本弹窗其余按钮（-apply / -reject / -secondary / -feedback）未点名，暂维持
-       UA 字体，见残留清单。 */
+       确认」）：放宽档平铺的那几颗——shell 的「是，并跳过权限确认」/「是，且不再询问：
+       npm」，另有 Edit 越界的「是，且允许本会话编辑 X/」与 ExitPlanMode 的「批准并自动
+       接受后续修改」。本弹窗其余按钮（-apply / -reject / -secondary / -feedback）未点名，
+       暂维持 UA 字体，见残留清单。 */
     .confirmation-btn-auto,
     /* 预览面板地址栏输入框（0922 评论：`input.preview-pane-address`
        「预览这里输入连接后，激活文字会抖一下，希望不要抖」）—— 输入框不继承页面
@@ -6069,7 +6112,9 @@
 
 [data-host="desktop"] .mcp-tool-count,
 [data-host="desktop"] .mcp-server-last-connected,
-[data-host="desktop"] .mcp-server-error {
+[data-host="desktop"] .mcp-server-error,
+[data-host="desktop"] .mcp-server-auth,
+[data-host="desktop"] .mcp-server-warning {
   font-size: 12px;
 }
 
@@ -6111,6 +6156,11 @@
 
 [data-host="desktop"] .mcp-status-error {
   color: var(--cc-state-failed, #d92d20);
+}
+
+/* 「需要授权」是「等一等、点一下」而不是失败，桌面端沿用 waiting 语义色。 */
+[data-host="desktop"] .mcp-status-auth {
+  color: var(--cc-state-waiting, #e6a23c);
 }
 
 [data-host="desktop"] .mcp-status-disconnected {
@@ -6280,78 +6330,6 @@
   outline-offset: 0;
 }
 
-/* ── 创作集左侧导航（aside.artifacts-nav）对齐侧栏会话行 ────────────────────
-   1022 预览评论：点 `aside.artifacts-nav`（「我发布的 / 共享给我的」），说「这里参考
-   `ul.desktop-session-items`（会话行）这里的圆角、hover选中状态、字体字号等」。
-   参照件 = `.desktop-session-item`（DesktopApp.css:343 + 本文件 751-784 的桌面档）：
-   r8 / 14px·lh22 / 选中不靠字重（400）/ hover #eef0f3（深 8% 白）/
-   选中 #ebedf0（深 12% 白）/ 选中项 hover 仍保持选中底。
-   创作集页当前 6px / 13px / 选中加粗 600 / hover 与选中都用 `rgba(127,127,127,.1|.16)`
-   （主题无关的灰），两套并存 —— 本轮把它们并到会话行那一套。
-
-   本轮（第 1 轮）只改四项（圆角 / hover / 选中 / 字号字重）：
-   - 盒高随字号一起收敛：原 padding 7px + 13px 字 = 32.5px 行高；改成 lh22 + padding 4px
-     = **30px**，与会话行逐值相同（否则 14px 字配 7px 内衬会鼓到 36px，比原来还高）。
-   第 2 轮她又逐条点名补齐三项残留（「内衬也跟会话行」「角标也按 12px」「文字色也按会话行」）：
-   - 文案左内衬 10 → **16px**（会话行文字墨迹左缘 = 行左 + 16，实测 x28）；
-   - 数量角标 11 → **12px**（skill「Desktop UI metadata has a 12px floor」也是这个下限）；
-   - 文字色改成会话行的值：浅 #1F2329（= --cc-text-primary）/ 深 **#E6E6E6**
-     （⚠️ 深色刻意写字面量：#E6E6E6 是 `.desktop-session-item` 自己的取值，
-     token --cc-text-primary 深色是 #E5E7E8，差 1~3/255；她要「按会话行」⇒ 取会话行的字面量）。
-   仍未动：行间距 2px（本来就与会话列表相同）、导航列宽 172px、hover 才出现的两个小按钮。
-   放在 host-desktop.css 而不是 ArtifactsPage.css：本页只在桌面端渲染，作用域写
-   `[data-host="desktop"]` 同样安全；另因该文件正被并行窗口改动，避免同文件冲突。 */
-[data-host="desktop"] .artifacts-nav-item {
-  padding: 4px 16px;
-  border-radius: 8px;
-  font-size: 14px;
-  line-height: 22px;
-  font-weight: 400;
-}
-
-/* 文字色跟会话行（浅 #1F2329 / 深 #E6E6E6）。base 是 `color: inherit`（继承到页面
-   注入的 #202020 / #E5E7E8），差一档。 */
-[data-host="desktop"][data-theme="light"] .artifacts-nav-item {
-  color: #1f2329;
-}
-[data-host="desktop"][data-theme="dark"] .artifacts-nav-item {
-  color: #e6e6e6;
-}
-
-/* 数量角标：11px → 12px（桌面端 12px 下限；仍保持它自己的 descriptionForeground 色，
-   计数字号与正文 14px 拉开一档）。 */
-[data-host="desktop"] .artifacts-nav-count {
-  font-size: 12px;
-}
-
-/* 选中态不再加粗（与会话行同口径：`.desktop-session-item--current .desktop-session-title`
-   在 0916 第 2 轮已定 regular）。base 的 600 靠这条同权重更高的选择器压掉。 */
-[data-host="desktop"] .artifacts-nav-item.is-active {
-  font-weight: 400;
-}
-
-[data-host="desktop"][data-theme="light"] .artifacts-nav-item:hover {
-  background: #eef0f3;
-}
-[data-host="desktop"][data-theme="dark"] .artifacts-nav-item:hover {
-  background: rgba(255, 255, 255, 0.08);
-}
-
-[data-host="desktop"][data-theme="light"] .artifacts-nav-item.is-active {
-  background: #ebedf0;
-}
-[data-host="desktop"][data-theme="dark"] .artifacts-nav-item.is-active {
-  background: rgba(255, 255, 255, 0.12);
-}
-
-/* 选中项 hover 保持选中底（不回落 hover 色），与会话行一致 */
-[data-host="desktop"][data-theme="light"] .artifacts-nav-item.is-active:hover {
-  background: #ebedf0;
-}
-[data-host="desktop"][data-theme="dark"] .artifacts-nav-item.is-active:hover {
-  background: rgba(255, 255, 255, 0.12);
-}
-
 /* ═══ 1022 评论（点 `div.artifacts-modal-header`「删除分类×」）：
    「这个删除弹窗用 skill 中删除弹窗的统一样式」═══
    契约出处 = codechat-desktop-skill `references/common-components.md:73-85`
@@ -6368,17 +6346,13 @@
    hover/active 只转字色，不加红色描边）· 省略分隔线两条（头部下、页脚上）·
    仅 [data-host="desktop"]，插件端保持 base 原样。
 
-   作用域 = 「确认键是危险键的两个弹窗」，靠确认键的 testid + class 圈定：
-   - 删除分类：`artifacts-category-confirm` + `.artifacts-danger-btn`；
-   - 撤销发布：`artifacts-revoke-confirm` + `.artifacts-danger-btn`（1022 追加评论：
-     「撤销发布弹窗参考删除弹窗的样式」）。
-   新建/重命名分类虽有同名 `artifacts-category-confirm` 但走 `.artifacts-primary-btn`，
-   不在这条 `:is()` 里 —— 那三个弹窗走上面那条表单弹窗档。 */
+   作用域 = 「确认键是危险键的弹窗」，靠确认键的 testid + class 圈定：
+   - 删除创作：`artifacts-delete-confirm` + `.artifacts-danger-btn`（1022 追加评论：
+     「撤销发布弹窗参考删除弹窗的样式」—— 现在两者本就是同一个弹窗）。 */
 
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-category-confirm"].artifacts-danger-btn),
-    :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
+    :has([data-testid="artifacts-delete-confirm"].artifacts-danger-btn)
   ) {
   box-sizing: border-box;
   position: relative;
@@ -6399,8 +6373,7 @@
    右侧让出 28px 给关闭控件（契约 :80「reserve room for the close control」） */
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-category-confirm"].artifacts-danger-btn),
-    :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
+    :has([data-testid="artifacts-delete-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-header {
   position: static;
@@ -6415,8 +6388,7 @@
 /* 描述：8px 接在标题下（body 的 padding-top 承担，不用 margin 以免叠加） */
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-category-confirm"].artifacts-danger-btn),
-    :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
+    :has([data-testid="artifacts-delete-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-body {
   padding: 8px 0 0;
@@ -6429,92 +6401,18 @@
    22（8 + 14）、描述↔页脚会变成 14（14 + 0）。清零后才是契约的 8 / 24。 */
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-category-confirm"].artifacts-danger-btn),
-    :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
+    :has([data-testid="artifacts-delete-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-body
   p {
   margin: 0;
 }
 
-/* 页脚里那颗独立的破坏性动作（分享 →「撤销发布」）：契约 :70「one height, label size and
-   radius across the row」—— 改前是 12px 纯文本，比同排 32 高的按钮小两档，基线也错开。
-   1022 追加评论：「这个可以用删除按钮，就是带浅色红色背景的」⇒ 从「透明底 + 产品红文字」
-   换成与确认弹窗危险键同一档的 soft-danger（浅 #FEF2F2/#DC2626、深 #332021/#FC4E52），
-   尺寸按 :83 走 32 高 / r8 / 14-22 / 500 / 横向内衬 12；hover/active 只转字色，不加红描边。 */
-[data-host="desktop"]
-  .artifacts-modal:is(
-    [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"],
-    [data-testid="artifacts-category-dialog"]:has(
-      [data-testid="artifacts-category-confirm"].artifacts-primary-btn
-    )
-  )
-  .artifacts-modal-footer
-  .artifacts-danger-link {
-  display: inline-flex;
-  flex: 0 0 auto;
-  align-items: center;
-  height: 32px;
-  padding: 0 12px;
-  border: none;
-  border-radius: var(--cc-radius-md, 8px);
-  background: var(--cc-color-danger-soft, #fef2f2);
-  color: var(--cc-color-danger, #dc2626);
-  font-size: var(--cc-font-size-md, 14px);
-  line-height: 22px;
-  font-weight: 500;
-  cursor: pointer;
-}
-
-[data-host="desktop"]
-  .artifacts-modal:is(
-    [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"],
-    [data-testid="artifacts-category-dialog"]:has(
-      [data-testid="artifacts-category-confirm"].artifacts-primary-btn
-    )
-  )
-  .artifacts-modal-footer
-  .artifacts-danger-link:hover {
-  background: var(--cc-color-danger-soft, #fef2f2);
-  color: var(--cc-color-danger-hover, #b91c1c);
-}
-
-[data-host="desktop"]
-  .artifacts-modal:is(
-    [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"],
-    [data-testid="artifacts-category-dialog"]:has(
-      [data-testid="artifacts-category-confirm"].artifacts-primary-btn
-    )
-  )
-  .artifacts-modal-footer
-  .artifacts-danger-link:active {
-  background: var(--cc-color-danger-soft, #fef2f2);
-  color: var(--cc-color-danger-active, #991b1b);
-}
-
-[data-host="desktop"]
-  .artifacts-modal:is(
-    [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"],
-    [data-testid="artifacts-category-dialog"]:has(
-      [data-testid="artifacts-category-confirm"].artifacts-primary-btn
-    )
-  )
-  .artifacts-modal-footer
-  .artifacts-danger-link:focus-visible {
-  outline: 2px solid var(--cc-border-focus, #2f5edb);
-  outline-offset: 2px;
-}
-
 /* 右上角关闭控件：20×20 盒 + r8 + 1 级图标色，盒内仍是 24 的官方矢量
    （1014 同款：24 图标在 20 盒里靠 flex 居中溢出，不能让它被压小） */
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-category-confirm"].artifacts-danger-btn),
-    :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
+    :has([data-testid="artifacts-delete-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-close {
   position: absolute;
@@ -6537,8 +6435,7 @@
 }
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-category-confirm"].artifacts-danger-btn),
-    :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
+    :has([data-testid="artifacts-delete-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-close::before {
   content: "";
@@ -6555,8 +6452,7 @@
 }
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-category-confirm"].artifacts-danger-btn),
-    :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
+    :has([data-testid="artifacts-delete-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-close:hover {
   background-color: var(--cc-fill-hover, #eef0f3);
@@ -6564,16 +6460,14 @@
 }
 [data-host="desktop"][data-theme="dark"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-category-confirm"].artifacts-danger-btn),
-    :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
+    :has([data-testid="artifacts-delete-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-close:hover {
   background-color: rgba(255, 255, 255, 0.08);
 }
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-category-confirm"].artifacts-danger-btn),
-    :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
+    :has([data-testid="artifacts-delete-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-close:focus-visible {
   outline: 2px solid var(--cc-border-focus, #2f5edb);
@@ -6583,8 +6477,7 @@
 /* 页脚：24px 接在描述下（= 契约的容器 gap）、8px 按钮间隔、去掉上分隔线 */
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-category-confirm"].artifacts-danger-btn),
-    :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
+    :has([data-testid="artifacts-delete-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-footer {
   padding: 24px 0 0;
@@ -6595,15 +6488,13 @@
 /* 按钮：32 高 / r8 / 14-22 / 500 / 12px 横向内衬 / 宽度按内容 */
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-category-confirm"].artifacts-danger-btn),
-    :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
+    :has([data-testid="artifacts-delete-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-footer
   .artifacts-secondary-btn,
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-category-confirm"].artifacts-danger-btn),
-    :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
+    :has([data-testid="artifacts-delete-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-footer
   .artifacts-danger-btn {
@@ -6619,8 +6510,7 @@
 /* 取消 = 次级描边档（透明底 + border-light + 1 级字色），与 1014 完全同族 */
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-category-confirm"].artifacts-danger-btn),
-    :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
+    :has([data-testid="artifacts-delete-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-footer
   .artifacts-secondary-btn {
@@ -6630,8 +6520,7 @@
 }
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-category-confirm"].artifacts-danger-btn),
-    :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
+    :has([data-testid="artifacts-delete-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-footer
   .artifacts-secondary-btn:not(:disabled):hover {
@@ -6639,8 +6528,7 @@
 }
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-category-confirm"].artifacts-danger-btn),
-    :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
+    :has([data-testid="artifacts-delete-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-footer
   .artifacts-secondary-btn:not(:disabled):active {
@@ -6648,8 +6536,7 @@
 }
 [data-host="desktop"][data-theme="dark"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-category-confirm"].artifacts-danger-btn),
-    :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
+    :has([data-testid="artifacts-delete-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-footer
   .artifacts-secondary-btn:not(:disabled):hover {
@@ -6657,8 +6544,7 @@
 }
 [data-host="desktop"][data-theme="dark"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-category-confirm"].artifacts-danger-btn),
-    :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
+    :has([data-testid="artifacts-delete-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-footer
   .artifacts-secondary-btn:not(:disabled):active {
@@ -6669,8 +6555,7 @@
    不加装饰性红描边；焦点环走中性焦点色以与红字可区分 */
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-category-confirm"].artifacts-danger-btn),
-    :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
+    :has([data-testid="artifacts-delete-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-footer
   .artifacts-danger-btn {
@@ -6680,8 +6565,7 @@
 }
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-category-confirm"].artifacts-danger-btn),
-    :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
+    :has([data-testid="artifacts-delete-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-footer
   .artifacts-danger-btn:not(:disabled):hover {
@@ -6690,8 +6574,7 @@
 }
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-category-confirm"].artifacts-danger-btn),
-    :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
+    :has([data-testid="artifacts-delete-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-footer
   .artifacts-danger-btn:not(:disabled):active {
@@ -6700,15 +6583,13 @@
 }
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-category-confirm"].artifacts-danger-btn),
-    :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
+    :has([data-testid="artifacts-delete-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-footer
   .artifacts-danger-btn:focus-visible,
 [data-host="desktop"]
   .artifacts-modal:is(
-    :has([data-testid="artifacts-category-confirm"].artifacts-danger-btn),
-    :has([data-testid="artifacts-revoke-confirm"].artifacts-danger-btn)
+    :has([data-testid="artifacts-delete-confirm"].artifacts-danger-btn)
   )
   .artifacts-modal-footer
   .artifacts-secondary-btn:focus-visible {
@@ -6724,10 +6605,7 @@
    （PR #7 / `b7fc2c5`）。它与「Compact confirmation dialog」（:74-88，删除分类弹窗已落地）是**两个档**：
    表单档 560 宽 / 12-20 辅助文案，且明确「adds no button, file-picker, dashed-border treatment」。
 
-   作用域 = 三个表单弹窗共用一条 `:is()`：新建（`artifacts-new-dialog`）、分享（`artifacts-share-dialog`）、
-   新建/重命名分类（`artifacts-category-dialog` 且确认键是 `.artifacts-primary-btn`）。
-   第四个「删除分类分类弹窗」虽然也挂在 `artifacts-category-dialog` 上，但确认键是 `.artifacts-danger-btn`，
-   由上一条 `:has()` 圈走、走 compact confirmation 档，这里的 `:has(.artifacts-primary-btn)` 不含它。
+   作用域 = 两个表单弹窗共用一条 `:is()`：新建（`artifacts-new-dialog`）、分享（`artifacts-share-dialog`）。
 
    逐条落地（`:` 后为契约行号）：
    - 壳：560 + `max-width: calc(100vw - 32px)` · 24 内衬 · r12 `--cc-radius-lg` ·
@@ -6746,10 +6624,7 @@
 [data-host="desktop"]
   .artifacts-modal:is(
     [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"],
-    [data-testid="artifacts-category-dialog"]:has(
-      [data-testid="artifacts-category-confirm"].artifacts-primary-btn
-    )
+    [data-testid="artifacts-share-dialog"]
   ) {
   box-sizing: border-box;
   position: relative;
@@ -6768,16 +6643,6 @@
   color: var(--cc-text-primary, var(--vscode-foreground));
 }
 
-/* 单字段的分类弹窗（新建 / 重命名）：只有一颗输入框 + 一行提示，560 宽显得空；收到 compact 档的
-   440（1022 评论：「重命名弹窗尺寸太大了」→「新建分类弹窗也改」）。其余（r12 / 24 内衬 / 标题 16 /
-   控件 32 / 页脚 24）仍走上面表单档。
-   挑选的是 `<Modal size="compact">` 落下的 `data-size`，**不是** `aria-label`（= 弹窗标题文案）：
-   靠文案匹配时，标题一从「新建分类」改成「添加分类」，宽度就会静默漂回 560。删除确认共用同一个
-   `data-testid="artifacts-category-dialog"`，但它不传 size，所以仍走 560。 */
-[data-host="desktop"] .artifacts-modal[data-size="compact"] {
-  --cc-artifacts-form-dialog-width: 440px;
-}
-
 /* 「添加作品」类型选择：560 宽下两张卡各 ~250，7 条提示词逐行换行还装不下全文
    （设计师 2026-11-06 预览评论：「提示词展示不全，看看能不能调大」）。放宽到 800，
    两列各 ~370 可以完整展示；其余（24 内衬 / 标题 16 / 网格 8）仍走表单档。 */
@@ -6790,10 +6655,7 @@
 [data-host="desktop"]
   .artifacts-modal:is(
     [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"],
-    [data-testid="artifacts-category-dialog"]:has(
-      [data-testid="artifacts-category-confirm"].artifacts-primary-btn
-    )
+    [data-testid="artifacts-share-dialog"]
   )
   .artifacts-modal-header {
   padding: 0 28px 0 0;
@@ -6808,10 +6670,7 @@
 [data-host="desktop"]
   .artifacts-modal:is(
     [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"],
-    [data-testid="artifacts-category-dialog"]:has(
-      [data-testid="artifacts-category-confirm"].artifacts-primary-btn
-    )
+    [data-testid="artifacts-share-dialog"]
   )
   .artifacts-modal-body {
   padding: 20px 0 0;
@@ -6823,10 +6682,7 @@
 [data-host="desktop"]
   .artifacts-modal:is(
     [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"],
-    [data-testid="artifacts-category-dialog"]:has(
-      [data-testid="artifacts-category-confirm"].artifacts-primary-btn
-    )
+    [data-testid="artifacts-share-dialog"]
   )
   .artifacts-modal-body
   p {
@@ -6837,10 +6693,7 @@
 [data-host="desktop"]
   .artifacts-modal:is(
     [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"],
-    [data-testid="artifacts-category-dialog"]:has(
-      [data-testid="artifacts-category-confirm"].artifacts-primary-btn
-    )
+    [data-testid="artifacts-share-dialog"]
   )
   .artifacts-field {
   gap: 8px;
@@ -6853,10 +6706,7 @@
 [data-host="desktop"]
   .artifacts-modal:is(
     [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"],
-    [data-testid="artifacts-category-dialog"]:has(
-      [data-testid="artifacts-category-confirm"].artifacts-primary-btn
-    )
+    [data-testid="artifacts-share-dialog"]
   )
   .artifacts-form {
   gap: 16px;
@@ -6866,10 +6716,7 @@
 [data-host="desktop"]
   .artifacts-modal:is(
     [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"],
-    [data-testid="artifacts-category-dialog"]:has(
-      [data-testid="artifacts-category-confirm"].artifacts-primary-btn
-    )
+    [data-testid="artifacts-share-dialog"]
   )
   .artifacts-hint {
   font-size: var(--cc-font-size-sm, 12px);
@@ -6881,30 +6728,14 @@
 [data-host="desktop"]
   .artifacts-modal:is(
     [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"],
-    [data-testid="artifacts-category-dialog"]:has(
-      [data-testid="artifacts-category-confirm"].artifacts-primary-btn
-    )
+    [data-testid="artifacts-share-dialog"]
   )
   .artifacts-field
   + .artifacts-hint,
 [data-host="desktop"]
   .artifacts-modal:is(
     [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"],
-    [data-testid="artifacts-category-dialog"]:has(
-      [data-testid="artifacts-category-confirm"].artifacts-primary-btn
-    )
-  )
-  .artifacts-field-stack
-  + .artifacts-hint,
-[data-host="desktop"]
-  .artifacts-modal:is(
-    [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"],
-    [data-testid="artifacts-category-dialog"]:has(
-      [data-testid="artifacts-category-confirm"].artifacts-primary-btn
-    )
+    [data-testid="artifacts-share-dialog"]
   )
   .artifacts-fieldset
   + .artifacts-hint {
@@ -6915,10 +6746,7 @@
 [data-host="desktop"]
   .artifacts-modal:is(
     [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"],
-    [data-testid="artifacts-category-dialog"]:has(
-      [data-testid="artifacts-category-confirm"].artifacts-primary-btn
-    )
+    [data-testid="artifacts-share-dialog"]
   )
   .artifacts-template-grid {
   margin-top: 8px;
@@ -6927,10 +6755,7 @@
 [data-host="desktop"]
   .artifacts-modal:is(
     [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"],
-    [data-testid="artifacts-category-dialog"]:has(
-      [data-testid="artifacts-category-confirm"].artifacts-primary-btn
-    )
+    [data-testid="artifacts-share-dialog"]
   )
   .artifacts-template-name {
   font-size: var(--cc-font-size-md, 14px);
@@ -6940,10 +6765,7 @@
 [data-host="desktop"]
   .artifacts-modal:is(
     [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"],
-    [data-testid="artifacts-category-dialog"]:has(
-      [data-testid="artifacts-category-confirm"].artifacts-primary-btn
-    )
+    [data-testid="artifacts-share-dialog"]
   )
   .artifacts-template-desc {
   font-size: var(--cc-font-size-sm, 12px);
@@ -6956,10 +6778,7 @@
 [data-host="desktop"]
   .artifacts-modal:is(
     [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"],
-    [data-testid="artifacts-category-dialog"]:has(
-      [data-testid="artifacts-category-confirm"].artifacts-primary-btn
-    )
+    [data-testid="artifacts-share-dialog"]
   )
   .artifacts-share-title {
   font-size: var(--cc-font-size-md, 14px);
@@ -6970,10 +6789,7 @@
 [data-host="desktop"]
   .artifacts-modal:is(
     [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"],
-    [data-testid="artifacts-category-dialog"]:has(
-      [data-testid="artifacts-category-confirm"].artifacts-primary-btn
-    )
+    [data-testid="artifacts-share-dialog"]
   )
   .artifacts-fieldset
   legend {
@@ -6987,10 +6803,7 @@
 [data-host="desktop"]
   .artifacts-modal:is(
     [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"],
-    [data-testid="artifacts-category-dialog"]:has(
-      [data-testid="artifacts-category-confirm"].artifacts-primary-btn
-    )
+    [data-testid="artifacts-share-dialog"]
   )
   .artifacts-radio {
   gap: 8px;
@@ -7001,10 +6814,7 @@
 [data-host="desktop"]
   .artifacts-modal:is(
     [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"],
-    [data-testid="artifacts-category-dialog"]:has(
-      [data-testid="artifacts-category-confirm"].artifacts-primary-btn
-    )
+    [data-testid="artifacts-share-dialog"]
   )
   .artifacts-member-row {
   font-size: var(--cc-font-size-md, 14px);
@@ -7015,10 +6825,7 @@
 [data-host="desktop"]
   .artifacts-modal:is(
     [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"],
-    [data-testid="artifacts-category-dialog"]:has(
-      [data-testid="artifacts-category-confirm"].artifacts-primary-btn
-    )
+    [data-testid="artifacts-share-dialog"]
   )
   .artifacts-modal-footer {
   padding: 24px 0 0;
@@ -7031,10 +6838,7 @@
 [data-host="desktop"]
   .artifacts-modal:is(
     [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"],
-    [data-testid="artifacts-category-dialog"]:has(
-      [data-testid="artifacts-category-confirm"].artifacts-primary-btn
-    )
+    [data-testid="artifacts-share-dialog"]
   )
   .artifacts-modal-close {
   position: absolute;
@@ -7059,10 +6863,7 @@
 [data-host="desktop"]
   .artifacts-modal:is(
     [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"],
-    [data-testid="artifacts-category-dialog"]:has(
-      [data-testid="artifacts-category-confirm"].artifacts-primary-btn
-    )
+    [data-testid="artifacts-share-dialog"]
   )
   .artifacts-modal-close::before {
   content: "";
@@ -7080,10 +6881,7 @@
 [data-host="desktop"]
   .artifacts-modal:is(
     [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"],
-    [data-testid="artifacts-category-dialog"]:has(
-      [data-testid="artifacts-category-confirm"].artifacts-primary-btn
-    )
+    [data-testid="artifacts-share-dialog"]
   )
   .artifacts-modal-close:hover {
   background-color: var(--cc-fill-hover, #eef0f3);
@@ -7093,10 +6891,7 @@
 [data-host="desktop"][data-theme="dark"]
   .artifacts-modal:is(
     [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"],
-    [data-testid="artifacts-category-dialog"]:has(
-      [data-testid="artifacts-category-confirm"].artifacts-primary-btn
-    )
+    [data-testid="artifacts-share-dialog"]
   )
   .artifacts-modal-close:hover {
   background-color: rgba(255, 255, 255, 0.08);
@@ -7105,10 +6900,7 @@
 [data-host="desktop"]
   .artifacts-modal:is(
     [data-testid="artifacts-new-dialog"],
-    [data-testid="artifacts-share-dialog"],
-    [data-testid="artifacts-category-dialog"]:has(
-      [data-testid="artifacts-category-confirm"].artifacts-primary-btn
-    )
+    [data-testid="artifacts-share-dialog"]
   )
   .artifacts-modal-close:focus-visible {
   outline: 2px solid var(--cc-border-focus, #2f5edb);
@@ -7120,11 +6912,13 @@
      · references/common-components.md §Input fields →「Desktop form field colors and focus」
      · 同节「Desktop select trigger and menu composition」
    她是分两步点名的：先「读最新推送的 skill 优化表单样式，先优化设置页的看看效果」，
-   再对着 `div.desktop-sidebar-search-field` 说「可以继续优化这里的表单样式」。
+   再对着 `div.desktop-sidebar-search-field`（该 class 已随侧栏搜索框删除）说「可以继续
+   优化这里的表单样式」。
    所以这里只提供**共享的字段映射**（契约原话：Use a shared desktop form-field mapping），
    具体落到哪一族字段由各族自己的选择器决定 —— 当前两族：
      ① 设置页行内字段（`.settings-page` 下的文本 / 数字 / 多行 / 桌面自绘下拉触发器）
-     ② 侧栏「搜索会话」字段（`.desktop-sidebar-search-field`，写在 SidebarSessionSearch.css）
+     ② 侧栏「搜索会话」字段（`.desktop-sidebar-search-field`）—— 该字段与 SidebarSessionSearch.css
+        已随侧栏搜索框删除（搜索统一走 ⌘K 面板），这里只留历史参照
    不动的面：插件市场页（`.plugin-market-page`）、对话输入区、各类弹窗里的表单、
    原生 `select.settings-select`（插件端专属）、插件端（base 段零改动）。
    做法：契约要求「未命中的值就地作用域化、不要改全局 placeholder / border / fill 角色」，
@@ -8422,8 +8216,10 @@
   border-color: transparent;
   opacity: 1;
 }
-[data-host="desktop"][data-theme="dark"] .file-pane-edit-action--primary:disabled,
-[data-host="desktop"][data-theme="dark"] .file-pane-edit-action--primary:disabled:hover {
+[data-host="desktop"][data-theme="dark"]
+  .file-pane-edit-action--primary:disabled,
+[data-host="desktop"][data-theme="dark"]
+  .file-pane-edit-action--primary:disabled:hover {
   background: rgb(255 255 255 / 8%);
   color: rgb(255 255 255 / 45%);
 }

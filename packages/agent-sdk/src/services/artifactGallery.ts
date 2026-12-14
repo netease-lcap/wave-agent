@@ -2,7 +2,7 @@
  * 创作集（Artifacts 画廊）的账号级读写面。
  *
  * 桌面端「创作集」整页需要的东西全都落在这里：列表（含发布人与分享范围）、
- * 单个创作的分享状态、改分享、撤销发布、普通成员可用的成员检索、以及把预览
+ * 单个创作的分享状态、改分享、永久删除、普通成员可用的成员检索、以及把预览
  * 窗口里的文件发布成 artifact。宿主（desktop 主进程）不直连网络，它经 stdio
  * RPC 调用本模块（`packages/code/src/stdio/agentBridge.ts` 的 `artifact*` 分支），
  * 这样登录 token 的获取与刷新只留在 CLI 进程一处（同 `artifactList.ts`）。
@@ -283,7 +283,14 @@ export async function saveArtifactShare(input: {
   return { ok: true, data: { userIds } };
 }
 
-/** 撤销发布：删除该 slug 的发布记录，不动本地文件。 */
+/**
+ * 永久删除该 slug 的创作：服务端在一个事务里删掉它的全部版本、上传的资源与
+ * 分享记录，返回 204，之后一律 404，不可恢复；本地文件不受影响。
+ *
+ * 名字沿用 revokeArtifact（它是已发布的公共导出，改名会破坏调用方），但语义是
+ * 「删除」而不是「把发布撤下来」—— 界面上的按钮与文案必须按删除写，见
+ * docs/specs/desktop/desktop-artifacts.md「永久删除创作」。
+ */
 export async function revokeArtifact(
   slug: string,
 ): Promise<ArtifactGalleryResult<Record<string, never>>> {

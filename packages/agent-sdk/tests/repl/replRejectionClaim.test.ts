@@ -34,7 +34,14 @@ function makeHost(): ReplSandboxHost {
     consoleBuffer: () => "",
     consoleDropped: () => 0,
     running: () => [],
-    stepError: () => new Error("REPL script stopped: step budget exhausted"),
+    now: () => Date.now(),
+    // Same shape as the production host's text: which ceiling fired, and its limit.
+    budgetError: (kind, limit) =>
+      new Error(
+        kind === "steps"
+          ? `REPL script stopped: step budget ${limit} steps (loop iterations and calls) ran out`
+          : `REPL script stopped: wall clock ${limit} ms of one uninterrupted synchronous segment ran out`,
+      ),
   };
 }
 

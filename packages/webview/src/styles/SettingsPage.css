@@ -78,11 +78,9 @@
 
 /* 自身带 1px 边界的按钮 / 胶囊 / 单选卡：焦点色落在边框上（单圈、无空隙） */
 .settings-page .settings-row-btn:focus-visible,
-.settings-page .settings-scope-pill:focus-visible,
 .settings-page .settings-scope-option:focus-visible,
 .settings-page .settings-plugin-act:focus-visible,
 .plugin-market-page .settings-row-btn:focus-visible,
-.plugin-market-page .settings-scope-pill:focus-visible,
 .plugin-market-page .settings-scope-option:focus-visible,
 .plugin-market-page .settings-plugin-act:focus-visible {
   outline: none;
@@ -277,7 +275,7 @@
    ② 字重：600 → 500（`--cc-font-weight-medium`，var 带 500 fallback；与同页
       `.settings-section-heading h2` / `.settings-row-copy h3` 的 token 写法一致）。
    字号 20 / 行高 25 / 颜色（1 级 `--vscode-foreground`）/ 盒 712×25 均未动。
-   本条对所有使用 `.settings-page-header` 的设置视图（全局设置 / 个性化 / 项目设置 /
+   本条对所有使用 `.settings-page-header` 的设置视图（全局设置 / 记忆 / 项目设置 /
    插件市场 / 技能 / 子代理 / 钩子 / MCP 服务）统一生效。 */
 .settings-page-header h1 {
   color: var(--vscode-foreground);
@@ -370,6 +368,17 @@
   font-size: 12px;
   font-weight: var(--cc-font-weight-regular, 400);
   line-height: 20px;
+}
+
+/* 细化项缩进（spec desktop-keep-awake.md 故事 1）：总开关下面两行是它的细化项，
+   电池行再缩进一级挂在「工作时保持电脑唤醒」之下。只缩内容，行间分隔线仍贯通
+   整张卡片，避免看起来像另起一张卡。 */
+.settings-row-nested {
+  padding-left: 24px;
+}
+
+.settings-row-nested-deep {
+  padding-left: 48px;
 }
 
 .settings-row-copy {
@@ -582,7 +591,7 @@
    （浅色块只有 primary / primary-hover），故 fallback 必须写字面量 #111318
    （= skill tokens.css:20 的浅色 active 值），不能回落 hover 色——回落 hover
    会让浅色下的按压态与 hover 无差别（首版就是这么写的，实测按压仍是 #34383F）。
-   作用域为整个 .settings-save-btn 类（含全局设置 / MCP / 钩子 / 个性化 的「保存」），
+   作用域为整个 .settings-save-btn 类（含全局设置 / MCP / 钩子 / 记忆 的「保存」），
    如只想要弹窗内那一颗，说一声收窄。 */
 .settings-save-btn:active:not(:disabled) {
   background: var(--cc-action-primary-active, #111318);
@@ -1337,7 +1346,7 @@
 /* ── 桌面端：插件市场搜索框按侧栏「搜索会话」字段的形制重做 ────────────────────
    设计师 2026-11-16 两条评论：先点 `input.settings-text-input.settings-plugin-search`
    「优化搜索框样式和」，再点 `div.desktop-sidebar-search-field`「这里保持一致」。
-   参照物（侧栏字段，见 SidebarSessionSearch.css）实测：191×30 / r8 / 描边
+   参照物是那个侧栏字段（它已随侧栏搜索框删除，SidebarSessionSearch.css 一并删掉）实测：191×30 / r8 / 描边
    --cc-field-border / 底 --cc-field-bg / 0 8 内衬 / gap 6 / 放大镜 16×16 取
    --cc-text-secondary / 14·400 / 占位 --cc-field-placeholder / hover 只换描边
    --cc-field-border-hover / 聚焦 --cc-field-border-focus（1px，无外扩环）。
@@ -1402,7 +1411,7 @@
   opacity: 1;
 }
 
-/* 清空键改用自绘那颗（形态同 `.desktop-sidebar-search-clear` / 创作集 SearchField：
+/* 清空键改用自绘那颗（形态同已删掉的侧栏清空键 / 创作集 SearchField：
    16×16 命中盒 / 12×12 墨水 / 1.5 描边 / r4），并把浏览器原生 search 的 ✕ 与装饰关掉，
    免得两颗 ✕ 并排。 */
 [data-host="desktop"] .settings-plugin-search::-webkit-search-cancel-button,
@@ -1590,6 +1599,13 @@
 }
 
 .settings-plugin-desc {
+  /* 描述行（2026-12-10 定稿）：这一行只放描述本身。真实插件的 description 可能很长，
+     和「· 分隔的短元信息」挤同一行时点的位置不可控（长描述把作用域 / 已停用推到行尾
+     甚至换行）⇒ 短标记已上移到名称行做胶囊（.settings-plugin-scope / -off），此处
+     单行省略。 */
+  display: flex;
+  align-items: center;
+  min-width: 0;
   margin-top: 4px;
   color: var(--vscode-descriptionForeground);
   /* 设计师 0915 评论（点插件行描述）「这里属于描述，应该都是 12px」：描述归辅助档
@@ -1598,6 +1614,50 @@
      Monorepo / Performance Profiler）在 12px 下所需宽度更小，列表恢复全 1 行。 */
   font-size: 12px;
   line-height: 20px;
+}
+
+/* Tooltip 的容器默认 inline-flex + flex-shrink: 0：它不收缩，文本就永远量不到溢出
+   （省略号锁死、气泡判据恒为「没省略」）。这里让它成为描述行里可收缩的一格。 */
+.settings-plugin-desc .tooltip-container {
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+.settings-plugin-desc-text {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 作用域胶囊（spec 场景 8/21）：与版本号（.settings-plugin-version）**同形制**
+   ——同一类短元信息，同一套灰底 / r6 / 12·18 / 0 6px / 500。它是信息不是控件：
+   没有 hover 面、不随 hover 变色（悬浮只出工程归属气泡，见场景 22）。 */
+.settings-plugin-scope {
+  padding: 0 6px;
+  border-radius: 6px;
+  background: var(--cc-fill, var(--vscode-badge-background));
+  color: var(--cc-text-regular, var(--vscode-descriptionForeground));
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: default;
+}
+
+/* 「已停用」胶囊（spec ecosystem/plugin A-019）：与版本号 / 作用域**逐值同形制**
+   （灰底 + r6 + 12·18 + 0 6px + 500）。曾是中性描边，实测深色下描边 49 对行背景
+   31 只差一档、读不出「胶囊」而像一行灰字——正是「看起来像普通文本」的老毛病。
+   状态与信息的区别交给文字本身（已停用 / 项目 / 可更新），形态不必再分层。 */
+.settings-plugin-off {
+  padding: 0 6px;
+  border-radius: 6px;
+  background: var(--cc-fill, var(--vscode-badge-background));
+  color: var(--vscode-descriptionForeground);
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 500;
+  white-space: nowrap;
 }
 
 .settings-plugin-actions {
@@ -1610,8 +1670,9 @@
 /* 行操作胶囊的形制沿革：0915-D-02 把 999px / 32px 收到 8px / 28px；0915-F-02 又把
    「已安装」态从「编辑器测试绿当文字色」（浅色 1.51:1）改成 soft success 底 + regular
    文字。0917 起「已安装」按钮整体取消（spec 场景 8：该状态由作用域下拉本身表达），
-   soft success 那套样式（.settings-plugin-act.is-installed）随之删除，本族只剩
-   is-primary 一个变体（安装 / 更新）。 */
+   soft success 那套样式（.settings-plugin-act.is-installed）随之删除，本族按作用域
+   弹窗那三颗的分档组成：is-primary（安装 / 更新 = 主色实心）、is-secondary（停用 /
+   启用 = 次要描边）、is-danger（卸载 = 危险）。 */
 /* 插件行主操作按钮（安装 / 更新——「已安装」态自 0917 起不再有按钮，见 spec 场景 8）
    字重 600 → 500（设计师 0915 评论「检查按钮字重，和新建市场保持一致」，点名
    `button.settings-plugin-act.is-primary`「安装」）：同页「新建市场」是
@@ -1621,8 +1682,8 @@
    注：skill `theme/element-plus.css:61` 的 `.el-button` 基线是 `--cc-font-weight-regular`
    （400）；本页按钮历来走 medium（500），此处不据契约改档、只与「新建市场」对齐。
    字重变轻会收窄文字，但本族有 min-width（文案均 2 字），故宽度不变。
-   0922：min-width 88 → 68px，与同行作用域胶囊同步收窄（见下方 `.settings-scope-pill`
-   的 0922 评论；两控件逐值同宽）。字体族（本按钮此前落 UA 默认 Arial）在
+   0922：min-width 88 → 68px（当时与同行作用域胶囊逐值同宽；该胶囊已随「更换安装
+   作用域」一并移除）。字体族（本按钮此前落 UA 默认 Arial）在
    `host-desktop.css` 的 0922 桌面白名单里补 `font-family: inherit`——她要求「仅作用在
    桌面端」，故不写进本文件（base 改动会连同插件端一起变）。 */
 .settings-plugin-act {
@@ -1650,6 +1711,55 @@
   background: var(--vscode-button-hoverBackground);
 }
 
+/* 行内次要操作直接沿用「更换安装作用域」弹窗底部那三颗的分档 —— 设计师 0915 对
+   那一行按钮的定档：「卸载按钮放在最左边，按钮圆角统一 8px，字号 14px」+「层级只靠
+   填充区分」（见 .settings-modal-actions 的注释）：
+     · 停用 / 启用 = 「取消」那一档（Secondary outlined，.settings-row-btn）；
+     · 卸载 = 「卸载」那一档（Danger，.settings-row-btn-danger）；
+     · 安装 / 更新 = 「保存」那一档（Primary 实心，.settings-plugin-act.is-primary）。
+   这里只搬两档的**颜色语义**（描边 / 危险色 / hover 面直接读两档既有 token），
+   盒尺寸仍归本行的紧凑基线（14px / 28 / 与主操作同 min-width），所以观感与弹窗同族、
+   行内三颗仍逐像素对齐。不另立色值：改 token 就同时改了弹窗和本行。 */
+.settings-plugin-act.is-secondary {
+  color: var(--ccp-secondary-text, var(--vscode-foreground));
+  background: var(--ccp-secondary-bg, none);
+  border-color: var(
+    --ccp-secondary-border,
+    var(--vscode-panel-border, rgba(128, 128, 128, 0.35))
+  );
+}
+
+.settings-plugin-act.is-secondary:hover:not(:disabled) {
+  background: var(
+    --ccp-secondary-hover-bg,
+    var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, 0.15))
+  );
+}
+
+.settings-plugin-act.is-secondary:active:not(:disabled) {
+  background: var(
+    --ccp-secondary-active-bg,
+    var(--vscode-toolbar-activeBackground, rgba(128, 128, 128, 0.2))
+  );
+}
+
+.settings-plugin-act.is-danger {
+  color: var(--cc-color-danger, var(--vscode-errorForeground, #f48771));
+  background: none;
+  border-color: var(--cc-color-danger, var(--vscode-errorForeground, #f48771));
+}
+
+/* 托管锁定（spec A-026）：置灰按本行尺寸表达，描边留着、文字落到常态禁用语。
+   插件宿主另有 .settings-plugin-act:disabled 的专用禁用面（plugin-controls.css），
+   那条带宿前缀、特异性更高，会接管这里的底色。 */
+.settings-plugin-act.is-secondary:disabled,
+.settings-plugin-act.is-danger:disabled {
+  color: var(--vscode-disabledForeground, var(--vscode-descriptionForeground));
+  background: none;
+  border-color: var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
+  cursor: not-allowed;
+}
+
 /* 已安装插件的作用域按钮（显示当前作用域，点击更换）
    0915-D-02：999px → 8px（高度 28px 不变）
    设计师 0915 评论：「里面字号应该是 14px，字体颜色应该是最高级的，宽度和后面的
@@ -1667,28 +1777,6 @@
    同一条评论里的「字体检查」结论：本胶囊与同行按钮都落 UA 默认 Arial（`<button>` 不
    继承页面字体）→ 修在 `host-desktop.css` 的 0922 桌面白名单里，本文件不写 font-family
    （她要求「仅作用在桌面端」，base 改动会连同插件端一起变）。 */
-.settings-scope-pill {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-width: 68px;
-  height: 28px;
-  padding: 0 8px;
-  color: var(--cc-text-primary, var(--vscode-foreground));
-  background: transparent;
-  border: 1px solid var(--cc-settings-border);
-  border-radius: 8px;
-  font-size: 14px;
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.settings-scope-pill:hover {
-  color: var(--vscode-foreground);
-  border-color: var(--vscode-focusBorder);
-}
-
 /* ---- 设置页弹窗（添加插件市场 / 安装作用域；原型 .mask + .dialog）---- */
 
 .settings-modal-overlay {

@@ -1,5 +1,5 @@
 /**
- * 桌面设置页「个性化 → 自动记忆规则」的保存路径：用户改的开关与轮次必须真的离开
+ * 桌面设置页「记忆 → 自动记忆规则」的保存路径：用户改的开关与轮次必须真的离开
  * webview（#2115「自动记忆开关不生效」的 webview 侧守护）。
  *
  * 迁移自 `e2e/desktop-settings-auto-memory-save.e2e.ts`。#2115 的根因是
@@ -55,7 +55,7 @@ async function clickNavItem(label: string) {
   await userEvent.click(item!);
 }
 
-/** 侧栏账户卡「更多」→「设置」→ 左导航「个性化」。 */
+/** 侧栏账户卡「更多」→「设置」→ 左导航「记忆」。 */
 async function openPersonalization() {
   await expect
     .poll(() => isVisible('[data-testid="account-card-hotzone"]'))
@@ -64,7 +64,7 @@ async function openPersonalization() {
   await expect.poll(() => isVisible('[data-testid="more-menu"]')).toBe(true);
   await userEvent.click(screen.getByTestId("more-menu-settings"));
   await expect.poll(() => isVisible(".settings-page")).toBe(true);
-  await clickNavItem("个性化");
+  await clickNavItem("记忆");
   await expect
     .poll(() =>
       screen.queryAllByRole("heading", { name: "自动记忆规则" }).some((el) => {
@@ -119,7 +119,7 @@ const postedSinceOne = (
   command: string,
 ) => postedSince(vscode, mark, command)[0];
 
-describe("桌面设置页「个性化 → 自动记忆规则」保存路径", () => {
+describe("桌面设置页「记忆 → 自动记忆规则」保存路径", () => {
   it("关掉开关 + 改轮次：两个控件各自即时发出 updateConfiguration", async () => {
     await page.viewport(1280, 800);
     const vscode = boot({

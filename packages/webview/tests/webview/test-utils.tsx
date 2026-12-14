@@ -126,6 +126,24 @@ export function createMockVscode() {
 }
 
 /**
+ * 把转录档位显式钉成 `"verbose"`。
+ *
+ * 产品缺省已经是聚焦视图（`viewMode` 缺省 `"focus"`，见 spec ui/focus-view.md
+ * 场景 1）：一轮结束后过程块会被收进折叠卡，断言工具块、时间轴与几何的用例就
+ * 找不到它们了，所以这些用例要的是完整转录。聚焦那一档——**包括不写 `viewMode`
+ * 的缺省行为**——由 `focusView.test.tsx` 自己下发快照来摆，别在这里兜。
+ *
+ * 要在 `setInitialState` 之后调用：那条消息会整份替换 `configurationData`。
+ */
+export function pinVerboseTranscript() {
+  act(() => {
+    sendCommand("configurationResponse", {
+      configurationData: { viewMode: "verbose" },
+    });
+  });
+}
+
+/**
  * Render the ChatApp with a mock VS Code API
  */
 export function renderChatApp(vscode?: VsCodeApi) {
@@ -136,8 +154,36 @@ export function renderChatApp(vscode?: VsCodeApi) {
   // Default to authenticated so the message input is enabled and MessageList
   // (not the empty-state WelcomeView) renders for empty-state assertions.
   sendHostMessage(fixtures.authStatusResponse());
+  // 这套 helper 服务的用例断言的是**完整转录**里的工具块与几何，见
+  // `pinVerboseTranscript`。
+  pinVerboseTranscript();
   const user = userEvent.setup();
   return { ...result, vscode: mockVscode, user };
+}
+
+/**
+ * 在一轮对话里渲染：先落一条用户消息，让消息列表在场，再断言。
+ *
+ * 待确认卡住在消息流的**最后一行**（spec ui/confirm-ui.md「确认卡长在消息流
+ * 里」），而新对话页（尚无任何可见消息）整块换成欢迎页、根本不渲染 MessageList
+ * —— 先 `renderChatApp()` 再发 `showConfirmation` 会得到「卡无处可挂」。真实
+ * 链路上不会这样：有确认就意味着有一轮在跑，那一轮的用户消息已经在列表里了。
+ */
+export function renderChatAppInTurn(vscode?: VsCodeApi) {
+  const result = renderChatApp(vscode);
+  act(() => {
+    sendCommand("updateMessages", {
+      messages: [
+        {
+          id: "seed-user",
+          role: "user",
+          timestamp: "2025-01-01T00:00:00.000Z",
+          blocks: [{ type: "text", content: "帮我跑一下测试" }],
+        },
+      ],
+    });
+  });
+  return result;
 }
 
 /**

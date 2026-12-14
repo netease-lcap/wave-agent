@@ -16,11 +16,12 @@
  * is unchanged everywhere else.
  */
 import { afterEach, describe, expect, it } from "vitest";
-import { act, renderChatApp, screen, sendCommand } from "./test-utils";
+import { act, renderChatAppInTurn, screen, sendCommand } from "./test-utils";
 import {
   BASH_TOOL_NAME,
   EXIT_PLAN_MODE_TOOL_NAME,
 } from "wave-agent-sdk/constants";
+import { MockDataGenerator } from "../fixtures/mockData";
 
 const PLAN = "## 重构方案\n\n- 步骤一：抽 `src/a.ts`\n- 步骤二";
 
@@ -42,7 +43,7 @@ afterEach(() => {
 describe("the plan body on the remote-control Web page", () => {
   it("renders the plan full text inside the confirmation dialog", () => {
     window.waveRemotePage = true;
-    renderChatApp();
+    renderChatAppInTurn();
 
     showPlanConfirmation(PLAN);
 
@@ -55,7 +56,7 @@ describe("the plan body on the remote-control Web page", () => {
   });
 
   it("keeps the dialog compact in every other host, where the plan has its own carrier", () => {
-    renderChatApp();
+    renderChatAppInTurn();
 
     showPlanConfirmation(PLAN);
 
@@ -67,7 +68,7 @@ describe("the plan body on the remote-control Web page", () => {
 
   it("renders nothing for a plan that is empty or blank", () => {
     window.waveRemotePage = true;
-    renderChatApp();
+    renderChatAppInTurn();
 
     showPlanConfirmation("");
     expect(
@@ -85,11 +86,14 @@ describe("the plan body on the remote-control Web page", () => {
     // Cold start / reconnect replays the pending ExitPlanMode inside the
     // session snapshot — the page still has no other carrier for the plan.
     window.waveRemotePage = true;
-    renderChatApp();
+    renderChatAppInTurn();
 
     act(() => {
       sendCommand("setInitialState", {
-        messages: [],
+        // 卡住在消息流里：空转录只有欢迎页，没有列表可挂。
+        messages: [
+          MockDataGenerator.createUserMessage("出个方案", "seed-user"),
+        ],
         pendingConfirmations: [
           {
             confirmationId: "conf_plan_1",
@@ -108,7 +112,7 @@ describe("the plan body on the remote-control Web page", () => {
 
   it("gates on the tool, not on the presence of a plan body", () => {
     window.waveRemotePage = true;
-    renderChatApp();
+    renderChatAppInTurn();
 
     // A stray planContent on another tool's confirmation has no carrier here
     // either — the tool name is the only thing that says 「this is a plan」.

@@ -198,6 +198,24 @@ order: 90
 
 ---
 
+### 用户故事：git 未安装时给出可执行的提示（优先级：P1）
+
+作为在一台没装 git（或 PATH 里找不到 git）的机器上使用 Wave 的开发者，我希望 worktree 相关操作失败时看到的是「缺什么、怎么装、装完要不要重启」，而不是 `spawnSync git ENOENT` 这类进程级错误，以便我立刻知道下一步该做什么。
+
+**为什么是这个优先级**：全新机器、公司镜像机、只在 GUI 里用而没装过命令行工具的环境，git 缺失是常见开局；现状是把 spawn 失败原样抛到用户面前（`Failed to create worktree: spawnSync git ENOENT`），用户既读不出「没装 git」，也不知道装完要不要重启。对齐 Claude Code 的做法：不在每个调用点预检 git 是否存在，而是在执行 git 的那一层把「命令根本没起来」归一成一句可读文案。
+
+**独立测试**：把 git 从 PATH 移出（用一个不含 git 的 PATH 启动）后分别走 CLI `wave code -w my-feat`、会话内 `EnterWorktree` 工具、`ExitWorktree` 的删除路径与子代理 worktree 创建，验证四处失败文案是同一句「缺少 git + 该平台的安装办法 + 装完重启应用」，且不含 `ENOENT` / `spawnSync` 字样；把 git 放回 PATH 并重启后同样操作成功。
+
+**验收场景**：
+
+1. **假设**机器上没有 git（或 PATH 里找不到 git），**当**用户运行 `wave code -w my-feat`，**则**失败输出指出缺少 git，并给出该平台的安装办法与「安装后重启应用」，不出现 `ENOENT` / `spawnSync` 这类进程级措辞。
+2. **假设**同上，**当**AI 调用 `EnterWorktree` 工具，**则**折叠态那一行（`error`）给出同一句提示，不出现 `ENOENT`。
+3. **假设**同上，**当**子代理以 worktree 隔离启动，**则**失败原因同样归一为这句提示——创建侧的入口共用同一层文案，不做逐点特判。删除路径（`ExitWorktree`）不在同一要求内：它先按文件系统删目录，git 只剩 `worktree prune` 与 `branch -D` 两步收尾，失败只记日志、不向用户报错（目录已删掉时用户的结论仍是「删除成功」）。
+4. **假设**失败不是「git 起不来」而是 git 正常执行后报错（目录不是仓库、权限不足、路径被占用），**当**操作失败，**则**文案保持 git 自身的报错，不被归一覆盖——归一只针对「命令根本没起来」这一种情形。
+5. **假设**用户按提示装好 git 并重启应用，**当**再次执行同一操作，**则**正常创建 worktree；产品不做后台轮询、不自动重试，也不在启动时预检并弹窗。
+
+---
+
 ### 用户故事：WorktreeCreate Hook 接管 Worktree 创建（优先级：P2）
 
 作为在非 git 或自定义 VCS 环境中使用 Wave 的开发者，我希望配置 `WorktreeCreate` hook 后由 hook 脚本创建 worktree（wave 不再自行执行 `git worktree add`），以便 worktree 创建与外部资源初始化（如 MySQL schema、Redis 实例、docker compose 项目）在同一脚本中完成。
@@ -245,7 +263,7 @@ order: 90
 
 作为开发者，我希望在会话中手动执行 `git worktree remove` 删掉当前 worktree 目录后，会话的工作目录自动回退到主仓库，以便会话内需要 spawn 子进程的工具（Bash、Grep、后台任务）不会因 cwd 失效而全部 ENOENT 崩溃。
 
-**为什么是这个优先级**：手动 `git worktree remove` 绕过 wave 的退出流程（ExitWorktree 工具 / CLI 退出对话框 / stdio RPC），会话的 "Workdir" 仍指向已删除目录。Node `spawn()` 会先 chdir 到 `cwd`，cwd 不存在直接抛 ENOENT——Bash（`spawn /bin/bash ENOENT`）、Grep（`spawn rg ENOENT`）、后台任务全部失效，而 Read/Write/Glob 正常，会话直接残废。Claude Code 的处理是 Shell.ts 在 spawn 前对 cwd 做 `realpath()` 检查并回退到 originalCwd，但其 originalCwd 在 worktree 会话中期就是 worktree 路径本身，回退同样失败，只能给出"目录不存在，请重启"的干净报错；wave 的 `getOriginalWorkdir()` 稳定指向主仓库（进入 worktree 时不改写），可以真正自动回退，比 Claude Code 更彻底。
+**为什么是这个优先级**：手动 `git worktree remove` 绕过 wave 的退出流程（ExitWorktree 工具 / CLI 退出对话框 / stdio RPC），会话的 "Workdir" 仍指向已删除目录。Node `spawn()` 会先 chdir 到 `cwd`，cwd 不存在直接抛 ENOENT——Bash（`spawn /bin/bash ENOENT`）、Grep（`spawn rg ENOENT`）、后台任务全部失效，而 Read/Write/Glob 正常，会话直接残废。Claude Code 的处理是在 spawn 前对 cwd 做 `realpath()` 检查并回退到 originalCwd，但其 originalCwd 在 worktree 会话中期就是 worktree 路径本身，回退同样失败，只能给出"目录不存在，请重启"的干净报错；wave 的 `getOriginalWorkdir()` 稳定指向主仓库（进入 worktree 时不改写），可以真正自动回退，比 Claude Code 更彻底。
 
 **独立测试**：进入 EnterWorktree 会话，在会话内用 Bash 执行 `git worktree remove --force <name>` 删除当前 worktree 目录，再执行任意 Bash/Grep 命令，验证命令正常执行、工作目录已回退到主仓库、工具结果包含回退提示；再调用 ExitWorktree，验证返回无操作消息（不报错）。
 
@@ -337,6 +355,7 @@ order: 90
 
 ### 边界情况
 
+- **机器上没有 git 时会发生什么？** 操作失败并给出一句「缺少 git + 该平台的安装办法 + 装完重启应用」的提示（见「git 未安装时给出可执行的提示」故事）；不预检、不轮询、不自动重试。
 - **当 worktree 目录已存在时会发生什么？** 系统应该报错或询问是否重用。
 - **系统如何处理 worktree 创建期间的 git 错误？** 应显示清晰的错误消息并优雅退出。
 - **如果用户不在 git 仓库中怎么办？** 未配置 `WorktreeCreate` hook 时 `-w` 标志应失败并显示错误消息；配置了 hook 时由 hook 创建（hook-based），`-w` 正常工作。
@@ -344,11 +363,12 @@ order: 90
 - **当 stdio RPC 传入的 git-based worktree 路径为符号链接或逃逸 repo root 时会发生什么？** 删除被拒绝并返回 RPC 错误，hook 不触发；hook-based worktree 跳过该 containment 校验（hook 拥有路径）。
 - **当 worktree 内 checkout 了别的分支时删除会发生什么？** 只删除该 worktree 自己的临时分支 `worktree-<name>`，checkout 的那条分支与它的提交保留（对齐 Claude Code）；hook-based worktree 的删除由 hook 脚本自行决定。
 - **当用户在会话内手动 `git worktree remove` 删除当前 worktree 目录时会发生什么？** 会话工作目录在下一次工具调用时自动回退到主仓库（原始 cwd），spawn 工具恢复可用，工具结果包含一次性回退提示；WorktreeRemove hook 不补触发（与 Claude Code 一致；该场景针对 git-based worktree，hook-based worktree 由 hook 负责删除、不存在 wave 侧的 git 移除）。
+- **派生（Fork / `/branch`）与 worktree 的关系？** 派生不继承源会话的 worktree 归属：能同时持有两条会话的宿主（桌面端、daemon）为新会话另建一棵树，只有一条会话槽位的宿主沿用原树（判据与取舍见 `commands/branch-command.md`）。配置了 `WorktreeCreate` hook 的仓库不给派生建树——hook 只在人新建的会话里创建 worktree，派生被拒绝并说明原因（对齐 Claude Code）。
 - **当后台清理撞上另一个进程正在用的临时 worktree 时会发生什么？** 由 mtime 与「工作区干净 + 无未推送提交」两道闸门兜住：正在被使用的 worktree 要么最近有改动，要么里面有内容，不会被判为陈旧。
 
 ## 假设
 
-- 系统已安装 `git` 并可在环境的 PATH 中访问。
+- 除「git 未安装时给出可执行的提示」故事外，其余故事均假定系统已安装 `git` 并可在环境的 PATH 中访问。
 - 使用 `-w` 时当前工作目录是 git 仓库。
 - 自动生成的名称遵循 `generateRandomName` 工具的 `adjective-adjective-noun` 模式。
 - 对 git-based worktree，"Remove worktree"意味着执行 `git worktree remove --force` 并删除该 worktree 自己的临时分支（`git branch -D worktree-<name>`），以确保即使存在更改或分支未合并也能清理；worktree 内 checkout 的其它分支不在删除范围内；对 hook-based worktree 则由 `WorktreeRemove` hook 接管删除。

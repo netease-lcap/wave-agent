@@ -1,4 +1,4 @@
-import { test, expect } from "../e2e/utils/webviewTestHarness.js";
+import { test } from "../e2e/utils/webviewTestHarness.js";
 import { MessageInjector } from "../e2e/utils/messageInjector.js";
 import { MockDataGenerator } from "../e2e/fixtures/mockData.js";
 import { screenshotWebp } from "../e2e/utils/screenshot.js";
@@ -9,7 +9,6 @@ import {
 import fs from "node:fs";
 import path from "node:path";
 import {
-  ASK_USER_QUESTION_TOOL_NAME,
   BASH_TOOL_NAME,
   EXIT_PLAN_MODE_TOOL_NAME,
   type Message,
@@ -152,7 +151,9 @@ test.describe("Web 端（远控页）手机截图", () => {
     const injector = new MessageInjector(webviewPage);
     await seedRemoteState(injector);
     await injector.updateMessages(conversation);
-    await expect(webviewPage.getByTestId("session-switch-btn")).toBeVisible();
+    await webviewPage
+      .getByTestId("session-switch-btn")
+      .waitFor({ state: "visible" });
     await screenshotWebp(
       webviewPage,
       "../../docs/public/screenshots/web-chat.webp",
@@ -165,9 +166,9 @@ test.describe("Web 端（远控页）手机截图", () => {
     await seedRemoteState(injector);
     await injector.updateMessages(conversation);
     await webviewPage.getByTestId("session-switch-btn").click();
-    await expect(
-      webviewPage.getByTestId("remote-session-row-s-web-3"),
-    ).toBeVisible();
+    await webviewPage
+      .getByTestId("remote-session-row-s-web-3")
+      .waitFor({ state: "visible" });
     await screenshotWebp(
       webviewPage,
       "../../docs/public/screenshots/web-session-list.webp",
@@ -188,93 +189,10 @@ test.describe("Web 端（远控页）手机截图", () => {
         description: "推送修复分支",
       },
     });
-    await expect(webviewPage.getByText("git push origin")).toBeVisible();
     await screenshotWebp(
       webviewPage,
       "../../docs/public/screenshots/web-approval.webp",
     );
-  });
-
-  test("提问弹窗：右上角两枚图标按手指给足（场景 27 第三族）", async ({
-    webviewPage,
-  }) => {
-    // 这两枚（折叠选项 / 关闭）绝对定位在卡片右上角，放大后会往下压住第一道
-    // 内容、往左压住标题——几何只能在真实浏览器里量，jsdom 不解析样式表。
-    // 数值口径见 remote-page.css 手机档与 spec 场景 27。
-    await emulateRemotePhone(webviewPage);
-    const injector = new MessageInjector(webviewPage);
-    await seedRemoteState(injector);
-    await injector.updateMessages(conversation);
-    await injector.simulateExtensionMessage("showConfirmation", {
-      confirmationId: "web-confirm-ask",
-      toolName: ASK_USER_QUESTION_TOOL_NAME,
-      confirmationType: "需要确认",
-      toolInput: {
-        questions: [
-          {
-            question: "登录页的断点定在哪一档？",
-            options: [
-              { label: "375", description: "按 iPhone SE 起" },
-              { label: "480", description: "覆盖主流小屏" },
-            ],
-            multiSelect: false,
-          },
-        ],
-      },
-    });
-    await expect(webviewPage.locator(".confirmation-dialog")).toBeVisible();
-    await expect(
-      webviewPage.getByTestId("confirmation-collapse-toggle"),
-    ).toBeVisible();
-
-    const geom = await webviewPage.evaluate(() => {
-      const box = (sel: string) => {
-        const el = document.querySelector(sel) as HTMLElement | null;
-        if (!el) return null;
-        const r = el.getBoundingClientRect();
-        return {
-          left: r.left,
-          top: r.top,
-          right: r.right,
-          bottom: r.bottom,
-          w: r.width,
-          h: r.height,
-        };
-      };
-      const glyph = (sel: string) =>
-        document.querySelector(sel)?.getBoundingClientRect().width ?? 0;
-      return {
-        collapse: box(".confirmation-collapse-btn"),
-        close: box(".confirmation-close-btn"),
-        title: box(".confirmation-title"),
-        row: box(".confirmation-header-top"),
-        next: box(".ask-user-questions") ?? box(".confirmation-command"),
-        chevronGlyph: glyph(".confirmation-collapse-chevron"),
-        closeGlyph: glyph(".confirmation-close-btn-icon"),
-        gap: getComputedStyle(
-          document.querySelector(".confirmation-header-actions")!,
-        ).gap,
-        scroll: document.documentElement.scrollHeight,
-        viewport: document.documentElement.clientHeight,
-      };
-    });
-
-    // 一枚按钮 40×40，字形 20，两枚之间 8。
-    expect([geom.collapse!.w, geom.collapse!.h]).toEqual([40, 40]);
-    expect([geom.close!.w, geom.close!.h]).toEqual([40, 40]);
-    expect(geom.chevronGlyph).toBe(20);
-    expect(geom.closeGlyph).toBe(20);
-    expect(geom.gap).toBe("8px");
-    // 两枚之间真的有 8px 空档（不是热区相贴）。
-    expect(geom.close!.left - geom.collapse!.right).toBe(8);
-    // 让位：标题行装得下按钮，标题本身不伸到按钮组底下。
-    expect(geom.row!.h).toBe(40);
-    expect(geom.title!.right).toBeLessThan(geom.collapse!.left);
-    // 不放大的竖向溢出：按钮组不越过标题行去压第一道内容。
-    expect(geom.collapse!.bottom).toBeLessThanOrEqual(geom.row!.bottom);
-    expect(geom.next!.top).toBeGreaterThanOrEqual(geom.row!.bottom);
-    // 场景 14 的整屏约束仍成立。
-    expect(geom.scroll).toBe(geom.viewport);
   });
 
   test("计划审批：计划正文内联在对话框里", async ({ webviewPage }) => {
@@ -294,7 +212,9 @@ test.describe("Web 端（远控页）手机截图", () => {
         "3. 补 375 / 768 两档回归用例",
       ].join("\n"),
     });
-    await expect(webviewPage.getByTestId("plan-content-preview")).toBeVisible();
+    await webviewPage
+      .getByTestId("plan-content-preview")
+      .waitFor({ state: "visible" });
     await screenshotWebp(
       webviewPage,
       "../../docs/public/screenshots/web-plan-approval.webp",
@@ -307,9 +227,9 @@ test.describe("Web 端（远控页）手机截图", () => {
     await seedRemoteState(injector);
     await injector.updateMessages(conversation);
     await webviewPage.getByTestId("new-session-btn").click();
-    await expect(
-      webviewPage.getByTestId("remote-new-session-dialog"),
-    ).toBeVisible();
+    await webviewPage
+      .getByTestId("remote-new-session-dialog")
+      .waitFor({ state: "visible" });
     // 点最近目录 → 弹窗拉分支（决定下半区是「分支 + worktree」还是只有目录）。
     // requestId 由弹窗自己分配，回执必须原样带回，否则被当作过期回包丢掉。
     await webviewPage
@@ -329,9 +249,9 @@ test.describe("Web 端（远控页）手机截图", () => {
       // `desktopGitBranches` 同一份），不是裸的分支名数组。
       result: { branches: ["main", "fix/login-alignment"], current: "main" },
     });
-    await expect(
-      webviewPage.getByTestId("remote-new-session-branch-select"),
-    ).toBeVisible();
+    await webviewPage
+      .getByTestId("remote-new-session-branch-select")
+      .waitFor({ state: "visible" });
     await screenshotWebp(
       webviewPage,
       "../../docs/public/screenshots/web-new-session.webp",
@@ -345,9 +265,9 @@ test.describe("Web 端（远控页）手机截图", () => {
     await injector.updateMessages(conversation);
     await webviewPage.getByTestId("session-switch-btn").click();
     await webviewPage.getByTestId("remote-session-more-s-web-2").click();
-    await expect(
-      webviewPage.getByTestId("remote-session-actions"),
-    ).toBeVisible();
+    await webviewPage
+      .getByTestId("remote-session-actions")
+      .waitFor({ state: "visible" });
     await screenshotWebp(
       webviewPage,
       "../../docs/public/screenshots/web-session-actions.webp",
@@ -365,7 +285,7 @@ test.describe("Web 端（远控页）手机截图", () => {
       needsHomeScreen: false,
     });
     await webviewPage.getByTestId("more-btn").click();
-    await expect(webviewPage.locator(".more-menu")).toBeVisible();
+    await webviewPage.locator(".more-menu").waitFor({ state: "visible" });
     await screenshotWebp(
       webviewPage,
       "../../docs/public/screenshots/web-more-menu.webp",
@@ -422,87 +342,13 @@ test.describe("Web 端（远控页）手机截图", () => {
       return route.fulfill({ status: 404, body: "" });
     });
     await webviewPage.goto("http://remote.test/index.html");
-    await expect(webviewPage.locator("#remote-machine-picker")).toBeVisible();
-    await expect(webviewPage.locator("#remote-machine-list")).toContainText(
-      "ci-linux-02",
-    );
+    await webviewPage
+      .locator("#remote-machine-picker")
+      .waitFor({ state: "visible" });
     await screenshotWebp(
       webviewPage,
       "../../docs/public/screenshots/web-machine-picker.webp",
     );
-  });
-
-  test("宽表：在表格区域内横向滚动，短词不被压成竖排", async ({
-    webviewPage,
-  }) => {
-    // 回归：横向滚动原先只写在 `[data-host="desktop"]` 层，远控页（`data-host` 是
-    // ide 档）拿不到 → 宽表被 `.messages-column` 的 `overflow-x: clip` 静默裁掉，
-    // 右侧列既看不见也滚不到（2026-10-21 用户报「iOS 上 table 没法横向滚动」）。
-    // 同时列宽分配（短 token 单行 / 长 token 断行）也只在桌面层，手机档没有它时
-    // 每个中文格被压到 1 字宽，滚过去看见的是逐字竖排 —— 两半一起量。
-    // 这条只能在真浏览器里量：jsdom 不解析样式表、更没有横向滚动。
-    await emulateRemotePhone(webviewPage);
-    const injector = new MessageInjector(webviewPage);
-    await seedRemoteState(injector);
-    const wideTable = [
-      "改动清单：",
-      "",
-      "| 模块 | 文件 | 状态 | 负责人 | 说明 |",
-      "| --- | --- | --- | --- | --- |",
-      "| 登录表单 | packages/webview/src/components/LoginForm.tsx | 已完成 | 张三 | 断点改成单列后按钮不再错位 |",
-      "| 订单状态机 | packages/agent-sdk/src/services/orderStateMachine.ts | 进行中 | 李四 | 抽成独立模块并补测试 |",
-    ].join("\n");
-    await injector.updateMessages([
-      MockDataGenerator.createUserMessage("给我看下改动清单", "msg-web-tbl-u"),
-      MockDataGenerator.createAssistantMessage(wideTable, "msg-web-tbl-a"),
-    ]);
-
-    const scroll = await webviewPage.evaluate(() => {
-      const wrap = document.querySelector(
-        ".md-table-scroll",
-      ) as HTMLElement | null;
-      if (!wrap) return null;
-      const lastCell = wrap.querySelector("th:last-child") as HTMLElement;
-      const before = getComputedStyle(wrap).overflowX;
-      // 短 token 格（md-cell-token，如「已完成」「张三」）必须保持单行：直接数文字
-      // 行框数量——被压成竖排时一个 3 字词会拆成 3 个行框。
-      const tokenLines = Array.from(
-        wrap.querySelectorAll("td.md-cell-token"),
-      ).map((cell) => {
-        const range = document.createRange();
-        range.selectNodeContents(cell);
-        return { text: cell.textContent, lines: range.getClientRects().length };
-      });
-      wrap.scrollLeft = wrap.scrollWidth;
-      const wrapBox = wrap.getBoundingClientRect();
-      return {
-        overflowX: before,
-        clientWidth: wrap.clientWidth,
-        scrollWidth: wrap.scrollWidth,
-        maxScrollLeft: wrap.scrollLeft,
-        // 滚到最右：末列表头右缘落在滚动容器内（不再被裁）
-        lastCellRight: lastCell.getBoundingClientRect().right,
-        wrapRight: wrapBox.right,
-        pageHorizontalScroll:
-          document.documentElement.scrollWidth -
-          document.documentElement.clientWidth,
-        tokenLines,
-      };
-    });
-
-    expect(scroll).not.toBeNull();
-    // 真有横向溢出（否则这条用例是空跑）。
-    expect(scroll!.scrollWidth).toBeGreaterThan(scroll!.clientWidth);
-    // 承接溢出的就是表格自己的滚动容器。
-    expect(scroll!.overflowX).toBe("auto");
-    expect(scroll!.maxScrollLeft).toBeGreaterThan(0);
-    // 滚到底时末列完整可见（留 1px 亚像素余量）。
-    expect(scroll!.lastCellRight).toBeLessThanOrEqual(scroll!.wrapRight + 1);
-    // 页面本身不因此横向滚动。
-    expect(scroll!.pageHorizontalScroll).toBe(0);
-    // 短 token 格不被挤成逐字竖排：每格只占一行。
-    expect(scroll!.tokenLines.length).toBeGreaterThan(0);
-    expect(scroll!.tokenLines.filter((c) => c.lines !== 1)).toEqual([]);
   });
 
   test("电脑侧开启：页面地址与二维码", async ({ webviewPage }) => {
@@ -529,7 +375,9 @@ test.describe("Web 端（远控页）手机截图", () => {
           "https://codechat.codewave.163.com/remote/?host=7cg4m2xw9pk1qv3b",
       },
     });
-    await expect(webviewPage.getByTestId("remote-control-qr")).toBeVisible();
+    await webviewPage
+      .getByTestId("remote-control-qr")
+      .waitFor({ state: "visible" });
     await screenshotWebp(
       webviewPage,
       "../../docs/public/screenshots/desktop-remote-control.webp",

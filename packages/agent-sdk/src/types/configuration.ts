@@ -89,11 +89,12 @@ export interface SandboxConfiguration {
 }
 
 /**
- * 视图档位（settings.json 顶层 `viewMode`）：`focus` 是聚焦视图，`default` 是
- * 完整转录。`verbose` 只为兼容 CC 写的配置文件而接受，我们不做那一档，解析链
- * 按 `focus` / 非 `focus` 二分（见 utils/userSettings.ts 的 `asViewMode`）。
+ * 视图档位（settings.json 顶层 `viewMode`）：`focus` 是聚焦视图，`verbose` 是
+ * 完整转录，只有这两档。读入时只认这两个值，其余一律当作「没设置」，而**没设置
+ * 就是聚焦视图**（见 utils/userSettings.ts 的 `asViewMode` 与 constants/viewMode.ts
+ * 的 `isFocusViewMode`：判定按「是不是显式 `verbose`」，不是 `=== "focus"`）。
  */
-export type ViewMode = "default" | "verbose" | "focus";
+export type ViewMode = "focus" | "verbose";
 
 /**
  * Root configuration structure for all Wave Agent settings including hooks and environment variables
@@ -124,7 +125,14 @@ export interface WaveConfiguration {
      */
     additionalDirectories?: string[];
   };
-  /** New field for scoped plugin management */
+  /**
+   * 插件启用记录（true 装载、false 不装载）。**本地三层与托管层同一个键、同一个
+   * 值域**——托管层照旧用它表达「组织把这个开关定成了什么」，所以旧客户端、旧缓存、
+   * 管理员照抄本地 settings.json 的布尔都能原样生效。组织的「安装策略」（钉死 /
+   * 自动装 / 可选 / 禁止）走另一条通道 {@link RemoteManagedSettings.pluginInstallPreferences}，
+   * 不改这个键的值域（对齐 Claude Code：settings 里的 enabledPlugins 恒为布尔，
+   * 四档 `installation_preference` 在另一份清单里）。
+   */
   enabledPlugins?: Record<string, boolean>;
   /** Preferred language for agent communication */
   language?: string;
@@ -188,21 +196,21 @@ export interface WaveConfiguration {
    * Whether the seven core tools (`Read` / `Glob` / `Grep` / `Bash` /
    * `PowerShell` / `Write` / `Edit`) are pooled into the REPL as well, instead of
    * being declared directly. Unset follows the code default constant
-   * (REPL_CORE_TOOLS_DEFAULT_ENABLED = off), and it has no effect while
+   * (REPL_CORE_TOOLS_DEFAULT_ENABLED = on), and it has no effect while
    * `enableRepl` is off — the master switch decides whether a pool exists at all.
    */
   enableReplCoreTools?: boolean;
   /**
    * Default transcript view mode on startup — `"focus"` folds the process
-   * between assistant text blocks into one line each, unset (or
-   * `"default"`) shows the full transcript.
+   * between assistant text blocks into one line each, `"verbose"` shows the
+   * full transcript, and unset follows `"focus"` (the default).
    *
    * This is the **persistent default**; the `/focus` command writes a
    * session-scoped overlay that is not persisted (same two layers as Claude
    * Code, whose settings key reads "Default transcript view mode on
-   * startup"). `"verbose"` is accepted for compatibility with a settings file
-   * written by CC and reads as non-focus. Any other value reads as unset (see
-   * `asViewMode` in utils/userSettings.ts).
+   * startup"). Only `"focus"` / `"verbose"` are recognized; any other value
+   * reads as unset, i.e. `"focus"` (see `asViewMode` in utils/userSettings.ts
+   * and `isFocusViewMode` in constants/viewMode.ts).
    */
   viewMode?: ViewMode;
   /**
@@ -324,14 +332,14 @@ export interface UserPreferenceSettings {
   /**
    * 是否把七个核心工具（`Read` / `Glob` / `Grep` / `Bash` / `PowerShell` /
    * `Write` / `Edit`）收进 REPL（settings.json 顶层 `enableReplCoreTools`，
-   * 缺省为**关**）。总开关 `enableRepl` 不进设置页——它默认开、回退只走服务端
+   * 缺省为**开**）。总开关 `enableRepl` 不进设置页——它默认开、回退只走服务端
    * 下发或手改配置，所以这一行不因 `enableRepl: false` 置灰（spec
    * core/repl-tool.md 边界说明「设置页只露二级开关」）。
    */
   enableReplCoreTools?: boolean;
   /**
-   * 默认视图（settings.json 顶层 `viewMode`，缺省 `"default"`）：`"focus"` 即
-   * 聚焦视图。这是**持久默认**——`/focus` 命令改的是会话级覆盖、不落盘（见
+   * 默认视图（settings.json 顶层 `viewMode`，缺省 `"focus"`）：`"verbose"` 才是
+   * 完整转录。这是**持久默认**——`/focus` 命令改的是会话级覆盖、不落盘（见
    * spec ui/focus-view.md 场景 1）。旧 `localStorage` 键 `wave.chat.focusView`
    * 不迁移，升级后静默回落本键（spec core/agent-config.md 边界说明
    * 「聚焦视图开关的落点」）。
@@ -454,22 +462,56 @@ interface Logger {
   debug: (...args: unknown[]) => void;
 }
 
+/**
+ * 托管层（服务端下发）对单个插件的**安装策略**。与 `enabledPlugins` 的布尔开关分开：
+ * 那个键回答「现在开还是关」，这份清单回答「组织允不允许你动它」，所以值域用四档
+ * 枚举（形状对齐 Claude Code 的 `installation_preference`）：
+ *
+ * - `required`：强制启用——成员不能停用、不能卸载；
+ * - `auto_install`：随登录自动装好并默认启用，**成员可以自行停用**；
+ * - `available`：组织只把它标为可选，不自动装，成员自己决定；
+ * - `not_available`：组织禁止使用——不自动装、不加载，也不出现在插件市场列表里。
+ */
+export type PluginInstallPreference =
+  | "required"
+  | "auto_install"
+  | "available"
+  | "not_available";
+
+/** 托管层的安装策略清单：键为 `<插件名>@<市场名>`，值见 {@link PluginInstallPreference}。 */
+export type ManagedPluginPreferences = Record<string, PluginInstallPreference>;
+
+/**
+ * 服务端托管配置的形状：与本地 {@link WaveConfiguration} 同构，另加一条**只有托管层
+ * 才有**的通道 `pluginInstallPreferences`。
+ *
+ * 为什么不改 `enabledPlugins` 的值域去承载四档：那个键在旧客户端里按布尔校验，一旦
+ * 下发字符串，旧客户端会判「托管配置非法」并**整份丢弃**（env / models / permissions
+ * / hooks 一起失效）。同一个键、同一个值域，新旧客户端才都读得懂；认不出新键的旧
+ * 客户端直接忽略它，只是没有四档能力（对齐 Claude Code 的分通道做法：settings 里的
+ * `enabledPlugins` 恒为布尔，四档 `installation_preference` 在另一份清单里）。
+ */
+export type RemoteManagedSettings = WaveConfiguration & {
+  /** 安装策略（四档）。缺省 = 组织没有额外策略，一切照 `enabledPlugins` 与本机记录来。 */
+  pluginInstallPreferences?: ManagedPluginPreferences;
+};
+
 export interface RemoteSettingsResponse {
   uuid: string;
   checksum: string;
-  settings: WaveConfiguration;
+  settings: RemoteManagedSettings;
 }
 
 export interface RemoteSettingsCache {
   uuid: string;
   checksum: string;
-  settings: WaveConfiguration;
+  settings: RemoteManagedSettings;
   fetchedAt: string;
 }
 
 export interface RemoteSettingsFetchResult {
   success: boolean;
-  settings?: WaveConfiguration | null;
+  settings?: RemoteManagedSettings | null;
   checksum?: string;
   error?: string;
   notConfigured?: boolean;

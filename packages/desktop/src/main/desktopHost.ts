@@ -14,6 +14,7 @@ import {
   shell,
   nativeTheme,
   powerMonitor,
+  powerSaveBlocker,
   type BrowserWindow,
 } from "electron";
 import * as fs from "fs";
@@ -86,8 +87,8 @@ import {
   ConfigStore,
   NOTIFICATION_CHANNELS,
   isNotificationLevelFor,
-  type ArtifactCategoryRecord,
   type DesktopConfigData,
+  type KeepAwakeSettings,
   type SessionIndexEntry,
   type ThemeSource,
   type UpdateChannel,
@@ -164,6 +165,7 @@ import { type ChildProcess } from "child_process";
 import { execFileAsyncHidden } from "wave-agent-sdk/host";
 
 import { hostLog } from "./hostLog";
+import { KeepAwakeService, type KeptAwakeNotice } from "./keepAwake";
 import { type SessionMessageStat, type MessageStats } from "./memorySampler";
 import {
   NotificationService,
@@ -189,17 +191,17 @@ import {
   type RunResult,
   type ScheduledTaskInput,
 } from "./scheduledTasks/scheduler";
-import { PortForwardManager, type AuthCallbackForward } from "./portForward";
+import {
+  PortForwardManager,
+  mcpAuthorizationCallbackPort,
+  type AuthCallbackForward,
+} from "./portForward";
 import { HtmlPreviewServer } from "./htmlPreviewServer";
 import { AutoUpdaterService } from "./updateAutoUpdater";
 import { normalizeReleaseNotes, type ReleaseNoteEntry } from "./releaseNotes";
 import { usageFromQuotaHeaders } from "./accountUsage";
 import { parseVersion, compareVersions } from "./version";
 import { HOST_CHANNEL } from "./channels";
-import {
-  searchSessionContents,
-  selectLocalSessionIds,
-} from "./sessionContentSearch";
 import type { PanelKind } from "./menu";
 
 /**
@@ -215,8 +217,7 @@ type PluginMutationMethod =
   | "enablePlugin"
   | "disablePlugin"
   | "uninstallPlugin"
-  | "updatePlugin"
-  | "setPluginScope";
+  | "updatePlugin";
 type MarketplaceMutationMethod = "addMarketplace" | "removeMarketplace";
 
 interface PendingConfirmation {
@@ -311,10 +312,8 @@ const DEEP_LINK_DEDUPE_MS = 3_000;
  * How long a workspace-diff reply may be reused for the same
  * (host, workdir, commit, scope).
  *
- * The diff panel is the only asker — the turn-changes bar in the transcript
- * opens that same panel and points it at one file rather than asking for a diff
- * of its own — and switching back and forth asks again for a workspace that has
- * not changed. The answer costs one CLI RPC plus
+ * Switching back and forth asks again for a workspace that has not changed.
+ * The answer costs one CLI RPC plus
  * a dozen `git` processes wherever the session runs (1.3–1.4 s measured in this
  * repo, ~170 ms per git invocation), so the reply is memoised in the host and
  * dropped at turn boundaries, which is where the worktree actually goes dirty.
@@ -574,6 +573,18 @@ export class DesktopHost {
   private disposed = false;
   private readonly onSystemResume = () => {
     this.lastResumeAt = Date.now();
+    // 睡眠会打断保活的连续性：按当前电源与设置重判（spec desktop-keep-awake
+    // 故事 3 场景 5）。
+    this.keepAwake.noteSystemResumed();
+  };
+
+  private readonly onSystemSuspend = () => {
+    // 这一次保活期间系统睡过了——结束后不弹「刚才为你保持了」（故事 4 场景 2）。
+    this.keepAwake.noteSystemSuspended();
+  };
+
+  private readonly onPowerSourceChange = () => {
+    this.keepAwake.refresh();
   };
 
   // agent pool (multi-session parallel): `${host}\u0000${sessionId}` → live
@@ -692,11 +703,6 @@ export class DesktopHost {
       folderMissing?: boolean;
     }>;
   }> = [];
-  /**
-   * 最近一次内容搜索的 requestId。用户接着打字会连发多笔查询（防抖后仍然可能重叠），
-   * 扫描过程中一旦发现自己的 id 已不是最新的就直接放弃，别再读完整库。
-   */
-  private latestContentSearchId = "";
   /** 正在导出的会话 id（`/export`）：同一会话再点一次直接拒，避免两个 `tar` 并发写同一个路径。 */
   private exportingSessionIds = new Set<string>();
   private pendingConfirmations = new Map<string, PendingConfirmation>();
@@ -704,6 +710,19 @@ export class DesktopHost {
    *  (spec「后台会话确认提醒」scenario 4): cleared once the agent has no pending
    *  confirmations left, so a later request starts a fresh cycle. */
   private confirmationToastAgents = new WeakSet<StdioAgent>();
+  /**
+   * 保活（spec docs/specs/desktop/desktop-keep-awake.md）：会话在工作时用
+   * `powerSaveBlocker.start("prevent-app-suspension")` 阻止系统**空闲休眠**——
+   * 不阻止显示器关闭、也不阻止合盖。三层开关与三道安全阀都在 KeepAwakeService
+   * 里，这里只负责把「哪个 agent 正在工作」喂进去，并把结束统计转成提示条。
+   */
+  private readonly keepAwake: KeepAwakeService;
+  /** agent → 保活来源 key。sessionId 会随新会话变化（首条消息前后不同），用对象身份稳定指代。 */
+  private readonly keepAwakeKeys = new WeakMap<StdioAgent, string>();
+  private keepAwakeKeySeq = 0;
+  /** 反查：保活来源 key → agent，提示条据此挂回会话（故事 4 场景 1）。 */
+  private readonly keepAwakeAgentByKey = new Map<string, StdioAgent>();
+
   /**
    * 系统通知（spec desktop-notifications.md 故事 1 / 2）：上面那条 toast、确认
    * 框、侧边栏状态点与「已完成未读」绿点都要窗口在眼前才看得见，用户切走后
@@ -905,6 +924,13 @@ export class DesktopHost {
    *  运行也能发现新版本。Static so tests can shrink or disable it. */
   private static updatePollIntervalMs = 60 * 60 * 1000;
   private updatePollTimer: NodeJS.Timeout | null = null;
+
+  /** 待清理 worktree 的重试周期（spec desktop-sessions.md「删除 worktree 会话失败后的
+   *  自动回收」场景 5/6）：启动后跑一次，之后每 30 分钟。Static so tests can shrink it. */
+  private static worktreeRecoveryIntervalMs = 30 * 60 * 1000;
+  /** 同一条记录两次重试之间的最短间隔（场景 6）。 */
+  private static worktreeRecoveryBackoffMs = 24 * 60 * 60 * 1000;
+  private worktreeRecoveryTimer: NodeJS.Timeout | null = null;
 
   /** Latest panel toggle state reported by each pane's webview (drives the 面板 menu). */
   private panePanelState = new Map<string, PanelKind[]>();
@@ -1183,6 +1209,22 @@ export class DesktopHost {
     // resume mark to hold the first dial until the network is back (spec
     // scenarios 5/6).
     powerMonitor.on("resume", this.onSystemResume);
+    powerMonitor.on("suspend", this.onSystemSuspend);
+    // 插拔电要立刻重判保活（spec desktop-keep-awake 故事 3 场景 3/4）。
+    powerMonitor.on("on-battery", this.onPowerSourceChange);
+    powerMonitor.on("on-ac", this.onPowerSourceChange);
+    this.keepAwake = new KeepAwakeService({
+      // 开关每次现读：设置页改完不需要重启服务，下一次判定就是新值。
+      getSettings: () => this.configStore.getKeepAwakeSettings(),
+      startBlocker: () => powerSaveBlocker.start("prevent-app-suspension"),
+      stopBlocker: (id) => powerSaveBlocker.stop(id),
+      isOnBatteryPower: () => powerMonitor.isOnBatteryPower(),
+      getSystemIdleMs: () => powerMonitor.getSystemIdleTime() * 1000,
+      log: (event, detail) => {
+        hostLog.info("[desktop] keep-awake", event, detail);
+      },
+      onStayedAwake: (notice) => this.showStayedAwakeNotice(notice),
+    });
     // 连接库要在任何 ssh 调用之前就位：sshHosts 按 id 解析端口/私钥。
     this.loadSshConnections();
   }
@@ -1242,7 +1284,7 @@ export class DesktopHost {
     await this.handleNewSession(this.focusedPaneId);
   }
 
-  /** 对话 → 并排新对话 (CmdOrCtrl+Shift+N): new session in a fresh pane, same as Cmd/Ctrl+Click on the sidebar button. */
+  /** 对话 → 并排新对话 (CmdOrCtrl+Shift+N): new session in a fresh pane. */
   async newSessionInNewPane(): Promise<void> {
     await this.handleNewSessionInNewPane();
   }
@@ -1443,6 +1485,11 @@ export class DesktopHost {
   async dispose(): Promise<void> {
     nativeTheme.off("updated", this.onNativeThemeUpdated);
     powerMonitor.off("resume", this.onSystemResume);
+    powerMonitor.off("suspend", this.onSystemSuspend);
+    powerMonitor.off("on-battery", this.onPowerSourceChange);
+    powerMonitor.off("on-ac", this.onPowerSourceChange);
+    // 退出即释放空闲休眠的占用，不留下跨进程的 blocker（故事 2 场景 8）。
+    this.keepAwake.dispose();
     // The app is quitting — that is not an accidental drop, so no reconnect
     // sequence may outlive this call (spec scenario 13).
     this.disposed = true;
@@ -1490,6 +1537,10 @@ export class DesktopHost {
     if (this.updatePollTimer) {
       clearInterval(this.updatePollTimer);
       this.updatePollTimer = null;
+    }
+    if (this.worktreeRecoveryTimer) {
+      clearInterval(this.worktreeRecoveryTimer);
+      this.worktreeRecoveryTimer = null;
     }
   }
 
@@ -2520,11 +2571,6 @@ export class DesktopHost {
     }
   }
 
-  /** 创作集分类按账号隔离（spec：本机数据、按账号命名空间）。 */
-  private artifactAccountKey(): string {
-    return this.accountCache.get(this.currentHost)?.user?.email ?? "local";
-  }
-
   // ------------------------------------------------------------------
   // Agent pool lifecycle (multi-session parallel, FR-031)
   // ------------------------------------------------------------------
@@ -2622,6 +2668,9 @@ export class DesktopHost {
           this.postMessage({ command: "discardMessage", paneId, messageId });
       },
       onAssistantContentUpdated: (params) => {
+        // 流式增量也是进展（spec desktop-keep-awake 故事 2 场景 5）：一个连续
+        // 输出很久、期间既没有新消息也没有工具块的回合不该被判停滞。
+        this.noteLocalProgress(agentRef);
         const paneId = paneIdOf();
         if (paneId)
           this.throttledStreamingContentUpdate(
@@ -2635,6 +2684,8 @@ export class DesktopHost {
         // Reasoning block timestamps come from the SDK notification; the host
         // no longer synthesizes startTime/endTime (spec 场景 10 — it does not
         // merge deltas any more).
+        // 长时间思考同样是在干活（与正文增量同一判据）。
+        this.noteLocalProgress(agentRef);
         const paneId = paneIdOf();
         if (paneId)
           this.throttledStreamingReasoningUpdate(
@@ -2645,6 +2696,9 @@ export class DesktopHost {
           );
       },
       onToolBlockUpdated: (params) => {
+        // 工具执行也是进展（spec desktop-keep-awake 故事 2 场景 5）：一个只调
+        // 工具、不产新消息的长回合同样不该被判停滞。
+        this.noteLocalProgress(agentRef);
         const paneId = paneIdOf();
         if (paneId)
           this.postMessage({ command: "updateToolBlock", paneId, params });
@@ -2678,6 +2732,16 @@ export class DesktopHost {
         if (paneId) this.postMessage({ command: "updateTasks", paneId, tasks });
       },
       onBackgroundTasksChange: (tasks: BackgroundTaskSummary[]) => {
+        // 后台任务在跑 = 无人操作也能自行继续：宽限可以顺延、停滞判定放宽
+        // （spec desktop-keep-awake 故事 2 场景 3/5）。与有没有 pane 无关，但
+        // 只算本机的会话（远端执行不算，故事 2 场景 9），且按会话记来源——
+        // 这份列表只含这个会话的任务。
+        if (this.isLocalWorkAgent(agentRef)) {
+          this.keepAwake.setBackgroundWork(
+            this.keepAwakeKeyFor(agentRef),
+            tasks.some((task) => task.status === "running"),
+          );
+        }
         const paneId = paneIdOf();
         if (!paneId) return;
         this.postMessage({ command: "updateBackgroundTasks", paneId, tasks });
@@ -2758,6 +2822,13 @@ export class DesktopHost {
           // Activity supersedes an unread-completion dot: the session is no
           // longer "completed & unviewed", it is producing again.
           this.newCompletedAgents.delete(agentRef);
+          // 回合开始 = 这个会话在工作（spec desktop-keep-awake 故事 2 场景 1）。
+          if (this.isLocalWorkAgent(agentRef)) {
+            this.keepAwake.setSessionWorking(
+              this.keepAwakeKeyFor(agentRef),
+              true,
+            );
+          }
         } else {
           this.touchSessionInIndex(agentRef);
           // Whether this turn ended in an error — consumed here, alongside the
@@ -2773,6 +2844,15 @@ export class DesktopHost {
           // clicking a historical session must not light the dot.
           const aborted = this.userAbortedAgents.delete(agentRef);
           const finishedTurn = this.streamedAgents.delete(agentRef);
+          // 只有真的跑过回合才算「工作结束」：restore 重放会把已 settled 的
+          // loading:false 再放一次，那不是一次工作结束（与上面绿点同一判据）。
+          // 结束后不是立刻放开休眠——KeepAwakeService 自己走 30 秒宽限。
+          if (finishedTurn && this.isLocalWorkAgent(agentRef)) {
+            this.keepAwake.setSessionWorking(
+              this.keepAwakeKeyFor(agentRef),
+              false,
+            );
+          }
           if (!paneId && !aborted && finishedTurn && agentRef.sessionId) {
             this.newCompletedAgents.add(agentRef);
           }
@@ -2836,8 +2916,17 @@ export class DesktopHost {
       },
       onMcpServersChange: (servers: McpServerStatus[]) => {
         const paneId = paneIdOf();
+        // 归属会话取自**推这份状态的 agent**，不是当前 pane 的那一条：切会话的瞬间
+        // 两者可能不是同一个，按 pane 现取会把旧 agent 的状态记到新会话头上（spec
+        // desktop/desktop-session-rail.md 场景 27–29）。
+        const sessionId = agentRef.sessionId;
         if (paneId)
-          this.postMessage({ command: "mcpServersUpdate", paneId, servers });
+          this.postMessage({
+            command: "mcpServersUpdate",
+            paneId,
+            ...(sessionId ? { sessionId } : {}),
+            servers,
+          });
       },
       onModPanelUpdate: (payload: ModPanelUpdatePayload) => {
         // 插件 mod 面板的**元信息**（spec ecosystem/plugin-mods.md「架构约束」）：
@@ -3043,6 +3132,9 @@ export class DesktopHost {
   private noteContentReceived(agent: StdioAgent): boolean {
     const first = !this.everReceivedMessage.has(agent);
     this.everReceivedMessage.add(agent);
+    // 有新内容 = 这个会话在推进，不是卡住了（spec desktop-keep-awake 故事 2
+    // 场景 5 的停滞判定从这里算）。
+    this.noteLocalProgress(agent);
     return first;
   }
 
@@ -3350,7 +3442,7 @@ export class DesktopHost {
           workspaceRoot: p.agent ? this.workspaceRootOf(p.agent) : undefined,
           // 起点本身是工作树时（勾 worktree 新建 / 恢复的会话，CLI 起手就在工作树
           // 里）它 fork 出来的主仓：环境卡靠它认「起点目录」，否则会把工作树自己
-          // 当成起点、工作树行整行不出现（spec desktop-session-rail.md 场景 35）。
+          // 当成起点、工作树行整行不出现（spec desktop-session-rail.md 场景 39）。
           repoRoot: p.agent?.sessionRepoRoot,
         };
       }),
@@ -3409,7 +3501,7 @@ export class DesktopHost {
   }
 
   /**
-   * Open a session in a new pane (Cmd/Ctrl+Click on a sidebar session, or a
+   * Open a session in a new pane (the session row's 并排打开 menu item, or a
    * sidebar drag-drop). A session already visible in a pane focuses that pane
    * instead of duplicating it. Pane placement/overflow rules live in
    * insertNewPane; a drag drop passes an explicit target row/position and is
@@ -3452,7 +3544,7 @@ export class DesktopHost {
 
   /**
    * Insert a fresh (unbound) pane into the layout and focus it. Shared by
-   * Cmd/Ctrl+Click session open (handleOpenPane) and new-session-in-pane.
+   * the session-open path (handleOpenPane) and new-session-in-pane.
    * `opts.insertionIndex` inserts at a position within the target row;
    * `opts.row` picks the row (default: the focused pane's row); `opts.newRow`
    * ('above'|'below') splits the single row into two and puts the new pane
@@ -4057,6 +4149,16 @@ export class DesktopHost {
     agent: StdioAgent,
     context: string,
   ): Promise<void> {
+    const keepAwakeKey = this.keepAwakeKeys.get(agent);
+    if (keepAwakeKey !== undefined) {
+      // 会话被销毁 = 它不再工作，且这次是用户主动关掉的：先摘掉来源（spec
+      // desktop-keep-awake 故事 2 场景 4 的反面），并且不让这次关闭去「宣示」
+      // 一次保活（故事 4 场景 3）。key→agent 的反查一起删，免得那个 Map 强引用
+      // 住已销毁的 agent。
+      this.keepAwake.forgetSession(keepAwakeKey);
+      this.keepAwakeKeys.delete(agent);
+      this.keepAwakeAgentByKey.delete(keepAwakeKey);
+    }
     try {
       await agent.destroy();
     } catch (error) {
@@ -4183,6 +4285,15 @@ export class DesktopHost {
       }
     }
     for (const agent of released) {
+      // 这个 host 上的会话本机已经够不着了，不该再为它保活（spec
+      // desktop-keep-awake 故事 2 场景 9：远端执行不算本机工作）。与
+      // destroyAgent 同一套清理：摘来源、不宣示、删反查表里的强引用。
+      const keepAwakeKey = this.keepAwakeKeys.get(agent);
+      if (keepAwakeKey !== undefined) {
+        this.keepAwake.forgetSession(keepAwakeKey);
+        this.keepAwakeKeys.delete(agent);
+        this.keepAwakeAgentByKey.delete(keepAwakeKey);
+      }
       this.agentHosts.delete(agent);
       this.agentWorktreeInfo.delete(agent);
       this.confirmationToastAgents.delete(agent);
@@ -5086,6 +5197,7 @@ export class DesktopHost {
       sound: this.configStore.getNotificationSound(),
       drawAttention: this.configStore.getNotificationDrawAttention(),
     });
+    this.broadcastKeepAwakeSettings();
     this.postMessage({
       command: "configurationResponse",
       configurationData,
@@ -5110,10 +5222,6 @@ export class DesktopHost {
     if (agent) {
       void this.refreshWorkflowRuns(paneId);
     }
-    // 环境卡的附加目录同样是「这条会话的事实」，与工作流运行一起在换会话时补一次。
-    // 它自带 sessionId 归属键，晚到的旧列表会被渲染端丢掉，所以不必等它、也不占
-    // 首屏那一次推送（spec desktop-session-rail.md「环境卡的各行」）。
-    void this.refreshAdditionalDirectories(paneId);
     // 现取首屏那一页（spec ui/message-rendering-system.md「首屏一页，上翻按需
     // 取更早」）——回包直接进快照，宿主不留引用。更早的历史由用户上翻时按游标
     // 再来要（`loadEarlierMessages`）。
@@ -5348,6 +5456,12 @@ export class DesktopHost {
     );
     this.sessionTree = sortedGroups.map(({ host, workdir, sorted }) => ({
       host,
+      // Group-level probe: 分组目录自己还在不在 —— 侧栏标题行尾那颗「新建对话」
+      // 按它决定渲不渲染（用的是 group.workdir，不是会话的 cwd，所以不能用
+      // 下面逐会话的 folderMissing 反推：worktree 会话的 cwd 是 worktree 路径）。
+      ...(this.folderMissingFor(host, workdir) === true
+        ? { folderMissing: true }
+        : {}),
       // Sidebar group header: 「Ubuntu (WSL)」 / the connection name rather than
       // the raw host id (spec docs/specs/desktop/desktop-wsl.md 场景 16/17).
       hostLabel: this.displayLabelForHost(host),
@@ -5671,6 +5785,22 @@ export class DesktopHost {
         resetSolePane = true;
       }
     }
+    // Write-ahead intent for the session's own worktree (spec desktop-sessions.md
+    //「删除 worktree 会话失败后的自动回收」场景 1): written BEFORE the index entry
+    // disappears and before the (slow) destroy, so quitting mid-flight leaves a
+    // ledger record instead of a directory nothing names. Dropped again below
+    // when the probe finds nothing left to clean.
+    const worktree = entry?.worktree;
+    if (worktree) {
+      this.configStore.beginPendingWorktreeRemoval({
+        host,
+        path: worktree.path,
+        branch: worktree.branch,
+        repoRoot: worktree.repoRoot,
+        hookBased: worktree.hookBased,
+      });
+    }
+
     // Destroy the agent BEFORE removing its worktree directory. The agent's
     // cwd is the worktree path, and Agent.destroy() flushes the session file
     // (which resolves the worktree path via realpath). Previously destroy and
@@ -5740,7 +5870,6 @@ export class DesktopHost {
       }
     }
 
-    const worktree = entry?.worktree;
     if (worktree) {
       // `git worktree remove` on a directory that is already gone fails with
       // "not a working tree" and leaves nothing to clean — the common case
@@ -5768,6 +5897,10 @@ export class DesktopHost {
             hookBased: worktree.hookBased,
           }),
         );
+      } else {
+        // Nothing on disk to clean (场景 10): the intent above has no leftover
+        // to point at, so it must not stay behind as an eternal retry.
+        this.configStore.dropPendingWorktreeRemoval(host, worktree.path);
       }
     }
   }
@@ -6236,60 +6369,6 @@ export class DesktopHost {
   }
 
   /**
-   * 侧栏会话内容搜索（spec desktop-sessions.md「侧栏会话内容搜索」）。
-   *
-   * 范围就是侧栏里能点开的那些**本地**会话：会话树的 id 集合是唯一入口，因为
-   * 结果点进去要落到一个真实存在的会话上。远端主机的 transcript 在远端 daemon 的
-   * 盘上，宿主机读不到，混进来只会得到「搜不到」的错觉（场景 9）。
-   *
-   * 不做索引：每次查询现读 transcript（与 Claude 桌面端同一取舍）。`requestId`
-   * 既是回复的归属键，也是扫描中途放弃的判据——用户接着打字时旧查询要尽快退出。
-   */
-  private async handleSearchSessionContents(
-    query: string,
-    requestId: string,
-    requestedIds?: string[],
-  ): Promise<void> {
-    if (typeof requestId !== "string" || !requestId) return;
-    this.latestContentSearchId = requestId;
-    // 只搜本机会话（远端转录在远端 daemon 的盘上）；`requestedIds` 是侧栏当前
-    // 树上剩下的会话（标题搜索 + 筛选取交集），给了就只认它——被筛掉的会话不该
-    // 出现在内容命中里（spec desktop-sessions.md「侧栏会话内容搜索」场景 7/10）。
-    const sessionIds = selectLocalSessionIds(
-      this.sessionTree,
-      requestedIds,
-      LOCAL_HOST,
-    );
-    try {
-      const result = await searchSessionContents(query, {
-        sessionIds,
-        isCancelled: () => this.latestContentSearchId !== requestId,
-      });
-      if (this.latestContentSearchId !== requestId) return;
-      this.postMessage({
-        command: "desktopSessionContentMatches",
-        requestId,
-        query,
-        matches: result.matches,
-        truncated: result.truncated,
-      });
-    } catch (error) {
-      console.error("[DesktopHost] 会话内容搜索失败:", error);
-      // 失败也要回包：不回的话界面的「搜索中」会一直转下去。`failed` 让界面
-      // 说「暂不可用 + 重试」而不是误导成「没有命中」。
-      if (this.latestContentSearchId !== requestId) return;
-      this.postMessage({
-        command: "desktopSessionContentMatches",
-        requestId,
-        query,
-        matches: [],
-        truncated: false,
-        failed: true,
-      });
-    }
-  }
-
-  /**
    * `/export` 的桌面端实现（spec commands/export-command.md「桌面端」）。
    *
    * 五步：取会话 → 原生保存对话框 → 让拥有转录的子进程读并渲染 → 主进程暂存打包
@@ -6420,7 +6499,16 @@ export class DesktopHost {
     });
   }
 
-  /** Best-effort worktree removal via stdio (FR-053), routed to the entry's host. */
+  /**
+   * Best-effort worktree removal via stdio (FR-053), routed to the entry's host.
+   *
+   * `removed: false` — the RPC answered, the directory is still there (a held
+   * file, a permission problem) — is the case that used to vanish without a
+   * trace: nothing throws, and the index entry that named this path is already
+   * gone. Both failure shapes now land in the pending-removal ledger and are
+   * retried by `retryPendingWorktreeRemovals()` (spec desktop-sessions.md
+   * 「删除 worktree 会话失败后的自动回收」场景 2/3).
+   */
   private async removeWorktree(
     host: string,
     params: {
@@ -6431,16 +6519,109 @@ export class DesktopHost {
     },
   ): Promise<void> {
     try {
-      await this.utilityClientFor(host).request("removeWorktree", params);
+      // An older daemon omits `removed`; then "it did not report a survivor" is
+      // the most this side can honestly say — the same reading
+      // `daemon destroy --remove-worktree` uses for its own reply.
+      const reply = (await this.utilityClientFor(host).request(
+        "removeWorktree",
+        params,
+      )) as { removed?: boolean } | undefined;
+      if (reply?.removed === false) {
+        this.failWorktreeRemoval(host, params, "目录仍在磁盘上");
+        return;
+      }
+      this.configStore.dropPendingWorktreeRemoval(host, params.path);
     } catch (error) {
-      // Best-effort: the session is already gone, so a failure here only costs
-      // a leftover directory. Log it anyway — swallowing the request error is
-      // why an orphaned worktree had no trace at all when the RPC itself
-      // failed (host unreachable, stale CLI without the method, refused path).
-      console.warn(
-        `[DesktopHost] worktree 清理请求失败 host=${host} path=${params.path} branch=${params.branch}:`,
-        error,
+      // The session is already gone, so this is the ledger's problem, not the
+      // user's: no blocking error, just a record that outlives the failure.
+      this.failWorktreeRemoval(
+        host,
+        params,
+        error instanceof Error ? error.message : String(error),
       );
+    }
+  }
+
+  /** One failed attempt: keep the record, count it, and hold it back (场景 6). */
+  private failWorktreeRemoval(
+    host: string,
+    params: { path: string },
+    reason: string,
+  ): void {
+    console.warn(
+      `[DesktopHost] worktree 清理未完成，已记入待清理列表 host=${host} path=${params.path}: ${reason}`,
+    );
+    this.configStore.failPendingWorktreeRemoval(
+      host,
+      params.path,
+      reason,
+      DesktopHost.worktreeRecoveryBackoffMs,
+    );
+  }
+
+  /**
+   * Startup + periodic retry of worktree removals that did not go through
+   * (spec desktop-sessions.md「删除 worktree 会话失败后的自动回收」场景 5/6).
+   */
+  startWorktreeRecovery(): void {
+    // Sweep on every call, arm the interval only once: the webview may report
+    // ready more than once, and a repeat must not stack timers — but a repeat
+    // is also the cheapest moment to pick up a record written since the last
+    // pass.
+    void this.retryPendingWorktreeRemovals();
+    if (this.worktreeRecoveryTimer) return;
+    this.worktreeRecoveryTimer = setInterval(() => {
+      void this.retryPendingWorktreeRemovals();
+    }, DesktopHost.worktreeRecoveryIntervalMs);
+  }
+
+  /**
+   * One pass over the ledger.
+   *
+   * - `nextAttemptAt` in the future = backoff, skip (场景 6).
+   * - State "removing" = the previous attempt never reported back (quit or crash
+   *   mid-flight), so it is retried like a failure (场景 7).
+   * - A remote host that is not connected right now is skipped **without**
+   *   counting an attempt: connecting from a background sweep would surface a
+   *   connect prompt/progress for a host the user is not looking at, and an
+   *   unreachable host is not a verdict about the directory (场景 8).
+   */
+  private async retryPendingWorktreeRemovals(): Promise<void> {
+    const records = this.configStore.listPendingWorktreeRemovals();
+    if (records.length === 0) return;
+    const now = Date.now();
+    for (const record of records) {
+      if (record.nextAttemptAt !== undefined && record.nextAttemptAt > now) {
+        continue;
+      }
+      if (record.host !== LOCAL_HOST && !this.remoteHosts.has(record.host)) {
+        continue;
+      }
+      let leftover: boolean;
+      try {
+        // Unlike the RPC, this distinguishes "directory gone" from "host
+        // unreachable" — the two answers the sweep must treat differently.
+        leftover = await this.pathExistsOn(record.host, record.path);
+      } catch (error) {
+        console.warn(
+          `[DesktopHost] 待清理 worktree 本轮跳过（主机不可达）host=${record.host} path=${record.path}:`,
+          error,
+        );
+        continue;
+      }
+      if (!leftover) {
+        // Worth the call even with the directory gone: the branch it was
+        // created on can outlive it, and removal is idempotent by contract.
+        console.info(
+          `[DesktopHost] 待清理 worktree 目录已不在，只回收临时分支 host=${record.host} path=${record.path}`,
+        );
+      }
+      await this.removeWorktree(record.host, {
+        path: record.path,
+        branch: record.branch,
+        repoRoot: record.repoRoot,
+        hookBased: record.hookBased,
+      });
     }
   }
 
@@ -6465,41 +6646,6 @@ export class DesktopHost {
     if (this.agentForPane(paneId) !== agent) return;
     this.workflowRuns.set(paneId, runs);
     this.postMessage({ command: "updateWorkflowRuns", paneId, runs });
-  }
-
-  /**
-   * 回推一个分屏会话的附加目录（环境卡「附加目录」那些行）。
-   *
-   * 单独一条推送、不塞进 `setInitialState`：用户点「+」加完目录时，界面要当场多一
-   * 行，为这个还得把整份会话快照再发一遍才夸张。归属键带 `sessionId` —— 加目录 /
-   * 拉列表途中分屏可能换了会话，晚到的旧列表按会话号在渲染期被丢掉，不会被画到
-   * 新会话上（与 `desktopGitBranches` 按 workdir 过滤同一条做法）。
-   *
-   * 失败就什么都不推：留着上一次的列表比推一份空列表诚实（空列表会被读成「这个
-   * 会话没有附加目录」）。
-   */
-  private async refreshAdditionalDirectories(paneId: string): Promise<void> {
-    const agent = this.agentForPane(paneId);
-    const sessionId = agent?.sessionId;
-    if (!agent || !sessionId) return;
-    let directories: string[];
-    try {
-      directories = await agent.getAdditionalDirectories();
-    } catch (error) {
-      // 与 `refreshWorkflowRuns` 同理：两个调用点都是不 await 地发出去的，
-      // 这里不吞掉就会变成未处理的 Promise 拒绝。
-      console.warn("[DesktopHost] 获取附加目录失败:", error);
-      return;
-    }
-    // 分屏可能在 RPC 途中换绑（切会话 / 恢复落地）：按会话号再核一次，
-    // 旧会话的列表不许落到新会话上。
-    if (this.agentForPane(paneId)?.sessionId !== sessionId) return;
-    this.postMessage({
-      command: "desktopAdditionalDirectories",
-      paneId,
-      sessionId,
-      directories,
-    });
   }
 
   // ------------------------------------------------------------------
@@ -6896,13 +7042,6 @@ export class DesktopHost {
         await this.handleSelectWorkdir();
         break;
 
-      // 环境卡「附加目录」那一行尾的「+」：弹系统目录选择器，把选中的目录加进
-      // 这个分屏的会话（spec desktop/desktop-session-rail.md「环境卡的各行」）。
-      // 结果一律以宿主回推的 `desktopAdditionalDirectories` 为准，前端不自己攒。
-      case "desktopAddAdditionalDirectory":
-        await this.handleAddAdditionalDirectory(pid);
-        break;
-
       case "desktopSelectHost":
         await this.handleSelectHost(msg.host as string);
         break;
@@ -7017,10 +7156,6 @@ export class DesktopHost {
         await this.handleNewSession(pid);
         break;
 
-      case "desktopNewSessionInPane":
-        await this.handleNewSessionInNewPane();
-        break;
-
       case "compact":
         try {
           await this.agentForPane(pid)?.compact(
@@ -7034,6 +7169,16 @@ export class DesktopHost {
       case "rewindToMessage":
         await this.handleRewindToMessage(
           msg.messageId as string,
+          msg.requestId as string | undefined,
+          pid,
+        );
+        break;
+
+      case "forkSession":
+        await this.handleForkSession(
+          // 不带切点 = 输入框里的 `/branch`（整段复制）；带了就是消息上那颗
+          // Fork（复制到该条所在轮的末尾）。
+          msg.messageId as string | undefined,
           msg.requestId as string | undefined,
           pid,
         );
@@ -7194,18 +7339,6 @@ export class DesktopHost {
         await this.handleGetWorktreeChanges(
           msg.sessionId as string,
           msg.requestId as string,
-        );
-        break;
-
-      // 侧栏内容搜索（spec desktop-sessions.md「侧栏会话内容搜索」）：搜的是
-      // transcript 文件本身，与会话标题筛选是两条互不相干的通道。
-      case "desktopSearchSessionContents":
-        await this.handleSearchSessionContents(
-          msg.query as string,
-          msg.requestId as string,
-          Array.isArray(msg.sessionIds)
-            ? (msg.sessionIds as string[])
-            : undefined,
         );
         break;
 
@@ -7489,22 +7622,22 @@ export class DesktopHost {
         break;
       }
 
-      case "desktopArtifactRevoke": {
+      case "desktopArtifactDelete": {
         const slug = msg.slug as string;
         const result = await this.requestArtifact<Record<string, never>>(
-          "artifactRevoke",
+          "artifactDelete",
           { slug },
         );
         this.postMessage(
           result.ok
             ? {
-                command: "desktopArtifactRevoke",
+                command: "desktopArtifactDelete",
                 requestId: msg.requestId,
                 slug,
                 ok: true,
               }
             : {
-                command: "desktopArtifactRevoke",
+                command: "desktopArtifactDelete",
                 requestId: msg.requestId,
                 slug,
                 error: result.error,
@@ -7546,52 +7679,6 @@ export class DesktopHost {
           this.showToast({
             message: "请先在左侧选择文件夹，再添加作品",
             type: "info",
-          });
-        }
-        break;
-      }
-
-      case "desktopArtifactCategoriesGet": {
-        try {
-          const record = this.configStore.getArtifactCategories(
-            this.artifactAccountKey(),
-          );
-          this.postMessage({
-            command: "desktopArtifactCategories",
-            requestId: msg.requestId,
-            categories: record.categories,
-            assignments: record.assignments,
-          });
-        } catch (error) {
-          this.postMessage({
-            command: "desktopArtifactCategories",
-            requestId: msg.requestId,
-            categories: [],
-            assignments: {},
-            error: error instanceof Error ? error.message : String(error),
-          });
-        }
-        break;
-      }
-
-      case "desktopArtifactCategoriesSave": {
-        try {
-          this.configStore.setArtifactCategories(this.artifactAccountKey(), {
-            categories:
-              (msg.categories as ArtifactCategoryRecord["categories"]) ?? [],
-            assignments: (msg.assignments as Record<string, string>) ?? {},
-          });
-          this.postMessage({
-            command: "desktopArtifactCategoriesSaved",
-            requestId: msg.requestId,
-            ok: true,
-          });
-        } catch (error) {
-          this.postMessage({
-            command: "desktopArtifactCategoriesSaved",
-            requestId: msg.requestId,
-            ok: false,
-            error: error instanceof Error ? error.message : String(error),
           });
         }
         break;
@@ -7710,6 +7797,11 @@ export class DesktopHost {
         this.handleSetNotificationSettings(msg);
         break;
 
+      case "setKeepAwakeSettings":
+        // 设置页「桌面端设置」「保持电脑唤醒」三行（仅桌面端 UI）。
+        this.handleSetKeepAwakeSettings(msg);
+        break;
+
       // -- auth ----------------------------------------------------------------
       case "getAuthStatus":
         await this.handleGetAuthStatus();
@@ -7754,9 +7846,13 @@ export class DesktopHost {
       case "getMcpServers": {
         const paneAgent = this.agentForPane(pid);
         const servers = paneAgent ? await paneAgent.getMcpServers() : [];
+        // 带上这份列表的**归属会话**（spec desktop/desktop-session-rail.md 场景
+        // 27–29）：webview 按会话存、渲染期只读当前会话那一格。数据与身份同源
+        // （都取自 paneAgent），所以这条回包即使晚到也不会被错标成新会话的。
         this.postMessage({
           command: "mcpServersResponse",
           paneId: pid,
+          ...(paneAgent?.sessionId ? { sessionId: paneAgent.sessionId } : {}),
           servers,
         });
         break;
@@ -7855,6 +7951,109 @@ export class DesktopHost {
           userPath: paths?.userPath ?? null,
           projectPath: paths?.projectPath ?? null,
         });
+        break;
+      }
+
+      // 授权交互（spec ecosystem/mcp.md「远程 MCP 服务器的 OAuth 授权」场景
+      // 28）：粘贴回调 / 重新授权 / 清除授权。三条都落在该 pane 自己的 agent 上
+      // ——回调端口属于它，另起一个 McpOAuthService 会拿不到任何待完成的授权。
+      case "mcpCompleteAuth": {
+        const authAgent = this.agentForPane(pid);
+        if (!authAgent) {
+          this.showToast({
+            type: "error",
+            message: "完成授权失败: 智能体未初始化",
+          });
+          break;
+        }
+        try {
+          const result = await authAgent.completeMcpAuthorization(
+            msg.serverName as string,
+            msg.value as string,
+          );
+          if (!result.ok && result.error) {
+            this.showToast({
+              type: "error",
+              message: `授权未完成：${result.error}`,
+            });
+          }
+          const servers = await authAgent.getMcpServers();
+          this.postMessage({
+            command: "mcpServersResponse",
+            paneId: pid,
+            servers,
+          });
+        } catch (error) {
+          this.showToast({
+            type: "error",
+            message: `完成授权失败: ${error}`,
+          });
+        }
+        break;
+      }
+
+      case "mcpReauthorize": {
+        const reauthAgent = this.agentForPane(pid);
+        if (!reauthAgent) {
+          this.showToast({
+            type: "error",
+            message: "重新授权失败: 智能体未初始化",
+          });
+          break;
+        }
+        try {
+          await reauthAgent.reauthorizeMcpServer(msg.serverName as string);
+          const servers = await reauthAgent.getMcpServers();
+          this.postMessage({
+            command: "mcpServersResponse",
+            paneId: pid,
+            servers,
+          });
+        } catch (error) {
+          this.showToast({
+            type: "error",
+            message: `重新授权失败: ${error}`,
+          });
+        }
+        break;
+      }
+
+      case "mcpClearAuth": {
+        const clearAgent = this.agentForPane(pid);
+        if (!clearAgent) {
+          this.showToast({
+            type: "error",
+            message: "清除授权失败: 智能体未初始化",
+          });
+          break;
+        }
+        try {
+          const result = await clearAgent.clearMcpAuthorization(
+            msg.serverName as string,
+          );
+          // 只有授权服务器确认过的撤销才能说「已撤销」；否则这是一句本机事实
+          // （见 McpManager.clearAuthorization 与 RFC 7009）。
+          this.showToast({
+            type: result.ok ? "success" : "error",
+            message: !result.ok
+              ? `清除授权失败：${result.error ?? "未知错误"}`
+              : result.revoked
+                ? `已清除 MCP 服务器「${msg.serverName}」的授权，并在授权服务器上撤销了它`
+                : (result.note ??
+                  `已清除 MCP 服务器「${msg.serverName}」在本机的授权凭据`),
+          });
+          const servers = await clearAgent.getMcpServers();
+          this.postMessage({
+            command: "mcpServersResponse",
+            paneId: pid,
+            servers,
+          });
+        } catch (error) {
+          this.showToast({
+            type: "error",
+            message: `清除授权失败: ${error}`,
+          });
+        }
         break;
       }
 
@@ -8074,15 +8273,6 @@ export class DesktopHost {
       case "updatePlugin":
         await this.handlePluginMutation("updatePlugin", {
           pluginId: msg.pluginId,
-        });
-        break;
-
-      // 更换安装作用域（设置页插件市场）：清各作用域启用记录并在目标作用域
-      // 启用，同属插件变更 → 复用 handlePluginMutation 的落盘 + 待应用提示。
-      case "setPluginScope":
-        await this.handlePluginMutation("setPluginScope", {
-          pluginId: msg.pluginId,
-          scope: msg.scope as Scope,
         });
         break;
 
@@ -8483,6 +8673,27 @@ export class DesktopHost {
 
       case "openExternal": {
         const url = msg.url as string;
+        // MCP 授权页（设置页那一行带 `kind: "mcp-auth"` 的打开请求）：远端会话
+        // 的回调监听在**远端** 127.0.0.1 上，本机浏览器够不到，得先经 SSH 把
+        // 回调端口转出来再打开（spec ecosystem/mcp.md 场景 37）。本机 / WSL 会话
+        // 以及没有回环回调的地址照旧直接交给系统浏览器。
+        if (msg.kind === "mcp-auth" && typeof url === "string") {
+          // 同样的 scheme 门禁，别让这条分支成为绕过白名单的第二条打开路径。
+          if (!/^https?:/.test(url)) {
+            console.warn(
+              "[DesktopHost] Refused to open MCP authorization URL with unexpected scheme:",
+              url,
+            );
+            this.reportExternalOpenFailure("链接无效");
+            break;
+          }
+          await this.openMcpAuthorizationUrl(
+            pid,
+            url,
+            typeof msg.serverName === "string" ? msg.serverName : undefined,
+          );
+          break;
+        }
         if (url && /^(https?|mailto):/.test(url)) {
           try {
             await shell.openExternal(url);
@@ -8591,6 +8802,10 @@ export class DesktopHost {
       // stays running (spec desktop-shell 场景 11). Idempotent — a repeat
       // webviewReady must not stack timers.
       this.startUpdatePolling();
+
+      // Worktree removals that did not go through are retried from here
+      // (spec desktop-sessions.md「删除 worktree 会话失败后的自动回收」场景 5).
+      this.startWorktreeRecovery();
 
       // Auto update check: once per app launch after the first agent is ready.
       if (!this.updateCheckTriggered) {
@@ -9023,77 +9238,6 @@ export class DesktopHost {
         error: error instanceof Error ? error.message : String(error),
       });
     }
-  }
-
-  /**
-   * 环境卡「附加目录」行的「+」：弹系统目录选择器，把选中的目录加进这个分屏的
-   * 会话（spec desktop/desktop-session-rail.md「环境卡的各行」）——语义与 CLI 的
-   * `/add-dir` 完全相同：加进来即进本会话的安全区与系统提示词，会话级生效、
-   * 不写 `.wave/settings.local.json`。
-   *
-   * 加成功后回推整份新列表（`desktopAdditionalDirectories`）；拿不到目录清单、
-   * 目录已在会话里、远端会话都走全局 toast —— 用户点了「+」不能什么都没发生。
-   * 只有用户自己取消选择器时是静默的：那是他把弹窗关掉了，不需要再解释一遍
-   * （与 `handleSelectWorkdir` 同一口径）。
-   */
-  private async handleAddAdditionalDirectory(paneId: string): Promise<void> {
-    const agent = this.agentForPane(paneId);
-    if (!agent) {
-      this.showToast({
-        message: "这个分屏还没有会话，先发一条消息再添加目录",
-        type: "error",
-      });
-      return;
-    }
-    // 系统目录选择器只能选本机目录。远端会话（SSH / WSL）的安全区在远端，得用
-    // 远端那套目录浏览器 —— 这一版没接，明说而不是让用户选完一个本机路径后
-    // 在远端找不到它。
-    if (this.hostForAgent(agent) !== LOCAL_HOST) {
-      this.showToast({
-        message: "远端会话的附加目录暂不支持在环境卡里添加",
-        type: "error",
-      });
-      return;
-    }
-    if (!this.mainWindow) return;
-    const result = await dialog.showOpenDialog(this.mainWindow, {
-      title: "添加目录到本会话",
-      properties: ["openDirectory"],
-    });
-    if (result.canceled || result.filePaths.length === 0) return;
-    const directory = result.filePaths[0];
-    // 弹窗是模态的，但会话仍可能在它开着的时候被换掉（侧栏点另一条会话）。加目录
-    // 只认**这一刻**绑在这个分屏上的 agent，加错了会话比多加一次更难收场。
-    const target = this.agentForPane(paneId);
-    if (!target) {
-      this.showToast({
-        message: "这个分屏还没有会话，先发一条消息再添加目录",
-        type: "error",
-      });
-      return;
-    }
-    // 去重交给 SDK 自己（`addInstanceAdditionalDirectory` 是幂等的），这里只比
-    // 前后列表的长度判断「这次是真加进去了还是本来就有」—— 不另写一套路径判定。
-    let before: string[];
-    let after: string[];
-    try {
-      before = await target.getAdditionalDirectories();
-      after = await target.addAdditionalDirectory(directory);
-    } catch (error) {
-      this.showToast({
-        message: `添加目录失败：${error instanceof Error ? error.message : String(error)}`,
-        type: "error",
-      });
-      return;
-    }
-    void this.refreshAdditionalDirectories(paneId);
-    this.showToast({
-      message:
-        after.length > before.length
-          ? `已把 ${path.basename(directory) || directory} 加进本会话的安全区`
-          : `这个会话已经能用 ${directory} 了`,
-      type: "info",
-    });
   }
 
   private async handleSelectWorkdir(): Promise<void> {
@@ -9832,8 +9976,8 @@ export class DesktopHost {
   }
 
   /**
-   * New session in a fresh pane (Cmd/Ctrl+Click on the sidebar 新对话 button,
-   * or CmdOrCtrl+Shift+N): same workdir rule as 新对话 (most recently used
+   * New session in a fresh pane (对话 → 并排新对话, CmdOrCtrl+Shift+N): same
+   * workdir rule as 新对话 (most recently used
    * real directory), but the session opens side-by-side instead of replacing
    * the focused pane. An already-empty new-session pane is focused instead of
    * duplicated; placement/overflow follows insertNewPane's rules.
@@ -10065,7 +10209,98 @@ export class DesktopHost {
   }
 
   /**
-   * 设置页「全局设置」/「个性化」保存（spec「用户偏好的保存路径与重建时机」）：
+   * Fork 新会话：切点由界面给（spec ui/message-actions.md 故事 3），SDK 会把它
+   * 挪到那一轮的末尾再复制，宿主不校验锚点、也不截断什么。**不给切点**就是输入框
+   * 里的 `/branch`——从末尾整段复制（spec commands/branch-command.md「在界面里也
+   * 能整段另开一条」），两条入口在宿主这一侧是同一次调用。
+   *
+   * **生成期间照常可 Fork**：桌面端能同时持有两条会话，所以 SDK 那边走 `"detach"`
+   * 档——只落一份新转录，原会话那一轮照旧跑完。这边再 `spawnAgent` 把新会话绑到
+   * 这个 pane 上（bridge 已按 id 把它注册成 live entry，这一步只是多拉一个 client，
+   * 不会重复创建）。列表由 `pushPaneSessionState` 现取首屏那一页 —— 此刻这个 pane
+   * 的当前会话已经是新建的那一个。`onSessionIdChange` 登记索引时不带标题，不补的话
+   * 侧边栏会多出一条空标题的对话；标题由 SDK 从源会话的标题派生，直接用它。
+   *
+   * 草稿不用清：草稿按 sessionId 取键，换了会话就是另一格，本来就是空的。
+   */
+  private async handleForkSession(
+    messageId: string | undefined,
+    requestId?: string,
+    paneId?: string,
+  ): Promise<void> {
+    const pid = paneId ?? this.focusedPaneId;
+    const agent = this.agentForPane(pid);
+    if (!agent) {
+      if (requestId) {
+        this.postMessage({
+          command: "forkResult",
+          paneId: pid,
+          requestId,
+          ...(messageId !== undefined ? { messageId } : {}),
+          ok: false,
+          error: "当前没有可用的会话",
+        });
+      }
+      return;
+    }
+    try {
+      const created = await agent.branchSession(messageId);
+      if (!created) {
+        // `detach` 档下「正在生成」不再是失败（spec ui/message-actions.md 故事 3
+        // 场景 8），剩下的这一种是空对话。
+        throw new Error("当前对话还没有可复制的消息");
+      }
+      // 派生会话另开一路承载：`detach` 档里原 agent 一个字段都没动，它继续跑正在
+      // 跑的那一轮（与 `handleNewSession` 的「后台会话照旧生成」同一套）；新会话按
+      // 「重挂一条已有会话」绑到这个 pane 上——bridge 那边已经把它注册成 live
+      // entry，这里只是再拉一个 client 指向它，不会重复创建。
+      const fresh = await this.spawnAgent({
+        host: this.hostForAgent(agent),
+        workdir: agent.sessionCwd,
+        sessionId: created.sessionId,
+      });
+      this.registerSessionInIndex(fresh, created.sessionId, created.title);
+      this.refreshSessionTree();
+      await this.activateAgentInPane(pid, fresh);
+      if (requestId) {
+        this.postMessage({
+          command: "forkResult",
+          paneId: pid,
+          requestId,
+          ...(messageId !== undefined ? { messageId } : {}),
+          ok: true,
+          // 页面用它在提示里点名「已复制为「X」」。
+          title: created.title,
+        });
+      }
+      // 走到这里 Fork 已经**成功**：会话换了、索引登记了。下面的收尾（推首屏、
+      // 抢焦点）再失败也不能回 ok:false —— 那会让用户以为没切成、再点一次，
+      // 于是真的多出一条会话。
+      try {
+        await this.pushPaneSessionState(pid);
+        this.postMessage({ command: "focusInput", paneId: pid });
+        this.postMessage({ command: "scrollToBottom", paneId: pid });
+      } catch (tailError) {
+        console.error("[DesktopHost] Fork 已成功，刷新 pane 失败:", tailError);
+      }
+    } catch (error) {
+      console.error("[DesktopHost] Fork 会话失败:", error);
+      if (requestId) {
+        this.postMessage({
+          command: "forkResult",
+          paneId: pid,
+          requestId,
+          ...(messageId !== undefined ? { messageId } : {}),
+          ok: false,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+      this.pushSystemMessage(`Fork 失败: ${error}`, pid);
+    }
+  }
+
+  /**
+   * 设置页「全局设置」/「记忆」保存（spec「用户偏好的保存路径与重建时机」）：
    * 用户偏好（语言 / 上下文长度 / 自动记忆开关与频率）写入**会话所在进程**的用户级
    * `~/.wave/settings.json`，由 SDK 实时重载在各会话下一轮开始时生效——不经
    * stdio `updateConfig` 当 `AgentOptions` 覆盖层下发（覆盖层优先级高于
@@ -10198,10 +10433,10 @@ export class DesktopHost {
     if (configData.enableReplCoreTools !== undefined) {
       patch.enableReplCoreTools = configData.enableReplCoreTools;
     }
-    // 视图档位（顶层 `viewMode`，缺省 `default`，spec ui/focus-view.md 场景 1）：
-    // 设置页那颗「聚焦视图」开关写的就是这一键。只认三档里的两个可写值 ——
-    // `verbose` 是给 CC 的配置文件读的，本端没有对应的开关去写它。
-    if (configData.viewMode === "focus" || configData.viewMode === "default") {
+    // 视图档位（顶层 `viewMode`，缺省 `focus`，spec ui/focus-view.md 场景 1）：
+    // 设置页「视图档位」下拉写的就是这一键，可写的只有这两档（`default`
+    // 已退役，读到它按未设置处理，不往盘上写）。
+    if (configData.viewMode === "focus" || configData.viewMode === "verbose") {
       patch.viewMode = configData.viewMode;
     }
     const settings = (await this.utilityClientFor(host).request(
@@ -10526,6 +10761,79 @@ export class DesktopHost {
   }
 
   /**
+   * 保活只管**本机**能不能睡（spec desktop-keep-awake 故事 2 场景 9）：远端
+   * SSH 主机上的执行不占用本机的空闲休眠；WSL 跑在同一台机器上，算本机。
+   */
+  private isLocalWorkAgent(agent: StdioAgent): boolean {
+    const host = this.hostForAgent(agent);
+    return host === LOCAL_HOST || isWslHost(host);
+  }
+
+  /** 只有本机会话的进展才算保活进展（见 isLocalWorkAgent）。 */
+  private noteLocalProgress(agent: StdioAgent): void {
+    if (this.isLocalWorkAgent(agent)) {
+      this.keepAwake.noteProgress(this.keepAwakeKeyFor(agent));
+    }
+  }
+
+  /** 保活来源 key：WeakMap 分配后固定，agent 换 sessionId 也不变。 */
+  private keepAwakeKeyFor(agent: StdioAgent): string {
+    let key = this.keepAwakeKeys.get(agent);
+    if (key === undefined) {
+      this.keepAwakeKeySeq += 1;
+      key = "agent-" + this.keepAwakeKeySeq;
+      this.keepAwakeKeys.set(agent, key);
+      this.keepAwakeAgentByKey.set(key, agent);
+    }
+    return key;
+  }
+
+  /**
+   * 长时间保活结束（spec desktop-keep-awake 故事 4）：给那个会话推一条提示条。
+   * 阈值已在 service 里判过（保活 ≥10 分钟、≥10 分钟无输入、期间没睡、没有别的
+   * 来源仍在占用），这里只负责换成分钟数送到界面。
+   */
+  private showStayedAwakeNotice(notice: KeptAwakeNotice): void {
+    const agent = notice.sessionKey
+      ? this.keepAwakeAgentByKey.get(notice.sessionKey)
+      : undefined;
+    const sessionId = agent?.sessionId;
+    this.postMessage({
+      command: "keepAwakeEnded",
+      minutes: Math.max(1, Math.round(notice.heldMs / 60_000)),
+      ...(sessionId ? { sessionId } : {}),
+    });
+  }
+
+  /**
+   * 设置页「桌面端设置」「保持电脑唤醒」三行（webview setKeepAwakeSettings）。
+   * 三个都是桌面端本地偏好，与主题 / 更新通道同档：落 wave-desktop.json、不进
+   * 用户级 settings.json。写盘后广播**全量**三值，再让 service 按新值重判——
+   * 关掉总开关要立刻放开休眠，不能等下一次工作变化（故事 1 场景 5）。
+   */
+  private handleSetKeepAwakeSettings(msg: Record<string, unknown>): void {
+    const patch: Partial<KeepAwakeSettings> = {};
+    if (typeof msg.enabled === "boolean") patch.enabled = msg.enabled;
+    if (typeof msg.whileWorking === "boolean")
+      patch.whileWorking = msg.whileWorking;
+    if (typeof msg.onBattery === "boolean") patch.onBattery = msg.onBattery;
+    this.configStore.setKeepAwakeSettings(patch);
+    this.broadcastKeepAwakeSettings();
+    this.keepAwake.refresh();
+  }
+
+  /** 三个保活开关的全量快照（未打 paneId：渲染设置页的是 root 实例）。 */
+  private broadcastKeepAwakeSettings(): void {
+    const settings = this.configStore.getKeepAwakeSettings();
+    this.postMessage({
+      command: "desktopKeepAwakeSettings",
+      enabled: settings.enabled,
+      whileWorking: settings.whileWorking,
+      onBattery: settings.onBattery,
+    });
+  }
+
+  /**
    * 设置页「桌面端设置」「系统通知」分组（webview setNotificationSettings，spec
    * desktop-notifications.md 故事 3）：三类各一档等级 + 提示音。两项都是**桌面端
    * 本地偏好** —— 与主题 / 「接收 Beta 版更新」同档，落 wave-desktop.json，不进
@@ -10833,6 +11141,56 @@ export class DesktopHost {
   }
 
   /**
+   * Hand an MCP authorization page to the system browser (spec ecosystem/mcp.md
+   * 场景 37).
+   *
+   * On an ssh host the authorization callback server listens on the REMOTE
+   * 127.0.0.1, which this machine's browser cannot reach — so the callback port
+   * is forwarded over ssh **first**, and only then is the page opened. The URL
+   * is opened unchanged: the loopback port is part of what the authorization
+   * server registered and what the remote callback server checks its Host
+   * header against (see PortForwardManager.forwardMcpCallback).
+   *
+   * When the forward cannot be established (local port taken, ssh refused) the
+   * row is told — it switches to its paste box instead of waiting out the
+   * 5-minute window for a callback that cannot arrive.
+   */
+  private async openMcpAuthorizationUrl(
+    paneId: string | undefined,
+    url: string,
+    serverName: string | undefined,
+  ): Promise<void> {
+    const host = this.hostForPane(paneId);
+    const needsForward =
+      host !== LOCAL_HOST &&
+      !isWslHost(host) &&
+      mcpAuthorizationCallbackPort(url) !== undefined;
+    if (needsForward) {
+      try {
+        await this.portForwardManager.forwardMcpCallback(host, url);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        console.error("[DesktopHost] MCP 授权回调端口转发失败:", error);
+        this.pushSystemMessage(`授权页没能打开：${message}`);
+        this.postMessage({
+          command: "mcpAuthForwardFailed",
+          paneId,
+          serverName,
+          // 带上这次没能打开的地址：那一行据此丢掉「针对上一条授权」的迟到回复。
+          url,
+          error: message,
+        });
+        return;
+      }
+    }
+    try {
+      await shell.openExternal(url);
+    } catch (error) {
+      this.reportExternalOpenFailure(error);
+    }
+  }
+
+  /**
    * Post-login bookkeeping shared by the webview's 登录 button and the deep
    * link's auth gate: seed the account card, refresh usage, and rebuild the
    * agent so it picks up the SSO gateway config.
@@ -11014,12 +11372,6 @@ export class DesktopHost {
         });
         break;
       }
-      case "setPluginScope":
-        this.showToast({
-          message: `已更新「${name}」的作用域：${scope}`,
-          type: "success",
-        });
-        break;
       default:
         break;
     }

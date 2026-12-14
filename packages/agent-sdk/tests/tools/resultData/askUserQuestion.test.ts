@@ -93,28 +93,6 @@ describe("AskUserQuestion data → 文本渲染器 golden", () => {
     expectRendersBack(result);
   });
 
-  it("预览题：备注把外层句子切到「读仔细」档，预览与备注跟着答案走", async () => {
-    const result = await answerWith({
-      answers: { "Which layout?": "A" },
-      annotations: {
-        "Which layout?": { preview: PREVIEW, notes: "wider columns please" },
-      },
-    });
-
-    expect(result.content).toBe(
-      'The user answered: "Which layout?"="A" selected preview:\n' +
-        PREVIEW +
-        " notes: wider columns please. Read the answers carefully — they may request clarification, changes, or that you not proceed — and follow what they actually say.",
-    );
-    expect(result.data).toEqual({
-      answers: { "Which layout?": "A" },
-      annotations: {
-        "Which layout?": { preview: PREVIEW, notes: "wider columns please" },
-      },
-    });
-    expectRendersBack(result);
-  });
-
   it("预览但没备注：外层句子仍是「可以继续」档", async () => {
     const result = await answerWith({
       answers: { "Which layout?": "A" },
@@ -125,35 +103,6 @@ describe("AskUserQuestion data → 文本渲染器 golden", () => {
       'Your questions have been answered: "Which layout?"="A" selected preview:\n' +
         PREVIEW +
         ". You can now continue with these answers in mind.",
-    );
-    expectRendersBack(result);
-  });
-
-  it("只写了备注没选选项：哨兵渲染成 (no option selected)，(notes only) 不进文本", async () => {
-    const result = await answerWith({
-      answers: { "Which layout?": "(notes only)" },
-      annotations: { "Which layout?": { notes: "both look wrong" } },
-    });
-
-    expect(result.content).toBe(
-      'The user answered: "Which layout?"=(no option selected) notes: both look wrong. Read the answers carefully — they may request clarification, changes, or that you not proceed — and follow what they actually say.',
-    );
-    expect(result.content).not.toContain("(notes only)");
-    expect(result.data).toEqual({
-      answers: { "Which layout?": "(notes only)" },
-      annotations: { "Which layout?": { notes: "both look wrong" } },
-    });
-    expectRendersBack(result);
-  });
-
-  it("answers 里连 key 都没有、只有备注：那一题照样出现", async () => {
-    const result = await answerWith({
-      answers: {},
-      annotations: { "Which layout?": { notes: "nothing fits" } },
-    });
-
-    expect(result.content).toBe(
-      'The user answered: "Which layout?"=(no option selected) notes: nothing fits. Read the answers carefully — they may request clarification, changes, or that you not proceed — and follow what they actually say.',
     );
     expectRendersBack(result);
   });

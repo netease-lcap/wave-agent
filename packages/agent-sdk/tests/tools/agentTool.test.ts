@@ -97,6 +97,123 @@ describe("Agent Tool Background Execution", () => {
     expect(result.backgroundTaskId).toBe("task_12345");
   });
 
+  // spec multi-agent/subagent「子代理前后台默认值」：缺省即后台。
+  it("should run in the background when run_in_background is omitted", async () => {
+    const mockInstance = {
+      subagentId: "gp-test-id",
+      usedTools: [],
+      messageManager: {
+        getMessages: vi.fn(() => []),
+        getLatestTotalTokens: vi.fn(() => 0),
+      },
+    };
+
+    vi.mocked(mockSubagentManager.findSubagent).mockResolvedValue(gpConfig);
+    vi.mocked(mockSubagentManager.createInstance).mockResolvedValue(
+      mockInstance as unknown as SubagentInstance,
+    );
+    vi.mocked(mockSubagentManager.executeAgent).mockResolvedValue("task_999");
+
+    const result = await agentTool.execute(
+      {
+        description: "Default background",
+        prompt: "Do something",
+        subagent_type: "general-purpose",
+      },
+      mockToolContext,
+    );
+
+    expect(mockSubagentManager.executeAgent).toHaveBeenCalledWith(
+      mockInstance,
+      "Do something",
+      mockToolContext.abortSignal,
+      true,
+    );
+    expect(result.success).toBe(true);
+    expect(result.content).toContain("agentId: task_999");
+    expect(result.backgroundTaskId).toBe("task_999");
+  });
+
+  it("should stay in the foreground when run_in_background is false", async () => {
+    const mockInstance = {
+      subagentId: "gp-test-id",
+      usedTools: [],
+      messageManager: {
+        getMessages: vi.fn(() => []),
+        getLatestTotalTokens: vi.fn(() => 0),
+      },
+    };
+
+    vi.mocked(mockSubagentManager.findSubagent).mockResolvedValue(gpConfig);
+    vi.mocked(mockSubagentManager.createInstance).mockResolvedValue(
+      mockInstance as unknown as SubagentInstance,
+    );
+    vi.mocked(mockSubagentManager.executeAgent).mockResolvedValue("Report");
+
+    const result = await agentTool.execute(
+      {
+        description: "Foreground",
+        prompt: "Do something",
+        subagent_type: "general-purpose",
+        run_in_background: false,
+      },
+      mockToolContext,
+    );
+
+    expect(mockSubagentManager.executeAgent).toHaveBeenCalledWith(
+      mockInstance,
+      "Do something",
+      mockToolContext.abortSignal,
+      false,
+    );
+    expect(result.success).toBe(true);
+    expect(result.content).toContain("Report");
+    expect(result.content).not.toContain("Async agent launched");
+    expect(result.backgroundTaskId).toBeUndefined();
+  });
+
+  // 子代理派下层时一律同步：后台完成通知没有活着的父会话可回。
+  it("should ignore run_in_background when the caller is itself a subagent", async () => {
+    const mockInstance = {
+      subagentId: "gp-test-id",
+      usedTools: [],
+      messageManager: {
+        getMessages: vi.fn(() => []),
+        getLatestTotalTokens: vi.fn(() => 0),
+      },
+    };
+    const subagentContext: ToolContext = {
+      ...mockToolContext,
+      agentId: "parent-agent-id",
+      agentSpawnDepth: 1,
+    };
+
+    vi.mocked(mockSubagentManager.findSubagent).mockResolvedValue(gpConfig);
+    vi.mocked(mockSubagentManager.createInstance).mockResolvedValue(
+      mockInstance as unknown as SubagentInstance,
+    );
+    vi.mocked(mockSubagentManager.executeAgent).mockResolvedValue("Report");
+
+    const result = await agentTool.execute(
+      {
+        description: "Nested",
+        prompt: "Do something",
+        subagent_type: "general-purpose",
+        run_in_background: true,
+      },
+      subagentContext,
+    );
+
+    expect(mockSubagentManager.executeAgent).toHaveBeenCalledWith(
+      mockInstance,
+      "Do something",
+      subagentContext.abortSignal,
+      false,
+    );
+    expect(result.success).toBe(true);
+    expect(result.backgroundTaskId).toBeUndefined();
+  });
+
   it("should add '...' to shortResult when toolCount > 2", async () => {
     const mockInstance = {
       subagentId: "gp-test-id",
@@ -146,6 +263,7 @@ describe("Agent Tool Background Execution", () => {
         description: "Test",
         prompt: "Test",
         subagent_type: "general-purpose",
+        run_in_background: false,
       },
       contextWithCallback,
     );
@@ -204,6 +322,7 @@ describe("Agent Tool Background Execution", () => {
         description: "Test",
         prompt: "Test",
         subagent_type: "general-purpose",
+        run_in_background: false,
       },
       contextWithCallback,
     );
@@ -271,6 +390,7 @@ describe("Agent Tool Background Execution", () => {
         description: "Test",
         prompt: "Test",
         subagent_type: "general-purpose",
+        run_in_background: false,
       },
       contextWithCallback,
     );
@@ -339,6 +459,7 @@ describe("Agent Tool Background Execution", () => {
         description: "Test",
         prompt: "Test",
         subagent_type: "general-purpose",
+        run_in_background: false,
       },
       contextWithCallback,
     );
@@ -413,6 +534,7 @@ describe("Agent Tool Background Execution", () => {
         description: "Test",
         prompt: "Test",
         subagent_type: "general-purpose",
+        run_in_background: false,
       },
       contextWithCallback,
     );
@@ -445,6 +567,7 @@ describe("Agent Tool Background Execution", () => {
         description: "Test",
         prompt: "Test",
         subagent_type: "general-purpose",
+        run_in_background: false,
       },
       contextWithCallback,
     );
@@ -506,6 +629,7 @@ describe("Agent Tool Background Execution", () => {
         description: "Test",
         prompt: "Test",
         subagent_type: "general-purpose",
+        run_in_background: false,
       },
       contextWithCallback,
     );
@@ -816,7 +940,7 @@ describe("Agent Tool worktree isolation", () => {
     expect(isolationManager.createInstance).toHaveBeenCalledWith(
       isolationConfig,
       expect.objectContaining({ worktreeIsolation: true }),
-      undefined,
+      true,
       expect.any(Function),
     );
   });
@@ -844,7 +968,7 @@ describe("Agent Tool worktree isolation", () => {
     expect(isolationManager.createInstance).toHaveBeenCalledWith(
       isolatedConfig,
       expect.objectContaining({ worktreeIsolation: true }),
-      undefined,
+      true,
       expect.any(Function),
     );
   });

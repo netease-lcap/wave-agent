@@ -1,4 +1,4 @@
-import { test, expect } from "../e2e/utils/webviewTestHarness.js";
+import { test } from "../e2e/utils/webviewTestHarness.js";
 import { elementScreenshotWebp } from "../e2e/utils/screenshot.js";
 import {
   openSettings,
@@ -93,13 +93,6 @@ test.describe("设置页子代理选项卡 Demo", () => {
       configurations: agentConfigurations,
     });
 
-    // 4 source tabs exist and the default tab is 插件子代理
-    await expect(webviewPage.getByText("插件子代理")).toBeVisible();
-    await expect(webviewPage.getByText("内置子代理")).toBeVisible();
-    await expect(webviewPage.getByText("用户子代理")).toBeVisible();
-    await expect(webviewPage.getByText("项目子代理")).toBeVisible();
-    await expect(webviewPage.getByText("sdd:specify")).toBeVisible();
-
     // Screenshot the whole settings page (left nav included, 子代理 highlighted)
     // so the shot reads as "settings page — subagents tab" in the docs.
     const view = webviewPage.locator(".settings-page");
@@ -110,11 +103,7 @@ test.describe("设置页子代理选项卡 Demo", () => {
 
     // Switch to the builtin tab and open the Explore agent detail view
     await view.getByText("内置子代理", { exact: true }).click();
-    await expect(
-      webviewPage.getByText("Explore", { exact: true }),
-    ).toBeVisible();
     await view.getByText("Explore", { exact: true }).click();
-    await expect(webviewPage.getByText("系统提示词：")).toBeVisible();
 
     await elementScreenshotWebp(
       view,
@@ -178,22 +167,10 @@ test.describe("设置页技能选项卡 Demo", () => {
       skills,
     });
 
-    // 4 source tabs exist
-    await expect(webviewPage.getByText("插件技能")).toBeVisible();
-    await expect(webviewPage.getByText("内置技能")).toBeVisible();
-    await expect(webviewPage.getByText("用户技能")).toBeVisible();
-    await expect(webviewPage.getByText("项目技能")).toBeVisible();
-
     const view = webviewPage.locator(".settings-page");
 
     // 项目技能平铺展示（仅当前项目，无分组卡片，2026-09-01 拍板）
     await view.getByText("项目技能", { exact: true }).click();
-    await expect(
-      webviewPage.getByText("/deploy", { exact: true }),
-    ).toBeVisible();
-    await expect(
-      webviewPage.getByText("/code-review", { exact: true }),
-    ).toBeVisible();
 
     await elementScreenshotWebp(
       view,

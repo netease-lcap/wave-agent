@@ -18,6 +18,7 @@ import type {
   Message,
   MessageBlock,
   McpServerStatus,
+  McpOAuthClearResult,
   BackgroundTask,
   Task,
   SlashCommand,
@@ -39,7 +40,6 @@ import type {
   ModPaneLayout,
   ModPanelScrollRequest,
   TranscriptExportStats,
-  AddDirectoryResult,
 } from "wave-agent-sdk";
 import {
   Agent,
@@ -57,6 +57,7 @@ import {
   ensureTxtExtension,
   TranscriptUnavailableError,
 } from "wave-agent-sdk";
+import { isFocusViewMode } from "wave-agent-sdk/constants";
 import { logger } from "../utils/logger.js";
 import { displayUsageSummary } from "../utils/usageSummary.js";
 import { formatContextBreakdown } from "../utils/formatContextBreakdown.js";
@@ -71,7 +72,7 @@ import {
 import { remoteNotifications } from "../remote/remoteNotifications.js";
 import type { RemoteNotify } from "../remote/remoteNotifications.js";
 import { readFile, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 
 import { BaseAppProps } from "../types.js";
 
@@ -200,7 +201,6 @@ export interface ChatContextType {
   ) => Promise<string>;
   clearMessages: () => Promise<void>;
   compact: (instructions?: string) => Promise<void>;
-  addDir: (args?: string) => Promise<void>;
   /**
    * Append a read-only report of the context window's composition (`/context`).
    * UI-only: the report is never sent to the model.
@@ -211,6 +211,12 @@ export interface ChatContextType {
    * only prints the usage hint — no AI-generated titles (spec: session-management.md).
    */
   renameSession: (args?: string) => Promise<void>;
+  /**
+   * Copy this conversation into a new session and switch to it (`/branch`).
+   * The original is left untouched; an empty conversation is a no-op
+   * (spec: commands/branch-command.md).
+   */
+  branchSession: (args?: string) => Promise<void>;
   /**
    * Switch to another conversation in-process (`/resume`). Pass `resumeWorkdir`
    * when the target session lives in a sibling worktree of the same repo — the
@@ -232,6 +238,22 @@ export interface ChatContextType {
   mcpServers: McpServerStatus[];
   connectMcpServer: (serverName: string) => Promise<boolean>;
   disconnectMcpServer: (serverName: string) => Promise<boolean>;
+  /** Stop and dial again (the panel's `Reconnect`). */
+  reconnectMcpServer: (serverName: string) => Promise<boolean>;
+  /** Switch a server on/off for good, writing `disabled` into its config. */
+  setMcpServerEnabled: (
+    serverName: string,
+    enabled: boolean,
+  ) => Promise<{ ok: boolean; error?: string }>;
+  /** Authenticate / re-authenticate: forget the stored token, start a flow. */
+  reauthorizeMcpServer: (serverName: string) => Promise<boolean>;
+  /** Finish a running flow with a pasted callback URL (or a bare code). */
+  completeMcpAuthorization: (
+    serverName: string,
+    value: string,
+  ) => Promise<boolean>;
+  /** Revoke where possible, then delete this machine's copy. */
+  clearMcpAuthorization: (serverName: string) => Promise<McpOAuthClearResult>;
   // Background tasks
   backgroundTasks: BackgroundTask[];
   // Workflow runs
@@ -593,38 +615,11 @@ const appendBlockToLastAssistant = (
   ];
 };
 
-/**
- * `/add-dir` 的台词：成功与四类拒绝一一对应。判定在 SDK 侧
- * （`validateAdditionalDirectory`），这里只管措辞。
- */
-function formatAddDirectoryResult(
-  result: AddDirectoryResult,
-  remember: boolean,
-): string {
-  switch (result.resultType) {
-    case "success":
-      return `Added ${result.absolutePath} to the session Safe Zone${remember ? " (remembered)" : ""}.`;
-    case "emptyPath":
-      return "Usage: /add-dir <path> [--remember]";
-    case "pathNotFound":
-      return `Path ${result.absolutePath} was not found.`;
-    case "notADirectory":
-      return `${result.directoryPath} is not a directory. Did you mean to add the parent directory ${dirname(result.absolutePath)}?`;
-    case "alreadyInWorkingDirectory":
-      return `${result.directoryPath} is already accessible within the working directory ${result.workingDir}.`;
-    default: {
-      const unhandled: never = result;
-      throw new Error(`Unhandled add-dir result: ${String(unhandled)}`);
-    }
-  }
-}
-
 export const ChatProvider: React.FC<ChatProviderProps> = ({
   children,
   bypassPermissions,
   permissionMode: initialPermissionMode,
   pluginDirs,
-  additionalDirectories,
   skillsSources,
   tools,
   allowedTools,
@@ -649,9 +644,9 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({
   //  - `/focus on|off` 只覆盖**这个进程里的当前会话**，不写盘 —— 对齐 CC（命令写
   //    会话级 flag，`viewMode` 只是「启动时的默认视图」）。所以敲完 /focus 之后
   //    设置页那一行不变，这是刻意的两层语义。
-  // 读不到配置（还没登录 / 文件坏）按完整转录处理：`undefined` 就是非 focus。
-  const [focusView, setFocusView] = useState(
-    () => readUserPreferenceView().values.viewMode === "focus",
+  // 读不到配置（还没登录 / 文件坏）按缺省档处理：`undefined` 就是聚焦视图。
+  const [focusView, setFocusView] = useState(() =>
+    isFocusViewMode(readUserPreferenceView().values.viewMode),
   );
   // 减少动效：只读一次（与上面的 `viewMode` 同一层），没有会话级覆盖。
   const [prefersReducedMotion] = useState(
@@ -1101,7 +1096,9 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({
           // 「恢复与跨端」）：会话身份一变就回到 `viewMode` 那一档。复位挂在这个
           // 唯一信号上——`/clear` 换新 id、`/resume` 载入另一条都经由此，
           // 不再依赖每个切会话的动作自己记得清。
-          setFocusView(readUserPreferenceView().values.viewMode === "focus");
+          setFocusView(
+            isFocusViewMode(readUserPreferenceView().values.viewMode),
+          );
         },
         onCompactionStateChange: (isCompactingState) => {
           setIsCompacting(isCompactingState);
@@ -1196,7 +1193,6 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({
           canUseTool: permissionCallback,
           stream: true,
           plugins: pluginDirs?.map((path) => ({ type: "local", path })),
-          additionalDirectories,
           skillsSources,
           tools,
           allowedTools,
@@ -1299,7 +1295,6 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({
       bypassPermissions,
       showConfirmation,
       pluginDirs,
-      additionalDirectories,
       skillsSources,
       tools,
       allowedTools,
@@ -1599,50 +1594,6 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({
     [refreshMessages, forceRemount],
   );
 
-  // /add-dir: add a directory to the session Safe Zone (session-level, with
-  // optional --remember persistence). Bare command shows usage + current list.
-  const addDir = useCallback(async (args?: string) => {
-    const agent = agentRef.current;
-    if (!agent) return;
-
-    // Show the result as a UI-only assistant text message (same display path
-    // as error blocks; not persisted to session history).
-    const showResult = (content: string) => {
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`,
-          role: "assistant",
-          timestamp: new Date().toISOString(),
-          blocks: [{ type: "text", content, stage: "end" }],
-        },
-      ]);
-    };
-
-    const rawArgs = (args ?? "").trim();
-    if (!rawArgs) {
-      const dirs = agent.getAdditionalDirectories();
-      const list =
-        dirs.length > 0
-          ? dirs.map((dir) => `  - ${dir}`).join("\n")
-          : "  (none)";
-      showResult(
-        `Usage: /add-dir <path> [--remember]\n\nAdditional working directories:\n${list}`,
-      );
-      return;
-    }
-
-    const remember = rawArgs.includes("--remember");
-    const dir = rawArgs.replace("--remember", "").trim();
-    if (!dir) {
-      showResult("Usage: /add-dir <path> [--remember]");
-      return;
-    }
-
-    const result = await agent.addAdditionalDirectory(dir, { remember });
-    showResult(formatAddDirectoryResult(result, remember));
-  }, []);
-
   // /rename: set the current conversation's custom title. The title is stored
   // as a reserved `custom-title` entry appended to the session's own JSONL
   // file, so `wave -r` and every GUI host read the same value. A blank title
@@ -1682,10 +1633,92 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({
     }
   }, []);
 
+  // /branch: copy this conversation into a new session and switch to it (spec
+  // commands/branch-command.md). The copy is an ordinary session file, so the
+  // switch below is the same one /resume does — only the notice differs.
+  const branchSession = useCallback(
+    async (args?: string) => {
+      const agent = agentRef.current;
+      if (!agent) return;
+
+      const showResult = (content: string) => {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`,
+            role: "assistant",
+            timestamp: new Date().toISOString(),
+            blocks: [{ type: "text", content, stage: "end" }],
+          },
+        ]);
+      };
+
+      // Ignored mid-turn, same as /clear and /rewind: it must not swap the
+      // session out from under a running reply.
+      if (agent.isLoading) {
+        return;
+      }
+
+      const originalSessionId = agent.sessionId;
+      try {
+        const branched = await agent.branchSession(args);
+        if (!branched) {
+          // Only the empty-conversation case reaches here (a running turn is
+          // filtered above), so this is the whole answer.
+          showResult("Nothing to branch yet.");
+          return;
+        }
+
+        setSessionId(agent.sessionId);
+        setWorkingDirectory(agent.currentWorkdir);
+        setIsLoading(agent.isLoading);
+        refreshMessages();
+        forceRemount();
+        showResult(
+          `Branched session "${branched.title}". You're now in the new one (${branched.sessionId}). Back to the original: /resume ${originalSessionId}`,
+        );
+      } catch (error) {
+        showResult(
+          `Failed to branch conversation: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
+    },
+    [forceRemount, refreshMessages],
+  );
+
+  // 「从这条消息 Fork」的引擎一侧（spec `ui/message-actions.md` 故事 3）：远控页
+  // 把切点发过来，复制与切换都走 `agent.branchSession` —— 与 `/branch` 同一段
+  // 逻辑，区别只在切点（这里由页面给），以及不往屏幕上补那句终端 notice：页面
+  // 的列表会随 sessionId 变化整份重拉（`messagesChange` 信号 + getMessages）。
+  const forkSession = useCallback(
+    async (
+      upToMessageId?: string,
+    ): Promise<{ sessionId: string; title: string } | null> => {
+      const agent = agentRef.current;
+      if (!agent) return null;
+      // 前台 CLI 的远控页只有一条会话槽位（页面看的就是终端里这一条），所以正在
+      // 跑一轮时先中断再切（spec ui/message-actions.md 故事 3 场景 8）。
+      const branched = await agent.branchSession(undefined, {
+        upToMessageId,
+        mode: "interrupt",
+      });
+      if (!branched) return null;
+      setSessionId(agent.sessionId);
+      setWorkingDirectory(agent.currentWorkdir);
+      setIsLoading(agent.isLoading);
+      refreshMessages();
+      forceRemount();
+      return branched;
+    },
+    [forceRemount, refreshMessages],
+  );
+
   // /context: append a read-only report of what is occupying the context
   // window (spec: commands/context-command.md). It is a UI-only assistant text
-  // message — same display path as /add-dir — so it never enters the model's
-  // context and never blocks the next turn.
+  // message — same display path as /context's notice — so it never enters the
+  // model's context and never blocks the next turn.
   const showContextBreakdown = useCallback(async () => {
     const agent = agentRef.current;
     if (!agent) return;
@@ -1850,8 +1883,8 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({
           resumeWorkdir ? { workdir: resumeWorkdir } : undefined,
         );
       } catch (error) {
-        // UI-only notice (same display path as /add-dir): nothing was switched,
-        // so nothing about the failed target is persisted.
+        // UI-only notice (same display path as /context's report): nothing was
+        // switched, so nothing about the failed target is persisted.
         setMessages((prev) => [
           ...prev,
           {
@@ -1963,6 +1996,52 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({
 
   const disconnectMcpServer = useCallback(async (serverName: string) => {
     return (await agentRef.current?.disconnectMcpServer(serverName)) ?? false;
+  }, []);
+
+  const reconnectMcpServer = useCallback(async (serverName: string) => {
+    return (await agentRef.current?.reconnectMcpServer(serverName)) ?? false;
+  }, []);
+
+  const setMcpServerEnabled = useCallback(
+    async (serverName: string, enabled: boolean) => {
+      return (
+        (await agentRef.current?.setMcpServerEnabled(serverName, enabled)) ?? {
+          ok: false,
+          error: "会话还没有准备好",
+        }
+      );
+    },
+    [],
+  );
+
+  // Authorization actions the MCP panel drives in place (spec ecosystem/mcp.md
+  // 场景 28). All three are plain Agent calls: the panel owns the interaction,
+  // the SDK owns the flow and the credential file, so there is no second
+  // implementation of OAuth in the CLI.
+  const reauthorizeMcpServer = useCallback(async (serverName: string) => {
+    return (await agentRef.current?.reauthorizeMcpServer(serverName)) ?? false;
+  }, []);
+
+  const completeMcpAuthorization = useCallback(
+    async (serverName: string, value: string) => {
+      const result = await agentRef.current?.completeMcpAuthorization(
+        serverName,
+        value,
+      );
+      return result?.ok ?? false;
+    },
+    [],
+  );
+
+  const clearMcpAuthorization = useCallback(async (serverName: string) => {
+    return (
+      (await agentRef.current?.clearMcpAuthorization(serverName)) ?? {
+        ok: false,
+        revoked: false,
+        kept: 0,
+        error: "会话还没有准备好",
+      }
+    );
   }, []);
 
   // Background task management methods - delegate to Agent
@@ -2094,7 +2173,19 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({
     pending: remotePending,
     availableTools: getAvailableTools,
     sendMessage: (text) => sendMessage(text),
-    abort: () => agentRef.current?.abortMessage(),
+    abort: () => {
+      // 中断 = 这一轮作废，挂在它身上的待审批一起作废（spec ui/confirm-ui.md
+      // 边界「中断本轮之后那张卡会残留吗」）：手机那页的卡陈列的就是这份表，
+      // 不在这里收掉，本轮结束之后它仍挂在手机上 —— 点它只会答一条已经没人
+      // 等的请求。按「用户中止」结算，与终端里按 Esc 落到同一条答复。
+      for (const entry of [...remotePendingRef.current.values()]) {
+        entry.settle({
+          behavior: "deny",
+          message: OPERATION_CANCELLED_BY_USER,
+        });
+      }
+      agentRef.current?.abortMessage();
+    },
     setPermissionMode,
     respondPermission,
     // 远控页挂上来的事实只影响「本轮给模型声明哪些工具」（spec
@@ -2107,6 +2198,7 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({
     // 是为了让失败以 RPC 错误回给页面（TUI 那条路径把错误渲染成一条消息）。
     renameSession: (title) => agentRef.current?.renameSession(title),
     compact: (instructions) => compact(instructions),
+    branchSession: forkSession,
     slashCommands: () =>
       agentRef.current?.getSlashCommands() ?? Promise.resolve([]),
     // 手机页取数都读 agent 手上那份列表（压缩后的上下文）：首屏尾段（`limit`）、
@@ -2229,9 +2321,9 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({
     askBtw,
     clearMessages,
     compact,
-    addDir,
     showContextBreakdown,
     renameSession,
+    branchSession,
     resumeSession,
     abortMessage,
     recallQueuedMessage,
@@ -2248,6 +2340,11 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({
     mcpServers: mcpServerStatuses,
     connectMcpServer,
     disconnectMcpServer,
+    reconnectMcpServer,
+    setMcpServerEnabled,
+    reauthorizeMcpServer,
+    completeMcpAuthorization,
+    clearMcpAuthorization,
     backgroundTasks,
     workflowRuns,
     getWorkflowAgentActivity,

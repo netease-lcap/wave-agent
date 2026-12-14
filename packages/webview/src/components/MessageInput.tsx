@@ -58,6 +58,8 @@ import {
   DesktopComposerSlashIcon,
   SendArrowIcon,
 } from "./HeaderIcons";
+import { ContextUsage } from "./ContextUsage";
+import { toContextPercent } from "../utils/contextUsage";
 import "../styles/MessageInput.css";
 
 /** 发送时取 IDE 上下文的等待上限：超时按「不可用」写一行说明并照常发送。 */
@@ -73,6 +75,14 @@ interface MessageInputPropsWithCompress extends MessageInputProps {
   contextUsage?: number;
   /** Show the context-usage indicator (hidden on the welcome composer). */
   showContextUsage?: boolean;
+  /**
+   * 环旁要不要写百分比（默认为写）。
+   *
+   * 桌面端由调用方**恒传 false**（对齐 CC 桌面端：它的环本来就不带数字；判据只看
+   * 宿主，不看 rail 在不在屏 —— 按后者判过一版，rail 出现/收起时数字会消失/回来）。
+   * 插件端与远控页没有 rail，环是那一屏上唯一的读数，照旧写。
+   */
+  showContextUsagePercent?: boolean;
   /** 点用量环 → 打开 `/context` 浮层（spec commands/context-command.md 场景 1）。 */
   onOpenContextPanel?: () => void;
   /** 浮层当前是否开着：只用于环的 `aria-expanded`。 */
@@ -312,6 +322,7 @@ export const MessageInput = forwardRef<
   const {
     onSendMessage,
     isStreaming,
+    hasPendingConfirmation,
     onAbortMessage,
     onSubmitQueuedEdit,
     editingQueuedId,
@@ -334,6 +345,7 @@ export const MessageInput = forwardRef<
     paneId,
     contextUsage,
     showContextUsage,
+    showContextUsagePercent,
     onOpenContextPanel,
     contextPanelOpen,
     contextRingRef,
@@ -372,22 +384,15 @@ export const MessageInput = forwardRef<
     return () => clearTimeout(timer);
   }, [isDraft, isStreaming, onRequestModHint]);
 
-  // Context-usage indicator: the ring fill and the trailing number both
-  // reflect the current usage (rounded up per spec); hovering pops a
-  // design-system tooltip naming the number as the context usage (the same
-  // text is the aria-label). Clicking it opens the `/context` popover
-  // (a separate click target from the tooltip, which stays hover-only).
-  // Both readings below are only consumed where the indicator is rendered,
-  // i.e. when the host has reported a non-zero usage (see the JSX gate).
-  const contextUsagePct =
-    contextUsage !== undefined
-      ? Math.min(100, Math.max(0, Math.ceil(contextUsage)))
-      : undefined;
-  const contextUsageLabel =
-    contextUsagePct !== undefined && contextUsagePct > 0
-      ? `上下文已使用 ${contextUsagePct}%`
-      : "";
-  const ringCircumference = 2 * Math.PI * 8;
+  // Context-usage indicator: the ring fill reflects the current usage and the
+  // percentage + tooltip wording come from `utils/contextUsage` — the same view
+  // the rail's context card renders (one rounding rule for both; the ring used
+  // to ceil while the card rounded, so 42.4% showed up as 43% and 42%).
+  // `showContextUsagePercent` only drops the trailing number (desktop, always);
+  // the tooltip and aria-label keep naming it.
+  // The gate below only looks at the shared percentage: 0 and "unknown" are the
+  // same state (spec ui/context-usage-indicator 场景 4).
+  const contextUsagePct = toContextPercent(contextUsage);
 
   // ── 底栏「空间不足 → 图标档」（1023 评论：参考 codex，模型和权限都只显示图标）──
   // 纯 CSS 判断不了「放不放得下」：文字档的自然宽度随模型名 / 权限文案 / 上下文档位
@@ -480,8 +485,9 @@ export const MessageInput = forwardRef<
     };
   }, [contextRingRef]);
 
-  // 权限模式下拉的实现搬到了 `PermissionModePicker`（与对话信息栏「设置」卡的那一行
-  // 共用同一份实现，spec desktop-session-rail.md 场景 57），这里只留一个 ref 给快捷键。
+  // 权限模式下拉的实现搬到了 `PermissionModePicker`（底栏这一处是唯一入口，对话信息栏
+  // 里不再重复一份，spec desktop-session-rail.md「模型与权限模式只在输入框底栏改」），
+  // 这里只留一个 ref 给快捷键。
   const permPickerRef = useRef<PermissionModePickerHandle>(null);
 
   // Open the permission-mode dropdown. Shared by the in-DOM Cmd/Ctrl+Shift+M
@@ -2745,8 +2751,9 @@ export const MessageInput = forwardRef<
       ? commandArgumentHint.hint
       : null;
 
-  // 权限模式下拉本体在 `PermissionModePicker` 里（与对话信息栏「设置」卡共用同一份实现，
-  // spec desktop-session-rail.md 场景 57），这里只剩快捷键打开它这一件事。
+  // 权限模式下拉本体在 `PermissionModePicker` 里（底栏这一处是唯一入口，对话信息栏
+  // 里不再重复一份，spec desktop-session-rail.md「模型与权限模式只在输入框底栏改」），
+  // 这里只剩快捷键打开它这一件事。
 
   return (
     <div className="input-container" data-testid="input-container">
@@ -2914,48 +2921,17 @@ export const MessageInput = forwardRef<
                   on /compact and auto compaction — the ring is a trigger, not
                   a compress action. */}
             {!workdirSelector && showContextUsage && !!contextUsagePct && (
-              <Tooltip text={contextUsageLabel} position="top">
-                <button
-                  type="button"
-                  ref={contextRingRef}
-                  className="compress-context-button"
-                  aria-label={contextUsageLabel}
-                  aria-haspopup="dialog"
-                  aria-expanded={!!contextPanelOpen}
-                  onClick={onOpenContextPanel}
-                >
-                  <svg
-                    className="compress-context-ring"
-                    viewBox="0 0 24 24"
-                    aria-hidden="true"
-                  >
-                    {/* Track = full ring（设计师 0916：「100% 时应该是进度沾满，
-                        而不是半圈轨道」——原先是左半环 path，进度一旦超过 50%
-                        就长到没有轨道的位置（64% 时弧长 32.17 > 轨道 25.14））。 */}
-                    <circle
-                      className="compress-context-ring-track"
-                      cx="12"
-                      cy="12"
-                      r="8"
-                    />
-                    <circle
-                      className="compress-context-ring-fill"
-                      cx="12"
-                      cy="12"
-                      r="8"
-                      strokeDasharray={`${
-                        (ringCircumference * contextUsagePct) / 100
-                      } ${ringCircumference}`}
-                      // Mirror the circle so its stroke sweeps
-                      // counter-clockwise from 3 o'clock like the designer's.
-                      transform="scale(-1, 1) translate(-24, 0)"
-                    />
-                  </svg>
-                  <span className="compress-context-pct">
-                    {contextUsagePct}%
-                  </span>
-                </button>
-              </Tooltip>
+              // 环本身是 `ContextUsage` 的 `presentation="ring"`：与 rail 的上下文卡
+              // 同一个组件、同一份取数（百分比取整与 75/90 分档都在那里）。这里只管
+              // 「摆不摆」与浮层的开关状态。
+              <ContextUsage
+                presentation="ring"
+                percent={contextUsage}
+                showPercent={showContextUsagePercent}
+                open={!!contextPanelOpen}
+                onOpen={() => onOpenContextPanel?.()}
+                buttonRef={contextRingRef}
+              />
             )}
 
             {/* 图标档只剩盾牌，含义不直观 → 挂可见气泡；文字档不包（保持零位移） */}
@@ -2971,7 +2947,10 @@ export const MessageInput = forwardRef<
               }
             />
 
-            {isStreaming ? (
+            {/* 待确认期间本轮还在跑，但这时右键必须是「发送」：输入框是常驻可用的，
+                打好的字要能一键发出去（进排队）。中止本轮交给卡内「拒绝」与输入框
+                Esc（spec ui/confirm-ui.md「确认卡长在消息流里」场景 3）。 */}
+            {isStreaming && !hasPendingConfirmation ? (
               <Tooltip text="停止" position="top">
                 <button
                   className="abort-button ai-abort-btn"

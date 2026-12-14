@@ -394,6 +394,12 @@ Usage:
         };
       }
 
+      // The read ledger (`MessageManager.recentFileReads`): post-compact file
+      // restoration and the nested-memory dedup read it. Recorded here rather
+      // than from the finished block, because a read made inside a `REPL` script
+      // leaves no `Read` block for the transcript scan to find.
+      context.messageManager?.recordFileRead(actualFilePath, content);
+
       const data: ReadTextResultData = {
         type: "text",
         file: {

@@ -1,17 +1,19 @@
 /**
  * 一个工具块碰过的文件操作（数据面见 spec `core/repl-tool.md`「结果摘要列出实际的内层
- * 调用」里那条「脚本碰过的文件结构化保留」；消费口径见 `desktop/session-rail.md`
- * 「对话流本轮的改动条」与 `desktop/file-panel.md`「文件面板列出当前对话的文件」）。
+ * 调用」里那条「脚本碰过的文件结构化保留」；消费口径见 `desktop/file-panel.md`
+ * 「文件面板列出当前对话的文件」与 `desktop/session-rail.md` 的产出卡）。
  *
  * 为什么要有这一层：核心工具收进 REPL（`enableReplCoreTools`）之后，`Write` /
  * `Edit` 不再出现在消息流的顶层块里 —— 模型写的是 `await tools.Write(...)`，顶层
- * 只剩一个 `REPL` 块。原先四处各自按顶层块名/顶层 `data` 判「改了哪个文件」的读法
- * （本轮改动条、产出卡、本对话文件列表、文件面板自动刷新）于是全部读到空集，界面
- * 表现为「改了半天没有改动条、产出卡也不出现」。
+ * 只剩一个 `REPL` 块。原先三处各自按顶层块名/顶层 `data` 判「改了哪个文件」的读法
+ * （产出卡、本对话文件列表、文件面板自动刷新）于是全部读到空集，界面表现为
+ * 「改了半天，产出卡不出现」。
  *
  * 展开规则集中在这里，四处都吃它：
  * - `REPL` 块 → 它 `data.fileOps` 里记的每次嵌套调用（SDK 侧由运行时按结果形状
  *   收集，见 `tools/resultData/repl.ts` 的 `ReplFileOpData`）；
+ * - `Poll` 块 → 后台脚本的结算结果，同一份 `fileOps` 挂在
+ *   `data.events[].result` 上（派发它的 `REPL` 调用只留一张回执）；
  * - `Read` / `Write` / `Edit` → 一块一条，路径取 `parameters.file_path`（老宿主
  *   的结果里没有结构化字段，路径仍要能读出来）；
  * - 其它名字（MCP 写工具）→ 结果里同时带 `filePath` / `linesAdded` /
@@ -22,6 +24,7 @@
 
 import {
   EDIT_TOOL_NAME,
+  POLL_TOOL_NAME,
   READ_TOOL_NAME,
   REPL_TOOL_NAME,
   WRITE_TOOL_NAME,
@@ -89,6 +92,7 @@ const WATCHED_BLOCKS: ReadonlySet<string> = new Set([
   WRITE_TOOL_NAME,
   EDIT_TOOL_NAME,
   REPL_TOOL_NAME,
+  POLL_TOOL_NAME,
 ]);
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -149,11 +153,34 @@ const opsOf = (block: ToolBlock): ToolFileOp[] => {
   const data = isRecord(block.data) ? block.data : undefined;
 
   // `REPL` 先判，且不看 `error`：脚本最后抛错（`data.error`）与它内部调用成功的
-  // 那几次写是两件事 —— 磁盘上已经落了前几次，改动条与产出卡要照实报。
+  // 那几次写是两件事 —— 磁盘上已经落了前几次，产出卡要照实报。
   if (name === REPL_TOOL_NAME) {
     const list = data?.fileOps;
     if (!Array.isArray(list)) return [];
     return list.map(replOp).filter((op): op is ToolFileOp => op !== undefined);
+  }
+
+  // `Poll` 带回的是**后台脚本的结算结果**：那次 `REPL` 调用只留下一张
+  // `asyncDispatched` 回执（没有 `data.fileOps`），脚本真正碰过的文件在
+  // `events[].result.fileOps` 上（宿主侧由 `pollEventDataOf` 组装）。只读
+  // `REPL` 块时，交给后台脚本执行的 `Write` / `Edit` 一条都读不到 —— 磁盘上
+  // 文件已经改了，产出卡与本对话文件列表却是空的。
+  if (name === POLL_TOOL_NAME) {
+    const events = data?.events;
+    if (!Array.isArray(events)) return [];
+    const ops: ToolFileOp[] = [];
+    for (const event of events) {
+      const list =
+        isRecord(event) && isRecord(event.result)
+          ? event.result.fileOps
+          : undefined;
+      if (!Array.isArray(list)) continue;
+      for (const raw of list) {
+        const op = replOp(raw);
+        if (op) ops.push(op);
+      }
+    }
+    return ops;
   }
 
   // 其它工具的失败结果只带 `error`：它没读到也没写到什么。
@@ -197,7 +224,9 @@ export const collectFileOps = (messages: Message[]): BlockFileOps[] => {
       // 脚本自己的成败在 `data.ok` 上，与「已经写进磁盘」无关。
       const settled =
         block.stage === "end" &&
-        (block.name === REPL_TOOL_NAME || block.success !== false);
+        (block.name === REPL_TOOL_NAME ||
+          block.name === POLL_TOOL_NAME ||
+          block.success !== false);
       const ops = settled ? opsOf(block) : [];
       if (ops.length === 0 && !WATCHED_BLOCKS.has(block.name)) continue;
       out.push({
@@ -212,6 +241,6 @@ export const collectFileOps = (messages: Message[]): BlockFileOps[] => {
   return out;
 };
 
-/** 所有块的文件操作，扁平成一条流（本轮改动条、产出卡、文件列表用）。 */
+/** 所有块的文件操作，扁平成一条流（产出卡与文件列表用）。 */
 export const collectFileOpList = (messages: Message[]): ToolFileOp[] =>
   collectFileOps(messages).flatMap((block) => block.ops);

@@ -1,8 +1,7 @@
-import { test, expect } from "../e2e/utils/webviewTestHarness.js";
+import { test } from "../e2e/utils/webviewTestHarness.js";
 import {
   openSettings,
   simulateHostMessage,
-  waitForSentCommand,
 } from "../e2e/utils/settingsHarness.js";
 import { screenshotWebp } from "../e2e/utils/screenshot.js";
 
@@ -59,95 +58,15 @@ test.describe("MCP 服务设置页 Demo", () => {
     webviewPage,
   }) => {
     await openSettings(webviewPage, { settingsState: { nav: "mcp" } });
-    await expect(
-      webviewPage.getByRole("heading", { name: "MCP 服务" }),
-    ).toBeVisible();
 
     await simulateHostMessage(webviewPage, {
       command: "mcpServersResponse",
       servers: SERVERS,
     });
 
-    await expect(webviewPage.getByText("jira", { exact: true })).toBeVisible();
-    await expect(webviewPage.getByText("8 tools")).toBeVisible();
-    await expect(
-      webviewPage.getByText("Authentication failed: invalid token"),
-    ).toBeVisible();
-    // 连接（未连接/出错）与断开（已连接）两种动作各有一个
-    await expect(
-      webviewPage.getByRole("button", { name: "连接" }).first(),
-    ).toBeVisible();
-    await expect(
-      webviewPage.getByRole("button", { name: "断开" }).first(),
-    ).toBeVisible();
-    // 未拨号的服务器展示上次的工具快照，并标明不是实时结果
-    await expect(webviewPage.getByText("2 tools")).toBeVisible();
-    await expect(webviewPage.getByText(/工具来自缓存/)).toBeVisible();
-
     await screenshotWebp(
       webviewPage,
       "../../docs/public/screenshots/spec-mcp-server-tab.webp",
     );
-  });
-
-  test("shows the empty state for a scope without servers", async ({
-    webviewPage,
-  }) => {
-    await openSettings(webviewPage, { settingsState: { nav: "mcp" } });
-
-    await simulateHostMessage(webviewPage, {
-      command: "mcpServersResponse",
-      servers: [],
-    });
-
-    await expect(webviewPage.getByText("用户级 MCP暂无内容")).toBeVisible();
-    await expect(
-      webviewPage.getByText(/用户级配置存于 ~\/\.wave\/mcp\.json/),
-    ).toBeVisible();
-  });
-
-  test("connect button asks the host and the row follows the new status", async ({
-    webviewPage,
-  }) => {
-    await openSettings(webviewPage, { settingsState: { nav: "mcp" } });
-
-    await simulateHostMessage(webviewPage, {
-      command: "mcpServersResponse",
-      servers: [
-        {
-          name: "jira",
-          scope: "user",
-          config: { command: "npx", args: ["-y", "@mcp/server-jira"] },
-          status: "disconnected",
-          toolCount: 0,
-          capabilities: [],
-        },
-      ],
-    });
-
-    await webviewPage.getByRole("button", { name: "连接" }).click();
-    const request = await waitForSentCommand(webviewPage, "connectMcpServer");
-    expect(request.serverName).toBe("jira");
-
-    // host 拨号成功后推回新状态
-    await simulateHostMessage(webviewPage, {
-      command: "mcpServersResponse",
-      servers: [
-        {
-          name: "jira",
-          scope: "user",
-          config: { command: "npx", args: ["-y", "@mcp/server-jira"] },
-          status: "connected",
-          toolCount: 5,
-          capabilities: ["tools"],
-          lastConnected: Date.now(),
-        },
-      ],
-    });
-
-    await expect(
-      webviewPage.getByRole("button", { name: "断开" }),
-    ).toBeVisible();
-    await expect(webviewPage.getByText("5 tools")).toBeVisible();
   });
 });

@@ -25,6 +25,7 @@ import {
   type SerializableWorkflowRun,
   type Message,
   type PermissionDecision,
+  OPERATION_CANCELLED_BY_USER,
   type PermissionMode,
   type ToolPermissionContext,
   type McpServerStatus,
@@ -48,6 +49,10 @@ import {
   searchFiles,
   generateRandomName,
   getDefaultRemoteBranch,
+  // 派生会话要不要另建工作树，取决于这个仓库的 worktree 是不是 hook 托管的
+  // （spec commands/branch-command.md 场景 4）。
+  hasWorktreeCreateHook,
+  loadMergedWaveConfig,
   PromptHistoryManager,
   AuthService,
   PluginCore,
@@ -101,7 +106,9 @@ import {
   type ModPaneViewPayload,
   type ModSurfaceMetrics,
   execFileAsyncHidden,
+  isGitMissingError,
 } from "wave-agent-sdk";
+import { isFocusViewMode } from "wave-agent-sdk/constants";
 import {
   type ClientNotificationMethod,
   type JsonRpcError,
@@ -132,6 +139,7 @@ import {
   removeWorktree,
   worktreeCreationBranch,
   type DerivedWorktree,
+  type WorktreeSession,
 } from "../utils/worktree.js";
 import { logger } from "../utils/logger.js";
 import {
@@ -533,6 +541,13 @@ export class AgentBridge {
         );
       case "clearMessages":
         return this.clearMessages(sessionId);
+      case "branchSession":
+        return this.branchSession(
+          p.upToMessageId as string | undefined,
+          sessionId,
+          p.mode as "switch" | "interrupt" | "detach" | undefined,
+          p.workdir as string | undefined,
+        );
       case "rewindToMessage":
         return this.rewindToMessage(p.messageId as string, sessionId);
       case "listRewindCheckpoints":
@@ -737,18 +752,11 @@ export class AgentBridge {
         return this.getPermissionMode(sessionId);
       case "getPlanFile":
         return this.getPlanFile(sessionId);
-      // 会话的附加目录 = CLI `/add-dir` 那条链路的读写面（spec
-      // desktop/desktop-session-rail.md「环境卡的各行」）：读是给环境卡列行，
-      // 写是把用户选中的目录加进本会话的安全区与系统提示词。写走
-      // `Agent.addAdditionalDirectory`（与 `/add-dir` 同一个方法，不另写判定），
-      // 不加 `remember` —— 会话级生效，不落 `.wave/settings.local.json`。
+      // 会话的附加目录（spec desktop/desktop-session-rail.md「环境卡的各行」）：
+      // 环境卡列行用。只读 —— 加目录的唯一持久入口是配置里的
+      // `permissions.additionalDirectories`。
       case "getAdditionalDirectories":
         return { directories: this.getAdditionalDirectories(sessionId) };
-      case "addAdditionalDirectory":
-        return this.addAdditionalDirectory(
-          typeof p.directory === "string" ? p.directory : "",
-          sessionId,
-        );
       // 远控页按需取图（spec「点消息里的图片路径看原图」）：路径来自消息正文、
       // 由用户在页面上点出来。会话在这里只用来确认调用方已经握手到某条活会话；
       // 判型（按解码后的真实容器）与压到单帧预算内都在 `imagePreview.ts` 里做，
@@ -770,6 +778,16 @@ export class AgentBridge {
         return this.connectMcpServer(p.serverName as string, sessionId);
       case "disconnectMcpServer":
         return this.disconnectMcpServer(p.serverName as string, sessionId);
+      case "completeMcpAuthorization":
+        return this.completeMcpAuthorization(
+          p.serverName as string,
+          p.value as string,
+          sessionId,
+        );
+      case "reauthorizeMcpServer":
+        return this.reauthorizeMcpServer(p.serverName as string, sessionId);
+      case "clearMcpAuthorization":
+        return this.clearMcpAuthorization(p.serverName as string, sessionId);
       case "removeMcpServer":
         return this.removeMcpServer(
           p.scope as "user" | "project",
@@ -868,7 +886,9 @@ export class AgentBridge {
           userIds: p.userIds as string[] | undefined,
           pinnedVersion: p.pinnedVersion as number | null | undefined,
         });
-      case "artifactRevoke":
+      case "artifactDelete":
+        // SDK 侧这个导出仍叫 revokeArtifact（已发布的公共 API，不改名以免破坏
+        // 调用方）；它发的就是整篇硬删除的 DELETE，语义见其文档注释。
         return revokeArtifact(p.slug as string);
       case "artifactMembersSearch":
         return searchArtifactMembers(
@@ -955,13 +975,6 @@ export class AgentBridge {
       case "updatePlugin":
         return this.updatePlugin(
           p.pluginId as string,
-          p.workdir as string | undefined,
-          sessionId,
-        );
-      case "setPluginScope":
-        return this.setPluginScope(
-          p.pluginId as string,
-          p.scope as Scope,
           p.workdir as string | undefined,
           sessionId,
         );
@@ -1112,9 +1125,6 @@ export class AgentBridge {
         // itself. Runtime behaviour is unchanged — `method` can still be an
         // arbitrary string once the transport boundary cast it.
         const _exhaustive: never = method;
-        // Kept referenced so the witness isn't an unused-variable lint error;
-        // it is never read at runtime.
-        void _exhaustive;
         throw new RpcError(
           PROTOCOL_METHOD_NOT_FOUND,
           `Method not found: ${method}`,
@@ -1974,6 +1984,20 @@ export class AgentBridge {
   private async listGitBranches(workdir?: string): Promise<{
     branches: string[];
     current: string | null;
+    /**
+     * Present only when the answer is "git itself is missing" rather than "this
+     * directory is not a repository". The desktop new-session page keeps its
+     * branch/worktree row on screen (disabled) in that case and says why
+     * (spec desktop/desktop-sessions.md 场景 4), so the two answers must not be
+     * folded into the same `null` reply.
+     */
+    reason?: "git-unavailable";
+    /**
+     * This process's OS, sent with `reason` so the webview can name the right
+     * install step: the window drawing that row is not necessarily on the
+     * machine that just failed to start git (SSH / WSL panes, VS Code Remote).
+     */
+    platform?: string;
   }> {
     if (!workdir) {
       throw new RpcError(PROTOCOL_INTERNAL_ERROR, "workdir is required");
@@ -2002,7 +2026,21 @@ export class AgentBridge {
           gitOpts,
         )
       ).stdout.trim();
-    } catch {
+    } catch (error) {
+      // "git is not installed" is an environment problem the user can fix, so it
+      // gets the shared install sentence instead of a protocol error (the
+      // wording comes from `utils/gitInstallHint.ts`, applied by
+      // `execFileAsyncHidden`). Replying instead of throwing lets the controls
+      // stay visible-but-disabled with a reason; a plain non-repo directory
+      // still throws, which is what hides them (spec 场景 4).
+      if (isGitMissingError(error)) {
+        return {
+          branches: [],
+          current: null,
+          reason: "git-unavailable",
+          platform: process.platform,
+        };
+      }
       throw new RpcError(
         PROTOCOL_INTERNAL_ERROR,
         `Not a git repository (or git unavailable): ${workdir}`,
@@ -2464,16 +2502,14 @@ export class AgentBridge {
   }
 
   /**
-   * 远控页要的**持久默认**视图档位：只回 `focus` / `default` 两档。
-   *
-   * `verbose` 只为我们读得动 CC 写下的配置文件而存在，本产品没有那一档，所以
-   * 归并成 `default` —— 页面拿到一个自己不认识的值只能当第三态处理，不如在
-   * 这里就二分（与 setting 页那颗开关同一判据：`viewMode === "focus"` 才算开）。
+   * 远控页要的**持久默认**视图档位：回 `focus` / `verbose` 两档，且回的永远是
+   * **生效值**——没写这个键即缺省档 `focus`（与设置页那颗开关同一判据：
+   * `isFocusViewMode`，只有显式 `verbose` 才是普通视图）。
    */
-  private getViewMode(): "focus" | "default" {
-    return readUserPreferenceView().values.viewMode === "focus"
+  private getViewMode(): "focus" | "verbose" {
+    return isFocusViewMode(readUserPreferenceView().values.viewMode)
       ? "focus"
-      : "default";
+      : "verbose";
   }
 
   // ── Messages ──────────────────────────────────────────────────
@@ -2615,6 +2651,28 @@ export class AgentBridge {
     sessionId?: string,
   ): Promise<null> {
     const entry = this.requireSession(sessionId);
+    // 中断 = 这一轮作废，挂在它身上的待审批也一起作废（spec ui/confirm-ui.md
+    // 边界「中断本轮之后那张卡会残留吗」）。卡片现在各家都画在消息流里，不收就是
+    // 一张「本轮已经结束、卡还在等」的僵尸卡；手机那页尤其明显 —— 它的卡靠
+    // 「重读待审批」收，而这张表是它读的真相，不在这里删表里就一直留着一条没人
+    // 会再答的请求。广播 `permissionResolved` 与「别处答完」同一条路径（撤卡
+    // 幂等，本端自己已经撤过的客户端不会多出任何可见变化）。
+    //
+    // promise 也必须答掉：`toolManager.execute` 正 await 它，不 resolve 的话这次
+    // 工具调用永远停在「跑着」，而回合的收尾（上下文落盘、turn 结束、队列续跑）
+    // 全排在那个 await 之后 —— 中断看着生效了，会话却卡在半轮里。答案按「用户中止」
+    // 给（`deny` + 那句取消文案），与点掉卡片同一语义，遥测照旧记成 user_abort。
+    // 待审批记录的 `sessionId` 就是 `ctx.registeredSessionId`（= `agent.sessionId`），
+    // 而 `sessions` 也按它做键 —— 走到这里的 `sessionId` 正是这个键。
+    for (const [requestId, pending] of [...this.pendingPermissions]) {
+      if (pending.sessionId !== sessionId) continue;
+      this.pendingPermissions.delete(requestId);
+      pending.resolve({
+        behavior: "deny",
+        message: OPERATION_CANCELLED_BY_USER,
+      });
+      this.emit("permissionResolved", { requestId }, sessionId);
+    }
     entry.agent.abortMessage(params);
     return null;
   }
@@ -2625,6 +2683,142 @@ export class AgentBridge {
     // 否则宿主拿到 ok 之后立刻读到的还是旧会话。
     await entry.agent.clearMessages();
     return null;
+  }
+
+  /**
+   * 「从这条消息 Fork」（spec ui/message-actions.md 故事 3）：复制转录到该消息所在
+   * 那一轮结束为止；原会话一字不动。
+   *
+   * 本桥是多**会话**宿主（一个进程持有整张注册表），所以默认 `"detach"`：派生会话
+   * 由这里另开一路注册进来，原 entry 继续跑它的——桌面端随后按「重挂一条已有会话」
+   * 把新会话绑到 pane 上（`initialize({restoreSessionId})` 命中这里的 live entry，
+   * 不会重复创建），远控页则直接切过去。只有一条会话槽位的宿主（JetBrains 那类靠
+   * `restoreSession` 换会话的）显式传 `"interrupt"`，走 SDK 那条「先中断再切」的
+   * 路，`onSessionIdChange` 照旧把本表的键搬到新 id。
+   */
+  private async branchSession(
+    upToMessageId: string | undefined,
+    sessionId?: string,
+    mode?: "switch" | "interrupt" | "detach",
+    workdir?: string,
+  ): Promise<{ sessionId: string; title: string } | null> {
+    const entry = this.requireSession(sessionId);
+    const effective = mode ?? "detach";
+    // 派生会话要有自己的工作树吗（spec `commands/branch-command.md`「派生不继承
+    // 源会话的 worktree 归属」）：`detach` 是派生会话与源会话**同时活着**的那档，
+    // 共用一棵树时删哪一条都会带走另一条的目录与临时分支，所以必须另建；单槽位
+    // 宿主的 `switch` / `interrupt` 换绑后源会话不再运行，沿用原树即可。宿主
+    // 自己建好树并指定了 `workdir` 时以宿主为准。
+    const forkWorktree =
+      workdir === undefined && effective === "detach"
+        ? await this.createForkWorktree(
+            entry.createdWorkdir,
+            entry.createdWorktreeBranch,
+          )
+        : undefined;
+    // 树是给派生会话建的：派生没成（空对话、复制失败、新会话起不来）就把它连同
+    // 临时分支删掉，别在 git 里留一条没有会话认领的检出不归任何会话。
+    const rollback = async (): Promise<void> => {
+      if (!forkWorktree) return;
+      if (await removeWorktree(forkWorktree.session).catch(() => false)) return;
+      logger.warn(
+        `Fork rollback left the worktree behind: path=${forkWorktree.session.path}`,
+      );
+    };
+
+    let created: { sessionId: string; title: string } | null;
+    try {
+      created = await entry.agent.branchSession(undefined, {
+        upToMessageId,
+        mode: effective,
+        ...(forkWorktree ? { workdir: forkWorktree.session.path } : {}),
+      });
+    } catch (error) {
+      await rollback();
+      throw error;
+    }
+    if (!created || effective !== "detach") {
+      await rollback();
+      return created;
+    }
+    // `detach` 只写了磁盘上的新转录，还没有人承载它。用「按 id 重挂一条已有会话」
+    // 同一条路把它建成注册表里的一等公民：SessionStart（resume）照常触发，之后的
+    // 读写都能按新 id 找到它；原 entry 一个字段都不动。
+    try {
+      await this.initialize({
+        ...entry.storedConfig,
+        workdir: workdir ?? forkWorktree?.session.path ?? entry.createdWorkdir,
+        // 新会话在新树上，worktreeName 必须跟着换：它进的是工作树作用域与清理
+        // 计划，沿用父会话的名字会让作用域指向一个不存在的路径。
+        worktreeName:
+          forkWorktree?.session.name ?? entry.storedConfig.worktreeName,
+        isNewWorktree: forkWorktree ? false : entry.storedConfig.isNewWorktree,
+        restoreSessionId: created.sessionId,
+      });
+    } catch (error) {
+      // 派生会话没起来：连它在注册表里的半成品条目一起收掉，再删树。
+      this.sessions.delete(created.sessionId);
+      await rollback();
+      throw error;
+    }
+    if (forkWorktree) {
+      // 派生会话得知道自己在哪棵树上：源会话工作树里未提交的改动不在它这儿，
+      // 而模型很容易默认「我刚才改的文件还在」。这条只进上下文、不打扰用户
+      // （spec commands/branch-command.md 场景 7：派生会话知道自己在哪棵树上）。
+      this.requireSession(created.sessionId).agent.addSystemReminder(
+        `This conversation was forked from another session into a new git worktree ` +
+          `at ${forkWorktree.session.path} (branch ${forkWorktree.session.branch}), ` +
+          `cut from ${forkWorktree.baseBranch ?? "the source session's branch"} at fork time. ` +
+          "Commits that existed then are here; uncommitted changes in the source " +
+          "session's working tree are not. Verify a file is actually changed here " +
+          "before building on it, and ask the user before bringing those edits over.",
+      );
+    }
+    return created;
+  }
+
+  /**
+   * 为派生会话新建一棵工作树（`detach` 档专用）。
+   *
+   * 判据是**会话起点**（`createdWorkdir`，不随 `cd` 变）是不是链接 git worktree：
+   * 是才归它所有，才谈得上为派生再建一棵。基准取它**创建时**所在的分支（
+   * `createdWorktreeBranch`，回落到路径布局推出 `worktree-<name>`），于是派生
+   * 会话带着源会话已提交的进展起步；源会话工作树里未提交的改动不搬（spec 明记）。
+   *
+   * `WorktreeCreate` hook 托管的仓库不建：那个 hook 只在人新建的会话里跑，派生
+   * 不该替用户执行它，直接拒绝并说明（对齐 Claude Code）。
+   */
+  private async createForkWorktree(
+    createdWorkdir: string,
+    createdWorktreeBranch: string | undefined,
+  ): Promise<{ session: WorktreeSession; baseBranch?: string } | undefined> {
+    const worktree = deriveWorktreeInfo(createdWorkdir);
+    if (!worktree) return undefined;
+    const config = loadMergedWaveConfig(worktree.repoRoot);
+    if (worktree.hookBased || hasWorktreeCreateHook(config?.hooks)) {
+      throw new RpcError(
+        PROTOCOL_INTERNAL_ERROR,
+        "这个仓库的 worktree 由 WorktreeCreate hook 管理：派生不会替你执行它。" +
+          "请在主工作区新开一个会话来继续，或先把这条会话退出 worktree。",
+      );
+    }
+    const baseBranch =
+      createdWorktreeBranch ?? worktreeCreationBranch(worktree) ?? undefined;
+    try {
+      const session = await createWorktree(
+        generateRandomName(),
+        worktree.repoRoot,
+        {
+          baseBranch,
+        },
+      );
+      return { session, baseBranch };
+    } catch (error) {
+      throw new RpcError(
+        PROTOCOL_INTERNAL_ERROR,
+        `派生会话创建 worktree 失败：${(error as Error).message}`,
+      );
+    }
   }
 
   private async rewindToMessage(
@@ -2845,31 +3039,12 @@ export class AgentBridge {
 
   /**
    * 本会话此刻生效的附加目录（配置里的 `permissions.additionalDirectories` 与
-   * `/add-dir` 加进来的合并去重，正是系统提示词里列出的那一份）。只读快照，
+   * 本会话临时授权的合并去重，正是系统提示词里列出的那一份）。只读快照，
    * 不触发模型请求 —— `Agent.getAdditionalDirectories()` 已经是这个口径。
    */
   private getAdditionalDirectories(sessionId?: string): string[] {
     const entry = this.requireSessionForRead(sessionId);
     return entry.agent.getAdditionalDirectories();
-  }
-
-  /**
-   * 把一个目录加进本会话的安全区与系统提示词（CLI `/add-dir` 的同一条链路：
-   * `Agent.addAdditionalDirectory` → `PermissionManager.addInstanceAdditionalDirectory`）。
-   * 会话级生效、不写配置文件（`remember` 只有 CLI 的 `--remember` 才带）。
-   *
-   * 回包带**加完之后**的整份列表：调用方（桌面端环境卡）拿它直接画，不必再问一次。
-   */
-  private async addAdditionalDirectory(
-    directory: string,
-    sessionId?: string,
-  ): Promise<{ directories: string[] }> {
-    const entry = this.requireSession(sessionId);
-    if (!directory) {
-      throw new Error("addAdditionalDirectory: directory is required");
-    }
-    await entry.agent.addAdditionalDirectory(directory);
-    return { directories: entry.agent.getAdditionalDirectories() };
   }
 
   /**
@@ -2958,6 +3133,44 @@ export class AgentBridge {
     const entry = this.requireSession(sessionId);
     const success = await entry.agent.disconnectMcpServer(serverName);
     return { success };
+  }
+
+  /**
+   * Pasted callback URL / code for an MCP authorization in flight. The flow lives
+   * in the session's own agent (the loopback listener belongs to it), so this
+   * must reach that session — never a freshly constructed `McpOAuthService`,
+   * which would own no listener and know nothing about that flow.
+   */
+  private async completeMcpAuthorization(
+    serverName: string,
+    value: string,
+    sessionId?: string,
+  ): Promise<{ ok: boolean; error?: string }> {
+    const entry = this.requireSession(sessionId);
+    return await entry.agent.completeMcpAuthorization(serverName, value);
+  }
+
+  private async reauthorizeMcpServer(
+    serverName: string,
+    sessionId?: string,
+  ): Promise<{ success: boolean }> {
+    const entry = this.requireSession(sessionId);
+    const success = await entry.agent.reauthorizeMcpServer(serverName);
+    return { success };
+  }
+
+  private async clearMcpAuthorization(
+    serverName: string,
+    sessionId?: string,
+  ): Promise<{
+    ok: boolean;
+    revoked: boolean;
+    kept: number;
+    note?: string;
+    error?: string;
+  }> {
+    const entry = this.requireSession(sessionId);
+    return await entry.agent.clearMcpAuthorization(serverName);
   }
 
   private async removeMcpServer(
@@ -3707,8 +3920,16 @@ export class AgentBridge {
           installed: p.installed,
           version: p.version,
           latestVersion: p.latestVersion,
-          enabled: mergedEnabled[pluginId] !== false,
+          // 启停态与加载同源（spec ecosystem/plugin A-019）：加载器只在值为 true 时
+          // 装载，列表就不能用「不是 false」这种更宽松的口径，否则会出现「开关显示
+          // 开、实际没装载」。
+          enabled: mergedEnabled[pluginId] === true,
           scope: p.scope,
+          // 托管下发的键（A-024 / A-026）：webview 据此把启停按钮置灰并给出原因，
+          // 不再自己猜「有没有被组织管」。`managed` = 组织在管（胶囊 + 不给卸载），
+          // `locked` = 组织钉死了启用状态（只有 required 档）。
+          managed: p.managed,
+          locked: p.locked,
         };
       }),
     };
@@ -3885,22 +4106,6 @@ export class AgentBridge {
     sessionId?: string,
   ) {
     return this.getPluginCore(workdir, sessionId).updatePlugin(pluginId);
-  }
-
-  /**
-   * 更换已安装插件的安装作用域（设置页插件市场）：清掉各作用域的启用记录后
-   * 在目标作用域启用，因此旧作用域不再保留该插件。
-   */
-  private async setPluginScope(
-    pluginId: string,
-    scope: Scope,
-    workdir?: string,
-    sessionId?: string,
-  ) {
-    return this.getPluginCore(workdir, sessionId).setPluginScope(
-      pluginId,
-      scope,
-    );
   }
 
   private async listMarketplaces(workdir?: string, sessionId?: string) {

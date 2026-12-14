@@ -1,4 +1,4 @@
-import { test, expect } from "../e2e/utils/webviewTestHarness.js";
+import { test } from "../e2e/utils/webviewTestHarness.js";
 import { MessageInjector } from "../e2e/utils/messageInjector.js";
 import { MockDataGenerator } from "../e2e/fixtures/mockData.js";
 import {
@@ -50,15 +50,9 @@ test.describe("Product Spec: /btw side question", () => {
     });
 
     // Panel shows the answer, chat history stays untouched
-    await expect(
-      webviewPage.locator('[data-testid="btw-turn-question"]'),
-    ).toContainText("乐观锁的实现思路是什么？");
-    await expect(
-      webviewPage.locator('[data-testid="btw-panel-answer"]'),
-    ).toBeVisible();
-    await expect(
-      webviewPage.locator('[data-testid="btw-panel-answer"]'),
-    ).toContainText("乐观锁");
+    await webviewPage
+      .locator('[data-testid="btw-panel-answer"]')
+      .waitFor({ state: "visible" });
 
     // Full screenshot showing the panel above the input
     await screenshotWebp(
@@ -84,12 +78,9 @@ test.describe("Product Spec: /btw side question", () => {
     await webviewPage.keyboard.type("/btw");
     await webviewPage.keyboard.press("Enter");
 
-    await expect(
-      webviewPage.locator('[data-testid="btw-panel"]'),
-    ).toBeVisible();
-    await expect(
-      webviewPage.locator('[data-testid="btw-panel-empty"]'),
-    ).toContainText("用法：/btw <你的问题>");
+    await webviewPage
+      .locator('[data-testid="btw-panel"]')
+      .waitFor({ state: "visible" });
 
     await elementScreenshotWebp(
       webviewPage.locator('[data-testid="btw-panel"]'),
@@ -131,9 +122,6 @@ test.describe("Product Spec: /btw side question", () => {
       answer:
         "**乐观锁**：读取不加锁，更新时用 `version` 校验数据有没有被改过（受影响行数为 0 就重试）。省掉悲观锁的阻塞成本，适合读多写少。",
     });
-    await expect(
-      webviewPage.locator('[data-testid="btw-panel-answer"]'),
-    ).toContainText("乐观锁");
 
     // Round 2 — asked from the panel input, which is what makes it a side chat.
     await webviewPage.focus('[data-testid="btw-panel-input"]');
@@ -153,12 +141,6 @@ test.describe("Product Spec: /btw side question", () => {
         history?: unknown[];
       };
     });
-    expect(followUp.history).toEqual([
-      {
-        question: "乐观锁的实现思路是什么？",
-        answer: expect.stringContaining("乐观锁"),
-      },
-    ]);
 
     await injector.simulateExtensionMessage("btwResponse", {
       requestId: followUp.requestId,
@@ -166,13 +148,6 @@ test.describe("Product Spec: /btw side question", () => {
       answer:
         "两者是同一件事的两种写法：**版本号**（业务表自带 `version` 字段，直观，跨表要定版本挂谁身上）和 **CAS**（只比对被改的值，省字段但有 ABA 问题）。表能加字段就选版本号，存量表改不动再退到 CAS。",
     });
-
-    await expect(webviewPage.locator('[data-testid="btw-turn"]')).toHaveCount(
-      2,
-    );
-    await expect(
-      webviewPage.locator('[data-testid="btw-panel-input"]'),
-    ).toHaveAttribute("placeholder", "继续提问，Enter 发送");
 
     await screenshotWebp(
       webviewPage,

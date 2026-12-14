@@ -168,6 +168,34 @@
   var REQUEST_TIMEOUT_MS = 20000;
   var TURN_METHODS = { sendMessage: true, compact: true, askBtw: true };
   /**
+   * The other class that gets no budget: **a write whose reply waits on the
+   * machine doing real work**, as opposed to the machine answering.
+   *
+   * `createWorktree` is one `git worktree add` plus a settings / screenshots
+   * copy — git has to materialise every tracked file of the repository, so the
+   * wall time follows the repo's file count, not the link's health. Measured on
+   * this machine (2026-12-08, 2 720 tracked files, NVMe SSD, Defender real-time
+   * on): **5.2–6.0 s** with nothing else loading the box, **16.7–18.0 s** on the
+   * three attempts the page reported as timeouts (read off the worktrees those
+   * attempts left behind), **24.0 s** for the first checkout of the day. It
+   * crosses 20 s as a matter of course, and it grows with the repo.
+   *
+   * Charging it to the 20 s class can only produce a false 「没响应」 for a machine
+   * that was busy working — and this one is not recoverable the way a read is:
+   * the page tears the flow down, so the worktree the machine had already
+   * finished gets no session and no way back (`.wave/worktrees/clever-brave-hawk`,
+   * `wild-long-sun`, `fast-bold-valley` on this machine: complete checkouts with
+   * not one session in them), while the retry builds another one. Same verdict
+   * as `TURN_METHODS` and for the same reason: the reply is a one-shot frame, so
+   * no number can sort 「还在建」 from 「回执丢了」.
+   *
+   * The host is **not** blocked meanwhile — a concurrent `listDirectories` on the
+   * same stdio pipe answered in 0–7 ms while `createWorktree` was running — so
+   * the fix is not to make it async (it already is, `execFile`) but to stop
+   * calling it a request the machine answers at once.
+   */
+  var SLOW_WRITE_METHODS = { createWorktree: true };
+  /**
    * The enterprise login page, and the parameter it reads to know where to send
    * the user back to. Same-origin coupling like the `token` key below: this page
    * is served from the enterprise's own domain, so both names belong to its
@@ -1853,12 +1881,13 @@
       if (forSession) frame.sessionId = forSession;
       else if (withSession !== false && sessionId) frame.sessionId = sessionId;
       send(frame);
-      // A turn-length method is never timed (see `REQUEST_TIMEOUT_MS`). Its entry
-      // stays in `pending` so a real error frame still lands in the caller's
-      // `.catch`; if the reply is lost with the link it simply never settles, and
-      // nothing awaits it for UI — the turn's progress and its end are read off
-      // the message stream, and `resetMachineView` drops the leftovers.
-      if (TURN_METHODS[method]) return;
+      // Neither untimed class is timed (see `REQUEST_TIMEOUT_MS` and
+      // `SLOW_WRITE_METHODS`). The entry stays in `pending` so a real error frame
+      // still lands in the caller's `.catch`; if the reply is lost with the link
+      // it simply never settles — a turn reads its progress and its end off the
+      // message stream, a slow write has nothing to read it from, and
+      // `resetMachineView` drops the leftovers either way.
+      if (TURN_METHODS[method] || SLOW_WRITE_METHODS[method]) return;
       setTimeout(function () {
         if (!pending[id]) return;
         delete pending[id];
@@ -2141,8 +2170,8 @@
   /**
    * 这台机器的默认视图档位（settings.json 顶层 `viewMode`）。进程级读，与会话
    * 无关；只认 `focus` 这一档 —— 设置页那颗开关的判据就是 `=== "focus"`，页面
-   * 不该拿到一个它不认识的第三态（`verbose` 是读兼容档）。老机器没有这个方法
-   * （`-32601`）时回 `undefined`，页面按「没设过」处理，绝不让整份快照挂掉。
+   * 不该拿到一个它不认识的第三态。老机器没有这个方法（`-32601`）时回
+   * `undefined`，页面按「没设过」处理，绝不让整份快照挂掉。
    */
   function readViewMode() {
     return request("getViewMode", {}).then(
@@ -3514,6 +3543,58 @@
               error: String(err.message || err),
             });
             showStatus(failureText("回滚", err));
+          });
+        return;
+
+      case "forkSession":
+        // 派生一段新对话（spec ui/message-actions.md 故事 3）：切点由页面给，机器侧
+        // 把它挪到那一轮末尾再复制转录，页面不校验锚点。**没有切点**就是输入框里的
+        // `/branch`——从末尾整段复制（spec commands/branch-command.md「在界面里也能
+        // 整段另开一条」），这时请求里干脆不带 `upToMessageId`。
+        //
+        // 与回滚不同：回滚是同一段对话被截短，页面手里那份列表改一改就够；这里换的
+        // 是**另一段对话**（新 sessionId），影子列表必须整份丢掉重拉。sessionId 直接
+        // 取回包里的那个，不等 sessionIdChange 通知——通知先出还是后到都不影响结果，
+        // 也就没有「快照按旧会话拉了一遍」的中间帧。
+        request(
+          "branchSession",
+          msg.messageId ? { upToMessageId: msg.messageId } : {},
+        )
+          .then(function (created) {
+            if (!created || typeof created.sessionId !== "string")
+              throw new Error("这条对话还没有可复制的消息");
+            sessionId = created.sessionId;
+            post({
+              command: "forkResult",
+              requestId: msg.requestId,
+              ...(msg.messageId ? { messageId: msg.messageId } : {}),
+              ok: true,
+              // 页面拿不到新会话的标题，提示语要的正是它（见下面那条状态条）。
+              title: created.title,
+            });
+            // 这一端的承载物是页面顶部的状态条（spec 同一故事场景 5 / 7 的「承载物
+            // 按端」）：点名换成了哪一条、源对话还在、回哪儿找（页面上的入口是
+            // `/resume`）。页面上不弹 toast —— 那一条归桌面端与插件端。
+            showStatus(
+              "已复制为「" +
+                (created.title || "新对话") +
+                "」；源对话还在，用 /resume 回去看。",
+            );
+            resetMessages();
+            return pullSnapshot();
+          })
+          .catch(function (err) {
+            post({
+              command: "forkResult",
+              requestId: msg.requestId,
+              ...(msg.messageId ? { messageId: msg.messageId } : {}),
+              ok: false,
+              error: String(err.message || err),
+            });
+            // 标签按入口说：页面上的用户敲的是 `/branch`，回一句「Fork 失败」是另一
+            // 个词。带切点时标签末尾留一格空格 —— `failureText` 直接拼「失败：」，
+            // 中文与西文之间要有那一格。
+            showStatus(failureText(msg.messageId ? "Fork " : "复制对话", err));
           });
         return;
 

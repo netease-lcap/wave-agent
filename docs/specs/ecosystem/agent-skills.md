@@ -111,7 +111,7 @@ Wave 需要根据用户请求和技能描述自主发现何时使用可用技能
 1. **假设**技能声明了 `disallowed-tools`，**当**它被调用时，**则**本轮命中该规则的工具调用一律被拒——模型自主调用 `Skill` 与用户输入 `/技能名` 两条入口行为一致
 2. **假设**同一个工具同时出现在 `allowed-tools` 与 `disallowed-tools` 里，**当**判定某次调用时，**则**按拒绝处理：deny 先于所有 allow 档位（与 Claude Code 把两个列表分别放进 `alwaysAllowRules` / `alwaysDenyRules` 并先查 deny 的顺序一致）
 3. **假设**黑名单命中了技能自己正文里的注入命令（``!`cmd` ``），**当**该命令执行前判定时，**则**它同样被拒并中止整次调用（走「注入命令执行前的权限校验」那一条闸门，不另开一条路径）
-4. **假设**用户发出下一条消息进入新一轮，**当**判定工具调用时，**则**技能的黑名单已失效（作用域是本次技能调用所在的轮次，下一条用户消息清除，与 Claude Code 的 `turnDisallowedTools` 相同）
+4. **假设**用户发出下一条消息进入新一轮，**当**判定工具调用时，**则**技能的黑名单已失效（作用域是本次技能调用所在的轮次，下一条用户消息清除，与 Claude Code 相同）
 5. **假设**技能标了 `context: fork`，**当**它的子代理运行时，**则**子代理实例继承同一份黑名单（黑名单属于技能，不属于启动它的那段对话）
 6. **假设**`disallowed-tools` 写成 YAML 列表或逗号分隔的字符串，**当**解析技能时，**则**两种写法都被识别，且与 `allowed-tools` 完全一致的解析：逐条 trim、目录占位符在此处解析、无法解析的占位符丢弃并给出 warning（不留一条永不命中的规则）
 7. **假设**技能没有声明 `disallowed-tools`，**当**它被调用时，**则**行为与今天完全一致（不引入隐式黑名单）
@@ -228,6 +228,26 @@ monorepo 场景里，子系统/子包会自带技能（`packages/api/.wave/skill
 
 ---
 
+### 用户故事：内置技能能拿到本会话自己的 CLI（优先级：P2）
+
+桌面端与 IDE 插件把 CLI 打包在安装包里（桌面端 `<resources>/wave-cli`、VS Code `dist/wave-cli`、JetBrains 资源目录），首次运行或升级时按内容哈希拷到 `~/.wave/cli/<端>/`，用各自自带的运行时执行——客户机上**不保证** `PATH` 里有 `wave`。内置技能正文里写死 `wave daemon …`（或任何别的自我调用）时，在这些端上就是 `command not found`。所以运行期事实里要带一项「本会话自己的 CLI」：入口脚本、运行时、是否 Electron 运行时；内置技能据此在正文末尾追加一段「用这个前缀代替 `wave`」的覆盖段。
+
+**为什么是这个优先级**：现状是技能在 CLI 上能用、在桌面端与两个 IDE 插件上全废——内置技能对所有前端无条件注册，模型照样会调用它。这条信息只能从代码里取：模型看不到进程的 `argv`，靠 `ps -o args= -p $PPID` 反推在 PowerShell 会话（没有 `$PPID`）不可用，且进程树会被后台任务、hook 的外层壳打乱。反过来的做法——给所有工具子进程前置一条 `PATH`——是全局副作用，还会和用户自己 `npm i -g` 的 CLI 抢位置。
+
+**独立测试**：在桌面端 / 插件端的会话里调 `/wave-daemon`，断言正文末尾的覆盖段给出本会话的入口与运行时绝对路径，且与 `process.argv[1]` / `process.execPath` 逐字一致；在同一台机器上用 `pnpm run wave`（tsx 直跑源码，入口是 `.ts`）调同一条，断言**不**追加该段。
+
+**验收场景**：
+
+1. **假设**某内置技能在代码里声明了「会用到本会话自己的 CLI」，**当**它被调用时，**则**运行期事实里带三项：入口绝对路径、运行时绝对路径、是否 Electron 运行时；三项取自本进程（`process.argv[1]` / `process.execPath` / `process.versions.electron`），**不得**靠探测文件系统或查询父进程反推
+2. **假设**入口照着重执行跑不起来（`pnpm run wave` 的 tsx 直跑，入口是 `src/index.ts`），**当**技能被调用时，**则**不追加 CLI 覆盖段，回落正文里的 `wave`
+3. **假设**入口是 `PATH` 上的 shim（没有 `.js` / `.mjs` / `.cjs` 扩展名，例如 npm 全局安装时 `process.argv[1]` 就是 bin 软链 `/usr/local/bin/wave`），**当**技能被调用时，**则**同样不追加——正文里的 `wave …` 就是它，换绝对路径只会让每条命令重新要一次确认，且「这台机器不一定有 `wave`」这句在那时是假的
+4. **假设**运行时是 Electron（桌面端 / VS Code 扩展宿主用的自带 runtime），**当**追加覆盖段时，**则**必须同时给出重执行所需一次性环境变量的两种写法（POSIX `ELECTRON_RUN_AS_NODE=1 …`、PowerShell `$env:ELECTRON_RUN_AS_NODE=1; &`），并说明为什么要它（否则启动的是第二个应用窗口，不是 CLI）
+5. **假设**同名的 markdown 技能来自用户 / 项目 / 插件目录，**当**它被调用时，**则**不追加该段——代码通道只属于内置技能（与上两条一致）
+6. **假设**会话被压缩后重注入技能正文，**当**重注入发生时，**则**内置技能按**当前进程**重算（不冻结调用时那份），参数沿用调用时记录的；同一进程下三段事实不变，文本与调用时一致
+7. **假设**调用技能的是桌面端，会话在**另一个前端**（npm 的 CLI）里被 `--resume` 后再压缩，**当**重注入发生时，**则**给出的是当前进程的入口与运行时，不是桌面端那份（否则模型拿到的是一条 `Cannot find module` 的命令）
+
+---
+
 ### 用户故事：评审目标是 PR/MR 时直连它的 diff（优先级：P2）
 
 敲 `/code-review 1234`、`/code-review !12` 或整条 PR 链接时，评的是那个 PR/MR 自己的 diff，而不是本地检出的工作区；带 `--comment` 时把结论发回那个 PR/MR。
@@ -323,17 +343,17 @@ monorepo 场景里，子系统/子包会自带技能（`packages/api/.wave/skill
 
 **为什么是这个优先级**：它不影响任何默认行为，只服务技能评测、插件 CI 与「只想验证某一个技能」的调试；但它必须在技能这一层可表达，因为唯一的替代手段是换 `HOME`，而那会牵动 `~/.wave` 下的登录态与配置。
 
-**独立测试**：在 `~/.wave/skills/` 与项目 `.wave/skills/` 各放一个技能，用 `--skills-sources project` 起会话，确认模型技能清单与 `/` 建议里都只剩项目级那个；再用 `--add-dir /tmp/eval`（其中 `/tmp/eval/.wave/skills/` 放一个技能）确认它被额外加载。
+**独立测试**：在 `~/.wave/skills/` 与项目 `.wave/skills/` 各放一个技能，用 `--skills-sources project` 起会话，确认模型技能清单与 `/` 建议里都只剩项目级那个；再把 `/tmp/eval` 写进 `settings.json` 的 `permissions.additionalDirectories`（其中 `/tmp/eval/.wave/skills/` 放一个技能），确认它被额外加载。
 
 **验收场景**：
 
 1. **假设**没有给出 `--skills-sources`（SDK 为 `skillsSources`），**当**会话启动时，**则**行为与现在完全一致：用户级、项目级、插件、内置四类技能全部加载。
 2. **假设**给出 `--skills-sources project`，**当**会话启动时，**则** `~/.wave/skills`、`~/.claude/skills`、`~/.agents/skills` 三个用户级目录一个都不加载，模型技能清单与 `/` 建议里只剩项目级、插件、内置技能。
 3. **假设**给出 `--skills-sources ""`，**当**会话启动时，**则**用户级与项目级都不加载，只剩插件与内置技能——与 Claude Code 的 `--setting-sources ""` 作用在技能上的结果一致。
-4. **假设**给出 `--add-dir <dir>`，**当**会话启动时，**则**额外扫描 `<dir>/.wave/skills`、`<dir>/.claude/skills`、`<dir>/.agents/skills`（存在才扫），加载到的技能按项目级归类——因此 `--skills-sources project` 也管得住它们。
+4. **假设** `settings.json` 的 `permissions.additionalDirectories` 里有一条 `<dir>`，**当**会话启动时，**则**除工作目录外还扫描 `<dir>/.wave/skills`、`<dir>/.claude/skills`、`<dir>/.agents/skills`（存在才扫），加载到的技能按项目级归类——因此 `--skills-sources project` 也管得住它们。
 5. **假设**给出了 `--skills-sources` 里不认识的值（如 `foo`），**当**启动时，**则**直接报错退出并列出合法值 `user, project`，不静默忽略（与 Claude Code `Invalid setting source: … Valid options are: …` 的口径一致）。
 6. **假设**某来源被关掉，**当**热加载监视建立时，**则**这些目录不被监视（关掉的来源新装技能不会触发重扫，也不需要立刻生效）。
-7. **假设**会话进行中用户执行 `/add-dir &lt;dir&gt;`（无论带不带 `--remember`），**当**该目录下存在技能目录时，**则**这些技能在当前会话立即可用——模型技能清单与 `/` 建议同时更新，无需重启；热加载监视也随之覆盖该目录。
+7. **假设**会话进行中用户往 `permissions.additionalDirectories` 加/删一条 `<dir>`，**当**配置热重载完成，**则**该目录下的技能在当前会话立即可用/立即消失——模型技能清单与 `/` 建议同时更新，无需重启；热加载监视也随之覆盖该目录。
 
 ---
 
@@ -358,6 +378,6 @@ monorepo 场景里，子系统/子包会自带技能（`packages/api/.wave/skill
 - **为什么内置技能能有代码解释参数、外部 markdown 技能不行？** 因为这是两套装载来源共用一个命名空间：代码来源（编译进包体、运行时物化成 SKILL.md 供扫描）除了正文还带着可执行逻辑，文件来源只有 frontmatter 与正文。想给外部也开，就得往公开 schema 加一份要长期兼容的字段，而 Claude Code 本身也没有——它的 markdown skill 同样只有 frontmatter + 正文，`getPromptForCommand` / `onUserTypedArgs` 只挂在内置注册对象上。能力不对称是设计，不是缺口。
 - **为什么不直接抄 Claude Code 的 `--setting-sources`？** Claude Code 的技能来源本身挂在 setting source 上（`~/.claude/skills` 由 `isSettingSourceEnabled('userSettings')` 门控），所以它不需要技能专属开关；代价是关掉用户级技能会连带关掉 `~/.claude/settings.json`（模型、env、权限、hooks、CLAUDE.md 一起走）。我方配置链没有 policy/managed/flag 分层，技能目录也不是来源的函数，照抄要先把这套分层引进配置链，影响面覆盖权限、MCP、hooks 与 CLAUDE.md。技能评测要的是「模型看到的技能集合可控」，不是「整份用户配置消失」，所以开关收到技能这一层；值域与命名沿用 Claude Code 内部已有的来源归类（User / Project / Plugin / Built-in），不造新词汇。
 - **关掉一个来源后，同名技能的去重怎么算？** 被关掉的来源直接不参与发现，因此也不参与同名覆盖：用户级与项目级都有 `foo` 时，`--skills-sources project` 得到的是项目级那份（不是「被关掉的那份仍占着位置」）。
-- **`--add-dir` 加载技能是不是行为变更？** 是，且是刻意对齐 Claude Code 的：它的 `--add-dir` 除了放行工具访问，还会扫该目录下的 `.claude/skills`。对现有用户的影响是「`--add-dir` 的目录里如果有技能，现在会出现在清单里」；不想要就同时收窄 `--skills-sources`。
+- **`permissions.additionalDirectories` 里的目录也会加载技能吗？** 会，且是刻意对齐 Claude Code 的：它的 `--add-dir` 除了放行工具访问，还会扫该目录下的 `.claude/skills`。我方唯一的入口是配置键（没有启动旗标、没有斜杠命令），所以规则落在它上面：列进去的目录，其 `.wave` / `.claude` / `.agents` 技能目录按项目级加载，热重载即时生效；不想要就同时收窄 `--skills-sources`。
 - **评审目标写成裸数字时，怎么知道是哪个平台？** 按 GitHub PR 处理。Claude Code 能靠当前仓库的 `git remote` 认出托管方（`TA(LRn())`）再决定用 `gh` 还是 `glab`；我方渲染正文时拿不到远端地址，所以这一层推断给不了——要评 GitLab 的合并请求就写 `!12` 或整条 GitLab 链接。宁可给一条能执行的明确命令，也不猜。
 - **发评论的命令为什么写进 `allowed-tools` 预授权？** 用户敲了 `--comment` 就是明确要把结论发出去，不预授权会让每条内联评论都弹一次确认。放行范围只覆盖这两个动作本身（`gh api repos/*/pulls/*`、`glab mr note*`），不含其它 API 写操作。

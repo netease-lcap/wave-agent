@@ -23,6 +23,7 @@ import {
 } from "../types/permissions.js";
 import type { Logger } from "../types/index.js";
 import { entrypointOf } from "../telemetry/entrypoint.js";
+import { logOTelEvent } from "../telemetry/events.js";
 import { beginUserWait, endUserWait } from "../telemetry/activity.js";
 import {
   recordCodeEditDecision,
@@ -327,6 +328,19 @@ export class PermissionManager {
   private onConfiguredPermissionModeChange?: (mode: PermissionMode) => void;
   private _logger?: Logger;
 
+  /**
+   * 刚判完、还没被取走的权限结论，按 tool_use id 存。
+   *
+   * 内置工具是在**自己的 execute 里**来问权限的，判完只把 `PermissionDecision`
+   * 拿走 —— `ToolManager` 完全看不到这次拒绝。而这条调用的遥测记录要说出「是谁
+   * 说不」，所以工具把 `toolCallId` 带进检查，记录再用同一个 id 把结论取走
+   * （`takePermissionDecision`），取走即删。
+   */
+  private permissionDecisions = new Map<
+    string,
+    { source: PermissionDecisionSource; decision: "accept" | "reject" }
+  >();
+
   constructor(
     private container: Container,
     options: PermissionManagerOptions = {},
@@ -505,7 +519,8 @@ export class PermissionManager {
   }
 
   /**
-   * Get all instance-specific additional directories (session-level, from AgentOptions or /add-dir)
+   * Get all instance-specific additional directories (session-level, e.g. the
+   * out-of-Safe-Zone confirmation's "allow all edits in <dir>/" answer)
    */
   public getInstanceAdditionalDirectories(): string[] {
     return [...this.instanceAdditionalDirectories];
@@ -611,7 +626,8 @@ export class PermissionManager {
   }
 
   /**
-   * Add an instance-level additional directory (session-level, e.g. /add-dir command)
+   * Add an instance-level additional directory (session-level, e.g. the
+   * out-of-Safe-Zone confirmation's "allow all edits in <dir>/" answer)
    */
   public addInstanceAdditionalDirectory(directory: string): void {
     const resolvedPath = resolveAdditionalDirectory(directory, this.workdir);
@@ -685,7 +701,7 @@ export class PermissionManager {
   /**
    * Is this path one a `cd` may persist into? This is Claude Code's "working
    * directories": the session workdir plus the directories the user added
-   * explicitly (config `additionalDirectories`, `/add-dir`, session approval).
+   * explicitly (config `additionalDirectories`, session approval).
    *
    * System additional directories are deliberately excluded. They exist so the
    * agent can read and write auto-memory files without a prompt; treating them
@@ -847,6 +863,31 @@ export class PermissionManager {
       this.telemetryContext(),
     );
 
+    // `tool_decision`（spec `enterprise/opentelemetry.md`「可感知的失败里，
+    // 只有工具执行有遥测出口」）：权限这一层的结论单独成一条记录，取值
+    // `accept` / `reject` 与字段名都是 Claude Code 的。放在这个唯一收口里，
+    // 规则、模式、没人能答、用户点了拒绝四条路径才不会各漏一条。
+    //
+    // 同一个 `tool_use` 只报一次：重试会再走一遍 `checkPermission`，而这时
+    // `permissionDecisions` 里已经有它的结论（CC 用同一张 `toolDecisions` 表
+    // 去重）。失败记录里也带 `decision_source` / `decision_type`，两条记的是
+    // 同一件事的不同侧面 —— 这条说「谁说不」，那条说「这次调用成没成」。
+    if (
+      context.toolCallId &&
+      !this.permissionDecisions.has(context.toolCallId)
+    ) {
+      logOTelEvent(
+        "tool_decision",
+        {
+          decision: decision.behavior === "allow" ? "accept" : "reject",
+          source: source ?? "unknown",
+          tool_name: context.toolName,
+          tool_use_id: context.toolCallId,
+        },
+        this.telemetryContext(),
+      ).catch(() => {}); // Non-blocking
+    }
+
     // 影子事件 `classic.PermissionDenied`（spec「影子事件」）：判定落到 deny
     // 之后报一次。放在这个唯一收口里而不是每条拒绝分支上 —— 规则、模式、没人能
     // 答、用户点了拒绝最后都经过这里，漏一条就等于某个插件永远收不到。
@@ -854,7 +895,36 @@ export class PermissionManager {
       this.notifyPermissionDenied(context, resolution);
     }
 
+    if (context.toolCallId) {
+      this.permissionDecisions.set(context.toolCallId, {
+        source: source ?? "unknown",
+        decision: decision.behavior === "allow" ? "accept" : "reject",
+      });
+      // 没人来取的那些（工具在 execute 之外问的权限、或在飞时被取消）不能一直
+      // 堆着：一张小表，超了丢最老的。真正的调用都在同一次 execute 里取走。
+      if (this.permissionDecisions.size > 64) {
+        const oldest = this.permissionDecisions.keys().next().value;
+        if (oldest !== undefined) this.permissionDecisions.delete(oldest);
+      }
+    }
+
     return decision;
+  }
+
+  /**
+   * 取走这次调用的权限结论，取完不留。
+   *
+   * `undefined` = 这次调用没问过权限（不需要审批的工具）。记录侧据此决定带不
+   * 带 `decision_source` / `decision_type`：没有决策就不该编一个出来。
+   */
+  takePermissionDecision(
+    toolCallId: string,
+  ):
+    | { source: PermissionDecisionSource; decision: "accept" | "reject" }
+    | undefined {
+    const found = this.permissionDecisions.get(toolCallId);
+    if (found) this.permissionDecisions.delete(toolCallId);
+    return found;
   }
 
   /**

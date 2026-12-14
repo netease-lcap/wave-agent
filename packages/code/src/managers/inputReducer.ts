@@ -13,6 +13,7 @@ import {
   getProjectedState,
 } from "../utils/inputUtils.js";
 import { AVAILABLE_COMMANDS } from "../constants/commands.js";
+import type { McpIntent } from "../reducers/mcpManagerReducer.js";
 
 export interface AttachedImage {
   id: number;
@@ -136,8 +137,12 @@ export interface InputManagerCallbacks {
   onClearMessages?: () => Promise<void>;
   onCompact?: (instructions?: string) => Promise<void>;
   onReloadPlugins?: () => Promise<void>;
-  onAddDir?: (args?: string) => Promise<void>;
   onRenameSession?: (args?: string) => Promise<void>;
+  /**
+   * `/branch`：把当前对话复制成一条新会话并切过去，原会话原封不动（spec
+   * `commands/branch-command.md`）。
+   */
+  onBranchSession?: (args?: string) => Promise<void>;
   onPlanCommand?: (args?: string) => Promise<void> | void;
   /**
    * `/focus [on|off]`：只切当前会话的聚焦视图覆盖，不写 settings.json
@@ -184,6 +189,12 @@ export interface InputState {
   imageIdCounter: number;
   showBackgroundTaskManager: boolean;
   showMcpManager: boolean;
+  /**
+   * What `/mcp <args>` asked the panel to do (`/mcp disable plane`), carried to
+   * the panel that the command opens. Cleared when the panel closes so a later
+   * plain `/mcp` does not repeat it.
+   */
+  mcpManagerIntent?: McpIntent;
   showAgentsManager: boolean;
   showRewindManager: boolean;
   showResumeSelector: boolean;
@@ -526,7 +537,7 @@ export type InputAction =
   | { type: "REMOVE_IMAGE"; payload: number }
   | { type: "CLEAR_IMAGES" }
   | { type: "SET_SHOW_BACKGROUND_TASK_MANAGER"; payload: boolean }
-  | { type: "SET_SHOW_MCP_MANAGER"; payload: boolean }
+  | { type: "SET_SHOW_MCP_MANAGER"; payload: boolean; intent?: McpIntent }
   | { type: "SET_SHOW_AGENTS_MANAGER"; payload: boolean }
   | { type: "SET_SHOW_REWIND_MANAGER"; payload: boolean }
   | { type: "SET_SHOW_RESUME_SELECTOR"; payload: boolean }
@@ -719,6 +730,7 @@ export function inputReducer(
       return {
         ...state,
         showMcpManager: action.payload,
+        mcpManagerIntent: action.payload ? action.intent : undefined,
         selectorJustUsed: !action.payload ? true : state.selectorJustUsed,
       };
     case "SET_SHOW_AGENTS_MANAGER":

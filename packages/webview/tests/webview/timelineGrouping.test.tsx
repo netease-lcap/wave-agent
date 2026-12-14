@@ -56,11 +56,14 @@ describe("Timeline assistant runs", () => {
     expect(a3?.classList.contains("timeline-run--single")).toBe(true);
 
     // Multi-dot run rows are flush (paddingBottom 0) so the line segments
-    // abut; the last row of a turn carries the turn gap (29px — 32px between
-    // two text ink boxes, minus the 3px the ink sits above its own box).
+    // abut. Both ends of a turn carry a reply toolbar, so they take the tighter
+    // 16px breathing instead of the regular 29px turn gap: the 28px toolbar row
+    // is a flow row inside the message box, and deducting it from the gap left
+    // 1px and butted the buttons against the next message (spec
+    // `ui/message-actions.md` 边界「这 28 不吃掉轮间留白」).
     expect(a1?.style.paddingBottom).toBe("0px");
-    expect(a2?.style.paddingBottom).toBe("29px");
-    expect(a3?.style.paddingBottom).toBe("29px");
+    expect(a2?.style.paddingBottom).toBe("16px");
+    expect(a3?.style.paddingBottom).toBe("16px");
   });
 
   it("does not wrap the user message in any run class", async () => {

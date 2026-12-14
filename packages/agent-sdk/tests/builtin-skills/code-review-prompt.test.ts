@@ -9,6 +9,12 @@ import {
 } from "../../src/constants/tools.js";
 import { FINDING_VERDICTS } from "../../src/tools/resultData/reportFindings.js";
 
+const CLI = {
+  entry: null,
+  runtime: process.execPath,
+  electron: false,
+};
+
 // 技能正文是**静态**的，而有些指示只能由运行时事实决定：这次会话有没有 Agent
 // 工具、用户有没有敲 --fix。CC 2.1.332 的 `di(cell, agentToolAvailable, …)` 整段
 // 换正文，`wi()` 追加 --fix 段；我方正文同时要给用户看，所以走「基线 + 覆盖段」。
@@ -16,16 +22,19 @@ const WITH_AGENT = {
   toolNames: [AGENT_TOOL_NAME, "Read"],
   availableSkills: [],
   gitRemoteUrl: null,
+  cli: CLI,
 };
 const NO_AGENT = {
   toolNames: ["Read", "Grep"],
   availableSkills: [],
   gitRemoteUrl: null,
+  cli: CLI,
 };
 const WITH_FINDINGS = {
   toolNames: [AGENT_TOOL_NAME, REPORT_FINDINGS_TOOL_NAME, "Read"],
   availableSkills: [],
   gitRemoteUrl: null,
+  cli: CLI,
 };
 
 describe("buildCodeReviewPrompt", () => {

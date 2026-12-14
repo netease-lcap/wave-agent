@@ -6,6 +6,7 @@ import {
   fireEvent,
   sendCommand,
 } from "./test-utils";
+import { formatDuration } from "../../src/components/WorkflowRunProgress";
 import type {
   BackgroundTaskSummary,
   SerializableWorkflowRun,
@@ -536,5 +537,17 @@ describe("Workflow run detail in the task panel", () => {
       taskId: RUN_ID,
     });
     expect(screen.getByText("停止中...")).toBeDisabled();
+  });
+});
+
+// 与折叠卡头的 formatElapsedSeconds 同一口径：同一段耗时不该在面板写
+// `130m 0s`、在卡头写 `2h 10m 0s`。
+describe("formatDuration", () => {
+  it("满 1 小时换成小时档，秒位照旧保留", () => {
+    expect(formatDuration(42_000)).toBe("42s");
+    expect(formatDuration(130_000)).toBe("2m 10s");
+    expect(formatDuration(3_599_000)).toBe("59m 59s");
+    expect(formatDuration(3_600_000)).toBe("1h 0m 0s");
+    expect(formatDuration(7_800_000)).toBe("2h 10m 0s");
   });
 });

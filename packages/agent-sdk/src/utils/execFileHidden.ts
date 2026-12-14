@@ -19,7 +19,7 @@
  * no test to notice it.
  *
  * So every `git` / `where` / any other short-lived child process in the SDK and
- * the CLI goes through this wrapper. Two hard rules keep it honest:
+ * the CLI goes through this wrapper. Three hard rules keep it honest:
  *
  * 1. `windowsHide: true` is spread **after** the caller's options, so a caller
  *    cannot opt out (`{ windowsHide: false }` is overwritten). That is the whole
@@ -28,6 +28,15 @@
  *    defaulted. `cwd` / `env` / `timeout` / `stdio` / `maxBuffer` / `encoding`
  *    and the resulting return types behave exactly as `child_process` does, so
  *    migrating a call site is a rename, not a rewrite.
+ * 3. The one thing rewritten is a `git` that **never started**: it is reported
+ *    as `gitMissingMessage()` ("Git is required but was not found" + the
+ *    platform's install step + "restart the app") instead of
+ *    `spawn git ENOENT`. Rationale and the exact conditions live in
+ *    `utils/gitInstallHint.ts`; the short version is that missing git reaches
+ *    every call site as the same process-level failure, so normalising it here
+ *    covers `-w` / `EnterWorktree` / `ExitWorktree` / subagent worktrees /
+ *    marketplace clones at once. A git that ran and failed keeps its own
+ *    `stderr`, so `GitService.handleGitError` still classifies it.
  *
  * The whole family, not just `execFile`
  * ------------------------------------
@@ -73,6 +82,7 @@
  * `tests/utils/execFileHidden.test.ts` can assert the forced option arrives.
  */
 import * as childProcess from "node:child_process";
+import { normalizeGitSpawnFailure } from "./gitInstallHint.js";
 import type {
   ChildProcess,
   ExecException,
@@ -154,7 +164,17 @@ function execFileHiddenImpl(
   const forced: ExecFileOptions = { ...options, windowsHide: true };
   const run = childProcess.execFile as unknown as ExecFileCall;
 
-  return callback ? run(file, args, forced, callback) : run(file, args, forced);
+  if (!callback) return run(file, args, forced);
+  // Rule 3 (see the module doc): a `git` that never started is reported in
+  // words a user can act on. Wrapped here so both the callback shape and
+  // `execFileAsyncHidden` below get it from one place.
+  return run(file, args, forced, (error, stdout, stderr) =>
+    callback(
+      normalizeGitSpawnFailure(file, forced, error) as ExecFileException | null,
+      stdout,
+      stderr,
+    ),
+  );
 }
 
 function execFileSyncHiddenImpl(
@@ -167,10 +187,13 @@ function execFileSyncHiddenImpl(
   const options = (hasArgs ? maybeOptions : argsOrOptions) ?? undefined;
 
   // Spread first, force after: the caller's `windowsHide` never wins.
-  return childProcess.execFileSync(file, args, {
-    ...options,
-    windowsHide: true,
-  });
+  const forced: ExecFileSyncOptions = { ...options, windowsHide: true };
+  try {
+    return childProcess.execFileSync(file, args, forced);
+  } catch (error) {
+    // Rule 3: "git is not installed" reads as a sentence, not as ENOENT.
+    throw normalizeGitSpawnFailure(file, forced, error);
+  }
 }
 
 /**
@@ -291,7 +314,16 @@ function spawnSyncHiddenImpl(
   const forced: SpawnSyncOptions = { ...options, windowsHide: true };
   forced.stdio ??= STDIO_WITHOUT_STDIN;
 
-  return childProcess.spawnSync(command, args, forced);
+  const result = childProcess.spawnSync(command, args, forced);
+  // Rule 3: `spawnSync` hands the failure back instead of throwing.
+  if (result.error) {
+    result.error = normalizeGitSpawnFailure(
+      command,
+      forced,
+      result.error,
+    ) as Error;
+  }
+  return result;
 }
 
 /**

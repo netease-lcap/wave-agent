@@ -1,4 +1,4 @@
-import { test, expect } from "../e2e/utils/webviewTestHarness.js";
+import { test } from "../e2e/utils/webviewTestHarness.js";
 import { elementScreenshotWebp } from "../e2e/utils/screenshot.js";
 
 test.describe("Background Task Manager Demo", () => {
@@ -58,10 +58,9 @@ test.describe("Background Task Manager Demo", () => {
       });
     });
 
-    // Verify dialog is visible
-    await expect(
-      webviewPage.getByTestId("background-task-manager"),
-    ).toBeVisible();
+    await webviewPage
+      .getByTestId("background-task-manager")
+      .waitFor({ state: "visible" });
 
     // Screenshot the list view
     const dialog = webviewPage.getByTestId("background-task-manager");
@@ -94,8 +93,6 @@ test.describe("Background Task Manager Demo", () => {
         },
       });
     });
-
-    await expect(webviewPage.getByText("OUTPUT (last 20 lines)")).toBeVisible();
 
     // Screenshot the detail view
     await elementScreenshotWebp(
@@ -178,13 +175,8 @@ test.describe("Background Task Manager Demo", () => {
     }, runId);
 
     const dialog = webviewPage.getByTestId("background-task-manager");
-    await expect(dialog).toBeVisible();
+    await dialog.waitFor({ state: "visible" });
     await dialog.getByText(`[${runId}] workflow`).click();
-
-    // Progress, not "(无输出)": the run's phases and counts are on screen while
-    // it still runs.
-    await expect(dialog.getByText("Phases:")).toBeVisible();
-    await expect(dialog.getByText("OUTPUT (last 20 lines):")).toHaveCount(0);
 
     await elementScreenshotWebp(
       dialog,

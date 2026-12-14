@@ -64,6 +64,11 @@
   /* 一排按钮等分到手，按钮的文案不能被压成竖排。 */
   flex: 0 0 auto;
   white-space: nowrap;
+  /* 浏览器 UA 给 `<button>` 的默认是 `text-align: center`：按钮被父级（列向
+     `Box`）拉成整行时，里面那几段 `Text` 会整行居中 —— 看着像右对齐。终端
+     画同一棵树时文字本来就是左起的，这里对齐终端，也把「想居中就自己包一层
+     `justifyContent="center"` 的 `Box`」这条规则交还给 mod。 */
+  text-align: start;
 }
 
 .mod-surface button:hover:not(:disabled) {

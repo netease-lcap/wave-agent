@@ -1,7 +1,11 @@
 /* Confirmation Dialog Styles */
 .confirmation-dialog {
   background-color: var(--vscode-panel-background);
-  padding: 12px 16px;
+  /* 横向内衬归零：这层原本是钉在输入区上方那块浮层的「容器壁」，卡进消息流后
+     它只剩几何效果 —— 卡面比消息列与输入框左右各窄 16px（桌面端实测 342 vs
+     327）。现在卡面直接吃满列宽，三者左缘对齐；纵向 12px 留着，它是卡与上下
+     消息之间的间距。 */
+  padding: 12px 0;
   color: var(--vscode-editor-foreground);
   /* The container receives programmatic focus on open (tabIndex=-1) so the
      initial focus never lands on the primary action; no focus ring. */
@@ -13,22 +17,21 @@
 }
 
 .confirmation-dialog-inner {
-  /* 底部确认区的地板高度（抄 CC 桌面端的 --approval-dock-floor）：卡片内容再少
-     也占这么高，确认卡出现 / 消失、或换题时下方消息区不跟着抖。窄容器抬到
-     208px，见下面的 @container 一档。 */
-  --approval-dock-floor: 144px;
-  max-width: 640px;
-  /* 通用确认卡的封顶。问句卡例外：AskUserQuestion 高度跟内容走（见下方
-     .is-ask-user），对齐 CC 桌面端的 .epitaxy-question-card{max-height:none}；
-     它的通用审批卡仍是 max-h-[60vh]。 */
-  max-height: min(70vh, 560px);
-  margin: 0 auto;
+  /* 卡片高度跟内容走，不再封顶、也不再留地板（spec ui/confirm-ui.md「卡片整体
+     跟内容、卡内各区自滚」）：它现在是消息流的一行，超高由列表那根滚动条带走，
+     卡内的差异区/命令区/计划区各自限高自滚。原先的 `min(70vh, 560px)` 与
+     `--approval-dock-floor`（144 / 窄容器 208px）都是为了「钉在底部的一整块
+     固定高度」服务的，卡进流后它们只剩副作用：把一行消息撑成半屏。
+
+     宽度也一样：原先还有一条 `max-width: 640px; margin: 0 auto`（浮层时代的
+     上限），它让卡面在宽窗口里居中收窄 —— 插件端 / 远控页没有桌面端那条 768
+     覆盖，1280 宽的远控页实测卡面 640、消息列 780，左右各空 70px。它现在是
+     消息流的一行，宽度就该跟列走，跟消息、输入框同一套。 */
   width: 100%;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  min-height: var(--approval-dock-floor);
   position: relative;
   background-color: var(--vscode-menu-background);
   border: 1px solid var(--vscode-widget-border);
@@ -38,26 +41,8 @@
   box-shadow: 0 12px 40px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.36));
 }
 
-/* 窄容器（插件端侧栏、桌面端分屏、远控页）：地板抬高到 CC 的同值 208px ——
-   窄屏里卡片再矮就只剩标题和一行选项，按钮得滚才够得着。 */
-@container (max-width: 500px) {
-  .confirmation-dialog-inner {
-    --approval-dock-floor: 208px;
-  }
-}
-
-/* 问句卡不封顶（spec ui/ask-user-tool.md「提问卡片高度跟内容、不再固定封顶」）：
-   选项多、题干长时卡片按内容长高，不再停在 560px 里让用户在卡内小滚动框里翻。
-   超面板高度由「卡片收缩 + 弹窗主体内部滚」承担 —— 载体是 .input-area-container--confirm
-   这条收缩链（ChatApp.css），四端齐备才成立；缺一端就会顶出面板、按钮栏不可达。
-   只放开 AskUserQuestion：其余确认类型的卡体是审批依据，越界时卡内滚代价更低。 */
-.confirmation-dialog-inner.is-ask-user {
-  max-height: none;
-}
-
-/* Scrollable body: header, questions and diff grow here; the action bar below
-   stays pinned to the bottom so the primary button is always reachable even
-   with a very tall diff / plan / command (see "确认弹窗主体滚动与按钮栏固定"). */
+/* 卡体包裹层：卡片高度跟内容、各分区各自限高（见 confirm-ui.md「卡片整体跟内容、
+   卡内各区自滚」），所以它今天不会再溢出 —— 保留这一层只是让四种卡共用同一结构。 */
 .confirmation-body {
   flex: 1 1 auto;
   min-height: 0;
@@ -71,13 +56,6 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-}
-
-/* 只有题目这一支接管滚动时（见下方 .ask-user-questions / .options-list），
-   标题行才不许被压缩额度分走 —— 其余确认类型仍由 .confirmation-body 滚，
-   保持原样。 */
-.confirmation-body:has(.ask-user-questions) > .confirmation-header {
-  flex-shrink: 0;
 }
 
 .confirmation-header-top {
@@ -95,7 +73,7 @@
   color: var(--vscode-editor-foreground);
 }
 
-/* 头部尾部按钮组（折叠键 + 关闭键），钉在弹窗右上角。放在 DOM 最后一段，
+/* 头部尾部按钮组（提问卡的关闭键），钉在弹窗右上角。放在 DOM 最后一段，
    主操作（提交回答 / 批准并继续）因此仍排在 Tab 循环最前。 */
 .confirmation-header-actions {
   position: absolute;
@@ -106,7 +84,6 @@
   gap: 4px;
 }
 
-.confirmation-collapse-btn,
 .confirmation-close-btn {
   flex-shrink: 0;
   display: flex;
@@ -122,22 +99,9 @@
   cursor: pointer;
 }
 
-.confirmation-collapse-btn:hover,
 .confirmation-close-btn:hover {
   background: var(--vscode-toolbar-hoverBackground);
   color: var(--vscode-foreground);
-}
-
-/* 折叠键：chevron 收起态指向右、展开态朝下（与消息队列 / 推理块同一套折叠
-   语言，见 Message.css 的 .reasoning-chevron）。 */
-.confirmation-collapse-chevron {
-  width: 16px;
-  height: 16px;
-  transition: transform 0.15s ease;
-}
-
-.confirmation-collapse-chevron.expanded {
-  transform: rotate(90deg);
 }
 
 .confirmation-command {
@@ -251,11 +215,6 @@
   justify-content: space-between;
   gap: 8px;
   min-height: 24px;
-  /* 这一行不许被压缩：题干的高度是「内容与 max-height 取小」，不随这一行缩，
-     所以压 row 只会把「选项区从哪开始」的布局位置往上挪，题干下半截反倒盖到
-     选项区上（实测 900×520 重叠 56px）。极小视口下多出来的高度交给
-     .confirmation-body 滚。 */
-  flex-shrink: 0;
 }
 
 .question-header-chip {
@@ -267,13 +226,6 @@
   min-width: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  /* 题干最多 6 行（18px × 6），超出在题干内部滚：不加这条，字数多的题干会
-     按自然高度吃光弹窗的高度配额，把 .options-list 压到 0 —— 选项还在 DOM 里，
-     但零高度的滚动容器既看不见也点不到。桌面层行高 22px，那一档 132px 写在
-     host-desktop.css。规格见 ask-user-tool.md「题干超长时在题干区域内滚动」。 */
-  max-height: 108px;
-  min-height: 0;
-  overflow-y: auto;
 }
 
 .question-text {
@@ -289,8 +241,8 @@
 
 /* 选项列表 = 滚动容器（0923 评论「滚动区域应该是这里面」）：占满剩余高度，
    超出即在这里滚（题头 / 进度条 / 弹窗标题都不动）。
-   保底一行（40px = 桌面一个选项高）：题干封顶后，极小视口里「题干上限 + 选项」
-   仍可能超过弹窗可用高度，此时宁可让弹窗主体滚，也不让选项区被压成 0。 */
+   保底一行（40px = 桌面一个选项高）：极小视口下宁可让消息列表滚，也不让
+   选项区被压成 0。 */
 .options-list {
   display: flex;
   flex-direction: column;
@@ -298,15 +250,6 @@
   flex: 1 1 auto;
   min-height: 40px;
   overflow-y: auto;
-}
-
-/* 折叠态：只收起选项交互区，题干 chip、进度条与底部三按钮留在原位，弹窗高度
-   随之收缩、把空间还给消息列表（选项多时卡片跟内容长高，会把面板可用高度吃满）。
-   折叠键本身不在这里，见 .confirmation-header-actions。
-   收起后选项不再 Tab 可达（tabIndex 由组件一并改掉，光靠 display:none 会让
-   焦点圈的 first/last 落到隐藏元素上）。 */
-.confirmation-dialog.is-options-collapsed .options-list {
-  display: none;
 }
 
 /* 溢出时：列表盒伸进 .question-item 让出的那一列内衬，自身的 16px 滚动条正好落回
@@ -431,8 +374,8 @@
   height: min(calc(var(--preview-lines, 8) * 1.5em + 1.7em), 35vh);
   /* 卡片被 dock 地板撑高时余量会落到面板上（见下方 flex: 1 1 auto），别越过视口。 */
   max-height: 35vh;
-  /* 纵向滚长预览、横向滚超宽的 ASCII 稿（下面 p 用 pre-wrap，但含不可断词的
-     长行仍可能超出面板宽度）。 */
+  /* 纵向滚长预览、横向滚超宽内容。段落与代码块都不软换行、也不在块内自滚，
+     横向滚动统一由这里承担（见下方 .option-preview-body 的两条规则）。 */
   overflow: auto;
   padding: 8px 10px;
   border: 1px solid var(--vscode-widget-border);
@@ -475,14 +418,19 @@
   margin-bottom: 0;
 }
 
-/* 段落保留原始换行与缩进：markdown 默认把单换行当软换行折叠成空格，对齐好的
-   ASCII 版式稿会散成一行。pre-wrap 而不是 pre —— 长行仍软换行，不逼出横向滚动。 */
+/* 段落保留原始换行与缩进，且超宽行**不**折回下一行：markdown 默认把单换行当
+   软换行折叠成空格，而 pre-wrap 会把超宽行折成两行——70 列的低保真线框图 8 行会
+   渲染成 16 行、框线直接断开，各行列位置对不上就读不了。与 CC VS Code 预览面板
+   同口径（那边 `.previewBody p` 是 `white-space: pre`）：超宽内容交给面板横向滚。 */
 .option-preview-body :is(p, li) {
-  white-space: pre-wrap;
+  white-space: pre;
 }
 
+/* 代码块不在块内自行横滚：整份内容统一由面板横向滚，不出现「段落滚外面、代码块
+   滚里面」两条横向滚动轴（同 CC 的 `pre { overflow: visible }`）。 */
 .option-preview-body pre {
-  overflow-x: auto;
+  overflow: visible;
+  max-width: none;
 }
 
 /* 空态是辅助信息（12/20）：面板不再声明根行高，这里单独给紧凑刻度。 */
@@ -491,31 +439,6 @@
   font-size: 12px;
   line-height: 20px;
   font-style: italic;
-}
-
-/* 预览态下「其他」被这一行备注取代：可留空，留空不影响提交（场景 8）。 */
-.option-notes {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  flex-shrink: 0;
-}
-
-.option-notes-label {
-  font-size: 12px;
-  color: var(--vscode-descriptionForeground);
-}
-
-.option-notes .other-text-input {
-  margin-top: 0;
-}
-
-/* 折叠收起的是整个选项交互区：预览面板与备注一并收起，不留半截
-   （见「预览态与折叠」边界）。卡片本来就按内容长高（问句卡不封顶），
-   收起选项后高度自然回落，不需要额外覆写 height。 */
-.confirmation-dialog.is-options-collapsed .option-preview,
-.confirmation-dialog.is-options-collapsed .option-notes {
-  display: none;
 }
 
 .option-item {
@@ -659,7 +582,7 @@
   display: flex;
   gap: 4px;
   margin-bottom: 2px;
-  /* 同 .question-header-row：6px 高的分段条不许被压缩额度分走。 */
+  /* 6px 高的分段条不许被压成 0。 */
   flex-shrink: 0;
 }
 
@@ -692,26 +615,21 @@
   /* Carousel action bar, pinned below the scrollable body. DOM order is
      上一个 → 下一个 → 提交回答, matching the visual left-to-right order and
      the Tab cycle (primary submit button last, aligned with Claude's
-     confirm UIs). */
+     confirm UIs). 按钮按内容宽度排、不拉伸，与审批卡操作条同一形态；
+     顶上那道分隔线把操作条与滚动正文分开（用户 2026-12-09 撤掉等宽平铺时
+     一并要求恢复）。 */
   flex: 0 0 auto;
   display: flex;
   gap: 8px;
-  margin-top: 4px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--vscode-panel-border);
 }
 
+/* 按钮按行内余量等比铺开：单题时「提交回答」几乎占满整条操作条，多题时
+   上一个 / 下一个 / 提交回答 三等分（用户 2026-12-09 确认，别改回内容宽度）。 */
 .question-navigation .confirmation-btn {
   flex: 1;
-}
-
-/* 「还有 N 题未答」旁注：主按钮不再因未答禁用，未答数只能靠这行文字表达
-   （ask-user-tool.md「多问题循环轮播」场景 7）。颜色走既有 dim 变量。 */
-.question-navigation-hint {
-  flex: 0 0 auto;
-  align-self: center;
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--vscode-descriptionForeground);
-  white-space: nowrap;
 }
 
 .confirmation-diff-viewer {
@@ -740,62 +658,19 @@
   color: var(--vscode-descriptionForeground);
 }
 
-/* Feedback Input */
-.feedback-input-container {
-  margin-top: 8px;
-}
-
-.feedback-textarea {
-  width: 100%;
-  min-height: 32px;
-  background-color: var(--vscode-input-background);
-  color: var(--vscode-input-foreground);
-  border: 1px solid var(--vscode-input-border);
-  padding: 6px 8px;
-  border-radius: 4px;
-  font-family: inherit;
-  font-size: 13px;
-  resize: none;
-  box-sizing: border-box;
-}
-
-.feedback-textarea:focus {
-  outline: 1px solid var(--vscode-focusBorder);
-  border-color: var(--vscode-focusBorder);
-}
-
-/* Actions: pinned to the dialog bottom (sibling of the scrollable body).
-   DOM order matches the visual left-to-right order — [提供反馈] [自动类]
-   [主按钮] — so the Tab cycle also runs left-to-right with the primary
-   button last (aligned with Claude's confirm UIs: Deny/Cancel first,
-   Allow last). justify-content: flex-end pins the row right, including
-   the overflow line when wrapped (same as claude.ai's confirm action row;
-   ellipsis stays as the extreme-narrow fallback).
-   align-items: center keeps the shorter text-style 提供反馈 button on the
-   same horizontal midline as the 32px action buttons. */
+/* Actions: 卡片的最后一行，靠右对齐。
+   DOM 顺序 = 视觉顺序 = Tab 顺序：否决侧（「提供反馈」/「修改…」/「不，现在开始
+   实现」）→ 放宽档平铺（跳过权限确认 / 允许本会话编辑某目录 / 不再询问 / 批准并
+   自动接受后续修改）→ 主按钮（`批准并继续`）。放宽档直接平铺、靠 flex-wrap 折行
+   ——原来它们收在主按钮右侧的 ▾ 菜单里，2026-12-09 回滚成平铺。
+   计划卡点开「修改…」之后这行换成第二步的 `[返回] [修改]`（同一条「次 → 主」，
+   见「计划模式审批」场景 5）。 */
 .confirmation-actions {
   flex: 0 0 auto;
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
   align-items: center;
-  gap: 8px;
-}
-
-.feedback-flow {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  width: 100%;
-}
-
-/* Same primary-last pattern as the action bar, with DOM order matching the
-   visual order: DOM is 取消 → 发送反馈, Tab cycle runs left-to-right and the
-   row stays right-aligned. */
-.feedback-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
   gap: 8px;
 }
 
@@ -825,6 +700,45 @@
   white-space: nowrap;
 }
 
+/* ── 计划卡第二步：修改意见（spec ui/confirm-ui.md「计划模式审批」场景 5/6）──
+   输入框直接沿用提问卡「其他」那套皮肤（.other-text-input：随内容长高、到顶
+   自滚、桌面端另有 14px 字号覆盖），这里只补它在操作条上方的位置 —— 不另造
+   一套输入框样式，免得同一个卡里两种输入框长得不一样。 */
+/* 意见态：整条换成「一格输入 + `[取消] [发送反馈]`」（#3383 之前的形态）。 */
+.feedback-flow {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+
+.feedback-textarea {
+  width: 100%;
+  min-height: 32px;
+  background-color: var(--vscode-input-background);
+  color: var(--vscode-input-foreground);
+  border: 1px solid var(--vscode-input-border);
+  padding: 6px 8px;
+  border-radius: 4px;
+  font-family: inherit;
+  font-size: 13px;
+  resize: none;
+  box-sizing: border-box;
+}
+
+.feedback-textarea:focus {
+  outline: 1px solid var(--vscode-focusBorder);
+  border-color: var(--vscode-focusBorder);
+}
+
+/* 提交键行靠右，DOM 顺序 = 视觉顺序 = Tab 顺序（取消 → 发送反馈）。 */
+.feedback-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
 /* Enter-key hint on the primary submit button when it is enabled. */
 .confirmation-btn .btn-enter-hint {
   margin-left: 4px;
@@ -842,11 +756,7 @@
   background-color: var(--vscode-button-hoverBackground);
 }
 
-.confirmation-btn-apply:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
+.confirmation-btn-reject,
 .confirmation-btn-auto,
 .confirmation-btn-reject,
 .confirmation-btn-secondary {
@@ -855,13 +765,9 @@
   border-color: var(--vscode-input-border);
 }
 
-.confirmation-btn-auto:hover,
-.confirmation-btn-reject:hover,
-.confirmation-btn-secondary:hover {
-  background-color: var(--vscode-button-secondaryHoverBackground);
-}
-
-/* Feedback is a text button: no background, no border, shorter height */
+/* 「提供反馈」= 否决侧的静音档：透明底、不占视觉重量，排在批准侧左边（旧形态，
+   用户 2026-12-09 要求恢复）。它走 deny + message：只拒这一次工具调用、模型按
+   意见重来；右上角那颗叉才是「关掉、本轮中止」。 */
 .confirmation-btn-feedback {
   height: 24px;
   background-color: transparent;
@@ -874,7 +780,36 @@
   color: var(--vscode-foreground);
 }
 
+.confirmation-btn-auto:hover,
+.confirmation-btn-reject:hover,
+.confirmation-btn-secondary:hover {
+  background-color: var(--vscode-button-secondaryHoverBackground);
+}
+
 .confirmation-btn:focus {
   outline: 1px solid var(--vscode-focusBorder);
   outline-offset: 2px;
+}
+
+/* 禁用的按钮要读得出来「点不动」（spec「计划模式审批」场景 6：意见为空时
+   「修改」是禁用态，与 CC 的 Revise 同一条）。 */
+.confirmation-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* 窄卡（容器 ≤380px）：操作条要挤下计划卡那 4 颗（`拒绝` / `修改…` /
+   `批准并继续` / `▾`）。内衬与最小宽度各收一档，四颗仍是一行、`▾` 仍贴着主按钮
+   右缘 —— 否则它会掉到第二行，读成两颗各管各的（spec「确认操作面板按钮布局」
+   场景 7）。桌面端在这份样式之上还有一版 padding 覆盖，那边另写了同名一档。
+
+   阈值 348 = 原来的 380 减去外层那圈横向 16×2 内衬：容器查询量的是
+   `.confirmation-dialog` 的 content box，内衬归零后它正好等于卡面宽，扣掉
+   这 32px 触发点才跟改动前一致。 */
+@container (max-width: 348px) {
+  .confirmation-actions .confirmation-btn {
+    min-width: 0;
+    padding-left: 10px;
+    padding-right: 10px;
+  }
 }

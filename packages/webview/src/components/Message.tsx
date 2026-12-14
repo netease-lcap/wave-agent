@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ContextTag } from "./ContextTag";
 import { IdeContextPreview } from "./IdeContextPreview";
 import { ideContextProviderInfo } from "../utils/ideContext";
@@ -36,7 +36,7 @@ import {
 import { readReportedFindings } from "../utils/reportedFindings";
 import { highlightCode } from "../utils/highlight";
 import { copyTextToClipboard } from "../utils/clipboard";
-import { COPY_PATH_ICON_PATHS } from "./FilePaneToolbarIcons";
+import { COPY_PATH_ICON_PATHS, CopyPathIcon } from "./FilePaneToolbarIcons";
 import { marked } from "marked";
 
 // ... (existing imports)
@@ -76,7 +76,13 @@ import { WriteToolPreview } from "./WriteToolPreview";
 import { ArtifactCard } from "./ArtifactCard";
 import { FileToolHeader } from "./FileToolHeader";
 import { MessageActionButton } from "./MessageActionButton";
-import { JumpToBackgroundIcon, RewindIcon } from "./HeaderIcons";
+import {
+  ForkFromMessageIcon,
+  JumpToBackgroundIcon,
+  RewindIcon,
+} from "./HeaderIcons";
+import { MessageReplyTime } from "./MessageReplyTime";
+import { REPLY_ACTIONS_ROW_HEIGHT, replyTextOf } from "../utils/messageActions";
 import { getStageColor, getToolStatusColor } from "../utils/statusColors";
 import { timelineBlockBounds } from "../utils/timelineBlocks";
 import { FileTypeIcon } from "./FileTypeIcon";
@@ -628,6 +634,43 @@ const mdCodeCopyIcon = (kind: "copy" | "check"): string => {
 };
 
 /**
+ * 消息操作条「复制回复」的图标（设计师 2026-12-09 预览评论：「图标统一用复制图标」，
+ * 并点名「和这个一致」——参照物就是文件面板工具条的「复制路径」）。
+ *
+ * 所以复制态**直接用那颗组件**（`CopyPathIcon`，官方「复制.svg」那两张纸）：和
+ * 代码块复制键（`mdCodeCopyIcon`）同源 path、同 16×16 / 线宽 1.4 / `currentColor` /
+ * 圆头圆角。此前这里是 codicon 字体字形 `codicon-copy`：墨迹在 16px 盒里只有 11px
+ * 宽（官方矢量 14px），自带墨色、笔画也不跟这套描边 —— 同一条消息上两颗图标一看
+ * 就不是一只手画的。
+ *
+ * 「已复制」那 1.5s 同样走矢量（对勾用 `MD_CHECK_ICON_PATH`，与代码块复制键同一
+ * 形状与线宽），否则按下的瞬间会从矢量跳回字体字形，一闪就看出是两套。
+ *
+ * 盒不动：字形与矢量同样占 16×16 内容盒，桌面端 24×24·r8、插件端 26×22·r4 不变。
+ * 颜色也不动：这一行仍由 `.message-reply-actions .message-action-btn :is(svg, .codicon)`
+ * 压到 `--vscode-descriptionForeground`，与行尾时间同一档墨色（复制路径那颗比它亮
+ * 一档是有意为之，跟的是工具条而不是这一行）。
+ */
+const MessageReplyCopiedIcon: React.FC<{ className?: string }> = ({
+  className = "message-action-icon",
+}) => (
+  <svg
+    width={16}
+    height={16}
+    viewBox="0 0 16 16"
+    className={className}
+    aria-hidden="true"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={1.4}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+  >
+    <path d={MD_CHECK_ICON_PATH} />
+  </svg>
+);
+
+/**
  * 代码块右上角复制按钮的点击落地（spec: ui/message-rendering-system.md「助手
  * 消息代码块的复制按钮」场景 4-6）。
  *
@@ -989,6 +1032,11 @@ const parseMarkdownWithMermaid = (content: string): ParsedMarkdownContent => {
           "href",
           "title",
           "align",
+          // 有序列表的起始编号（marked 对 start !== 1 的列表输出
+          // <ol start="10">）：不在白名单时 DOMPurify 会静默剥掉，列表退回
+          // 从 1 开始 —— markdown 里接着 9 往下写的 10. 11. 会显示成 1. 2.。
+          // 属性本身无脚本语义，仍受默认 URL 校验约束。
+          "start",
           "type",
           "checked",
           "disabled",
@@ -1203,6 +1251,9 @@ export const Message: React.FC<MessageProps> = React.memo(
       message,
       isQueued = false,
       onRewindToMessage,
+      onForkFromMessage,
+      forkDisabled = false,
+      showReplyActions = false,
       onBackgroundCurrentTask,
       onOpenBackgroundTask,
       hasBackgroundTask,
@@ -1260,6 +1311,32 @@ export const Message: React.FC<MessageProps> = React.memo(
        * 换一份」的起点（见 `IdeContextPreview` 的 `filePath`）。 */
       filePath?: string;
     } | null>(null);
+
+    // 消息操作条上「复制」那颗的反馈：成功后换成对勾、文案变「已复制」，
+    // 1.5 秒回来（与代码块复制键同一时值，同一个常量）。写剪贴板失败时什么都
+    // 不做——不假装复制成功（spec `ui/message-actions.md` 故事 2 场景 1 / 4）。
+    const [replyCopied, setReplyCopied] = useState(false);
+    const replyCopyTimerRef = useRef<number | null>(null);
+    useEffect(
+      () => () => {
+        if (replyCopyTimerRef.current !== null) {
+          window.clearTimeout(replyCopyTimerRef.current);
+        }
+      },
+      [],
+    );
+    const handleCopyReply = useCallback(async (text: string) => {
+      const ok = await copyTextToClipboard(text);
+      if (!ok) return;
+      setReplyCopied(true);
+      if (replyCopyTimerRef.current !== null) {
+        window.clearTimeout(replyCopyTimerRef.current);
+      }
+      replyCopyTimerRef.current = window.setTimeout(
+        () => setReplyCopied(false),
+        CODE_COPY_FEEDBACK_MS,
+      );
+    }, []);
 
     const getMessageClassName = () => {
       const classes = ["message"];
@@ -1587,7 +1664,15 @@ export const Message: React.FC<MessageProps> = React.memo(
 
       // Only render shell-specific content if we have a valid command and appropriate stage
       if ((stage === "running" || stage === "end") && hasValidCommand) {
-        const result = (toolBlock.result || toolBlock.shortResult || "").trim();
+        // 输出首尾的空行是终端回显的残留，不该变成输出区里多出来的空行；
+        // 但首行缩进要留住（缩进是排版的语义），所以用 stripBlankEdges 而不是 trim。
+        // 先归一 `\r\n`：输出里带 CR 时行尾的 \r 会留成看不见的字符。
+        const result = stripBlankEdges(
+          (toolBlock.result || toolBlock.shortResult || "").replace(
+            /\r\n?/g,
+            "\n",
+          ),
+        );
         // 命令按 shell 语法着色（specs/ui/message-rendering-system.md「Bash 工具
         // 命令行的语法高亮」）：所有 shell 工具（Bash / PowerShell）与 bash 模式的
         // `!` 命令都落在这里，含输出与只有命令两种形态共用这一份 HTML。
@@ -1671,6 +1756,11 @@ export const Message: React.FC<MessageProps> = React.memo(
       } catch {
         code = "";
       }
+      // 脚本首尾的空行与输出同一条规则：模型给的 `code` 常以 `\n` 开头（真实转录里
+      // 3.4% 的调用带前导换行、43% 带尾换行），`pre-wrap` 下脚本区顶上/底下就是
+      // 实打实一整行空白（specs/ui/message-rendering-system.md 场景 18）。只剥首尾
+      // 空行，内部换行与首行缩进逐字节保留；数据侧不改，转录里仍是模型原文。
+      code = stripBlankEdges(code);
       if (!code) return null;
 
       const data =
@@ -1685,11 +1775,25 @@ export const Message: React.FC<MessageProps> = React.memo(
         ? data.stdout.filter((line): line is string => typeof line === "string")
         : [];
       // 一股流一段（`self.log` 的每一条），与 SDK 渲染器同一取法。
-      const logText = logs.join("\n");
+      //
+      // 首尾空行只在这一层剥：流里的 `\n` 是真实数据（`repl.ts` 的 stdout 就是
+      // 流的原文），但元素边缘那一行在 `pre-wrap` 下会渲染成实打实的空行。判据
+      // 仍是 `logs.length`——纯空行流剥完归零也照样画输出区，它确实产出了一段空的流。
+      const logText = stripBlankEdges(logs.join("\n"));
       const rawResult = typeof data?.result === "string" ? data.result : "";
       // `undefined` 是没有 `return` 的脚本序列化出来的样子，读作「没有返回值」。
       const resultText =
-        rawResult && rawResult !== "undefined" ? rawResult : "";
+        rawResult && rawResult !== "undefined"
+          ? stripBlankEdges(rawResult)
+          : "";
+      // 宿主注记（不是控制台 stderr）。SDK 的渲染器给每条加 `[stderr] ` 前缀
+      // （`repl.ts` 的 logParts），这里跟着加，用户与模型看到的是同一份文本。
+      const stderr = Array.isArray(data?.stderr)
+        ? data.stderr.filter((line): line is string => typeof line === "string")
+        : [];
+      const stderrText = stripBlankEdges(
+        stderr.map((line) => `[stderr] ${line}`).join("\n"),
+      );
       const dispatched = data?.asyncDispatched === true;
       const evalId = typeof data?.evalId === "number" ? data.evalId : undefined;
       const contextReset = data?.contextReset === true;
@@ -1713,7 +1817,9 @@ export const Message: React.FC<MessageProps> = React.memo(
       );
 
       // 还没有输出时只画脚本（场景 10）：外壳照留，理由与 Bash 那份相同。
-      if (!logText && !resultText && !notice) {
+      // 判据用 `logs.length` 而不是 `logText`：剥完首尾空行后归零的空流仍然是
+      // 「脚本产出了一段空的流」，与「什么也没产出」不是同一件事。
+      if (logs.length === 0 && !stderrText && !resultText && !notice) {
         return <div className="bash-command-unified repl-block">{input}</div>;
       }
 
@@ -1730,9 +1836,16 @@ export const Message: React.FC<MessageProps> = React.memo(
             className="bash-command-output"
             tabIndex={isDesktopHost() ? 0 : undefined}
           >
-            {logText && (
+            {logs.length > 0 && (
               <div
                 dangerouslySetInnerHTML={{ __html: linkifyAnsiText(logText) }}
+              />
+            )}
+            {stderrText && (
+              <div
+                dangerouslySetInnerHTML={{
+                  __html: linkifyAnsiText(stderrText),
+                }}
               />
             )}
             {resultText && (
@@ -1759,6 +1872,10 @@ export const Message: React.FC<MessageProps> = React.memo(
             ? String(toolBlock.parameters).slice(-30)
             : ""
           : toolBlock.compactParams || "";
+      // 工具行卡头一律「工具名 + 参数摘要」：描述顶掉工具名只发生在聚焦视图
+      // 折叠卡卡头（`utils/focusItems`）与 CLI 聚焦视图那一行，完整转录不跟
+      // （spec ui/focus-view.md 场景 3；这里曾顺延过一次，2026-12-16 撤销 —— 流水
+      // 里要能一眼分清是 Bash 还是 PowerShell / Agent / TaskCreate）。
       const toolStatusColor = getToolStatusColor(toolBlock);
       // 已后台化的工具行是本轮任务在消息流里唯一还看得见的东西，所以行尾就是
       // 进后台任务面的入口（spec task-background-execution.md「从工具行进入
@@ -2293,6 +2410,12 @@ export const Message: React.FC<MessageProps> = React.memo(
       !isQueued &&
       hasRunningBackgroundableTool(message);
 
+    // 消息操作条（spec `ui/message-actions.md`）：这一条是不是「这一轮的最后
+    // 一条、且这一轮已经结束」由列表算（`showReplyActions`，单条消息看不见
+    // 邻居）；这里再就地判「正文后面还有没有工具调用、还在不在流式」——
+    // `replyTextOf` 为 null 就整行不出。
+    const replyText = showReplyActions ? replyTextOf(message) : null;
+
     // 带圆点的块里第一个 / 最后一个是哪个（见 utils/timelineBlocks）。行上据此
     // 打 `timeline-row--first/--last`，替代样式里原先的 `:first-child` /
     // `:last-child`：消息末尾的 `.message-actions` 动作组（回滚 / 转后台，
@@ -2582,6 +2705,51 @@ export const Message: React.FC<MessageProps> = React.memo(
             )}
           </div>
         )}
+        {/* 正文下方的消息操作条：复制这条回复、从这条消息 Fork 一条新会话，
+            行尾是这条消息自己的相对时间（悬停给完整时间）。与右上角那组同样是
+            「悬停这条消息才出现」，形状复用同一颗按钮 —— 一条消息上只有这一行。 */}
+        {replyText !== null && (
+          <div
+            className="message-reply-actions"
+            // 这一行是流内的一行、真占高度：28 是**唯一来源**（CSS 只负责内衬
+            // 与显隐）。这 28 归内容高度，轮间留白换成 16 的呼吸档、不扣它
+            // （见 MessageList 的 AFTER_REPLY_ACTIONS_GAP）。
+            style={{ height: REPLY_ACTIONS_ROW_HEIGHT }}
+            data-testid="message-reply-actions"
+          >
+            <MessageActionButton
+              icon={replyCopied ? "check" : "copy"}
+              // 官方矢量（设计师 2026-12-09：「图标统一用复制图标」+「和这个一致」，
+              // 参照文件面板的「复制路径」）：codicon 保留为兜底，实际渲染走 svg。
+              iconSvg={
+                replyCopied ? (
+                  <MessageReplyCopiedIcon />
+                ) : (
+                  <CopyPathIcon className="message-action-icon" />
+                )
+              }
+              label={replyCopied ? "已复制" : "复制回复"}
+              testId="copy-reply"
+              onClick={() => void handleCopyReply(replyText)}
+            />
+            {onForkFromMessage && (
+              <MessageActionButton
+                icon="repo-forked"
+                // 官方矢量（设计师 2026-12-09 第二轮：「fork 的图标按我们的规范绘制成
+                // 类似这种的」+ 一张参考图）：横线向右挑成上箭头 + 下方一条短箭头，
+                // codicon 保留为兜底，实际渲染走 svg。
+                iconSvg={
+                  <ForkFromMessageIcon className="message-action-icon" />
+                }
+                label="从这里 Fork 新会话"
+                testId="fork-from-message"
+                disabled={forkDisabled}
+                onClick={() => onForkFromMessage(message.id)}
+              />
+            )}
+            <MessageReplyTime timestamp={message.timestamp} />
+          </div>
+        )}
       </div>
     );
   },
@@ -2592,6 +2760,9 @@ export const Message: React.FC<MessageProps> = React.memo(
       prev.isQueued === next.isQueued &&
       prev.isLastMessage === next.isLastMessage &&
       prev.onRewindToMessage === next.onRewindToMessage &&
+      prev.onForkFromMessage === next.onForkFromMessage &&
+      prev.forkDisabled === next.forkDisabled &&
+      prev.showReplyActions === next.showReplyActions &&
       prev.onBackgroundCurrentTask === next.onBackgroundCurrentTask &&
       // 这两个决定工具行尾那颗「后台任务」入口的显隐：任务被清掉时列表要跟着
       // 收回去，所以不能漏比（两者都是稳定引用，只在任务 id 集合变化时变）。

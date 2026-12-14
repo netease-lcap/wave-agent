@@ -23,8 +23,50 @@ export interface McpServerConfig {
    * whether the connection exists by the time the turn starts.
    */
   alwaysLoad?: boolean;
+  /**
+   * The user turned this server off from the `/mcp` panel
+   * (spec ecosystem/mcp.md「MCP 服务器的启用与禁用」).
+   *
+   * Lives in the config file rather than in memory because it is a decision
+   * about the project, not about this session: a disabled server is never
+   * dialed, so it spawns no process and contributes no tools, prompts or
+   * resources to any later session either. Deleting the key (what 「启用」
+   * does) is the same as never having disabled it, so a config written by
+   * hand keeps working.
+   */
+  disabled?: boolean;
   /** Internal: plugin directory path when the server is registered by a plugin */
   pluginRoot?: string;
+  /**
+   * OAuth client options for a remote (`http` / `sse`) server
+   * (spec ecosystem/mcp.md「远程 MCP 服务器的 OAuth 授权」).
+   *
+   * Everything here is optional: with nothing configured Wave registers itself
+   * dynamically (RFC 7591) the first time the server answers 401 and keeps the
+   * result next to the tokens. These keys exist for the two cases dynamic
+   * registration cannot cover — an authorization server that does not allow it
+   * (pre-registered client id) and one that wants a URL-based client id
+   * (SEP-991) or a pinned callback port.
+   */
+  oauth?: McpOAuthClientConfig;
+}
+
+/** Per-server OAuth client settings (see `McpServerConfig.oauth`). */
+export interface McpOAuthClientConfig {
+  /** Pre-registered client id; skips dynamic registration. */
+  clientId?: string;
+  /** Secret for a confidential client (rare for a CLI / native app). */
+  clientSecret?: string;
+  /**
+   * SEP-991 URL-based client id: an HTTPS metadata document the authorization
+   * server fetches instead of registering us. Only used when the server
+   * advertises support for it.
+   */
+  clientMetadataUrl?: string;
+  /** Space-separated scopes to request when the server suggests none. */
+  scopes?: string;
+  /** Pin the loopback callback port (for a pre-registered redirect URI). */
+  callbackPort?: number;
 }
 
 export interface McpConfig {
@@ -86,8 +128,37 @@ export interface McpToolCallResult {
 
 export interface McpServerStatus {
   name: string;
+  /**
+   * The config exactly as declared, `${VAR}` placeholders intact. `config` is
+   * the same config resolved against the session env snapshot, twice — at
+   * registration and again at dial time (a plugin is loaded before
+   * settings.json `env` reaches the snapshot).
+   *
+   * Which copy a panel draws depends on the field. `command` / `args` / `env` /
+   * `headers` come from here: they can carry credentials, and the declaration is
+   * what the user edits. The `url` a panel prints is `config.url` — the address
+   * the dial actually uses, because a template there reads as a broken config
+   * (spec ecosystem/mcp.md「`${VAR}` 的展开时机」②). Logs keep the declaration.
+   */
+  rawConfig?: McpServerConfig;
   config: McpServerConfig;
-  /** Pre-resolution URL with template variables preserved for safe display */
+  /**
+   * `${VAR}` names the last resolution could not fill — unset in the session
+   * env and written without a `:-default`. Their placeholders stay verbatim in
+   * `config` (see `expandEnvVars`), so a panel that shows an address still
+   * reading `${VAR}` must also say why, or the user reads it as a broken
+   * config (spec ecosystem/mcp.md「`${VAR}` 的展开时机」).
+   *
+   * Collected by the host while it resolves, and shipped with the server for
+   * that reason: a display that recomputed the expansion could put a different
+   * answer on screen than the one the dial used.
+   */
+  missingEnvVars?: string[];
+  /**
+   * The URL as declared, `${VAR}` intact. No longer what a panel prints (that is
+   * `config.url`); it stays as the OAuth endpoint's fallback for a server whose
+   * resolved config has no URL left.
+   */
   originalUrl?: string;
   /** Config source: user (~/.wave/mcp.json), project (<workdir>/.mcp.json),
    *  or plugin (registered from a plugin manifest) */
@@ -98,6 +169,17 @@ export interface McpServerStatus {
     | "connecting"
     | "reconnecting"
     | "error";
+  /**
+   * `config.disabled` as the last config read saw it.
+   *
+   * Kept beside `status` for the same reason `auth` is: "switched off by the
+   * user" and "not connected" are different answers to "why is this server not
+   * running", and every panel has to be able to tell them apart without
+   * re-reading the config file. A disabled server keeps status
+   * `disconnected` — nothing is broken, and the reconnect/backoff machinery
+   * has no state to move.
+   */
+  disabled?: boolean;
   tools?: McpTool[];
   toolCount?: number;
   capabilities?: string[];
@@ -119,12 +201,39 @@ export interface McpServerStatus {
    * has no tool list yet, but the panel still has to say what the server brings.
    *
    * Display only — never a source of tool declarations or calls (spec
-   * ecosystem/mcp.md 场景 18), which is why only name/description are carried.
+   * ecosystem/mcp.md 场景 20), which is why only name/description are carried.
    * Absent when the config changed since the snapshot (the old tools are no
    * longer trustworthy) or when the server never connected on this machine.
    */
   toolsFromCache?: Array<{ name: string; description?: string }>;
   /** When `toolsFromCache` was captured (ms since epoch). */
   toolsCachedAt?: number;
+  /**
+   * Present when the dial was refused for lack of credentials, so the panel can
+   * offer the one action that helps (spec ecosystem/mcp.md 场景 26).
+   *
+   * Kept beside `status: "error"` rather than as a new status value: the state
+   * machine, the reconnect backoff and every panel switch already understand
+   * `error`, and "needs authorization" differs from it only in what the user can
+   * do about it. Absent = the last failure had nothing to do with credentials.
+   */
+  auth?: {
+    /**
+     * `required`: an authorization URL is waiting. `failed`: it went wrong.
+     * `unavailable`: no authorization can run on this machine at all — the
+     * OAuth callback listener could not open, so even a fresh login cannot
+     * finish. That one is the environment, not the server, and it is the only
+     * `auth` state whose fix is on the machine (spec ecosystem/mcp.md 场景 18).
+     */
+    state: "required" | "failed" | "unavailable";
+    /**
+     * The URL to open, while `state === "required"`. It carries a one-time
+     * `state` value and a PKCE challenge — never a token — and must not be sent
+     * to telemetry.
+     */
+    url?: string;
+    /** One line explaining a `failed` / `unavailable` authorization. */
+    error?: string;
+  };
   error?: string;
 }

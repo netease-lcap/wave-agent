@@ -7,10 +7,17 @@ import {
 import type { SkillPromptContext } from "../../src/builtin/skillHooks.js";
 import { AGENT_TOOL_NAME } from "../../src/constants/tools.js";
 
+const CLI = {
+  entry: null,
+  runtime: process.execPath,
+  electron: false,
+};
+
 const WITH_AGENT = {
   toolNames: [AGENT_TOOL_NAME, "Read"],
   availableSkills: [],
   gitRemoteUrl: null,
+  cli: CLI,
 };
 // 远端托管方决定裸数字是 PR 还是 MR、`--comment` 走哪一段。
 const GITHUB_REMOTE = {

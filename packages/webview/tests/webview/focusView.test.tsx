@@ -26,17 +26,21 @@ describe("聚焦视图", () => {
   /**
    * 持久默认值是 settings.json 的 `viewMode`（2026-12-01 从 localStorage
    * 升格），由宿主随 `configurationResponse` 下发 —— 而消息监听是 ChatApp
-   * 挂载时装上的，发早了会扔。所以用例先记一个「要开着进页面」，由
-   * `renderWith` 在挂载后补发。
+   * 挂载时装上的，发早了会扔。所以用例先记一个「要写哪一档进页面」，由
+   * `renderWith` 在挂载后补发（`undefined` = 不写这个键，缺省档即聚焦视图）。
    */
-  let focusModeFromSettings = false;
+  let viewModeFromSettings: "focus" | "verbose" | undefined;
   const enableFocusView = () => {
-    focusModeFromSettings = true;
+    viewModeFromSettings = "focus";
+  };
+  /** 显式关掉：设置页那颗开关关闭后写的值（缺省档是 `focus`）。 */
+  const disableFocusView = () => {
+    viewModeFromSettings = "verbose";
   };
 
   beforeEach(() => {
     vi.clearAllMocks();
-    focusModeFromSettings = false;
+    viewModeFromSettings = undefined;
     window.localStorage.clear();
   });
   afterEach(() => {
@@ -97,13 +101,15 @@ describe("聚焦视图", () => {
     options: { streaming?: boolean } = {},
   ) {
     const result = renderChatApp();
-    if (focusModeFromSettings) {
-      act(() => {
-        sendCommand("configurationResponse", {
-          configurationData: { viewMode: "focus" },
-        });
+    // 空快照也照发：`renderChatApp` 默认把档位钉成 `"verbose"`
+    // （`pinVerboseTranscript`），而这里 `undefined` 要表达的是「settings.json
+    // 里没有这个键」，那就得把那份默认冲掉。
+    const viewMode = viewModeFromSettings;
+    act(() => {
+      sendCommand("configurationResponse", {
+        configurationData: viewMode ? { viewMode } : {},
       });
-    }
+    });
     // 进行态由宿主的 startStreaming 说了算（真信号）。必须挂在 mount 之后：
     // 消息监听是 ChatApp 挂载时装上的，先发就扔了。
     if (options.streaming) {
@@ -121,7 +127,16 @@ describe("聚焦视图", () => {
     return result;
   }
 
-  it("默认关闭：每条消息各占一行，没有任何折叠卡", async () => {
+  it("缺省档就是聚焦视图：不写 viewMode 也按折叠渲染", async () => {
+    await renderWith(conversation());
+
+    await waitFor(() =>
+      expect(screen.getAllByTestId("focus-fold")).toHaveLength(1),
+    );
+  });
+
+  it("显式 verbose（设置页关掉）：每条消息各占一行，没有任何折叠卡", async () => {
+    disableFocusView();
     await renderWith(conversation());
 
     await waitFor(() => expect(transcriptText()).toContain("第一轮的答复"));
@@ -145,7 +160,7 @@ describe("聚焦视图", () => {
     expect(document.querySelectorAll("[data-in-fold]")).toHaveLength(0);
   });
 
-  it("这一轮结束时当场收成一张卡：中间那几段叙述一并收起，只留末段", async () => {
+  it("这一轮结束时行序列不变：不合并卡、叙述不收起来，只有最后那张卡切结算态", async () => {
     enableFocusView();
     // 同一轮里两段过渡语各带一次工具调用，末尾才是答复。
     const messages = [
@@ -170,25 +185,26 @@ describe("聚焦视图", () => {
       "streaming";
     await renderWith(messages, { streaming: true });
 
-    // 进行中按文本块切分：两段叙述都在卡外，各夹着``一张``卡。
+    // 进行中按文本块切分：两段叙述都在卡外，各夹着一张卡。
     await waitFor(() =>
       expect(screen.getAllByTestId("focus-fold")).toHaveLength(2),
     );
     expect(transcriptText()).toContain("我先看下文件");
     expect(transcriptText()).toContain("再看下日志");
 
-    // 宿主说这一轮结束了 ⇒ 当场塌缩成一张卡 + 末段答复（spec 场景 3）。
+    // 宿主说这一轮结束了 ⇒ 一行都不挪（对齐参考实现）：卡不合并、叙述也不
+    // 收起来，唯一的变化是最后那张卡从进行态切成结算文案（spec 场景 2/3）。
     act(() => {
       sendCommand("endStreaming");
     });
     await waitFor(() =>
-      expect(screen.getAllByTestId("focus-fold")).toHaveLength(1),
+      expect(
+        screen.getAllByTestId("focus-fold-head")[1]?.textContent,
+      ).toContain("1 次工具调用"),
     );
-    expect(screen.getByTestId("focus-fold-head").textContent).toContain(
-      "2 次工具调用",
-    );
-    expect(transcriptText()).not.toContain("我先看下文件");
-    expect(transcriptText()).not.toContain("再看下日志");
+    expect(screen.getAllByTestId("focus-fold")).toHaveLength(2);
+    expect(transcriptText()).toContain("我先看下文件");
+    expect(transcriptText()).toContain("再看下日志");
     expect(transcriptText()).toContain("第一轮的答复");
   });
 
@@ -220,6 +236,44 @@ describe("聚焦视图", () => {
     fireEvent.click(screen.getByTestId("focus-fold-head"));
     await waitFor(() =>
       expect(document.querySelectorAll("[data-in-fold]")).toHaveLength(0),
+    );
+    expect(
+      screen.getByTestId("focus-fold-head").getAttribute("aria-expanded"),
+    ).toBe("false");
+  });
+
+  it("展开的卡末尾有一条「收起」行：点它就收起，焦点交回卡头", async () => {
+    enableFocusView();
+    await renderWith(conversation());
+    await waitFor(() =>
+      expect(screen.getAllByTestId("focus-fold")).toHaveLength(1),
+    );
+
+    // 只属于展开态：收起时列表里没有这一行。
+    expect(screen.queryByTestId("focus-fold-end")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("focus-fold-head"));
+    await waitFor(() =>
+      expect(document.querySelectorAll("[data-in-fold]")).toHaveLength(2),
+    );
+
+    const end = screen.getByTestId("focus-fold-end");
+    expect(end.textContent).toContain("收起");
+    // 与卡头同一条文案（focusItems 的 foldLabel），读屏听得出收的是哪一组。
+    expect(
+      screen.getByTestId("focus-fold-end-head").getAttribute("aria-label"),
+    ).toBe("收起 2 次工具调用");
+
+    // 收起自己那颗按钮下一帧就没了：焦点得落回同一张卡的卡头，不能掉到 body。
+    screen.getByTestId("focus-fold-end-head").focus();
+    fireEvent.click(screen.getByTestId("focus-fold-end-head"));
+    await waitFor(() =>
+      expect(document.querySelectorAll("[data-in-fold]")).toHaveLength(0),
+    );
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByTestId("focus-fold-head"),
+      ),
     );
     expect(
       screen.getByTestId("focus-fold-head").getAttribute("aria-expanded"),
@@ -331,6 +385,15 @@ describe("聚焦视图", () => {
     act(() => {
       sendCommand("compactionStateChange", { isCompacting: true });
     });
+
+    // 卡头文案不动：卡里已经有工具跑过，就继续显示它（spec ui/focus-view.md
+    // 场景 3，2026-12-15 拍板：卡头永远显示本卡最后一个工具，压缩只做兜底）。
+    await waitFor(() =>
+      expect(screen.getByTestId("focus-fold-head")).toHaveTextContent("Read"),
+    );
+    expect(screen.getByTestId("focus-fold-head")).not.toHaveTextContent(
+      "正在压缩",
+    );
 
     // 收起态：卡内内容不渲染，「正在压缩对话」不再单独占卡外一行。
     expect(screen.queryByTestId("compaction-hint")).not.toBeInTheDocument();
@@ -531,9 +594,9 @@ describe("聚焦视图", () => {
       ),
       MockDataGenerator.createAssistantMessage("第一轮的答复", "a3"),
     ]);
-    // 这一轮已经结束：中间那段叙述「再看一步」与两次工具一起收进同一张卡。
+    // 叙述「再看一步」留在卡外，把两次工具切成各自的一张卡。
     await waitFor(() =>
-      expect(screen.getAllByTestId("focus-fold")).toHaveLength(1),
+      expect(screen.getAllByTestId("focus-fold")).toHaveLength(2),
     );
     expect(document.querySelectorAll("[data-in-fold]")).toHaveLength(0);
 
@@ -646,17 +709,19 @@ describe("聚焦视图", () => {
     );
     // 展开着的那三条活动又各自成行（新长出来的一条也进来了）。
     expect(document.querySelectorAll("[data-in-fold]")).toHaveLength(3);
-    // 这一轮还没结束：卡头保持进行态，轮内不出任何计数（避免文案来回抖）。
+    // 这一轮还没结束：卡头保持进行态，说的是**这一卡里最后一个已经开始执行的
+    // 调用**（工具名 + 参数摘要，见 spec 场景 3）—— 就是刚长出来的那次；轮内
+    // 不出任何计数（避免文案来回抖）。
     const text = screen.getByTestId("focus-fold").textContent ?? "";
-    expect(text).toMatch(/正在(执行|思考)/);
+    expect(text).toContain("Bash npm install");
     expect(text).not.toContain("次工具调用");
   });
 
   it("中断的那一轮按已结束处理：宿主说停止后卡头切结算文案", async () => {
     // 复刻用户按 Esc：宿主推 endStreaming，而 SDK 之后**不再补任何消息** ——
     // 末条永远是「文本 + 已结束的失败工具块」。这一轮必须算结束（spec
-    // ui/focus-view.md「失败与中断」），卡头从「正在思考…」切回结算文案并补上
-    // 失败计数。#3159 只看末条形状，这一行会永久停在「正在思考…」+ 脉冲点。
+    // ui/focus-view.md「失败与中断」），卡头从「正在思考」切回结算文案并补上
+    // 失败计数。#3159 只看末条形状，这一行会永久停在「正在思考」+ 脉冲点。
     enableFocusView();
     await renderWith(
       [
@@ -674,8 +739,8 @@ describe("聚焦视图", () => {
     await waitFor(() =>
       expect(screen.getAllByTestId("focus-fold")).toHaveLength(1),
     );
-    // 跑着的时候是进行态，且不出计数。
-    expect(screen.getByTestId("focus-fold").textContent).toMatch(/正在/);
+    // 跑着的时候是进行态：卡头说这一卡最后一个已开始执行的调用，且不出计数。
+    expect(screen.getByTestId("focus-fold").textContent).toContain("Read");
     expect(screen.getByTestId("focus-fold").textContent).not.toContain(
       "次工具调用",
     );
@@ -696,6 +761,7 @@ describe("聚焦视图", () => {
   });
 
   it("设置页改完开关，已挂载的聊天视图立刻跟着折叠（不用刷新）", async () => {
+    disableFocusView();
     await renderWith(conversation());
     // 聊天界面上没有入口：顶栏与输入框工具行都不该出现这个开关（2026-11-27
     // 拍板把入口收进设置页）。设置页那一行本身由 settingsGlobal.test.tsx 钉住。
@@ -704,7 +770,7 @@ describe("聚焦视图", () => {
 
     // 设置页写的就是 settings.json 的 `viewMode`：宿主回来一份新的
     // `configurationResponse`，已挂载的聊天视图跟着折/展开。
-    const setViewMode = (viewMode: "focus" | "default") => {
+    const setViewMode = (viewMode: "focus" | "verbose") => {
       act(() => {
         sendCommand("configurationResponse", {
           configurationData: { viewMode },
@@ -717,7 +783,7 @@ describe("聚焦视图", () => {
       expect(screen.getAllByTestId("focus-fold")).toHaveLength(1),
     );
 
-    setViewMode("default");
+    setViewMode("verbose");
     await waitFor(() =>
       expect(screen.queryAllByTestId("focus-fold")).toHaveLength(0),
     );
@@ -816,7 +882,8 @@ describe("聚焦视图", () => {
       });
     }
 
-    it("默认关时 `/focus on` 当场折叠，命令不进对话、也不写配置", async () => {
+    it("显式 verbose 时 `/focus on` 当场折叠，命令不进对话、也不写配置", async () => {
+      disableFocusView();
       const { vscode } = await renderWith(conversation());
       await waitFor(() => expect(transcriptText()).toContain("第一轮的答复"));
       expect(screen.queryAllByTestId("focus-fold")).toHaveLength(0);
@@ -868,6 +935,7 @@ describe("聚焦视图", () => {
           );
         });
 
+      disableFocusView();
       await renderWith(messages);
       // 先落在一条会话上：覆盖记在它名下，才算得上「换会话即失效」。
       boot("session-a");

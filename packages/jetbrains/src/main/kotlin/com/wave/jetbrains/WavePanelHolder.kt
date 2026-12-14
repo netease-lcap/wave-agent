@@ -179,10 +179,10 @@ class WavePanelHolder(private val project: Project) {
      * OpenWaveSettingsAction; spec 场景 10). The tab is created lazily on first open and reused
      * afterwards (mirrors VSCE getOrCreateSettingsPanel). Unlike the plan tab it is independent
      * of the chat session lifecycle, so it opens even with no active chat and is not closed when
-     * the chat panel is disposed. Pushes the project workdir via `settingsState` so the 个性化
+     * the chat panel is disposed. Pushes the project workdir via `settingsState` so the 记忆
      * view's project-scope AGENTS.md editor knows which project it targets (mirrors VSCE
-     * chatProvider.openSettings). nav（"subagents" | "skills"）随 settingsState 下发，
-     * /agents、/skills 斜杠命令据此选中设置页对应选项卡。
+     * chatProvider.openSettings). nav（"subagents" | "skills" | "personalization"）随
+     * settingsState 下发，/agents、/skills、/memory 斜杠命令据此选中设置页对应选项卡。
      */
     fun openSettings(nav: String? = null) {
         val open: () -> Unit = {
@@ -212,7 +212,7 @@ class WavePanelHolder(private val project: Project) {
         if (SwingUtilities.isEventDispatchThread()) close() else Edt.invokeLater(close)
     }
 
-    /** Workdir the settings 个性化 view targets: the chat session's root, else the project. */
+    /** Workdir the settings 记忆 view targets: the chat session's root, else the project. */
     private fun settingsWorkdir(): String {
         val agent = panel?.session?.agent
         return agent?.sessionCwd ?: agent?.currentWorkdir ?: project.basePath ?: System.getProperty("user.dir")

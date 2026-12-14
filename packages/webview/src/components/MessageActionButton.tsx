@@ -26,14 +26,17 @@ export const MessageActionButton: React.FC<{
   /** 唯一的可读文案：既是 tooltip，也是无障碍名称。 */
   label: string;
   onClick: () => void;
+  /** 请求在飞时置灰：连点两颗等于连着发两条命令（Fork 会生出两条会话）。 */
+  disabled?: boolean;
   /** 供测试定位；同一个页面上可能不止一颗。 */
   testId?: string;
-}> = ({ icon, iconSvg, label, onClick, testId }) => (
+}> = ({ icon, iconSvg, label, onClick, disabled, testId }) => (
   <Tooltip text={label} position="bottom">
     <button
       className="message-action-btn"
       aria-label={label}
       data-testid={testId}
+      disabled={disabled}
       onClick={onClick}
     >
       {iconSvg ?? <i className={`codicon codicon-${icon}`}></i>}

@@ -19,5 +19,10 @@ export function ensurePlainNodeArgv(): void {
   if (process.versions.electron && process.env.ELECTRON_RUN_AS_NODE === "1") {
     // `defaultApp` is an Electron-only property, absent from @types/node.
     (process as NodeJS.Process & { defaultApp?: boolean }).defaultApp = true;
+    // Dropped for good: every tool child (bash, hooks, LSP, MCP, background
+    // tasks) inherits process.env, and an Electron program among them would read
+    // the flag as "be a node script" and die with Cannot find module instead of
+    // opening a window. The daemon re-exec puts it back (daemon/commands.ts).
+    delete process.env.ELECTRON_RUN_AS_NODE;
   }
 }

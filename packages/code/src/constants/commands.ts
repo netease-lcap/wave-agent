@@ -11,6 +11,9 @@ export const AVAILABLE_COMMANDS: SlashCommand[] = [
     id: "mcp",
     name: "mcp",
     description: "View and manage MCP servers",
+    // The arguments the panel understands, shown the way Claude Code shows
+    // them (its `commands/mcp/index.ts` carries the same hint).
+    argumentHint: "[enable|disable [server-name]|reconnect <server-name>]",
     handler: () => {}, // Handler here won't be used, actual processing is in the hook
   },
   {
@@ -120,6 +123,15 @@ export const AVAILABLE_COMMANDS: SlashCommand[] = [
     handler: () => {}, // Handler here won't be used, actual processing is in the hook
   },
   {
+    id: "branch",
+    name: "branch",
+    description: "Copy this conversation into a new session and switch to it",
+    // 名字可选：不给就按 `<原标题> (Branch)` 自动命名（spec
+    // commands/branch-command.md「给派生会话命名」）。
+    argumentHint: "[name]",
+    handler: () => {}, // Handler here won't be used, actual processing is in the hook
+  },
+  {
     id: "rename",
     name: "rename",
     description: "Set a custom title for the current conversation",
@@ -162,14 +174,6 @@ export const AVAILABLE_COMMANDS: SlashCommand[] = [
     // 不落盘：只切换当前会话的临时覆盖，持久默认值在 settings.json 的 viewMode。
     description: "Toggle focus view for this conversation",
     argumentHint: "[on|off]",
-    handler: () => {}, // Handler here won't be used, actual processing is in the hook
-  },
-  {
-    id: "add-dir",
-    name: "add-dir",
-    description: "Add a directory to the session Safe Zone",
-    // 与 `Usage: /add-dir <path> [--remember]` 逐字一致。
-    argumentHint: "<path> [--remember]",
     handler: () => {}, // Handler here won't be used, actual processing is in the hook
   },
   {

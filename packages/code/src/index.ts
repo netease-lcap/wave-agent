@@ -4,6 +4,7 @@ import { startCli } from "./cli.js";
 import {
   Scope,
   generateRandomName,
+  isGitMissingError,
   loadMergedWaveConfig,
   type PermissionMode,
   type SkillSource,
@@ -151,13 +152,6 @@ export async function main() {
       })
       .option("plugin-dir", {
         description: "Load a plugin from a specific directory",
-        type: "array",
-        string: true,
-        global: false,
-      })
-      .option("add-dir", {
-        description:
-          "Add a directory to the session Safe Zone (repeatable). Skills under its .wave/.claude/.agents skills directories load as project skills.",
         type: "array",
         string: true,
         global: false,
@@ -795,12 +789,6 @@ export async function main() {
       path.resolve(originalCwd, dir),
     );
 
-    // Resolve additional directories to absolute paths (relative to the
-    // original working directory, before any worktree change)
-    const additionalDirectories = (argv.addDir as string[] | undefined)?.map(
-      (dir) => path.resolve(originalCwd, dir),
-    );
-
     let skillsSources: SkillSource[] | undefined;
     try {
       skillsSources = parseSkillSourcesFlag(argv.skillsSources);
@@ -920,7 +908,6 @@ export async function main() {
         bypassPermissions: argv.dangerouslySkipPermissions as boolean,
         permissionMode: argv.permissionMode as PermissionMode | undefined,
         pluginDirs,
-        additionalDirectories,
         skillsSources,
         tools,
         allowedTools,
@@ -985,7 +972,6 @@ export async function main() {
           | undefined,
         permissionMode: argv.permissionMode as PermissionMode | undefined,
         pluginDirs,
-        additionalDirectories,
         skillsSources,
         tools,
         allowedTools,
@@ -1017,7 +1003,6 @@ export async function main() {
       bypassPermissions: argv.dangerouslySkipPermissions as boolean | undefined,
       permissionMode: argv.permissionMode as PermissionMode | undefined,
       pluginDirs,
-      additionalDirectories,
       skillsSources,
       tools,
       allowedTools,
@@ -1030,7 +1015,14 @@ export async function main() {
       mcpServers,
     });
   } catch (error) {
-    console.error("Failed to start WAVE Code:", error);
+    // git 缺失是环境问题，提示句里已经带了安装办法；再叠一段栈会把那句
+    // 「装完重启」压到看不见。其余启动异常保持原样（栈对报障有用）。
+    console.error(
+      "Failed to start WAVE Code:",
+      error instanceof Error && isGitMissingError(error)
+        ? error.message
+        : error,
+    );
     process.exit(1);
   }
 }
@@ -1059,7 +1051,14 @@ if (
   pathToFileURL(path.resolve(entryFile)).href === import.meta.url
 ) {
   main().catch((error) => {
-    console.error("Failed to start WAVE Code:", error);
+    // git 缺失是环境问题，提示句里已经带了安装办法；再叠一段栈会把那句
+    // 「装完重启」压到看不见。其余启动异常保持原样（栈对报障有用）。
+    console.error(
+      "Failed to start WAVE Code:",
+      error instanceof Error && isGitMissingError(error)
+        ? error.message
+        : error,
+    );
     process.exit(1);
   });
 }

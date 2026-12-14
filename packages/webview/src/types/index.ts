@@ -10,7 +10,6 @@ import type {
   AccountCredential,
   IdeContextProvider,
 } from "wave-webview-fixtures";
-import type { TurnChange } from "../utils/turnChanges";
 // Import message structures and session types from wave-agent-sdk
 import type {
   Message,
@@ -257,6 +256,21 @@ export interface HistorySearchState {
 }
 
 // Component props
+/**
+ * 打开设置页时带上的「某台 MCP 服务器」上下文（会话侧栏连接器卡那一行）。
+ *
+ * 设置页据此选中这台服务器的来源 Tab 并描一下那一行（spec ecosystem/mcp.md 场景
+ * 36）；不带它的入口（`/mcp`、设置页导航）行为不变。
+ */
+/** MCP 服务器的来源档（设置页三个 Tab 的 key，也是 `McpServerStatus.scope`）。 */
+export type McpServerScope = "user" | "project" | "plugin";
+
+export interface McpSettingsFocus {
+  name: string;
+  /** 缺失按 `project` 判，与设置页列表分组同一条回退。 */
+  scope?: McpServerScope;
+}
+
 export interface ChatAppProps {
   vscode: VsCodeApi;
   host?: DesktopHostProps;
@@ -287,7 +301,7 @@ export interface ChatAppProps {
    * /skills、/mcp 斜杠命令 must delegate to the root instance whose shell
    * renders the full-page settings (spec agent-config.md scenario 5).
    */
-  onOpenSettingsFromPane?: (nav?: NavKey) => void;
+  onOpenSettingsFromPane?: (nav?: NavKey, mcpFocus?: McpSettingsFocus) => void;
   /**
    * Desktop pane layout: the root instance's plugin-market opener, threaded
    * through DesktopShell (same reason as onOpenSettingsFromPane) — the market
@@ -309,18 +323,6 @@ export interface ChatAppProps {
   prefillRequest?: PrefillDraftRequest | null;
   /** 收到 pane ChatApp 已写入输入框的回执（携带 nonce，root 据此清 pending）。 */
   onPrefillApplied?: (nonce: number) => void;
-  /**
-   * 桌面端：侧栏「内容命中」点进来时要求就地打开查找条并落在指定命中上
-   * （spec desktop/desktop-sessions.md 场景 6）。`sessionId` 决定它归哪个 pane
-   * ——只有当前会话正好是它的实例才把它交给 MessageList，否则会被别的 pane
-   * 拿去在自己的会话里搜一个不属于它的词。
-   */
-  findSeed?: {
-    sessionId: string;
-    query: string;
-    hitIndex: number;
-    nonce: number;
-  };
 }
 
 /**
@@ -407,7 +409,7 @@ export interface DesktopPane {
   /**
    * 会话起点本身是一个 linked git worktree 时（勾 worktree 新建 / 恢复的会话，
    * 会话目录就是那个工作树），这里是它 fork 出来的主仓；否则不下发。环境卡的
-   * 「文件夹」行拿它当起点目录（spec desktop/desktop-session-rail.md 场景 35）。
+   * 「文件夹」行拿它当起点目录（spec desktop/desktop-session-rail.md 场景 39）。
    * 缺省（老宿主不下发）= 起点退回 `sessionCwd`。
    */
   repoRoot?: string;
@@ -551,18 +553,7 @@ export interface DesktopHostProps {
    */
   onRequestWorktreeChanges: (sessionId: string, requestId: string) => void;
   /**
-   * 侧栏会话**正文**搜索（spec desktop-sessions.md「侧栏会话内容搜索」）：
-   * 宿主扫本机转录、用 requestId 相关的 `desktopSessionContentMatches` 回包。
-   * `sessionIds` 是当前被标题搜索与筛选取交集后仍在树上的会话——远端的、
-   * 被筛掉的都不参与（场景 7/10）。
-   */
-  onSearchSessionContents: (
-    query: string,
-    requestId: string,
-    sessionIds: string[],
-  ) => void;
-  /**
-   * Open a session in a new pane (Cmd/Ctrl+Click on a sidebar session, or drag
+   * Open a session in a new pane (the row menu's 并排打开, or drag
    * one into the chat area). When the session is already shown, the host
    * focuses that pane instead. `opts` picks the target row / insertion gap /
    * a fresh second row; omitted options mean "append at the right end of the
@@ -596,6 +587,10 @@ export interface DesktopSessionGroup {
   hostLabel?: string;
   workdir: string;
   sessions: DesktopSessionEntry[];
+  /** True when the host probed this group's directory and found it gone — 标题行尾的
+   *  「新建对话」不渲染（desktop-sessions.md「侧栏分组标题上直接新建对话」场景 5）。
+   *  按**分组目录**（workdir）判，不是组内会话的 cwd；探测不到（远端主机）时留空。 */
+  folderMissing?: boolean;
 }
 
 /** A session in the desktop sidebar tree, derived from the session index (FR-024). */
@@ -657,6 +652,16 @@ export type NotificationSound = "system" | "none";
 /** 三类通知各自的等级。host 下发的是全量快照（`desktopNotificationSettings` 广播），
  *  webview 上送的是局部补丁（`setNotificationSettings.levels`）。 */
 export type NotificationLevels = Record<NotificationChannel, NotificationLevel>;
+
+/**
+ * 桌面端保活三开关（spec desktop-keep-awake.md；host 的 `desktopKeepAwakeSettings`
+ * 广播下发全量快照）。总开关默认关，关着时另外两项不生效、设置页把它们置灰。
+ */
+export interface DesktopKeepAwakeSettings {
+  enabled: boolean;
+  whileWorking: boolean;
+  onBattery: boolean;
+}
 
 /** Action a toast's button triggers when clicked (host-side semantics). Only
  *  一种语义：「聚焦后台会话」（后台会话确认 toast 的「查看」按钮）。更新下载/重启
@@ -725,8 +730,7 @@ export interface MessageListProps {
    * `.jump-to-bottom-anchor`。那颗按钮属于「输入框上方」这一层，不参与消息流的
    * 布局 —— 住在滚动内容里时它的位置会随内容高度走（聚焦视图收起一轮折叠卡就
    * 压到折叠卡上）。portal 到锚点后，CSS 用 `bottom: 100%` 贴在它上沿。
-   * 不挂 `.input-area-container` 内部：那个容器在确认卡模式下带
-   * `overflow: hidden`，会把这一层裁掉。缺席 = 不渲染（锚点还没挂载）。
+   * 缺席 = 不渲染（锚点还没挂载）。
    */
   jumpToBottomHost?: HTMLElement | null;
   queuedMessages?: QueuedMessage[];
@@ -754,6 +758,20 @@ export interface MessageListProps {
   compactionStream?: string;
   vscode: VsCodeApi;
   onRewindToMessage?: (messageId: string) => void;
+  /**
+   * 从这条消息 Fork 出一条新会话（spec `ui/message-actions.md` 故事 3）。
+   *
+   * 只在「以正文收尾的助手回复」正文下方出现，形状与回滚那颗同一套盒子。
+   * 缺席 = 这个宿主没有这条能力，按钮不渲染。
+   */
+  onForkFromMessage?: (messageId: string) => void;
+  /**
+   * Fork 此刻不可点：一条 Fork 请求还在飞（连点会生出两条会话）。置灰，而不是
+   * 点了没反应。本会话正在生成回复**不再**是置灰的理由（spec
+   * ui/message-actions.md 故事 3 场景 8）：派生之后原对话那一轮停不停由宿主按
+   * 自己的会话承载能力决定。
+   */
+  forkDisabled?: boolean;
   /** 把这一轮正在前台跑的工具转到后台（CLI 的 Ctrl-B 在界面上的入口）。 */
   onBackgroundCurrentTask?: () => void;
   /** 打开后台任务面并定位到某个任务（已后台化的工具行上的入口，见
@@ -776,32 +794,6 @@ export interface MessageListProps {
    * (`local` / WSL): hand a delivered path to the OS default application. See
    * `MessageProps.onOpenFileExternal`. */
   onOpenFileExternal?: (path: string) => void;
-  /**
-   * 点对话流末尾那条改动条右侧的「撤销」：把这一轮改过的文件交回调用方，由它
-   * 发一条请模型回滚的消息（spec desktop/desktop-session-rail.md
-   * 「对话流本轮的改动条」）。缺席 = 不显示撤销入口。
-   */
-  onUndoTurnChanges?: (changes: TurnChange[]) => void;
-  /**
-   * 点对话流末尾那条改动条里的一行文件：打开右侧差异面板并聚焦这个文件
-   * （spec desktop/desktop-session-rail.md 场景 30）。只有桌面端有这条改动条
-   * （见 `showTurnChanges`），所以这也就是它唯一那条落点；缺席时退回
-   * `onOpenFile`。
-   */
-  onOpenTurnChangesFile?: (path: string) => void;
-  /**
-   * 改动条用来判「这个文件在不在会话的目录里」的根目录集合（工作目录 + 附加
-   * 目录，工作目录在第一个）。不在里面的行只作记录、不给点击入口：差异面板走
-   * git 树，工作区外的文件在那棵树里没有位置（spec
-   * desktop/desktop-session-rail.md 场景 34，口径同 CC 桌面端）。
-   * 缺席或空数组 = 不判，每一行都可点。
-   */
-  turnChangesRoots?: readonly string[];
-  /**
-   * 渲染「对话流本轮的改动条」：**只在桌面端为真**（spec desktop/desktop-session-rail.md
-   * 场景 23–32 的「仅桌面端」）——插件端 IDE 自带 diff 视图、远控页看不到 diff，
-   * 这两端整条不出现，也不占高度。缺席 = 不渲染。 */
-  showTurnChanges?: boolean;
   /** 这一页之前还有更早的消息：滚到顶时自动要下一页（spec ui/message-rendering-system.md
    *  「首屏一页，上翻按需取更早」）。缺席 = 不提供上翻。 */
   hasEarlier?: boolean;
@@ -836,16 +828,24 @@ export interface MessageListProps {
   /** 「回到最新一页」：重新取尾页并整表替换，而不是在历史窗口里滚到底。 */
   onReturnToLatest?: () => void;
   /**
-   * 外部要求就地打开查找条并落在指定命中上（侧栏「内容命中」点进来的一路，
-   * spec desktop/desktop-sessions.md 场景 6）。`nonce` 让「点了两次同一处」也能
-   * 重新触发——只比 query 的话第二次点击不会有任何反应。
-   */
-  initialFind?: { query: string; hitIndex: number; nonce: number };
-  /**
    * 插件贴在工具块下面的一行，按 tool_use id 索引（`$.ui.notice`；spec
    * ecosystem/plugin-mods.md「工具行下面的一行」）。缺席 = 没有插件在贴。
    */
   modNotices?: Record<string, string>;
+  /**
+   * 待确认卡（spec ui/confirm-ui.md「确认卡长在消息流里」）：作为消息流的
+   * **最后一行**渲染在虚拟行之后，随列表一起滚。缺席 = 没有待确认。
+   *
+   * 它不走虚拟行那一套（不做行测量、不进 focusItems、不进大纲与折叠分组）：
+   * 它永远在最后一行且只有一张，直接挂在列里的流内节点上就够，也省掉「可变高
+   * 的自滚区被测量」这类麻烦。
+   */
+  confirmationRow?: React.ReactNode;
+  /**
+   * 当前这张卡的 id：换了 id（队列里前一条答完、下一条接上来）列表要跟着滚到
+   * 新卡；同一 id 的重渲染不动滚动位置（spec 场景 4）。
+   */
+  pendingConfirmationId?: string;
 }
 
 export interface MessageProps {
@@ -860,6 +860,22 @@ export interface MessageProps {
    * 远控页同样提供——手机键盘没有 Ctrl/Cmd+B。
    */
   onBackgroundCurrentTask?: () => void;
+  /** 从这条消息 Fork 出一条新会话（spec `ui/message-actions.md` 故事 3）。 */
+  onForkFromMessage?: (messageId: string) => void;
+  /**
+   * Fork 此刻不可点：一条 Fork 请求还在飞（连点会生出两条会话）。置灰，而不是
+   * 点了没反应。本会话正在生成回复**不再**是置灰的理由（spec
+   * ui/message-actions.md 故事 3 场景 8）：派生之后原对话那一轮停不停由宿主按
+   * 自己的会话承载能力决定。
+   */
+  forkDisabled?: boolean;
+  /**
+   * 这条消息下面要不要出「消息操作条」（复制 / Fork / 时间）。
+   *
+   * 由列表算：它要求「这条是这一轮最后一条回复、且这一轮已经结束」，单条消息
+   * 看不见邻居（spec `ui/message-actions.md` 故事 1 场景 3/4、故事 4 场景 1）。
+   */
+  showReplyActions?: boolean;
   /** 打开后台任务面并定位到某个任务（已后台化的工具行上的入口）。 */
   onOpenBackgroundTask?: (taskId: string) => void;
   /** 该任务是否还在本会话的任务列表里：不在就不给入口。 */
@@ -914,6 +930,13 @@ export interface MessageInputProps {
     images?: Array<{ data: string; mediaType: string }>,
   ) => void;
   isStreaming: boolean;
+  /**
+   * 有一张待确认卡正挂在消息流里（spec ui/confirm-ui.md「确认卡长在消息流里」
+   * 场景 3）。待确认期间本轮仍在跑（`isStreaming` 为真），但输入框是常驻可用的，
+   * 右边那颗键要是「停止」就变成「打好的字没地方发」；这时显示「发送」，中止本轮
+   * 交给卡内「拒绝」与输入框 Esc。
+   */
+  hasPendingConfirmation?: boolean;
   onAbortMessage: () => void;
   onSubmitQueuedEdit?: (
     id: string,
@@ -1030,6 +1053,10 @@ export interface OpenFileTab {
    *  and says so — silently dropping it would look like the user's own close
    *  (tab story scenario 13). */
   deleted?: boolean;
+  /** markdown files only: rendered preview (default) or source text. Kept on the
+   *  tab so switching away and back — and the host re-reading the file — never
+   *  flips it (spec desktop-file-panel.md「文件面板 markdown 预览与源码切换」). */
+  markdownView?: "preview" | "source";
 }
 
 /**
@@ -1075,12 +1102,7 @@ export interface PanelTab {
    *  multi-agent/task-background-execution.md「从工具行进入后台任务详情」).
    *  Consumed by the pane and cleared right after, so restoring the tab later
    *  (session switch) still lands on the list. */
-  tasksFocus?: { taskId: string };
-  /** diff tab: a one-shot request to focus one file (a transcript turn-footer
-   *  row opened it — spec desktop/desktop-session-rail.md 故事「对话流本轮的
-   *  改动条」场景 30). Consumed by the pane and cleared right after, so a tab
-   *  restored later (session switch) still opens on its own default range. */
-  diffFocus?: { path: string };
+  tasksFocus?: BackgroundTasksFocus;
 }
 
 /**
@@ -1156,9 +1178,10 @@ export interface HeaderToggleProps {
   expanded: boolean;
   onToggle: () => void;
   /**
-   * 偏好开着、但**这一刻布局放不下**时的说明（`expanded` 仍是 true，按钮仍可点
-   * —— 再点一下就是关掉偏好）。只有对话信息栏会传：窄窗里列自动让位，此时点 ⓘ
-   * 屏幕上不会有任何变化，需要一句话把「没反应」和「坏了」分开。
+   * 偏好开着、但**这一刻列不在屏上**时的说明（`expanded` 仍是 true，按钮仍可点
+   * —— 再点一下就是关掉偏好）。只有对话信息栏会传，有两种理由：窄窗里列自动让位，
+   * 或整块收起时（预览全屏）。两种情形下点 ⓘ 屏幕上都不会有任何变化，需要一句话
+   * 把「没反应」和「坏了」分开。
    */
   blockedHint?: string;
 }
@@ -1495,15 +1518,14 @@ export interface ConfigurationData {
   /**
    * 是否把七个核心工具（`Read` / `Glob` / `Grep` / `Bash` / `PowerShell` /
    * `Write` / `Edit`）收进 REPL（Code Mode）的脚本（settings.json 顶层
-   * `enableReplCoreTools`，缺省为**关**）。总开关 `enableRepl` 不进设置页
+   * `enableReplCoreTools`，缺省为**开**）。总开关 `enableRepl` 不进设置页
    * （spec core/repl-tool.md 边界说明「设置页只露二级开关」）。
    */
   enableReplCoreTools?: boolean;
   /**
-   * 默认视图档位（settings.json 顶层 `viewMode`，缺省 `"default"`）：`"focus"`
-   * 即聚焦视图。这是**持久默认**——`/focus` 命令改的是当前会话的临时覆盖、
-   * 不落盘（spec ui/focus-view.md 场景 1 的两层模型）。`"verbose"` 只为兼容
-   * CC 写下的配置文件而接受，我们不提供那一档，按非 `focus` 处理。
+   * 默认视图档位（settings.json 顶层 `viewMode`，缺省 `"focus"`）：`"verbose"`
+   * 才是完整转录。这是**持久默认**——`/focus` 命令改的是当前会话的临时覆盖、
+   * 不落盘（spec ui/focus-view.md 场景 1 的两层模型）。
    */
   viewMode?: ViewMode;
   /**
@@ -1530,9 +1552,14 @@ export interface PluginInfo {
   /** 当前工程里的安装作用域（宿主按当前 workdir 推导；未在当前工程启用时缺失，
    *  UI 显示「未知」）。 */
   scope?: PluginScope;
-  /** 该插件由组织的托管配置启用（spec ecosystem/plugin A-024）：行内作用域显示
-   *  「托管」、卸载入口不可用并给出说明。判据只看下发值，本机不落标记。 */
+  /** 该插件由组织的托管配置下发（spec ecosystem/plugin A-024）：行内作用域显示
+   *  「托管」、卸载入口不可用。判据只看下发值，本机不落标记。
+   *  注意它**不等于**「启停按钮不可点」——auto_install 档装好后成员仍可自行停用，
+   *  那种情况 managed 为 true 而 locked 为空。 */
   managed?: boolean;
+  /** 组织钉死了启用状态（托管 required 档）：启停按钮置灰，悬浮给出原因。
+   *  与 managed 分开下发，是为了让「组织在管」和「不许改」成为两件事。 */
+  locked?: boolean;
 }
 
 /** 已注册插件市场（宿主 listMarketplaces 下发的 KnownMarketplace 子集：设置页
@@ -1573,10 +1600,17 @@ export interface ContextDialogProps extends StatusDialogProps {
   busy?: boolean;
 }
 
+/**
+ * 后台任务面上的一次性定位请求（桌面端面板 tab 与插件端 / 远控页的对话框共用）。
+ * 带 `taskId` 直接进那条任务的详情；`{ list: true }` 是「回到列表」—— 信息栏卡底
+ * 那行「N 个已完成」用它，点下去不该停在用户上次看的那条详情里。
+ */
+export type BackgroundTasksFocus = { taskId: string } | { list: true };
+
 export interface BackgroundTaskManagerProps {
   onClose: () => void;
-  /** 打开时直接进入这个任务的详情（工具行入口）；任务不在列表里则停在列表。 */
-  focus?: { taskId: string } | null;
+  /** 打开时直接进入这个任务的详情（工具行入口），或回到列表；任务不在列表里则停在列表。 */
+  focus?: BackgroundTasksFocus | null;
   /** 定位已应用：上层把请求清掉，避免下次挂载又跳一次。 */
   onFocusConsumed?: () => void;
 }

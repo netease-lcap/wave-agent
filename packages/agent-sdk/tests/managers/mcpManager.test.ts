@@ -5,8 +5,14 @@ import {
   resolveMcpConfig,
 } from "../../src/managers/mcpManager.js";
 import { Container } from "../../src/utils/container.js";
+import {
+  clearGlobalLogger,
+  setGlobalLogger,
+} from "../../src/utils/globalLogger.js";
+import { createMockLogger } from "../utils/mockLogger.js";
 import type { McpServerConfig } from "../../src/types/index.js";
 import type { ToolContext } from "../../src/tools/types.js";
+import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
@@ -37,6 +43,28 @@ vi.mock("@modelcontextprotocol/sdk/client/stdio.js");
 vi.mock("@modelcontextprotocol/sdk/client/sse.js");
 vi.mock("@modelcontextprotocol/sdk/client/streamableHttp.js");
 vi.mock("fs");
+// The dial gives every http/sse server an OAuth provider, and the real one opens
+// a loopback listener — a socket in a unit suite. `undefined` means "no listener
+// available", which is the option shape these tests already assert on exactly;
+// the authorization paths themselves are covered by
+// `tests/managers/mcpManager.authRequired.test.ts` and the mcpOAuth suites.
+vi.mock("../../src/utils/mcpOAuth/index.js", () => ({
+  McpOAuthService: vi.fn(function () {
+    return {
+      prepare: vi.fn(async () => undefined),
+      authState: vi.fn(() => ({ pending: false })),
+      close: vi.fn(async () => {}),
+      logout: vi.fn(async () => {}),
+      completeWithPastedValue: vi.fn(async () => ({ ok: false })),
+      clearPending: vi.fn(),
+    };
+  }),
+  mcpOAuthStorePath: () => "/fake/mcp-oauth.json",
+  // The two status strings the manager writes when a dial is refused; this suite
+  // only needs them to exist (the copy has its own suite).
+  MCP_OAUTH_AUTH_REQUIRED_TEXT: "需要授权",
+  MCP_OAUTH_CALLBACK_UNAVAILABLE_TEXT: "本机无法启动 OAuth 回调端口",
+}));
 
 describe("McpManager", () => {
   let mcpManager: McpManager;
@@ -524,6 +552,47 @@ describe("McpManager", () => {
         config: newConfig,
         status: "disconnected",
       });
+    });
+
+    // 展示层画的是 `config`（宿主展开过的副本），而 `${VAR}` 展不开时会原样留在
+    // 里面——`missingEnvVars` 就是那行地址仍读作 `${VAR}` 的解释
+    // （spec ecosystem/mcp.md「`${VAR}` 的展开时机」②③）。
+    it("resolves the copy panels show and names what it could not fill", () => {
+      delete process.env.WAVE_TEST_UNSET;
+      delete process.env.WAVE_TEST_SET;
+
+      mcpManager.addServer("remote-defaulted", {
+        url: "${WAVE_TEST_UNSET:-https://defaulted.example.com}/mcp",
+      });
+      const defaulted = mcpManager.getServer("remote-defaulted");
+      expect(defaulted?.config.url).toBe("https://defaulted.example.com/mcp");
+      expect(defaulted?.rawConfig?.url).toBe(
+        "${WAVE_TEST_UNSET:-https://defaulted.example.com}/mcp",
+      );
+      // A default counts as resolved: nothing reports as missing.
+      expect(defaulted?.missingEnvVars).toBeUndefined();
+
+      process.env.WAVE_TEST_SET = "https://set.example.com";
+      mcpManager.addServer("remote-set", {
+        url: "${WAVE_TEST_SET}/mcp",
+      });
+      expect(mcpManager.getServer("remote-set")?.config.url).toBe(
+        "https://set.example.com/mcp",
+      );
+      expect(
+        mcpManager.getServer("remote-set")?.missingEnvVars,
+      ).toBeUndefined();
+
+      // No variable, no default: the placeholder stays (never ""), and the name
+      // is reported so the panel can say why the address still reads ${...}.
+      mcpManager.addServer("remote-missing", {
+        url: "https://missing.example.com/${WAVE_TEST_UNSET}/mcp",
+      });
+      const missingServer = mcpManager.getServer("remote-missing");
+      expect(missingServer?.config.url).toBe(
+        "https://missing.example.com/${WAVE_TEST_UNSET}/mcp",
+      );
+      expect(missingServer?.missingEnvVars).toEqual(["WAVE_TEST_UNSET"]);
     });
 
     it("should not add duplicate server", () => {
@@ -1129,6 +1198,172 @@ describe("McpManager", () => {
         cwd: "/test/workdir",
         stderr: "pipe",
       });
+    });
+  });
+
+  describe("env expansion at dial time", () => {
+    let mockClient: MockClient;
+    let mockTransport: MockTransport;
+
+    beforeEach(() => {
+      delete process.env.WAVE_TEST_DIAL_TOKEN;
+      delete process.env.WAVE_TEST_DIAL_BASE;
+
+      mockClient = {
+        connect: vi.fn().mockResolvedValue(undefined),
+        listTools: vi.fn().mockResolvedValue({ tools: [] }),
+        callTool: vi.fn(),
+        close: vi.fn().mockResolvedValue(undefined),
+        getInstructions: vi.fn().mockReturnValue(undefined),
+      };
+      mockTransport = {
+        close: vi.fn().mockResolvedValue(undefined),
+        onerror: null,
+        onclose: null,
+        stderr: null,
+      };
+      vi.mocked(Client).mockImplementation(function () {
+        return mockClient as never;
+      });
+      vi.mocked(StreamableHTTPClientTransport).mockImplementation(function () {
+        return mockTransport as never;
+      });
+      vi.mocked(SSEClientTransport).mockImplementation(function () {
+        return mockTransport as never;
+      });
+      vi.mocked(StdioClientTransport).mockImplementation(function () {
+        return mockTransport as never;
+      });
+    });
+
+    /** A manager whose snapshot is what settings.json `env` holds right now. */
+    const makeManager = (snapshot: () => Record<string, string>) => {
+      const container = new Container();
+      container.register("ConfigurationService", {
+        getMergedEnv: () => ({ ...process.env, ...snapshot() }),
+      });
+      return new McpManager(container);
+    };
+
+    it("should resolve ${VAR} against the snapshot as it stands when dialing", async () => {
+      // Settings.json env is loaded *after* plugins register their servers, so
+      // at addServer time the snapshot is empty — the 401 regression.
+      let snapshot: Record<string, string> = {};
+      const manager = makeManager(() => snapshot);
+      manager.addServer("wave-pm", {
+        type: "http",
+        url: "${WAVE_TEST_DIAL_BASE:-http://127.0.0.1:1}/mcp",
+        headers: { Authorization: "Bearer ${WAVE_TEST_DIAL_TOKEN}" },
+      });
+
+      expect(manager.getServer("wave-pm")?.config.headers).toEqual({
+        Authorization: "Bearer ${WAVE_TEST_DIAL_TOKEN}",
+      });
+
+      snapshot = {
+        WAVE_TEST_DIAL_BASE: "https://wave-pm.example.com",
+        WAVE_TEST_DIAL_TOKEN: "tok-123",
+      };
+
+      const result = await manager.connectServer("wave-pm");
+
+      expect(result.ok).toBe(true);
+      expect(StreamableHTTPClientTransport).toHaveBeenCalledWith(
+        new URL("https://wave-pm.example.com/mcp"),
+        {
+          requestInit: {
+            headers: { Authorization: "Bearer tok-123" },
+          },
+        },
+      );
+      await manager.cleanup();
+    });
+
+    it("should keep the placeholder and warn when the variable is never set", async () => {
+      const logger = createMockLogger();
+      setGlobalLogger(logger);
+      const manager = makeManager(() => ({}));
+      manager.addServer("needs-token", {
+        type: "http",
+        url: "https://example.com/mcp",
+        headers: { Authorization: "Bearer ${WAVE_TEST_DIAL_TOKEN}" },
+      });
+
+      try {
+        const result = await manager.connectServer("needs-token");
+
+        expect(result.ok).toBe(true);
+        // Not "Bearer ": the placeholder survives, so the config and the log
+        // both say which variable was never read.
+        expect(StreamableHTTPClientTransport).toHaveBeenCalledWith(
+          new URL("https://example.com/mcp"),
+          {
+            requestInit: {
+              headers: {
+                Authorization: "Bearer ${WAVE_TEST_DIAL_TOKEN}",
+              },
+            },
+          },
+        );
+        expect(logger.warn).toHaveBeenCalledWith(
+          expect.stringContaining("WAVE_TEST_DIAL_TOKEN"),
+        );
+      } finally {
+        clearGlobalLogger();
+        await manager.cleanup();
+      }
+    });
+
+    it("should re-resolve servers read from .mcp.json the same way", async () => {
+      delete process.env.WAVE_USER_TOKEN;
+      delete process.env.WAVE_PROJECT_TOKEN;
+      const { promises: fs } = await import("fs");
+      let snapshot: Record<string, string> = {};
+      const manager = makeManager(() => snapshot);
+      // User-level (`~/.wave/mcp.json`) and project-level (`.mcp.json`) both go
+      // through loadConfig, so both have to survive the same re-resolution.
+      vi.mocked(fs.readFile).mockImplementation(async (file: unknown) => {
+        const which = String(file).endsWith(path.join(".wave", "mcp.json"))
+          ? "WAVE_USER_TOKEN"
+          : "WAVE_PROJECT_TOKEN";
+        return JSON.stringify({
+          mcpServers: {
+            [which]: {
+              type: "http",
+              url: "${WAVE_TEST_DIAL_BASE}/mcp",
+              headers: { Authorization: "Bearer ${" + which + "}" },
+            },
+          },
+        });
+      });
+      await manager.initialize("/test/workdir");
+      await manager.loadConfig();
+
+      expect(manager.getServer("WAVE_USER_TOKEN")?.config.headers).toEqual({
+        Authorization: "Bearer ${WAVE_USER_TOKEN}",
+      });
+      expect(manager.getServer("WAVE_PROJECT_TOKEN")?.config.headers).toEqual({
+        Authorization: "Bearer ${WAVE_PROJECT_TOKEN}",
+      });
+
+      snapshot = {
+        WAVE_TEST_DIAL_BASE: "https://files.example.com",
+        WAVE_USER_TOKEN: "user-tok",
+        WAVE_PROJECT_TOKEN: "project-tok",
+      };
+
+      expect((await manager.connectServer("WAVE_USER_TOKEN")).ok).toBe(true);
+      expect((await manager.connectServer("WAVE_PROJECT_TOKEN")).ok).toBe(true);
+
+      expect(StreamableHTTPClientTransport).toHaveBeenCalledWith(
+        new URL("https://files.example.com/mcp"),
+        { requestInit: { headers: { Authorization: "Bearer user-tok" } } },
+      );
+      expect(StreamableHTTPClientTransport).toHaveBeenCalledWith(
+        new URL("https://files.example.com/mcp"),
+        { requestInit: { headers: { Authorization: "Bearer project-tok" } } },
+      );
+      await manager.cleanup();
     });
   });
 
@@ -1792,9 +2027,27 @@ describe("expandEnvVars", () => {
     expect(expandEnvVars("${MISSING_VAR:-my-default}")).toBe("my-default");
   });
 
-  it("should replace with empty string when env is not set and no default", () => {
+  it("should keep the placeholder when env is not set and there is no default", () => {
     delete process.env.NO_DEFAULT;
-    expect(expandEnvVars("${NO_DEFAULT}")).toBe("");
+    // Never "": substituting "" turned `Bearer ${TOKEN}` into `Bearer `, a
+    // header the server rejects with a 401 that says nothing about the
+    // variable never having been read.
+    expect(expandEnvVars("${NO_DEFAULT}")).toBe("${NO_DEFAULT}");
+  });
+
+  it("should report the names it could not resolve", () => {
+    delete process.env.MISSING_ONE;
+    delete process.env.MISSING_TWO;
+    const missing = new Set<string>();
+    const expanded = expandEnvVars(
+      "${PRESENT_ONE}/${MISSING_ONE}/${MISSING_TWO:-d}",
+      {
+        PRESENT_ONE: "v",
+      },
+      missing,
+    );
+    expect(expanded).toBe("v/${MISSING_ONE}/d");
+    expect([...missing]).toEqual(["MISSING_ONE"]);
   });
 
   it("should handle multiple vars in one string", () => {

@@ -611,6 +611,61 @@ describe("ConfigStore", () => {
     expect(store.getUpdateChannel()).toBe("stable");
   });
 
+  // ── Keep awake (desktop-keep-awake.md 故事 1) ──────────────────
+
+  it("defaults keep awake to off, with both refinements on", () => {
+    // 总闸默认关是 spec 的硬要求（阻止系统休眠不能由应用默认替用户决定），
+    // 两个细化项默认开只是「打开总开关后立刻可用」。
+    const store = new ConfigStore(STORE_PATH);
+    expect(store.getKeepAwakeSettings()).toEqual({
+      enabled: false,
+      whileWorking: true,
+      onBattery: true,
+    });
+  });
+
+  it("merge-updates keep awake settings: absent keys keep their stored value", () => {
+    const store = new ConfigStore(STORE_PATH);
+    store.setKeepAwakeSettings({ enabled: true, onBattery: false });
+    store.setKeepAwakeSettings({ whileWorking: false });
+
+    const reloaded = new ConfigStore(STORE_PATH);
+    expect(reloaded.getKeepAwakeSettings()).toEqual({
+      enabled: true,
+      whileWorking: false,
+      onBattery: false,
+    });
+  });
+
+  it("returns a copy of the keep awake settings, not the stored object", () => {
+    const store = new ConfigStore(STORE_PATH);
+    const settings = store.getKeepAwakeSettings();
+    settings.enabled = true;
+
+    expect(store.getKeepAwakeSettings().enabled).toBe(false);
+  });
+
+  it("falls back to the defaults for corrupt keep awake values on disk", () => {
+    h.files.set(
+      STORE_PATH,
+      JSON.stringify({
+        configuration: {},
+        theme: "system",
+        keepAwakeEnabled: "yes",
+        keepAwakeWhileWorking: 1,
+        keepAwakeOnBattery: null,
+        recentWorkdirs: [],
+        sessions: [],
+      }),
+    );
+    const store = new ConfigStore(STORE_PATH);
+    expect(store.getKeepAwakeSettings()).toEqual({
+      enabled: false,
+      whileWorking: true,
+      onBattery: true,
+    });
+  });
+
   // ── Notification settings (desktop-notifications.md 故事 3) ─────
   //
   // 等级与提示音是桌面端本地偏好：落 wave-desktop.json（与主题 / 更新通道同档），
@@ -776,5 +831,123 @@ describe("ConfigStore", () => {
     const store = new ConfigStore(STORE_PATH);
     store.getNotificationLevels().idle = "off";
     expect(store.getNotificationLevels()).toEqual(ALL_BANNER);
+  });
+});
+
+/**
+ * 待清理 worktree 账本（spec desktop-sessions.md「删除 worktree 会话失败后的自动回收」）。
+ * 记录与会话索引分开存放，这里逐条钉住身份、状态迁移与落盘。
+ */
+describe("ConfigStore worktree removal ledger", () => {
+  const target = {
+    host: "local",
+    path: "/mock-repo/.wave/worktrees/wt-a",
+    branch: "worktree-wt-a",
+    repoRoot: "/mock-repo",
+  };
+
+  it("records the write-ahead intent as 清理中 with no attempts yet", () => {
+    const store = new ConfigStore(STORE_PATH);
+    store.beginPendingWorktreeRemoval(target);
+
+    expect(store.listPendingWorktreeRemovals()).toEqual([
+      expect.objectContaining({
+        path: target.path,
+        branch: target.branch,
+        repoRoot: target.repoRoot,
+        state: "removing",
+        attempts: 0,
+      }),
+    ]);
+  });
+
+  it("is keyed by (host, path): re-deleting the same target keeps one record", () => {
+    const store = new ConfigStore(STORE_PATH);
+    store.beginPendingWorktreeRemoval(target);
+    store.beginPendingWorktreeRemoval(target);
+
+    expect(store.listPendingWorktreeRemovals()).toHaveLength(1);
+  });
+
+  it("counts a failed attempt, keeps the reason and holds the record back", () => {
+    const store = new ConfigStore(STORE_PATH);
+    store.beginPendingWorktreeRemoval(target);
+
+    store.failPendingWorktreeRemoval(
+      "local",
+      target.path,
+      "目录仍在磁盘上",
+      1000,
+    );
+
+    const [record] = store.listPendingWorktreeRemovals();
+    expect(record.state).toBe("failed");
+    expect(record.attempts).toBe(1);
+    expect(record.lastError).toBe("目录仍在磁盘上");
+    expect(record.nextAttemptAt).toBeGreaterThan(Date.now() + 500);
+  });
+
+  it("ignores a failure for a target it does not know", () => {
+    const store = new ConfigStore(STORE_PATH);
+    store.failPendingWorktreeRemoval("local", "/nowhere", "boom", 1000);
+    expect(store.listPendingWorktreeRemovals()).toEqual([]);
+  });
+
+  it("drops the record once the directory is gone", () => {
+    const store = new ConfigStore(STORE_PATH);
+    store.beginPendingWorktreeRemoval(target);
+    store.dropPendingWorktreeRemoval("local", target.path);
+    expect(store.listPendingWorktreeRemovals()).toEqual([]);
+  });
+
+  it("survives a reload, and skips malformed entries instead of losing the ledger", () => {
+    const store = new ConfigStore(STORE_PATH);
+    store.beginPendingWorktreeRemoval(target);
+    store.failPendingWorktreeRemoval("local", target.path, "占用", 1000);
+
+    const onDisk = JSON.parse(h.files.get(STORE_PATH) ?? "{}");
+    // 落点是 wave-desktop.json 的顶层键（与会话索引同级）。
+    expect(onDisk.pendingWorktreeRemovals).toHaveLength(1);
+    h.files.set(
+      STORE_PATH,
+      JSON.stringify({
+        ...onDisk,
+        pendingWorktreeRemovals: [
+          ...onDisk.pendingWorktreeRemovals,
+          null,
+          { host: "local" },
+          { host: "local", path: 5, branch: "b", repoRoot: "r" },
+        ],
+      }),
+    );
+
+    const reloaded = new ConfigStore(STORE_PATH);
+    const records = reloaded.listPendingWorktreeRemovals();
+    expect(records).toHaveLength(1);
+    expect(records[0]).toEqual(
+      expect.objectContaining({
+        state: "failed",
+        attempts: 1,
+        lastError: "占用",
+      }),
+    );
+  });
+
+  it("keeps a remote host's path exactly as given", () => {
+    const store = new ConfigStore(STORE_PATH);
+    store.beginPendingWorktreeRemoval({
+      host: "devbox",
+      path: "/home/u/repo/.wave/worktrees/wt-b",
+      branch: "worktree-wt-b",
+      repoRoot: "/home/u/repo",
+    });
+
+    const reloaded = new ConfigStore(STORE_PATH);
+    expect(reloaded.listPendingWorktreeRemovals()).toEqual([
+      expect.objectContaining({
+        host: "devbox",
+        path: "/home/u/repo/.wave/worktrees/wt-b",
+      }),
+    ]);
   });
 });

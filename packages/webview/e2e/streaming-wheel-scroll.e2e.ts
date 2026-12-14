@@ -69,6 +69,7 @@ test("dense streaming + wheel up never yanks back to bottom", async ({
     isStreaming: false,
     sessions: [],
     permissionMode: "default",
+    configurationData: { viewMode: "verbose" },
   });
   const history = buildHistory(140);
   history.push({
@@ -143,6 +144,7 @@ test("sticky-bar jump lands during streaming and survives it", async ({
     isStreaming: false,
     sessions: [],
     permissionMode: "default",
+    configurationData: { viewMode: "verbose" },
   });
   const history = buildHistory(140);
   history.push({
@@ -242,6 +244,7 @@ test("a light wheel nudge inside the old 300px band still suspends following", a
     isStreaming: false,
     sessions: [],
     permissionMode: "default",
+    configurationData: { viewMode: "verbose" },
   });
   const history = buildHistory(140);
   history.push({
@@ -340,6 +343,7 @@ test("host scrollToBottom request does not override the reading position", async
     isStreaming: false,
     sessions: [],
     permissionMode: "default",
+    configurationData: { viewMode: "verbose" },
   });
   const history = buildHistory(140);
   history.push({
@@ -405,6 +409,7 @@ async function setupNestedScroll(page: Page) {
     isStreaming: false,
     sessions: [],
     permissionMode: "default",
+    configurationData: { viewMode: "verbose" },
   });
   const history = buildHistory(140);
   history.push({
@@ -575,6 +580,7 @@ test("expanding a block in place keeps the clicked row still instead of pinning"
     isStreaming: false,
     sessions: [],
     permissionMode: "default",
+    configurationData: { viewMode: "verbose" },
   });
   const history = buildHistory(60);
   history.push({

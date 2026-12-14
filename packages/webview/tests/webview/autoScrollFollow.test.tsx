@@ -391,7 +391,9 @@ describe("auto-scroll follow during streaming", () => {
 
     scrollTo.mockClear();
     await act(async () => {
-      fireEvent.click(document.querySelector(".confirmation-close-btn")!);
+      fireEvent.click(
+        document.querySelector('[data-testid="confirmation-dismiss"]')!,
+      );
     });
 
     await waitFor(() => expect(scrollTo).toHaveBeenCalled(), {

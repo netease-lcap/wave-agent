@@ -38,7 +38,7 @@ export class PluginManager {
    */
   private static readonly BUILTIN_PLUGIN_ALLOW_RULES: Record<string, string[]> =
     {
-      sdd: ["Bash(node *spec-count.js*)"],
+      sdd: ["Bash(node *spec-count.mjs*)"],
     };
 
   private plugins = new Map<string, Plugin>();

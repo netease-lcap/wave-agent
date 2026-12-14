@@ -371,30 +371,4 @@ describe("对话信息栏「服务」卡", () => {
     });
     expect(onOpenLogs).not.toHaveBeenCalled();
   });
-
-  it("给了 onOpenPane 才有「打开服务」，点它回调一次；不给则连箭头都没有", () => {
-    const onOpenPane = vi.fn();
-    const { unmount } = render(
-      <ServersCard
-        servers={MIXED}
-        onOpenLogs={vi.fn()}
-        onStop={vi.fn()}
-        onOpenPane={onOpenPane}
-      />,
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: "打开服务" }));
-    expect(onOpenPane).toHaveBeenCalledTimes(1);
-    unmount();
-
-    render(
-      <ServersCard
-        servers={MIXED}
-        maxRows={5}
-        onOpenLogs={vi.fn()}
-        onStop={vi.fn()}
-      />,
-    );
-    expect(screen.queryByRole("button", { name: "打开服务" })).toBeNull();
-  });
 });

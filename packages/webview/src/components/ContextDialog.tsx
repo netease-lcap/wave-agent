@@ -32,6 +32,7 @@ import {
   formatTokens,
   percentLabel,
 } from "../utils/contextCategories";
+import { formatContextPercent } from "../utils/contextUsage";
 import { useAnchoredMenuStyle } from "../utils/anchoredMenu";
 import type { MenuAnchorRect } from "../utils/anchoredMenu";
 import { viewportSize } from "../utils/viewport";
@@ -298,7 +299,11 @@ const ContextDialog: React.FC<
           <span className="context-model">{breakdown.model}</span>
           <span className="context-totals">
             {formatTokens(breakdown.usedTokens)} / {formatTokens(window)} tokens
-            {window > 0 ? ` (${breakdown.usedPercent}%)` : ""}
+            {/* 与环、rail 卡同一个取整函数（`utils/contextUsage`）：三处说的是
+                同一个百分比，这里若是自己拼一个数，42.4% 又会出现第三种写法。 */}
+            {window > 0
+              ? ` (${formatContextPercent(breakdown.usedPercent)})`
+              : ""}
           </span>
         </div>
 

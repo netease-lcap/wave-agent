@@ -6,7 +6,7 @@ order: 265
 
 # 功能规格说明：会话内查找
 
-> 本规格描述「在一条已打开的会话里找回某句话」的就地查找能力。作用域是**当前会话已加载的内容**；跨会话搜正文见 [desktop-sessions.md](../desktop/desktop-sessions.md)「侧栏会话内容搜索」。文件面板里的查找条是同一形态的独立实现（见 [desktop-file-panel.md](../desktop/desktop-file-panel.md)「文件面板内查找与跳行」），两者同屏时按焦点归属决定谁响应快捷键。
+> 本规格描述「在一条已打开的会话里找回某句话」的就地查找能力。作用域是**当前会话已加载的内容**，不跨会话；桌面端也不再提供跨会话正文搜索——找会话走 ⌘K 搜索面板，它只按标题与目录名匹配（见 [desktop-search-palette.md](../desktop/desktop-search-palette.md)）。文件面板里的查找条是同一形态的独立实现（见 [desktop-file-panel.md](../desktop/desktop-file-panel.md)「文件面板内查找与跳行」），两者同屏时按焦点归属决定谁响应快捷键。
 
 ## 用户场景与测试
 
@@ -44,6 +44,6 @@ order: 265
 ## 非目标（明确排除）
 
 - **替换**：会话内容是只读的，不提供替换输入框（文件面板的编辑态才需要替换）。
-- **跨会话搜索**：本规格只作用于当前会话；跨会话搜正文见 [desktop-sessions.md](../desktop/desktop-sessions.md)「侧栏会话内容搜索」。
+- **跨会话搜索**：本规格只作用于当前会话，不搜其它会话的正文；桌面端也不再提供跨会话正文搜索——找会话走 ⌘K 搜索面板（按标题与目录名，见 [desktop-search-palette.md](../desktop/desktop-search-palette.md)）。
 - **按行号跳转**：会话没有行号概念，不提供文件面板那样的跳行输入。
 - **跳转到历史版本 / 编辑过的消息**：不引入任何会话内容改写能力。

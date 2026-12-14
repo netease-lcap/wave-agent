@@ -215,6 +215,7 @@ describe("Agent data → 文本渲染器 golden", () => {
           description: "Foreground task",
           prompt: "Do something",
           subagent_type: "general-purpose",
+          run_in_background: false,
         },
         context({
           foregroundTaskManager,
@@ -258,6 +259,7 @@ describe("Agent data → 文本渲染器 golden", () => {
           description: "Test task",
           prompt: "Test prompt",
           subagent_type: config.name,
+          run_in_background: false,
         },
         context(),
       );
@@ -342,6 +344,7 @@ describe("Agent data → 文本渲染器 golden", () => {
           description: "Test",
           prompt: "Test",
           subagent_type: "general-purpose",
+          run_in_background: false,
         },
         context(),
       );
@@ -370,6 +373,7 @@ describe("Agent data → 文本渲染器 golden", () => {
           description: "Test",
           prompt: "Test",
           subagent_type: "general-purpose",
+          run_in_background: false,
         },
         context({ abortSignal: controller.signal }),
       );

@@ -66,7 +66,7 @@ test.describe("被组织配置覆盖的键：显示生效值 + 置灰 + 「由�
         },
       },
     });
-    await webviewPage.getByRole("button", { name: "个性化" }).click();
+    await webviewPage.getByRole("button", { name: "记忆" }).click();
 
     const enabled = webviewPage.getByLabel("开启自动记忆");
     await expect(enabled).not.toBeChecked();

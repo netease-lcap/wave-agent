@@ -15,7 +15,7 @@ const gate = vi.hoisted(() => ({
 
 vi.mock("../../src/services/replAvailability.js", () => ({
   REPL_DEFAULT_ENABLED: true,
-  REPL_CORE_TOOLS_DEFAULT_ENABLED: false,
+  REPL_CORE_TOOLS_DEFAULT_ENABLED: true,
   isReplEnabled: () => gate.execEnabled,
   isReplCoreToolsEnabled: () => gate.execEnabled && gate.coreToolsEnabled,
   getNonDeferrableBuiltins: () => gate.nonDeferrable,
@@ -149,6 +149,7 @@ function build(options: HarnessOptions = {}) {
   container.register("PermissionManager", {
     isToolDenied: (name: string) => denied.has(name),
     getCurrentEffectiveMode: (mode: string | undefined) => mode || "default",
+    takePermissionDecision: () => undefined,
   } as unknown as Record<string, unknown>);
 
   const toolManager = new ToolManager({ container, tools: options.tools });

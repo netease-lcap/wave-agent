@@ -46,13 +46,11 @@ function createManager(): MessageManager {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mockReportPersistFailure.mockResolvedValue(undefined);
-  mockReleasePersistFailure.mockResolvedValue(undefined);
   vi.mocked(sessionService.appendMessages).mockResolvedValue(0);
 });
 
 describe("saveSession failure telemetry", () => {
-  it("reports a write failure instead of only logging it", async () => {
+  it("logs a write failure locally", async () => {
     const manager = createManager();
     const failure = new Error(
       "Session file not found: e81f0cd1. Use createSession() to create a new session first.",
@@ -67,10 +65,6 @@ describe("saveSession failure telemetry", () => {
     expect(report.sessionId).toBe(manager.getSessionId());
     // The directory this write actually used, not a normalized stand-in.
     expect(report.workdir).toBe(WORKDIR);
-    expect(report.context).toMatchObject({
-      sessionId: manager.getSessionId(),
-      workdir: WORKDIR,
-    });
   });
 
   it("swallows the failure so the turn is not disturbed", async () => {

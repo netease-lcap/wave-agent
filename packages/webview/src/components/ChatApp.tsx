@@ -9,11 +9,6 @@ import React, {
 } from "react";
 import { MessageList } from "./MessageList";
 import { MessageInput } from "./MessageInput";
-import { ModelPicker } from "./ModelPicker";
-import {
-  PermissionModePicker,
-  permissionModeLabel,
-} from "./PermissionModePicker";
 import type { MessageInputHandle } from "./MessageInput";
 import { ChatHeader } from "./ChatHeader";
 import { Tooltip } from "./Tooltip";
@@ -82,7 +77,6 @@ import { DesktopPanelTabs } from "./DesktopPanelTabs";
 import { PanelEmptyState } from "./PanelEmptyState";
 import { SessionRail, isSessionRailVisible } from "./SessionRail";
 import { EnvironmentCard } from "./sessionRailCards/EnvironmentCard";
-import { SettingsCard } from "./sessionRailCards/SettingsCard";
 import { ProgressCard } from "./sessionRailCards/ProgressCard";
 import { BackgroundTasksCard } from "./sessionRailCards/BackgroundTasksCard";
 import { OutputsCard } from "./sessionRailCards/OutputsCard";
@@ -106,10 +100,12 @@ import {
 } from "./ModAbovePrompt";
 import type {
   BackgroundTaskSummary,
+  BackgroundTasksFocus,
   ChatAppProps,
   ConfirmationDecision,
   ConfirmationRequest,
   ConfigurationData,
+  DesktopKeepAwakeSettings,
   DesktopPanelKind,
   FileViewState,
   Message,
@@ -119,7 +115,6 @@ import type {
   NotificationSound,
   OpenFileTab,
   PanelTab,
-  PermissionMode,
   PrefillDraftRequest,
   PushNotificationControl,
   ThemeSource,
@@ -130,8 +125,12 @@ import type {
   DevServerCandidate,
   DevServerEntry,
   DevServerLogLine,
+  McpSettingsFocus,
 } from "../types";
-import { EXIT_PLAN_MODE_TOOL_NAME } from "wave-agent-sdk/constants";
+import {
+  EXIT_PLAN_MODE_TOOL_NAME,
+  isFocusViewMode,
+} from "wave-agent-sdk/constants";
 import type {
   ModBandRenderResult,
   ModPanelTree,
@@ -156,7 +155,13 @@ import type { ModSurfaceMetrics } from "wave-agent-sdk/types";
 // import is erased so nothing runtime-bound survives.
 import type { ConfiguredModel, PushState } from "wave-webview-fixtures";
 import { collectWriteBlocks, pathsMatch } from "../utils/fileAutoRefresh";
-import { allOpenFiles, fileOf, patchFileByPath } from "../utils/fileTabs";
+import {
+  allOpenFiles,
+  appendFileTab,
+  fileOf,
+  PANEL_MAX_FILE_TABS,
+  patchFileByPath,
+} from "../utils/fileTabs";
 import { collectConversationFiles } from "../utils/conversationFiles";
 import {
   askDiscardUnsavedDraft,
@@ -171,10 +176,11 @@ import { isMacHiddenTitlebar, isRemotePageHost } from "../utils/platform";
 import { useMediaQuery } from "../utils/useMediaQuery";
 import {
   readSessionRailPreference,
+  readWorktreePreference,
   subscribeSessionRailPreference,
   writeSessionRailPreference,
+  writeWorktreePreference,
 } from "../utils/displayPreferences";
-import { undoTurnChangesPrompt, type TurnChange } from "../utils/turnChanges";
 import {
   environmentCardPaths,
   sessionRailProgress,
@@ -199,6 +205,7 @@ import type {
   BtwTurn,
 } from "../utils/sessionUiStore";
 import { derivePanelState } from "../utils/panelState";
+import { sourceMessageId } from "../utils/focusItems";
 import { paneSessionKey } from "../utils/paneBindings";
 import type { DerivedPanelGroup } from "../utils/panelState";
 import {
@@ -269,11 +276,15 @@ const PANEL_MIN_WIDTH = 202;
 /** The conversation (message) area never shrinks below this when opening/dragging panels. */
 const CHAT_MAIN_MIN_WIDTH = 360;
 /**
- * 一级 tab 上限（含所有 kind：preview / plan / diff / terminal / file / 后台任务）。
- * 对齐 Claude 桌面端 Browser pane：每个 pane 最多 9 个 tab，**达到上限时拒绝新建**
- * 而不是踢掉旧的（spec desktop-right-panel.md「一级 Tab 栏与实例语义」场景 15）。
+ * 非文件 tab 这一档的上限（preview / plan / diff / terminal / 后台任务 / 文件清单
+ * tab / mod）：对齐 Claude 桌面端 Browser/Preview pane，每个 pane 最多 9 个，
+ * **达到上限时拒绝新建**而不是踢掉旧的（spec desktop-right-panel.md「一级 Tab 栏与
+ * 实例语义」场景 16）。这些 tab 各自跑一个 webview / PTY，才需要硬拦。
+ * 绑定文件的 tab 是另一档：`PANEL_MAX_FILE_TABS` = 8，满了淘汰最久未打开的
+ * （场景 15），两档各自计数。
  */
 export const PANEL_MAX_TABS = 9;
+export { PANEL_MAX_FILE_TABS };
 // A slot the user never dragged splits the row 40% conversation / 60% panel
 // (spec desktop-right-panel.md「右侧面板 · 展开/折叠、空间守卫与欢迎页共存」场景 7-9,
 // 2026-09-09 拍板替代 2026-09-03 的「对话列恒 360、面板铺满剩余」语义): the
@@ -351,6 +362,13 @@ const hasRunningBackgroundTask = (tasks: BackgroundTaskSummary[]): boolean =>
  * 的 `btw_history` 同口径——面板里保留全部轮次，发出去的只有这截。
  */
 const BTW_HISTORY_LIMIT = 10;
+
+/**
+ * 等宿主回执的 Fork 最多占住那颗按钮这么久。宿主正常都会回（成功 / 失败各一条
+ * `forkResult`）；进程挂在复制转录中途、桥断了这类情况没有回执，超时后放开，
+ * 免得一颗按钮永久灰着。20 秒比大转录复制（几万条消息）的实测耗时宽出一截。
+ */
+const FORK_PENDING_TIMEOUT_MS = 20_000;
 
 /** 一次旁路提问的请求标识：回包/流式分片按它归位（重复问同一句也分得清）。 */
 function makeBtwRequestId(): string {
@@ -605,7 +623,6 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   onOpenPluginMarketFromPane,
   prefillRequest,
   onPrefillApplied,
-  findSeed,
 }) => {
   const [state, dispatch] = useReducer(chatReducer, initialState);
   const [queueEditWarning, setQueueEditWarning] = useState<string | null>(null);
@@ -669,6 +686,32 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     useDesktopChrome();
   // Message id awaiting rewind confirmation; non-null shows the ConfirmDialog.
   const [pendingRewindId, setPendingRewindId] = useState<string | null>(null);
+  // 正在等宿主回执的 Fork（spec `ui/message-actions.md` 故事 3 场景 7）：非空
+  // 期间操作条上那颗 Fork 置灰，免得连点生出两条会话。回执按 requestId 认领，
+  // 迟到的旧回执不动当前状态。
+  //
+  // 记的是**发起时所在的会话**：Fork 一成功宿主就换了 sessionId，这一笔随之失去
+  // 意义（下面按当前会话比较），所以不必再写一个 effect 去清它。另有超时兜底——
+  // 宿主不回执（进程挂了 / 桥断了）时按钮不会永久灰着。
+  // 存的是 `{ sessionId }` 而不是裸 id：还没选定会话时它是 `undefined`，
+  // 而这同样是一个「属于当前会话」的合法值（`undefined === undefined`）。
+  const [forkPending, setForkPending] = useState<{
+    sessionId?: string;
+  } | null>(null);
+  // 认领回执的同时记下「这笔要不要弹成功提示」：只有 `/branch` 弹
+  // （spec commands/branch-command.md 场景 7），操作条上那颗 Fork 的形态已经
+  // 由「侧边栏 / 历史对话里多一条并切过去」自己说清，再弹一次是噪音。
+  const forkRequestRef = useRef<{ id: string; announce: boolean } | null>(null);
+  const forkTimerRef = useRef<number | null>(null);
+  // 卸载时把下面那条超时挂掉：它只动本组件的 state，留着没有意义。
+  useEffect(
+    () => () => {
+      if (forkTimerRef.current !== null) {
+        window.clearTimeout(forkTimerRef.current);
+      }
+    },
+    [],
+  );
   // 「放弃未保存的修改？」（spec desktop-file-panel.md「文件面板内编辑与保存」场景
   // 5/6）：对话框只由窗口根的实例渲染（与 showToast 同一条口径，多分屏不叠层），
   // 但发起方既可能是某个 pane（取消编辑、换文件、关 tab），也可能是窗口 chrome
@@ -766,9 +809,13 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   // 才 `compactionStateChange(false)`，只按 isCompacting 判会让「正在压缩对话」
   // 与「对话已压缩」短暂并存成两行（spec message-compact 场景 5）。
   const [compactionLanded, setCompactionLanded] = useState(false);
-  // Desktop new-session worktree controls (FR-022/FR-023).
+  // Desktop new-session worktree controls (FR-022/FR-023). 基准分支跟目录走，
+  // 勾选跟**设备级记忆**走（默认不勾选，用户拨过一次就沿用；spec
+  // desktop/desktop-sessions.md 场景 11–14）。
   const [worktreeBranch, setWorktreeBranch] = useState<string>("");
-  const [worktreeChecked, setWorktreeChecked] = useState(true);
+  const [worktreeChecked, setWorktreeChecked] = useState(() =>
+    readWorktreePreference(),
+  );
   // True while the host is creating the worktree after the first message was
   // sent with the checkbox on — shows "worktree 创建中…" next to the checkbox.
   // Cleared by the host's desktopWorktreeCreated ack (success or failure).
@@ -787,10 +834,18 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   // the fresh branch list is still in flight.
   // 按**查询目录**存：一个分屏可能要问两个目录 —— 新会话的选择器问用户选的那个
   // 目录，环境卡的「分支」行问会话此刻的工作根（工作树路径从不出现在 recentWorkdirs
-  // 里，选择器那条问不到它，spec desktop-session-rail.md 场景 38）。值 null =
+  // 里，选择器那条问不到它，spec desktop-session-rail.md 场景 42）。值 null =
   // 那个目录不是 git 仓库；缺键 = 还没回。
   const [paneGitBranches, setPaneGitBranches] = useState<
-    Record<string, { branches: string[]; current: string } | null>
+    Record<
+      string,
+      {
+        branches: string[];
+        current: string;
+        gitUnavailable?: boolean;
+        platform?: string;
+      } | null
+    >
   >({});
   // Per-pane branch-query status: which workdir is being queried and whether
   // the loading placeholder is due to show. `loading` only flips true after
@@ -811,14 +866,6 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   const branchQueryTimerRef = useRef<{
     workdir: string;
     timer: ReturnType<typeof setTimeout>;
-  } | null>(null);
-  // 环境卡「附加目录」行的宿主回推值（消息 `desktopAdditionalDirectories`）。按
-  // **会话**归属：只认本分屏此刻绑定的那个会话推回来的那份，切走再切回来时别人的
-  // 列表不会画到这里。前端不攒自己的列表 —— 点「+」之后也不乐观造行，加成功的
-  // 唯一凭据是宿主随后推回来的这份（spec desktop-session-rail.md 环境卡各行）。
-  const [paneAdditionalDirectories, setPaneAdditionalDirectories] = useState<{
-    sessionId: string;
-    directories: string[];
   } | null>(null);
   // The pane's effective cwd: its own session workdir wins; a new-session pane
   // (state.workdir empty during spawn) falls back to the most recently selected
@@ -915,7 +962,8 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   const persistentViewMode = isRemotePage
     ? remoteViewMode
     : state.configurationData?.viewMode;
-  const focusViewDefault = persistentViewMode === "focus";
+  // 缺省档是聚焦视图（`"verbose"` 才显式关），所以判据不看 `=== "focus"`。
+  const focusViewDefault = isFocusViewMode(persistentViewMode);
   const focusSessionId = state.currentSession?.id;
   // 新会话的 id 要到第一轮才铸出来：那一刻把覆盖认领到这条会话名下，别让
   // 「先敲 /focus、再发第一条」的覆盖在半路丢掉（写进 state 的那次渲染即收敛）。
@@ -980,6 +1028,10 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   // /skills → skills）。desktop 每次打开都会重挂载 SettingsPage，此值经
   // initialNav 传入；插件端由 openSettings message 的 nav 走 host 下发。
   const [settingsNav, setSettingsNav] = useState<NavKey>("global");
+  // 设置页「MCP 服务」的落点上下文：从会话侧栏连接器卡那一行点进来时带服务器名
+  // 与来源档，设置页据此选中对应 Tab 并描一下那一行（spec ecosystem/mcp.md 场景
+  // 36）。其余入口置空 = 老落点（用户级 Tab 顶部）。
+  const [mcpSettingsFocus, setMcpSettingsFocus] = useState<McpSettingsFocus>();
   // 设置页「新建/编辑」预填的 AI 对话框提示词（desktop 关设置页后写入输入框；
   // 见 handlePrefillPrompt）。无 pane 单布局 targetPaneId 为空、由本实例 effect
   // 直接写本地输入框；pane 布局（FR-032）targetPaneId = 点击瞬间的 focused pane，
@@ -1035,12 +1087,23 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   const [notificationDrawAttention, setNotificationDrawAttention] = useState<
     boolean | undefined
   >(undefined);
+  // 桌面端保活三开关（host 为真源，spec desktop-keep-awake.md）：与主题 / 更新
+  // 通道同一条窗口级广播；null = 尚未收到 host 推送 / 插件端——设置页据此不渲染
+  // 这三行（边界「设置落点是桌面端本地偏好」）。
+  const [keepAwakeSettings, setKeepAwakeSettings] =
+    useState<DesktopKeepAwakeSettings | null>(null);
+  // 长时间保活结束的提示（故事 4）：host 只在保活 ≥10 分钟且最长无输入 ≥10 分钟、
+  // 期间没睡过、没有别的来源仍占用时才推；minutes 已由 host 换算好。
+  const [keepAwakeNotice, setKeepAwakeNotice] = useState<{
+    minutes: number;
+    sessionId?: string;
+  } | null>(null);
   // 宿主推来的上下文用量**一份快照**（percent + tokens + window）。环与对话信息
   // 栏的上下文卡都读它 —— 一个对象喂两处，百分比与 tokens 行不可能来自两次取数、
   // 两个分母。Undefined = 还没收到（spec 场景 4：环不带百分比；上下文卡换成一行
-  // 「还没有用量」的提示，见场景 44）。
+  // 「还没有用量」的提示，见场景 46）。
   const [contextUsage, setContextUsage] = useState<ContextUsage | undefined>();
-  // 上下文卡的构成明细（spec desktop-session-rail.md 场景 75–78、84–86）：宿主那份
+  // 上下文卡的构成明细（spec desktop-session-rail.md 场景 77–79、85–87）：宿主那份
   // getContextBreakdown 报告。与上面那份用量快照是**两条链路** —— 用量由宿主推、
   // 构成按需取。报告**按会话存**（落 `sessionUi` 的会话快照，见
   // `ContextBreakdownSnapshot`），这里这份只是「刚取到的那一份」的镜像，用来即时
@@ -1102,7 +1165,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     null,
   );
   const agentsConflictTokenRef = useRef(0);
-  // AGENTS.md 保存进行中（设置「个性化」视图）：点击保存置 pending，host 回发
+  // AGENTS.md 保存进行中（设置「记忆」视图）：点击保存置 pending，host 回发
   // agentsContentSaved 后落定以复位按钮/文本区禁用；保存结果 toast 由宿主发出。
   const [agentsSaving, setAgentsSaving] = useState(false);
   // 该实例是否占据窗口最左侧（其顶栏需承载「侧边栏收起 → 展开按钮 + 红绿灯让
@@ -1181,7 +1244,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   // （起点不是它时才出现）。判据取本分屏此刻的根目录，而不是会话索引里的
   // `hasWorktree` —— 那是会话列表的字段，两者在 ExitWorktree 之后会不一致。
   // 起点首取宿主随 pane 下发的 `repoRoot`：勾 worktree 新建/恢复的会话，CLI 起手
-  // 就在工作树里（会话目录 == 工作根），主仓只有这一条能认出来（spec 场景 35）。
+  // 就在工作树里（会话目录 == 工作根），主仓只有这一条能认出来（spec 场景 39）。
   // 开发服务器挂在**会话工作根**上（spec 场景 13、28）：worktree 会话就是工作树目录，
   // 与文件面板/差异面板同一个根（`workspaceRootForPane`），不是会随 `cd` 漂的那个。
   // 插件端（含远端页）根本没有这张卡，这里给 undefined 让所有下游直接短路。
@@ -1222,7 +1285,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     isDesktop && pickerWorkdir !== undefined
       ? (paneGitBranches[pickerWorkdir] ?? null)
       : null;
-  // 环境卡「分支」行的数据目录 = 会话此刻的工作根（spec 场景 38）。工作树路径
+  // 环境卡「分支」行的数据目录 = 会话此刻的工作根（spec 场景 42）。工作树路径
   // 不在 recentWorkdirs 里，选择器那条（`pickerWorkdir`）问不到它；没有会话的
   // 分屏（新会话）本来也没有这一行要画。
   const sessionBranchWorkdir = paneForRoot ? workspaceRootForPane : undefined;
@@ -1253,24 +1316,6 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   const paneHasContent = paneId
     ? host?.panes?.find((p) => p.paneId === paneId)?.hasContent
     : undefined;
-  // 环境卡「附加目录」行的数据：宿主推回来的那份列表，按会话归属。会话还没绑定
-  // （新对话）或对不上时视作「没有」—— 不拿上一个会话的列表充数。
-  const additionalDirectories =
-    boundSessionId !== undefined &&
-    paneAdditionalDirectories?.sessionId === boundSessionId
-      ? paneAdditionalDirectories.directories
-      : undefined;
-  // 改动条判「这一行点不点得开」用的根目录集合：工作目录 + 附加目录，与文件面板、
-  // 差异面板同一个根。工作区外的文件在差异面板的 git 树里没有位置，那几行在改动
-  // 条里就只作记录（spec desktop/desktop-session-rail.md 场景 34，口径同 CC 桌面
-  // 端）。一个根都没有时给 undefined —— 改动条整条不判，宁可多给入口也不误封。
-  const turnChangesRoots = useMemo(() => {
-    const roots = [
-      workspaceRootForPane,
-      ...(additionalDirectories ?? []),
-    ].filter((root): root is string => typeof root === "string" && root !== "");
-    return roots.length > 0 ? roots : undefined;
-  }, [workspaceRootForPane, additionalDirectories]);
   const groupKey = paneId ? (boundSessionId ?? `new:${paneId}`) : undefined;
   const groupKeyRef = useRef(groupKey);
   const paneHasContentRef = useRef(paneHasContent);
@@ -1628,9 +1673,17 @@ export const ChatApp: React.FC<ChatAppProps> = ({
    */
   /**
    * 对话信息栏此刻是否在屏上（spec desktop-session-rail.md 场景 1–4）：偏好开着
-   * **且**行宽放得下。判据用行宽而不是窗口宽度——分屏时一个 pane 只有半窗宽；
-   * 「面板算不算开着」与槽位自身的渲染条件同源，否则会出现「面板其实藏着、列却
-   * 按它在算」的错档。预览全屏时对话列缩成浮动对话框，列没有落脚处，一并收起。
+   * **且**行宽放得下。判据用行宽而不是窗口宽度——分屏时一个 pane 只有半窗宽。
+   * 预览全屏时对话列缩成浮动对话框，列没有落脚处，一并收起。
+   *
+   * 「面板算不算占宽」只认 `panelExpanded`，**不是**槽位的渲染条件
+   * （`panelExpanded || tabs.length > 0`）：折叠态槽位仍挂载，但那只是为了保活
+   * preview guest / 终端 PTY，样式上是 `display:none`，一点宽度都不占（见槽位的
+   * `display: panelExpanded ? undefined : "none"`）。早先这里抄了渲染条件，于是
+   * 「展开过预览又折叠」的会话（tab 留着、面板藏着）把面板的记忆宽度照样从行宽里
+   * 扣掉：1920 最大化下行宽 1659 扣掉 995 只剩 664，判成放不下，可屏幕上那 995
+   * 一分都没占——列在明明够宽（≥ 640）的窗口里恒不出现，要一直拉到行宽 1895
+   * （窗口约 2156）它才回来。判据必须与槽位的**占宽条件**同源，别再退回渲染条件。
    *
    * 面板优先：面板按用户拖出的宽度占位，列在扣掉面板之后剩下的行宽里再要自己的
    * 位置（面板开着时要 900 = 正文舒适宽 620 + 列 280，面板关着时要 640 = 正文最小
@@ -1638,7 +1691,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
    * 文件树按自己的宽度规则收起，用户拖好的宽度白丢。所以这里排在
    * `effectivePanelWidth` 之后算。
    */
-  const sessionRailPanelOpen = panelExpanded || tabs.length > 0;
+  const sessionRailPanelOpen = panelExpanded;
   const effectivePanelWidth =
     chatRowWidth === null
       ? panelWidth
@@ -1657,7 +1710,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
    * —— 桌面端不画对话列的那个实例永远量不到，会一路放行。取数的闸门因此还要求
    * 这个实例真量到过行宽（见下）。
    */
-  // 这一列在「新对话页」上整块不出现（spec desktop-session-rail.md 场景 51）：
+  // 这一列在「新对话页」上整块不出现（spec desktop-session-rail.md 场景 55）：
   // 判据与欢迎页同一条 —— 还没有任何可见消息时不渲染、也不取数。界面上不渲染的
   // 隐藏 meta 用户消息（SessionStart hook 的 additionalContext，`isMeta: true`）
   // 不算消息。定义放在这里，是因为下面三处都要用它：取数闸门、列本身、顶栏 ⓘ。
@@ -1679,15 +1732,13 @@ export const ChatApp: React.FC<ChatAppProps> = ({
    */
   const sessionRailLocalContent =
     Boolean(effectiveWorkdir) ||
-    currentModel !== undefined ||
-    state.permissionMode !== undefined ||
     state.tasks.length > 0 ||
     state.backgroundTasks.length > 0 ||
     conversationFiles.length > 0 ||
     // 服务卡只列「当前会话工作根声明过的服务」，运行状态由宿主推（场景 1/13）。
     devServersForWorkdir.length > 0 ||
     // 上下文卡现在是「这条会话在屏上就有一张卡」：用量未知（压缩刚收尾）时它换一行
-    // 灰字而不是消失（场景 44/87），所以「这条会话有内容」就等于「这张卡有东西可摆」。
+    // 灰字而不是消失（场景 46/88），所以「这条会话有内容」就等于「这张卡有东西可摆」。
     // 原先这里是 `percent > 0` —— 那时 0 代表卡不渲染，留着它列会为一张看不见的卡
     // 占位（场景 8）；卡改成未知态之后那个闸已经没有意义了。
     hasVisibleMessages;
@@ -1695,18 +1746,42 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   // —— 列收起 / 让位时不该有 git 读取或 RPC 往返；生成结束时再取一次，这一轮的改动
   // 是那时才定下来的。
   //
-  // 「真在屏上」= 会话已经开始（新对话页整列不出现，spec 场景 51）+ 偏好开着 +
-  // 行宽放得下 + **这个实例真的量到过行宽**。最后一条不能
+  // 「真在屏上」= 会话已经开始（新对话页整列不出现，spec 场景 55）+ 没在全屏里
+  // （全屏把列整块收起，与行宽无关）+ 偏好开着 + 行宽放得下 + **这个实例真的量到过
+  // 行宽**。判据与下面的渲染闸同源，别只改一处。最后一条不能
   // 省：行宽是 `.chat-container` 的实测值，量不到就说明这个实例压根没挂对话列（桌面端
   // root 实例只画 DesktopShell、握手期只画占位），而几何判据把「还没量到」当成放得下
   // （首帧先画出来的取舍）。少了它，每切一次会话宿主就多收一轮 git 读取和一次
   // getMcpServers，屏幕上的列却只有一份（#3206）。
   const sessionRailDataEnabled =
-    isDesktop && !showWelcome && sessionRailFits && chatRowWidth !== null;
+    isDesktop &&
+    !previewFullscreen &&
+    !showWelcome &&
+    sessionRailFits &&
+    chatRowWidth !== null;
+  // 连接器卡的归属键（spec desktop/desktop-session-rail.md 场景 27–29）：与上下文
+  // 卡同源 —— pane 绑定的会话 id，插件端 / 远控页回落到 reducer 里的当前会话。这份
+  // 列表是会话维度的（项目级 MCP 按会话起点目录解析），不是主机维度的。
+  const railSessionId = boundSessionId ?? state.currentSession?.id;
   const sessionRailConnectors = useSessionRailConnectors(
+    railSessionId,
     sessionRailDataEnabled,
     vscode,
   );
+  // 「这一列此刻在不在屏上」：判据与列自己的渲染闸同一条（列本身与取数闸都读它）。
+  // 放在这里是因为它依赖的两样都在上面：本机侧的内容（`sessionRailLocalContent`）
+  // 与连接器 RPC 的产物。
+  const sessionRailHasContent =
+    sessionRailLocalContent || sessionRailConnectors.length > 0;
+  // 这一列只长在桌面端的布局里（插件端 / 远控页没有这条列），所以 `isDesktop` 是
+  // 这条闸的一部分：几何判据在插件端的实例上也可能算出「放得下」，而那里根本没有
+  // 列 —— 少了这一段，插件端实例会为一条根本不存在的列去取数。
+  const showSessionRail =
+    isDesktop &&
+    !previewFullscreen &&
+    !showWelcome &&
+    sessionRailHasContent &&
+    sessionRailFits;
   // The shared panel slot; its left-edge drag handle (rendered once on the slot,
   // see .panel-slot-drag-handle) anchors on this element's fixed right edge.
   const panelSlotRef = useRef<HTMLDivElement>(null);
@@ -2134,13 +2209,14 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     return () => clearTimeout(timer);
   }, [queueEditWarning]);
 
-  // Desktop: reset the worktree controls when the branch list changes (i.e. the
-  // workdir was re-queried). Default to the repo's current branch, checked.
+  // Desktop: reset the worktree *branch* when the branch list changes (i.e. the
+  // workdir was re-queried). Default to the new repo's current branch — but the
+  // checked state is the user's device-level memory, so switching directories
+  // must not touch it (spec desktop/desktop-sessions.md 场景 13).
   const [worktreeSource, setWorktreeSource] = useState<unknown>(undefined);
   if (worktreeSource !== gitBranches) {
     setWorktreeSource(gitBranches);
     setWorktreeBranch(gitBranches?.current ?? "");
-    setWorktreeChecked(true);
   }
 
   // Handle messages from VS Code extension. The listener is registered once
@@ -2169,6 +2245,18 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     // instance; once the rows are hidden the target pane is unmounted and
     // only the root can take the reply (see the rationale above).
     return !rowsVisibleRef.current;
+  };
+  // 保活结束是全局广播（没有 paneId），每块 pane 都会收到：分屏时由各 pane 自
+  // 己持有、渲染期再按 sessionId 只显示匹配的那一条，root 只在没有分屏、或行
+  // 被设置页/插件市场替换掉（pane 已卸载）时代持（spec desktop-keep-awake 故事 4）。
+  const ownsKeepAwakeNotice = (sessionId?: string): boolean => {
+    if (myPane !== undefined) {
+      // 带 sessionId：每块 pane 都可以持有，渲染期按会话过滤（同一时刻只有对得
+      // 上的那一块真显示）。不带：谁都对得上，只能让聚焦的那块弹。
+      if (sessionId !== undefined) return true;
+      return myPane === (host?.focusedPaneId ?? host?.panes?.[0]?.paneId);
+    }
+    return (host?.panes?.length ?? 0) === 0 || !rowsVisibleRef.current;
   };
   // /btw 回包的归属路由（spec commands/btw-command.md「Webview 端继续提问」）：
   // 回包带 requestId，归属会话按它反查——在途的那轮可能在用户切走之后才回来，
@@ -2346,12 +2434,15 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     }
   }, [state.messages]);
 
-  // 「对话框占着键」：输入框还挂着（只是被盖住 / `display: none`），此刻既填不进
-  // 草稿、也摆不上建议。`$.prompt.fill` 与 `prompt.suggest` 两处共用同一份判据，
-  // 免得两条通道对「界面现在能不能接」给出不同答案。
+  // 「对话框占着键」：这几类弹层此刻压在输入区上（回滚 / 清空 / 换模型 / 插件
+  // 变更 / 草稿丢弃 / 选目录），用户填进去看不见，所以 `$.prompt.fill` 与
+  // `prompt.suggest` 按「接不了」作答 —— 两处共用同一份判据，免得两条通道对
+  // 「界面现在能不能接」给出不同答案。
+  // 确认卡不在名单里：它已经挪进消息流（spec ui/confirm-ui.md「确认卡长在消息流
+  // 里」），确认期间输入框照常挂着、照常能打能发，把它算成「占着键」只会对着一个
+  // 明明能用的输入框回 `{ filled: false }`。
   const composerBlockedByDialog = () =>
     sessionFolderMissing ||
-    state.pendingConfirmations.length > 0 ||
     pendingRewindId !== null ||
     pendingClearConfirm ||
     pendingModelSwitch !== null ||
@@ -2659,6 +2750,11 @@ export const ChatApp: React.FC<ChatAppProps> = ({
             ? {
                 branches: message.result.branches ?? [],
                 current: message.result.current ?? "",
+                // 宿主说「git 根本没起来」时这组控件不消失、只是不可操作
+                // （spec desktop/desktop-sessions.md 场景 4）；普通非仓库目录
+                // 仍是 result: null ⇒ 整行隐藏。
+                gitUnavailable: message.result.reason === "git-unavailable",
+                platform: message.result.platform,
               }
             : null,
         }));
@@ -2675,16 +2771,6 @@ export const ChatApp: React.FC<ChatAppProps> = ({
           clearTimeout(pendingQuery.timer);
           branchQueryTimerRef.current = null;
         }
-        break;
-      case "desktopAdditionalDirectories":
-        // 本会话的附加目录（CLI `/add-dir` 那一份）。按 paneId 归本分屏、按 sessionId
-        // 归会话：晚到的回复落不到已经换掉的会话上（渲染期还会再校一次，见
-        // `additionalDirectories`）。
-        if (!forThisPane(message)) break;
-        setPaneAdditionalDirectories({
-          sessionId: message.sessionId,
-          directories: message.directories,
-        });
         break;
       case "desktopWorktreeCreated":
         // Worktree creation finished (success or failure) — clear the
@@ -3013,9 +3099,10 @@ export const ChatApp: React.FC<ChatAppProps> = ({
         if (!forThisPane(message)) break;
         const payload = (message as { payload?: ModPromptFillRequest }).payload;
         if (!payload?.requestId) break;
-        // 审批卡片 / 各种确认框出现时输入框还挂着（只是被 `display: none`），
-        // 此刻填进去用户看不见 —— 按「填不上」作答，与 Claude Code 的
-        // 「对话框占着键时 `{ filled: false }`」同一口径。
+        // 有弹层压在输入区上时（回滚 / 清空 / 换模型 / 插件变更 / 草稿丢弃 /
+        // 选目录）此刻填进去用户看不见 —— 按「填不上」作答，与 Claude Code 的
+        // 「对话框占着键时 `{ filled: false }`」同一口径。确认卡不在此列：它在
+        // 消息流里，输入框全程可用。
         const filled =
           !composerBlockedByDialog() &&
           (messageInputRef.current?.fillDraft({
@@ -3326,6 +3413,40 @@ export const ChatApp: React.FC<ChatAppProps> = ({
         }
         break;
       }
+      case "forkResult": {
+        // 回执只做一件事：把这颗按钮从「在飞」放下来（失败时宿主自己报原因，
+        // 与回滚那条同口径）。迟到的旧回执按 requestId 丢弃。
+        if (!forThisPane(message)) break;
+        const request = forkRequestRef.current;
+        if (request === null || request.id !== message.requestId) break;
+        forkRequestRef.current = null;
+        if (forkTimerRef.current !== null) {
+          window.clearTimeout(forkTimerRef.current);
+          forkTimerRef.current = null;
+        }
+        setForkPending(null);
+        // 成功时说一句「换到哪条、原对话还在、去哪儿找」——spec
+        // commands/branch-command.md 场景 5 / 7。`title` 是这次新加的字段，旧宿主
+        // 不带，所以缺了就只说成功、不编一个标题出来。
+        //
+        // 只有 `/branch` 这一条入口弹（发起时写进 `announce`）：操作条上那颗
+        // Fork 切完会话，侧边栏 / 历史对话列表里多一条就是反馈，spec 也只对
+        // `/branch` 要求这句话。
+        //
+        // 远控页不走这一条：那一端的承载物是页面顶部的状态条（同样是场景 7 的
+        // 「承载物按端」），由 shim 在拿到回包时自己写，这里再弹一个 toast 会重复。
+        const title = typeof message.title === "string" ? message.title : "";
+        if (!isRemotePage && request.announce && message.ok === true && title) {
+          // 入口按端说：桌面端是侧边栏的对话列表，插件端是顶栏那颗「历史对话」。
+          pushToast(
+            isDesktop
+              ? `已复制为「${title}」，源对话还在对话列表里，随时可以切回去。`
+              : `已复制为「${title}」，源对话还在「历史对话」里，随时可以切回去。`,
+            "success",
+          );
+        }
+        break;
+      }
       case "configuredModels":
         if (!forThisPane(message)) break;
         setConfiguredModels(message.models || []);
@@ -3459,15 +3580,9 @@ export const ChatApp: React.FC<ChatAppProps> = ({
             warning: message.warning,
           },
         });
-        // Scroll to bottom when confirmation is shown
-        setTimeout(() => {
-          if (
-            messageListRef.current &&
-            typeof messageListRef.current.scrollToBottom === "function"
-          ) {
-            messageListRef.current.scrollToBottom("smooth");
-          }
-        }, 0);
+        // 卡片是否要跟到视口里不在这里决定：它是消息流的最后一行，MessageList
+        // 按「读者钉着底部没有」自己判（spec 场景 4「已上翻时一动不动」）。这里
+        // 无条件滚会把正在读历史的用户拽回尾部。
         break;
       case "hideConfirmation":
         // 这条审批已经被**别处**答完了（手机上那一页 / 另一个宿主窗口），
@@ -3671,6 +3786,25 @@ export const ChatApp: React.FC<ChatAppProps> = ({
         // itself was already applied by the desktopThemeChange above).
         setThemeSource(message.source);
         break;
+      case "desktopKeepAwakeSettings":
+        // 保活三开关的全量快照（窗口级、未打 paneId）——设置页三行的选中态与
+        // 置灰状态都读它。
+        setKeepAwakeSettings({
+          enabled: message.enabled,
+          whileWorking: message.whileWorking,
+          onBattery: message.onBattery,
+        });
+        break;
+      case "keepAwakeEnded":
+        // 只有该持有它的实例写状态（见 ownsKeepAwakeNotice），否则同一句话会
+        // 在每块分屏各弹一条。提示挂回那个会话（故事 4 场景 1）；对不上就是
+        // 当前视图显示的那一个。
+        if (!ownsKeepAwakeNotice(message.sessionId)) break;
+        setKeepAwakeNotice({
+          minutes: message.minutes,
+          sessionId: message.sessionId,
+        });
+        break;
       case "desktopUpdateChannel":
         // Update-channel broadcast — keeps the 设置页「接收 Beta 版更新」开关
         // 选中态 in sync on every instance after the toggle is flipped.
@@ -3790,13 +3924,13 @@ export const ChatApp: React.FC<ChatAppProps> = ({
         break;
       case "focusInput":
         if (!forThisPane(message)) break;
-        // When a confirm/rewind dialog is open in this pane, focus its
-        // primary action instead of the message input. The input is hidden
-        // (display:none) during a tool-permission confirmation, so focusing it
-        // silently no-ops; a rewind modal also covers it. Landing focus on
-        // the dialog lets the user act on it immediately (Enter to confirm,
-        // Esc to cancel) right after the pane switch. Falls back to the
-        // message input when no dialog is open.
+        // When the rewind modal is open in this pane, focus its primary action
+        // instead of the message input: the modal covers the input, and landing
+        // focus on the dialog lets the user act on it immediately (Enter to
+        // confirm, Esc to cancel) right after the pane switch. The confirmation
+        // card is not in this set — it lives in the message flow and never
+        // hides the composer (spec ui/confirm-ui.md「确认卡长在消息流里」).
+        // Falls back to the message input when no dialog is open.
         {
           const root = chatContainerRef.current ?? document;
           const rewindBtn = root.querySelector<HTMLElement>(
@@ -3963,10 +4097,10 @@ export const ChatApp: React.FC<ChatAppProps> = ({
         const pending = railContextRequestRef.current;
         if (!pending || pending.requestId !== message.requestId) break;
         railContextRequestRef.current = null;
-        // 取不到（旧宿主没有这条 RPC / RPC 失败）时**不清**已有的报告（场景 85）：
+        // 取不到（旧宿主没有这条 RPC / RPC 失败）时**不清**已有的报告（场景 86）：
         // 失败只决定下一次什么时候再取，卡上照旧画手上那份（卡里不再标注它是什么时候
-        // 取的，见场景 86）。从来没有过报告的会话自然还是单色用量条 + tokens 行
-        // （场景 78）—— 不报错、不占位、整卡也不消失。
+        // 取的，见场景 87）。从来没有过报告的会话自然还是单色用量条 + tokens 行
+        // （场景 79）—— 不报错、不占位、整卡也不消失。
         if (!message.breakdown) break;
         const snapshot = { breakdown: message.breakdown };
         if (pending.sessionId) {
@@ -3976,7 +4110,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
         break;
       }
       case "agentsContentResponse":
-        // AGENTS.md editor contents (settings 个性化 view). Requested by the
+        // AGENTS.md editor contents (settings 记忆 view). Requested by the
         // settings page (root instance only), so replies are untagged — the
         // pane guard below would drop them in a split-view pane, which is
         // correct: panes never render the settings page.
@@ -4208,7 +4342,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     };
   }, [pickerWorkdir, isDesktop, postToHost, paneId]);
 
-  // 环境卡「分支」行单独一问（spec desktop-session-rail.md 场景 38）：不与选择器
+  // 环境卡「分支」行单独一问（spec desktop-session-rail.md 场景 42）：不与选择器
   // 那条合并 —— 那条的占位、计时器、依赖全按 `pickerWorkdir` 定，多挂一个目录会
   // 把它反复触发。两个目录相同时上面那条已经问过了，这里不重复发；只在列真在屏上
   // 时问（列收起 / 让位时不该有 git 读取）。
@@ -4229,18 +4363,18 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     paneId,
   ]);
 
-  // 上下文卡的构成明细（spec desktop-session-rail.md 场景 75–79）：与列里其它卡同
+  // 上下文卡的构成明细（spec desktop-session-rail.md 场景 77–80）：与列里其它卡同
   // 一条闸 —— 列收起 / 让位 / 还停在新对话页时都不发请求。节奏是「这条会话进屏取一
-  // 次、这一轮结束再取一次」：进屏那一次**不看**这一轮跑没跑（场景 79 记了为什么不能
-  // 拿空闲当前提）；生成中取到的那份会落后于这一轮（卡里不标注它新不新，见场景 86），
+  // 次、这一轮结束再取一次」：进屏那一次**不看**这一轮跑没跑（场景 80 记了为什么不能
+  // 拿空闲当前提）；生成中取到的那份会落后于这一轮（卡里不标注它新不新，见场景 87），
   // `railContextIdle` 翻回 true 时再取一次把它换成新的。
   // 「哪条会话的构成」读宿主权威的 `boundSessionId`（desktopPanes 推送），不是
   // 晚一拍的 `state.currentSession`：切换会话时新会话的消息先到、元数据后到，用后者
-  // 判归属会在那一拍里把报告认成上一条会话的（场景 84）。
+  // 判归属会在那一拍里把报告认成上一条会话的（场景 85）。
   const railContextSessionId = boundSessionId ?? state.currentSession?.id;
   const railContextIdle = !state.isStreaming && !state.isCompacting;
   /**
-   * 上一次是「因为哪条会话」发的取数（场景 79）。必须记着它，否则「生成中不取」
+   * 上一次是「因为哪条会话」发的取数（场景 80）。必须记着它，否则「生成中不取」
    * 会被当成取数的前提：切到一条正在跑的会话时 isStreaming 一落地就是 true，
    * 全程没有空闲帧，这张卡就整天只剩单色条；而刚发起、恰好撞上「消息已到、流式
    * 未起」那一帧的会话又能立刻显示明细 —— 同一个操作两种结果。
@@ -4285,9 +4419,9 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     postToHost,
   ]);
 
-  // 卡上该画哪一份报告（场景 84）：当前会话刚取到的那份优先，其次这条会话在会话
+  // 卡上该画哪一份报告（场景 85）：当前会话刚取到的那份优先，其次这条会话在会话
   // 快照里存着的那份 —— 切回一条看过构成的会话，先把上次那份显示出来，同时照常再
-  // 取一次（拿到就替换，拿不到就留着那份，见场景 85）。
+  // 取一次（拿到就替换，拿不到就留着那份，见场景 86）。
   const railContextCardBreakdown = useMemo(() => {
     if (railContextBreakdown?.sessionId === railContextSessionId) {
       return railContextBreakdown;
@@ -4449,14 +4583,14 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   }, [vscode]);
 
   const handleOpenSettings = useCallback(
-    (nav?: NavKey) => {
+    (nav?: NavKey, mcpFocus?: McpSettingsFocus) => {
       if (isDesktop) {
         if (paneId !== undefined && onOpenSettingsFromPane) {
           // Pane layout (single or split, spec agent-config.md 场景 5): this
           // instance only renders its chat container — the full-page settings
           // live on the root instance's DesktopShell. Delegate so /config、
           // /agents、/skills、/mcp 在任一对话（含发过消息的）都能打开设置页。
-          onOpenSettingsFromPane(nav);
+          onOpenSettingsFromPane(nav, mcpFocus);
           return;
         }
         // Batch 2: desktop opens the settings full-page (spec 场景 1). Load the
@@ -4482,6 +4616,9 @@ export const ChatApp: React.FC<ChatAppProps> = ({
         setAgentsSaving(false);
         setSettingsOpen(true);
         if (nav) setSettingsNav(nav);
+        // 只有「MCP 服务」有落点上下文；别的视图带进来的一律丢掉，免得下次从
+        // 侧栏点进 MCP 却沿用上一次那台服务器的 Tab。
+        setMcpSettingsFocus(nav === "mcp" ? mcpFocus : undefined);
         vscode.postMessage({ command: "getConfiguration" });
         return;
       }
@@ -4742,7 +4879,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   }, []);
 
   /**
-   * 上下文卡里的「压缩对话」（spec desktop-session-rail.md 场景 79/80）：发的是与
+   * 上下文卡里的「压缩对话」（spec desktop-session-rail.md 场景 80/81）：发的是与
    * 输入框里敲 `/compact`（不带附加指令）**完全相同**的那条请求 —— 卡不自己改用量
    * 数字、不自己起进度，压缩过程与结果仍由宿主已有的压缩消息驱动。生成中照常可点：
    * 判据与 /compact 一致，界面不自己发明禁用条件。
@@ -4763,6 +4900,48 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     }
     openContextPanel();
   }, [openContextPanel]);
+
+  /**
+   * 发一笔 Fork 请求。两个入口共用这一份「在飞」状态、超时与回执：
+   *  - 操作条上那颗 Fork：给切点，复制到**该条消息所在轮**的末尾；
+   *  - `/branch`：不给切点，从**末尾**整段复制（spec
+   *    commands/branch-command.md「在界面里也能整段另开一条」场景 1）。
+   *
+   * 宿主回的 `forkResult` 按 requestId 认领（`forkRequestRef`），所以两条入口
+   * 连着来时也不会互相放开对方的置灰。
+   */
+  const requestFork = useCallback(
+    (messageId?: string, options?: { announce?: boolean }) => {
+      const requestId = `fork-${Date.now()}-${Math.random()
+        .toString(36)
+        .slice(2, 8)}`;
+      // `announce` 跟着这笔请求走到回执里：见 `case "forkResult"` 那句「只有
+      // `/branch` 弹」。
+      forkRequestRef.current = {
+        id: requestId,
+        announce: options?.announce === true,
+      };
+      setForkPending({ sessionId: state.currentSession?.id });
+      if (forkTimerRef.current !== null) {
+        window.clearTimeout(forkTimerRef.current);
+      }
+      forkTimerRef.current = window.setTimeout(() => {
+        forkTimerRef.current = null;
+        // 回执先到（或已经换了另一笔）：这轮超时不碰当前状态。
+        const current = forkRequestRef.current;
+        if (current === null || current.id !== requestId) return;
+        forkRequestRef.current = null;
+        setForkPending(null);
+      }, FORK_PENDING_TIMEOUT_MS);
+      // 不带切点时**不要**带这个键：宿主按「有没有 messageId」分辨两种派生。
+      postToHost({
+        command: "forkSession",
+        ...(messageId !== undefined ? { messageId } : {}),
+        requestId,
+      });
+    },
+    [postToHost, state.currentSession?.id],
+  );
 
   const handleSendMessage = useCallback(
     (
@@ -4940,6 +5119,13 @@ export const ChatApp: React.FC<ChatAppProps> = ({
         handleOpenSettings("hooks");
         return;
       }
+      if (interceptHostLocalCommand && trimmedText === "/memory") {
+        // 记忆的编辑面在设置页左导航「记忆」（三档 AGENTS.md + 自动记忆规则），
+        // 所以这条与 /agents /skills /hooks 同一范式：唤起设置页并选中该视图
+        // （spec memory-management.md「`/memory` 唤起设置页的记忆视图」）。
+        handleOpenSettings("personalization");
+        return;
+      }
       // `/rewind`：检查点由宿主回（远端的 shim 转发 `listRewindCheckpoints`）。
       // 选中一条之后与消息上的回滚按钮走**同一个**确认框（`pendingRewindId`）。
       if (trimmedText === "/rewind") {
@@ -4947,6 +5133,32 @@ export const ChatApp: React.FC<ChatAppProps> = ({
         setRewindPopupOpen(true);
         setRewindCheckpointsLoading(true);
         postToHost({ command: "listRewindCheckpoints" });
+        return;
+      }
+      // `/branch`（spec commands/branch-command.md「在界面里也能整段另开一条」）：
+      // 与操作条上的 Fork **同一条链路**，只是不带切点——整段带走。四端都拦，包括
+      // 远控页：这一条没有宿主界面依赖，页面只发一条命令、切会话全在宿主那侧。
+      //
+      // 只认裸 `/branch`（`trimmedText` 已经 trim 过，所以尾随空白也算裸）；带参数
+      // 的 `/branch 实验` 按普通消息放行，与 `/focus maybe` 同一条规则：不猜用户意思，
+      // 界面上也不提供「先填名字再执行」那一步（改名走 /rename）。
+      //
+      // 两种「这次不做」都得说一句。CLI 那条在流式期间是静默忽略，界面里静默等于
+      // 「点了没反应」，所以这一端必须给说明（同一故事场景 3 / 4）。
+      if (trimmedText === "/branch") {
+        if (stateRef.current.isStreaming) {
+          pushToast("回复完成后才能 branch。");
+          return;
+        }
+        // 判据与 `isNewSessionState` 的后半段同一把尺子：隐藏的 meta 消息不算内容。
+        const hasVisibleMessages = stateRef.current.messages.some(
+          (message) => !(message.role === "user" && message.isMeta),
+        );
+        if (!hasVisibleMessages) {
+          pushToast("还没有可复制的对话。");
+          return;
+        }
+        requestFork(undefined, { announce: true });
         return;
       }
       if (trimmedText === "/resume") {
@@ -5031,7 +5243,11 @@ export const ChatApp: React.FC<ChatAppProps> = ({
         ) &&
         worktreeChecked &&
         effectiveWorkdirRef.current &&
-        gitBranches
+        gitBranches &&
+        // git 不可用时宿主回的是一条真值回执（只是 branches 为空 + reason），
+        // 不能当「有分支可建」用：那样会去建 worktree、失败后把用户这条消息
+        // 丢掉，而界面上勾选框画的是「未勾选」（spec 场景 4）。
+        !gitBranches.gitUnavailable
       ) {
         setWorktreeCreating(true);
         postToHost({
@@ -5068,22 +5284,9 @@ export const ChatApp: React.FC<ChatAppProps> = ({
       openContextPanel,
       focusView,
       focusSessionId,
+      requestFork,
+      pushToast,
     ],
-  );
-
-  /**
-   * 对话流末尾那条改动条的「撤销」（spec desktop/desktop-session-rail.md
-   * 「对话流本轮的改动条」）：发一条普通消息请模型把这一轮这些文件恢复原状。
-   *
-   * 不走宿主的 rewind：那是「回到某个 checkpoint」，会连这一轮里别的东西一起
-   * 冲掉；这里要撤销的只是「这几个文件、就这一轮」。也正因为它只是一条消息，
-   * 走的是已有的发送链路 —— 排队、权限、远控页全都不必重来一遍。
-   */
-  const handleUndoTurnChanges = useCallback(
-    (changes: TurnChange[]) => {
-      handleSendMessage(undoTurnChangesPrompt(changes));
-    },
-    [handleSendMessage],
   );
 
   const handleAbortMessage = useCallback(() => {
@@ -5173,9 +5376,8 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   // 「打开后台任务面并定位到这个任务」的一次性请求：桌面端挂在 tab 上
   // （`PanelTab.tasksFocus`），这里给没有面板机制的宿主（插件端 / 远控页）用。
   // 消费即清，关掉对话框也清——下次打开该是列表态。
-  const [tasksDialogFocus, setTasksDialogFocus] = useState<{
-    taskId: string;
-  } | null>(null);
+  const [tasksDialogFocus, setTasksDialogFocus] =
+    useState<BackgroundTasksFocus | null>(null);
   const handleTasksFocusConsumed = useCallback(() => {
     setTasksDialogFocus(null);
   }, []);
@@ -5185,7 +5387,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     dispatch({ type: "HIDE_DIALOG" });
   }, []);
 
-  // 设置页提交用户偏好（全局设置 / 个性化）：**没有保存按钮**，每个控件改动时
+  // 设置页提交用户偏好（全局设置 / 记忆）：**没有保存按钮**，每个控件改动时
   // 自己提交自己那一键，这里只负责转发 updateConfiguration。失败回执
   // （configurationError）由设置页用于回滚；成功/失败 toast 由宿主全局提示，
   // 设置页不渲染页面内反馈（见 spec agent-config「设置页控件的保存时机」与
@@ -5200,7 +5402,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     [vscode],
   );
 
-  // 设置「个性化」AGENTS.md 编辑器保存：经 setAgentsContent RPC 写回文件（用户级
+  // 设置「记忆」AGENTS.md 编辑器保存：经 setAgentsContent RPC 写回文件（用户级
   // ~/.wave/AGENTS.md / 项目级 <workdir>/AGENTS.md / 个人级
   // <workdir>/AGENTS.local.md），host 回发 agentsContentSaved 复位 agentsSaving
   // （成功/失败 toast 由宿主在回发时一并发出）。除用户级外（项目级 / 个人级）都
@@ -5485,6 +5687,25 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     [state.isStreaming],
   );
 
+  /**
+   * 从这条消息 Fork 出一条新会话（spec `ui/message-actions.md` 故事 3）。
+   *
+   * 页面只发一条命令：复制转录到「这一轮结束」为止、切到新会话都是宿主那侧的事
+   * （SDK 的 `branchSession`）。切过去之后宿主按「换了一条会话」把新会话的首屏
+   * 整份推回来 —— 与回滚同一条「宿主重推、页面不自裁」的路（回滚回执也不带
+   * 列表，但那边宿主会补一次快照）。所以这里既不改消息列表、也不动草稿：
+   * 它们都随那次快照重放。
+   */
+  const handleForkFromMessage = useCallback(
+    (messageId: string) => {
+      // 生成回复期间照常可点（spec ui/message-actions.md 故事 3 场景 8）：派生之后
+      // 原对话那一轮停不停由宿主按自己的会话承载能力决定，页面不在这里挡。
+      // 聚焦视图里渲染的是片段（`a2:b0`），切点得按转录里的原消息 id 找。
+      requestFork(sourceMessageId(messageId));
+    },
+    [requestFork],
+  );
+
   // 「把本轮转到后台」：与输入框里的 Ctrl/Cmd+B 是同一条命令、同一段宿主逻辑
   // （`backgroundCurrentTask`），这里只是把它做成一个可见入口——四个 GUI 宿主
   // 都已注册，远控页亦然（spec: task-background-execution.md「前台工具后台化」）。
@@ -5546,18 +5767,8 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     [isRemotePage, postToHost],
   );
 
-  // 对话信息栏「设置」卡里权限模式那一行（spec desktop-session-rail.md 场景 57–60）：
-  // 与底栏那颗是同一个组件、同一条宿主命令。改完两边一起变，因为读的是同一份
-  // `state.permissionMode`（宿主用 `updatePermissionMode` 回推，不在本地各存一份）。
-  const handlePermissionModeChange = useCallback(
-    (mode: PermissionMode) => {
-      vscode.postMessage({ command: "setPermissionMode", mode });
-    },
-    [vscode],
-  );
-
   // 对话信息栏「后台任务」卡行内那颗「停止」：与右侧面板同一个 hook —— 同一条命令、
-  // 同一套「停止中...」的置位与解除（spec 场景 53–56）。通道走 `postToHost`（带
+  // 同一套「停止中...」的置位与解除（spec 场景 57–60）。通道走 `postToHost`（带
   // `paneId`，多窗格时这条会话级别的命令要落到本窗格的那个 agent 上）。
   const { stoppingId: stoppingTaskId, handleStop: handleStopBackgroundTask } =
     useBackgroundTaskStop({ tasks: state.backgroundTasks, post: postToHost });
@@ -5815,19 +6026,31 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   // diff / file) call this for every open action; single-instance kinds route
   // through ensureUniqueTab instead. Returns the new id, or null when a guard
   // refuses (the tab cap, or the space guard) — nothing is opened in that case.
+  // A file tab is the exception: its tier evicts the least recently opened file
+  // tab instead of refusing (spec desktop-right-panel.md 场景 15/16).
   const addTab = useCallback(
     (tab: Omit<PanelTab, "id">): string | null => {
-      // Tab cap first: it is pure state (the space guard below also re-splits
-      // the slot width as a side effect, which a refusal must not do).
-      if (tabsRef.current.length >= PANEL_MAX_TABS) {
-        showPanelHint(
-          `最多同时打开 ${PANEL_MAX_TABS} 个面板标签，请先关闭一个`,
-        );
-        return null;
+      // 上限分两档：绑定文件的 tab 交给 appendFileTab 淘汰最久未打开的那个，其余
+      // 这一档满了就拒绝新建。判定放在纯状态这一步——下面的 space guard 会顺带
+      // 重分槽宽，一次拒绝不该有副作用。
+      const fileTab = tab.kind === "file" && tab.file !== undefined;
+      if (!fileTab) {
+        const others = tabsRef.current.filter((t) => fileOf(t) === undefined);
+        if (others.length >= PANEL_MAX_TABS) {
+          showPanelHint(
+            `面板标签已达上限（${PANEL_MAX_TABS} 个），请先关闭一个`,
+          );
+          return null;
+        }
       }
       if (!ensurePanelSpace()) return null;
       const id = genTabId(tab.kind);
-      setTabs((prev) => [...prev, { ...tab, id }]);
+      const added: PanelTab = { ...tab, id };
+      setTabs((prev) =>
+        fileTab
+          ? appendFileTab(prev, added, activeTabIdRef.current)
+          : [...prev, added],
+      );
       setActiveTabId(id);
       // Opening a tab via any path (link, file path, "＋", empty-state entry)
       // brings the panel back if it was collapsed — the raised tab wins over
@@ -5899,23 +6122,15 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     );
   }, []);
 
-  // 差异面板的一次性定位请求同理（对话流改动条点了某一行）：夹在 tab 上，
-  // DiffPane 消费后立刻清掉 —— 否则切走会话再切回来会又跳一次那个文件。
-  const clearTabDiffFocus = useCallback((tabId: string) => {
-    setTabs((prev) =>
-      prev.map((t) =>
-        t.id === tabId && t.diffFocus ? { ...t, diffFocus: undefined } : t,
-      ),
-    );
-  }, []);
-
   // 后台任务面只有一个承载：桌面端是右侧面板的 tab，其余宿主是对话框
   // （插件端与远控页没有面板机制）。带 id 打开时直接进那个任务的详情——对话里
   // 已后台化的工具行、Workflow 工具行都从这里进来（spec
   // multi-agent/task-background-execution.md「从工具行进入后台任务详情」）。
   const openTasksSurface = useCallback(
     (taskId?: string) => {
-      const focus = taskId ? { taskId } : null;
+      // 不带 id = 「打开列表」：显式发 `{ list: true }`，否则面板会停在用户上次看的
+      // 那条详情上（卡底的「N 个已完成」就是这么进来的，场景 85）。
+      const focus: BackgroundTasksFocus = taskId ? { taskId } : { list: true };
       if (isDesktop) {
         // 单实例：已有 tab 就激活并换掉它上面的定位请求（新对象 = 新请求，
         // 因此再点一次同一行也有效）。
@@ -6340,6 +6555,14 @@ export const ChatApp: React.FC<ChatAppProps> = ({
     );
   }, [patchActiveFile]);
 
+  /** markdown 的显示档位：落在 tab 上，切 tab / 重读文件都跟着走。 */
+  const handleFileMarkdownViewChange = useCallback(
+    (view: "preview" | "source") => {
+      patchActiveFile((f) => ({ ...f, markdownView: view }));
+    },
+    [patchActiveFile],
+  );
+
   const handleFileDraftChange = useCallback(
     (value: string) => {
       patchActiveFile((f) =>
@@ -6469,37 +6692,6 @@ export const ChatApp: React.FC<ChatAppProps> = ({
       handlePreviewHtmlFile,
       openFileInPanel,
     ],
-  );
-
-  // 对话流本轮的改动条里点一行（spec desktop/desktop-session-rail.md 场景 30）：
-  // 桌面端打开右侧**差异面板**并聚焦这个文件 —— 与在面板的文件树里点同一个文件
-  // 同一条落点（展开它、选中它、滚过去），不是打开文件全文。差异面板的路径是
-  // **相对仓库根**的 git 路径，改动条给的是工具报的路径（相对会话工作目录或
-  // 绝对），所以先补绝对、再相对化到工作根，两边的口径才对得上。
-  // 改动条只在桌面端渲染（spec 场景 23–32「仅桌面端」）：插件端 IDE 自带 diff、
-  // 远控页看不到 diff，那两端没有这个入口，所以这里也不留「打不开面板就退回打
-  // 开文件」的分支。
-  const handleOpenTurnChangesFile = useCallback(
-    (path: string) => {
-      const tabId = ensureUniqueTab("diff");
-      if (tabId === null) return;
-      const absolute = toAbsoluteFilePath(path, effectiveWorkdir) ?? path;
-      const root = workspaceRootForPane;
-      const stripped = root
-        ? [`${root}/`, `${root}\\`].find((prefix) =>
-            absolute.startsWith(prefix),
-          )
-        : undefined;
-      const relative = stripped ? absolute.slice(stripped.length) : absolute;
-      setTabs((prev) =>
-        prev.map((t) =>
-          t.id === tabId
-            ? { ...t, diffFocus: { path: relative.replace(/\\/g, "/") } }
-            : t,
-        ),
-      );
-    },
-    [ensureUniqueTab, effectiveWorkdir, workspaceRootForPane],
   );
 
   // prefill 应用 effect（位于本 useCallback 定义之前）经 ref 调用最新
@@ -7038,12 +7230,10 @@ export const ChatApp: React.FC<ChatAppProps> = ({
           onTreeVisibleChange={setDiffTreeVisible}
           selection={diffSelection}
           onSelectionChange={setDiffSelection}
-          // 对话流的改动条点了一行：展开/选中/滚到那个文件（spec
-          // desktop-session-rail.md 场景 30）。消费后清掉，不留常驻定位。
-          focus={tab.diffFocus}
-          onFocusConsumed={
-            tab.diffFocus ? () => clearTabDiffFocus(tab.id) : undefined
-          }
+          // 文件头上的「打开文件」：同一套打开链路（桌面端落到文件面板的一级
+          // tab，插件端落到宿主编辑器），spec desktop-diff-panel.md「从差异面板
+          // 打开文件」。
+          onOpenFile={handleOpenFile}
           {...common}
         />
       );
@@ -7070,6 +7260,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
           onToast={pushToast}
           onAddComment={handleAddComment}
           onStartEdit={handleFileStartEdit}
+          onMarkdownViewChange={handleFileMarkdownViewChange}
           onDraftChange={handleFileDraftChange}
           onSaveDraft={handleFileSave}
           onCancelEdit={handleFileCancelEdit}
@@ -7583,6 +7774,11 @@ export const ChatApp: React.FC<ChatAppProps> = ({
           // （`truncateHistory` + `revertTo` 还原电脑侧工作区文件），页面上先确认
           // 一次再发——文案由 `pendingRewindId` 那个 ConfirmDialog 按端切。
           onRewindToMessage={handleRewindToMessage}
+          onForkFromMessage={handleForkFromMessage}
+          forkDisabled={
+            forkPending !== null &&
+            forkPending.sessionId === state.currentSession?.id
+          }
           onBackgroundCurrentTask={handleBackgroundCurrentTask}
           onOpenBackgroundTask={handleOpenBackgroundTask}
           hasBackgroundTask={hasBackgroundTask}
@@ -7611,27 +7807,25 @@ export const ChatApp: React.FC<ChatAppProps> = ({
           onOpenFileExternal={
             canOpenWithSystemApp ? handleOpenFileExternal : undefined
           }
-          onUndoTurnChanges={handleUndoTurnChanges}
-          // 改动条点一行是**打开差异面板并聚焦**，不是打开文件全文
-          //（spec desktop/desktop-session-rail.md 场景 30）。
-          // 改动条只在桌面端渲染（spec「仅桌面端」）：插件端 IDE 自带 diff、远控页
-          // 看不到 diff，两端整条不出现。
-          showTurnChanges={isDesktop}
-          onOpenTurnChangesFile={handleOpenTurnChangesFile}
-          turnChangesRoots={turnChangesRoots}
-          // 侧栏「内容命中」点进来：只有种子属于这个实例正在看的会话才交下去，
-          // 否则会拿别人的关键词在本会话里搜一遍（宿主的种子是窗口级的）。
-          initialFind={
-            findSeed && findSeed.sessionId === state.currentSession?.id
-              ? {
-                  query: findSeed.query,
-                  hitIndex: findSeed.hitIndex,
-                  nonce: findSeed.nonce,
-                }
-              : undefined
-          }
           // 插件贴在工具块下面的一行（`$.ui.notice`，spec「工具行下面的一行」）。
           modNotices={modNotices}
+          // 待确认卡是消息流的最后一行（spec ui/confirm-ui.md「确认卡长在消息流
+          // 里」）。渲染权在列表那边，这里只把卡片节点与它的 id 递过去 —— id 换了
+          // 列表才知道要跟到新卡。
+          confirmationRow={
+            state.pendingConfirmations.length > 0 ? (
+              <ConfirmationDialog
+                key={state.pendingConfirmations[0].confirmationId}
+                data-confirmation-id={
+                  state.pendingConfirmations[0].confirmationId
+                }
+                confirmation={state.pendingConfirmations[0]}
+                onConfirm={handleConfirmation}
+                onReject={handleRejection}
+              />
+            ) : undefined
+          }
+          pendingConfirmationId={state.pendingConfirmations[0]?.confirmationId}
         />
       )}
 
@@ -7653,9 +7847,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
       {/* 扫光加载动画期间（初始状态尚未就绪且无消息）不展示输入区域，
           只让 LoadingLogo 单独占据主体；就绪后由欢迎页/消息列表带出输入框。 */}
       {showWelcomeReady || !showWelcome ? (
-        <div
-          className={`input-area-container${state.pendingConfirmations.length > 0 ? " input-area-container--confirm" : ""}`}
-        >
+        <div className="input-area-container">
           {showFolderRecovery ? (
             /* 目录缺失：composer 整块不挂载（连 `/` 面板、附件、模型选择的入口
                一起消失），换恢复提示。占的是同一个流内槽位，消息列表高度与滚动
@@ -7677,12 +7869,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
             />
           ) : (
             <>
-              <div
-                style={{
-                  display:
-                    state.pendingConfirmations.length === 0 ? "block" : "none",
-                }}
-              >
+              <div>
                 <TaskList
                   // 按会话 id 重挂载：切换会话时重置“观察过未完成任务”的跟踪，
                   // 使全部已完成的新会话立即隐藏，而不是沿用上一会话的 5 秒宽限
@@ -7707,12 +7894,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
                 />
               </div>
 
-              <div
-                style={{
-                  display:
-                    state.pendingConfirmations.length === 0 ? "block" : "none",
-                }}
-              >
+              <div>
                 {/* 输入框上沿那一块（spec「状态带、状态行与提示」）：桌面端是带 →
                 状态行 → 提示行，后两样跟 Claude Code 一样叠在输入卡上沿（提示在
                 状态下面、左对齐）；IDE 聊天面板把窄面板、带、状态行、提示行与
@@ -7730,6 +7912,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
                   ref={messageInputRef}
                   onSendMessage={handleSendMessage}
                   isStreaming={state.isStreaming}
+                  hasPendingConfirmation={state.pendingConfirmations.length > 0}
                   onAbortMessage={handleAbortMessage}
                   onSubmitQueuedEdit={handleSubmitQueuedEdit}
                   editingQueuedId={state.editingQueuedId}
@@ -7749,6 +7932,12 @@ export const ChatApp: React.FC<ChatAppProps> = ({
                   paneId={paneId}
                   contextUsage={contextUsage?.percent}
                   showContextUsage={hasVisibleMessages}
+                  // 环上写不写百分比：桌面端**恒定不写**，环只画环 —— CC 桌面端的环
+                  // 本来就不带数字（数字在气泡、rail 卡头与 /context 浮层里）。曾按
+                  // 「rail 在屏才不写」判过一版，结果 rail 一出现数字就消失、收起又
+                  // 回来，看着像读数丢了（2026-12-12 现场反馈）。插件端与远控页没有
+                  // rail，环是那一屏上唯一的读数，照旧写。
+                  showContextUsagePercent={!isDesktop}
                   onOpenContextPanel={toggleContextPanel}
                   contextPanelOpen={state.activeDialog === "context"}
                   contextRingRef={contextRingRef}
@@ -7802,10 +7991,22 @@ export const ChatApp: React.FC<ChatAppProps> = ({
                           <DesktopWorktreeControls
                             branches={gitBranches.branches}
                             branch={worktreeBranch || gitBranches.current || ""}
-                            worktreeChecked={worktreeChecked}
+                            /* git 不可用时勾选项按「未勾选」画，但**不**改写设备级
+                               记忆里的偏好（装好 git 重启后照旧沿用，spec 场景 4）。 */
+                            worktreeChecked={
+                              gitBranches.gitUnavailable
+                                ? false
+                                : worktreeChecked
+                            }
                             creating={worktreeCreating}
+                            gitUnavailable={gitBranches.gitUnavailable}
+                            gitPlatform={gitBranches.platform}
                             onBranchChange={setWorktreeBranch}
-                            onWorktreeChange={setWorktreeChecked}
+                            onWorktreeChange={(checked) => {
+                              setWorktreeChecked(checked);
+                              // 拨动即写设备级记忆：新建对话沿用，不随目录重置。
+                              writeWorktreePreference(checked);
+                            }}
                           />
                         ) : branchesLoading ? (
                           // 分支查询在等的是「主机连上」（首次连远程主机要建隧道、推
@@ -7855,24 +8056,24 @@ export const ChatApp: React.FC<ChatAppProps> = ({
                   />
                 )}
               </div>
-
-              {state.pendingConfirmations.length > 0 && (
-                <ConfirmationDialog
-                  key={state.pendingConfirmations[0].confirmationId}
-                  data-confirmation-id={
-                    state.pendingConfirmations[0].confirmationId
-                  }
-                  confirmation={state.pendingConfirmations[0]}
-                  onConfirm={handleConfirmation}
-                  onReject={handleRejection}
-                />
-              )}
             </>
           )}
         </div>
       ) : null}
     </>
   );
+
+  /**
+   * 保活开关改动（设置页三行与保活提示条的两个按钮共用）：先乐观合并本实例，
+   * 再交给 host 持久化并重判占用（关总开关要立刻放开休眠，spec
+   * desktop-keep-awake.md 故事 1 场景 5）；host 回广播全量快照对齐。
+   */
+  const handleKeepAwakeSettingsChange = (
+    patch: Partial<DesktopKeepAwakeSettings>,
+  ) => {
+    setKeepAwakeSettings((prev) => (prev ? { ...prev, ...patch } : prev));
+    postToHost({ command: "setKeepAwakeSettings", ...patch });
+  };
 
   // Batch 2 settings full-page (desktop): rendered in place of chatContainer
   // when settingsOpen. Settings and the whole-page entries (plugin market /
@@ -7894,6 +8095,8 @@ export const ChatApp: React.FC<ChatAppProps> = ({
         setUpdateChannel(channel);
         postToHost({ command: "setUpdateChannel", channel });
       }}
+      keepAwakeSettings={keepAwakeSettings}
+      onKeepAwakeChange={handleKeepAwakeSettingsChange}
       notificationLevels={notificationLevels}
       notificationSound={notificationSound}
       notificationDrawAttention={notificationDrawAttention}
@@ -7950,6 +8153,8 @@ export const ChatApp: React.FC<ChatAppProps> = ({
       }}
       configurationError={state.configurationError}
       initialNav={settingsNav}
+      mcpFocus={mcpSettingsFocus}
+      onMcpFocusConsumed={() => setMcpSettingsFocus(undefined)}
       vscode={vscode}
       projectSettings={state.projectSettings}
       projectSettingsWorkdir={state.projectSettingsWorkdir}
@@ -8205,89 +8410,24 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   );
 
   // ---- 对话信息栏的各张卡（spec desktop-session-rail.md 故事 2）-----------------
-  // 顺序就是列里的顺序：先说「我在哪」（环境 / 设置），再说「这一轮在干什么」
+  // 顺序就是列里的顺序：先说「我在哪」（环境），再说「这一轮在干什么」
   // （进度 / 后台任务 / 产出），最后是上下文与连接。每张卡自己判空 ——
   // 没数据的那张返回 null，Children.toArray 会把它丢掉，整列跟着「一张都不剩」
   // 一起消失，不会留下空列或分隔线。
-  // 「这一列现在有没有内容」按**数据**判，不按节点判：八张卡都是无条件挂上去的
+  // 「这一列现在有没有内容」按**数据**判，不按节点判：七张卡都是无条件挂上去的
   // 元素（各自内部返回 null），Children.toArray 永远非空，用它判会让一张卡都没
   // 内容时也画出一条空列。判据与各卡自己那条判空逐条对应。
-  const sessionRailHasContent =
-    sessionRailLocalContent || sessionRailConnectors.length > 0;
   const sessionRailChildren = [
     <EnvironmentCard
       key="environment"
       id="environment"
-      // 「文件夹」行给会话**起点目录**、「工作树」行给工作根（spec 环境卡各行）：
-      // 工作树会话里两行各答一件事，不再出现地点行与目录行同名。起点没下发时退回
-      // 工作根，绝不兜到 `recentWorkdirs[0]`（#3225 现象 1）。
+      // 「文件夹」行给会话**起点目录**、工作树只在分支行尾当一枚标注（spec 环境卡
+      // 各行）：起点没下发时退回工作根，绝不兜到 `recentWorkdirs[0]`（#3225 现象 1）。
       workdir={paneSessionRoot ?? ""}
       hostKind={effectiveHostKind}
       hostLabel={effectiveHostLabel}
       worktree={paneWorktreePath}
       branch={sessionBranch}
-      additionalDirectories={additionalDirectories}
-      // 「+」只在桌面端的**本地**会话给：加目录 = 往这台机器上这个会话的安全区里
-      // 加一条，选择器是宿主的系统对话框、加进安全区也在宿主那边。远端会话（SSH /
-      // WSL）的安全区在远端，宿主那边不支持（它会回一条 toast）；插件宿主与远控页
-      // 没有这条命令，连按钮都不该出现。判据与卡里「只画本地会话的附加目录」同源。
-      onAddDirectory={
-        isDesktop &&
-        (effectiveHostKind ?? "local") === "local" &&
-        boundSessionId
-          ? () => {
-              postToHost({ command: "desktopAddAdditionalDirectory" });
-            }
-          : undefined
-      }
-      onCopyPath={
-        paneSessionRoot
-          ? () => {
-              void copyTextToClipboard(paneSessionRoot);
-            }
-          : undefined
-      }
-      onCopyWorktreePath={
-        paneWorktreePath
-          ? () => {
-              void copyTextToClipboard(paneWorktreePath);
-            }
-          : undefined
-      }
-    />,
-    <SettingsCard
-      key="settings"
-      id="settings"
-      rows={[
-        {
-          label: "模型",
-          // 就地改（spec desktop-session-rail.md 场景 57–60）：控件就是底栏那颗
-          // `ModelPicker` —— 同一份清单、同一份当前值、同一条 `setModel`。清单还没
-          // 回来时它自己不渲染（场景 59），这一行退回显示当前模型名的纯文本。
-          value: currentModel ?? "默认",
-          control:
-            configuredModels.length > 0 ? (
-              <ModelPicker
-                models={configuredModels}
-                currentModel={currentModel}
-                disabled={inputDisabled}
-                onSelect={handleModelSelect}
-              />
-            ) : undefined,
-        },
-        {
-          label: "权限模式",
-          // 同上：与底栏共用 `PermissionModePicker`，改完两边一起变。
-          value: permissionModeLabel(state.permissionMode),
-          control: (
-            <PermissionModePicker
-              permissionMode={state.permissionMode}
-              disabled={inputDisabled}
-              onChange={handlePermissionModeChange}
-            />
-          ),
-        },
-      ]}
     />,
     <ProgressCard
       id="progress"
@@ -8298,7 +8438,10 @@ export const ChatApp: React.FC<ChatAppProps> = ({
       id="backgroundTasks"
       key="backgroundTasks"
       tasks={state.backgroundTasks}
-      onOpen={() => openTasksSurface()}
+      onOpenTask={(taskId) => openTasksSurface(taskId)}
+      // 卡底那行「N 个已完成」：打开面板的任务列表（列表态）—— 逐条详情还是
+      // 点那条任务才进（场景 79 / 85）。
+      onOpenFinished={() => openTasksSurface()}
       onStop={handleStopBackgroundTask}
       stoppingId={stoppingTaskId}
     />,
@@ -8313,8 +8456,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
           ? 0
           : (devServerUnavailable[devServerWorkdir] ?? 0)
       }
-      // 标题/摘要只开面板；行尾只有停止；点行才开日志（场景 1/10/14）。
-      onOpenPane={openDevServerPane}
+      // 行尾只有停止；点行才开日志（场景 1/10/14）；卡头不挂入口（场景 81）。
       onOpenLogs={handleOpenDevServerLogs}
       onStop={handleStopDevServer}
     />,
@@ -8340,12 +8482,12 @@ export const ChatApp: React.FC<ChatAppProps> = ({
       usedPercent={contextUsage?.percent}
       usedTokens={contextUsage?.tokens}
       windowTokens={contextUsage?.window}
-      // 构成明细只认「这份报告是哪条会话的」（场景 84–85）：当前会话有刚取到的镜像
+      // 构成明细只认「这份报告是哪条会话的」（场景 85–86）：当前会话有刚取到的镜像
       // 就用它，否则读这条会话自己那一格（切回看过的会话先看上次那份）；两者都没有
       // 才退回单色条 —— 宁可少画，也不把上一场会话的构成贴到这一场。
       breakdown={railContextCardBreakdown?.breakdown}
       // 用量未知（压缩刚收尾）时那行灰字按这个分档：这一轮还在跑 →「下一次响应后
-      // 显示新的用量。」，空闲 →「发送一条消息后显示用量。」（场景 44）。
+      // 显示新的用量。」，空闲 →「发送一条消息后显示用量。」（场景 46）。
       turnRunning={!railContextIdle}
       onCompact={handleCompactSession}
     />,
@@ -8353,14 +8495,84 @@ export const ChatApp: React.FC<ChatAppProps> = ({
       id="connectors"
       key="connectors"
       servers={sessionRailConnectors}
-      onOpenSettings={() => handleOpenSettings("mcp")}
+      // 点卡里那一行 → 设置页的「MCP 服务」一节（spec 场景 26）：授权 / 重连 /
+      // 连接断开都在那儿，卡里只当入口，不自己做动作。带上被点的这一行 ——
+      // 设置页据此直接选中它的来源 Tab 并描一下那一行（ecosystem/mcp.md 场景 36），
+      // 不然一路落在「用户级 MCP」，服务器在别的 Tab 里就等于点了没反应。
+      onOpenMcpSettings={(server) =>
+        handleOpenSettings("mcp", { name: server.name, scope: server.scope })
+      }
     />,
   ];
-  const showSessionRail =
-    !previewFullscreen &&
-    !showWelcome &&
-    sessionRailHasContent &&
-    sessionRailFits;
+  // 保活提示条单独一份 JSX：pane 实例把它内联渲染在会话区顶部，root 实例在
+  // 设置页 / 插件市场 / 创作集占满窗口（pane 已卸载）时用浮层代持同一份。
+  //
+  // matchSession 只在 pane 内为 true：那一块确实代表某条会话，提示得跟着它走。
+  // root 代持时（设置页 / 插件市场 / 创作集占满窗口）两个会话相关的条件都不判：
+  // 窗口是全窗口的，root 的 currentSession 在分屏下并不可靠（会话属于各 pane），
+  // 而它的 showWelcome 恒成立（root 自己没有消息）—— 照判只会把这条邀功静默吃掉。
+  const keepAwakeBanner = (matchSession: boolean) => (
+    <>
+      {/* 长时间保活结束后的反悔入口（spec desktop-keep-awake.md 故事 4）：只在
+          host 推来的那次里出现，挂回触发它的会话；两个按钮分别把「总开关」与
+          「电池项」关掉，X 只是收起提示、不改设置（场景 5-7）。 */}
+      {keepAwakeNotice !== null &&
+        // 新对话页不显示：那一页的顶栏是 absolute 浮层
+        // （.chat-container--welcome > .chat-header，z-index 5），会盖住提示条、
+        // 让它变成点不到的装饰；而且刚跑完长任务的会话不可能还停在空白页。
+        (!matchSession || !showWelcomeReady) &&
+        // 远控页（手机）不显示：它的两个按钮要改的是**那台电脑**的本地偏好，
+        // 而 shim 没有这条中继（它不渲染设置页，也从不发 set*Settings），点了
+        // 只会落到「这个操作在 Web 端还没有接通」。
+        !isRemotePage &&
+        (!matchSession ||
+          keepAwakeNotice.sessionId === undefined ||
+          keepAwakeNotice.sessionId === state.currentSession?.id) && (
+          <div
+            className="keep-awake-banner"
+            role="status"
+            aria-live="polite"
+            data-testid="keep-awake-banner"
+          >
+            <span className="keep-awake-banner-text">
+              {/* 整句写成模板字符串：JSX 折行会在中文字之间留下空格。 */}
+              {`刚为你保持了 ${keepAwakeNotice.minutes} 分钟，长任务才能跑完；现在可以正常休眠了。`}
+            </span>
+            <div className="keep-awake-banner-actions">
+              <button
+                type="button"
+                className="keep-awake-banner-action"
+                onClick={() => {
+                  handleKeepAwakeSettingsChange({ enabled: false });
+                  setKeepAwakeNotice(null);
+                }}
+              >
+                不要再保持
+              </button>
+              <button
+                type="button"
+                className="keep-awake-banner-action"
+                onClick={() => {
+                  handleKeepAwakeSettingsChange({ onBattery: false });
+                  setKeepAwakeNotice(null);
+                }}
+              >
+                仅插电时保持
+              </button>
+              <button
+                type="button"
+                className="keep-awake-banner-close"
+                aria-label="关闭"
+                onClick={() => setKeepAwakeNotice(null)}
+              >
+                <CloseIcon className="keep-awake-banner-close-icon" />
+              </button>
+            </div>
+          </div>
+        )}
+    </>
+  );
+
   const chatContainer = (
     <div
       className={`chat-container${
@@ -8402,6 +8614,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
           </button>
         </div>
       )}
+      {keepAwakeBanner(true)}
       <ChatHeader
         leading={collapsedLeading(expandBtn)}
         macTrafficSpacer={macTrafficSpacer}
@@ -8476,18 +8689,25 @@ export const ChatApp: React.FC<ChatAppProps> = ({
         // 对话信息栏的开/关：紧跟面板那颗（右起第二颗），位置与屏幕上的顺序一致
         // （面板在列左边）。只在桌面端 —— 插件端与远控页没有这一列；新对话页
         // （还没有可见消息）这颗也不挂：列此刻不可能出现，留着就是一颗点下去没
-        // 任何变化的按钮（spec 场景 51）。
+        // 任何变化的按钮（spec 场景 55）。
         railToggle={
           isDesktop && !showWelcome
             ? {
                 expanded: sessionRailEnabled,
                 onToggle: handleToggleSessionRail,
-                // 偏好开着却看不到时，唯一的解释入口：列在窄窗里自动让位时，
-                // 点这颗当下不会有任何变化（spec 场景 17）。
+                // 偏好开着却看不到时，唯一的解释入口：列在窄窗里自动让位、
+                // 或全屏里整块收起时，点这颗当下都不会有任何变化。两档按「这一刻
+                // 到底被谁挡住」分，且互斥：行宽不够时一律指向行宽 —— 退出全屏并
+                // 不改善几何，说了「退出后显示」也兑现不了；行宽够、只是被全屏收起
+                // 时才是全屏那一档，那时「窗口放不下」是假话（spec
+                // desktop-session-rail.md 场景 6/7）。
+                // 两档都不改按钮语义：它记的仍是偏好，点它照旧把偏好关掉。
                 blockedHint:
                   sessionRailEnabled && !sessionRailFits
                     ? "窗口放不下，拉宽后显示"
-                    : undefined,
+                    : sessionRailEnabled && previewFullscreen
+                      ? "全屏中，退出全屏后显示"
+                      : undefined,
               }
             : undefined
         }
@@ -8650,7 +8870,7 @@ export const ChatApp: React.FC<ChatAppProps> = ({
             </div>
           ) : null}
           {/* 对话信息栏（spec desktop-session-rail.md）：常驻在面板槽位右侧 —— 面板
-              开着时它在最右，面板关掉时顶到行右缘。八张卡在 `sessionRailChildren`
+              开着时它在最右，面板关掉时顶到行右缘。七张卡在 `sessionRailChildren`
               里装配（各自判空），列本身只管宽度、滚动与收起。 */}
           {showSessionRail && <SessionRail>{sessionRailChildren}</SessionRail>}
         </div>
@@ -8731,8 +8951,14 @@ export const ChatApp: React.FC<ChatAppProps> = ({
             onToggleScheduledTasks={handleToggleScheduledTasks}
             prefillRequest={pendingPrefill}
             onPrefillApplied={handlePrefillApplied}
-            findSeed={findSeed}
           />
+          {/* 设置页 / 插件市场 / 创作集占满窗口时 pane 已卸载，提示条由 root
+              浮层代持（spec desktop-keep-awake 故事 4：换个界面不该吃掉这条）。 */}
+          {!rowsVisibleRef.current && (
+            <div className="keep-awake-banner-layer">
+              {keepAwakeBanner(false)}
+            </div>
+          )}
           {dialogs}
         </>
       );

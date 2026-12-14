@@ -550,6 +550,35 @@ export class StdioAgent {
     );
   }
 
+  /**
+   * 「从这条消息 Fork」（spec ui/message-actions.md）：复制转录到该消息**所在
+   * 那一轮结束**为止；不给切点就是从末尾派生，与 CLI 的 `/branch` 同一个操作。
+   *
+   * `mode` 决定派生之后当前这条会话怎么办（见 `Agent.branchSession`）：桌面端与
+   * 远控页不传，由宿主按自己的会话承载能力决定；只有一条会话槽位的宿主显式传
+   * `"interrupt"`。
+   *
+   * 返回新会话的 id 与标题；空对话、或 `"switch"` 档正在跑一轮时是 null。
+   */
+  async branchSession(
+    upToMessageId?: string,
+    mode?: "switch" | "interrupt" | "detach",
+    /**
+     * 派生会话的**会话起点**（`SessionWorkdir`）：宿主为它另建了一棵 worktree
+     * 时传这个新目录，缺省则沿用本会话的会话起点（spec
+     * `commands/branch-command.md`「派生不继承源会话的 worktree 归属」）。
+     */
+    workdir?: string,
+  ): Promise<{ sessionId: string; title: string } | null> {
+    return (await this.client.request(
+      "branchSession",
+      workdir === undefined
+        ? { upToMessageId, mode }
+        : { upToMessageId, mode, workdir },
+      this.sessionId,
+    )) as { sessionId: string; title: string } | null;
+  }
+
   async rewindToMessage(messageId: string): Promise<{ inputContent: string }> {
     return (await this.client.request(
       "rewindToMessage",
@@ -1048,32 +1077,18 @@ export class StdioAgent {
     return { activity: result?.activity ?? "" };
   }
 
-  // ── Additional directories (CLI `/add-dir`) ──────────────────
+  // ── Additional directories ────────────────────────────────────
 
   /**
-   * Directories this session may read/write outside its workdir — the config
-   * list plus the ones added with `/add-dir`, deduplicated. Exactly what the
-   * system prompt lists and what the Safe Zone check uses.
+   * Directories this session may read/write outside its workdir — the
+   * `permissions.additionalDirectories` entries plus any granted for the
+   * session only, deduplicated. Exactly what the system prompt lists and what
+   * the Safe Zone check uses.
    */
   async getAdditionalDirectories(): Promise<string[]> {
     const result = (await this.client.request(
       "getAdditionalDirectories",
       undefined,
-      this.sessionId,
-    )) as { directories: string[] };
-    return result.directories;
-  }
-
-  /**
-   * Add a directory to this session's Safe Zone and system prompt (session
-   * level, in memory — the CLI's `/add-dir` without `--remember`). Resolves
-   * with the full list after the add so the caller does not need a second
-   * round trip.
-   */
-  async addAdditionalDirectory(directory: string): Promise<string[]> {
-    const result = (await this.client.request(
-      "addAdditionalDirectory",
-      { directory },
       this.sessionId,
     )) as { directories: string[] };
     return result.directories;
@@ -1106,6 +1121,52 @@ export class StdioAgent {
       this.sessionId,
     )) as { success: boolean };
     return result.success;
+  }
+
+  /**
+   * Finish an MCP authorization with a pasted callback URL / code (see
+   * `Agent.completeMcpAuthorization`).
+   */
+  async completeMcpAuthorization(
+    serverName: string,
+    value: string,
+  ): Promise<{ ok: boolean; error?: string }> {
+    return (await this.client.request(
+      "completeMcpAuthorization",
+      { serverName, value },
+      this.sessionId,
+    )) as { ok: boolean; error?: string };
+  }
+
+  /** Re-authenticate an MCP server (drop the refused token, then dial). */
+  async reauthorizeMcpServer(serverName: string): Promise<boolean> {
+    const result = (await this.client.request(
+      "reauthorizeMcpServer",
+      { serverName },
+      this.sessionId,
+    )) as { success: boolean };
+    return result.success;
+  }
+
+  /** Clear this machine's authentication for one MCP server. */
+  async clearMcpAuthorization(serverName: string): Promise<{
+    ok: boolean;
+    revoked: boolean;
+    kept: number;
+    note?: string;
+    error?: string;
+  }> {
+    return (await this.client.request(
+      "clearMcpAuthorization",
+      { serverName },
+      this.sessionId,
+    )) as {
+      ok: boolean;
+      revoked: boolean;
+      kept: number;
+      note?: string;
+      error?: string;
+    };
   }
 
   async getMcpConfigPaths(): Promise<{

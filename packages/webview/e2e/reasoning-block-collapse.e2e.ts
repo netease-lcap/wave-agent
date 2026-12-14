@@ -43,6 +43,7 @@ async function initWithStreamingReasoning(
     isStreaming: false,
     sessions: [],
     permissionMode: "default",
+    configurationData: { viewMode: "verbose" },
   });
   await injector.updateMessages([streamingReasoningMessage()]);
   await injector.startStreaming();

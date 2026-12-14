@@ -280,6 +280,13 @@ export interface ToolContext {
    */
   agentId?: string;
   /**
+   * 本代理是不是一个 fork（继承父会话完整上下文的子代理，spec
+   * multi-agent/fork-subagent-tool）。`Agent` 工具据此拒绝「fork 再派
+   * fork」：工具仍在它的工具池里（与父的工具清单一致），所以拒绝发生在调用
+   * 时，不在清单里。
+   */
+  forkChild?: boolean;
+  /**
    * Per-session merged environment (OS env overlaid with the settings env
    * snapshot) for this session. Tools that spawn subprocesses (Bash, hooks)
    * should merge this on top of `process.env` so settings `env` vars reach
@@ -292,4 +299,33 @@ export interface ToolContext {
    * it unset is what keeps that note off when the feature is disabled.
    */
   autoMemoryDir?: string;
+  /**
+   * Per-call gate for a background fork (auto-memory extraction, compaction).
+   *
+   * A fork has nobody to ask, so its authorization is a list of allowed tools
+   * rather than the permission manager: `executeTool` runs this gate before the
+   * tool, and a call it refuses comes back as a tool result carrying `message`
+   * (never a prompt, never a throw). Set on the fork's own context *and*
+   * carried into the calls a script makes from it, which is where the real
+   * damage would otherwise happen — one `REPL` call is one gate approval, and
+   * the script inside it can reach the whole pool (`replRuntime` derives every
+   * call's context from the one it was given).
+   *
+   * Claude Code states the same rule inside the fork's permission layer: the
+   * memory-extraction gate allows `REPL`/`Poll` outright and judges everything
+   * else by name and path (`1341-36229B-HPr.js:365`).
+   */
+  toolCallGate?: ToolCallGate;
 }
+
+/** What a {@link ToolContext.toolCallGate} decides for one call. */
+export type ToolCallGate = (
+  name: string,
+  args: Record<string, unknown>,
+) =>
+  | { allow: true }
+  | {
+      allow: false;
+      /** Handed to the model as the tool result — it must say what *is* allowed. */
+      message: string;
+    };

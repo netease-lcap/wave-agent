@@ -30,6 +30,7 @@ import {
   createRewindCutAccumulator,
   forEachTranscriptEntry,
   isReservedEntry,
+  parseTranscriptLine,
   scanTranscriptMessages,
   type RewindCut,
 } from "../services/sessionEntries.js";
@@ -388,6 +389,189 @@ export async function setSessionCustomTitle(
 
   await jsonlHandler.appendCustomTitle(filePath, trimmed, sessionId);
   return trimmed;
+}
+
+/** `/branch` 给派生会话加的标题后缀：` (Branch)` 或 ` (Branch 2)`… */
+const BRANCH_TITLE_SUFFIX = / \(Branch(?: \d+)?\)$/;
+
+/**
+ * 派生会话的标题：`<原标题> (Branch)`，同名已存在时依次递增 `(Branch 2)`…
+ *
+ * 原标题自己就是派生出来的（已带 ` (Branch)` / ` (Branch N)`）时先剥掉旧后缀
+ * 再拼，否则第二次派生会叠成 `x (Branch) (Branch)`（spec
+ * `commands/branch-command.md`「给派生会话命名」）。
+ *
+ * @param baseTitle - 原标题（用户的 custom-title，没有时是首条消息摘要）
+ * @param takenTitles - 同一工作目录下已有的会话标题
+ */
+export function deriveBranchTitle(
+  baseTitle: string | null | undefined,
+  takenTitles: Iterable<string>,
+): string {
+  // 原标题可能是一整段首条消息：先剥后缀再截断（顺序反过来会让截断尾巴上的
+  // "..." 挡住后缀匹配），截法与会话列表里显示首条消息时一致。
+  const stripped = (baseTitle ?? "").replace(BRANCH_TITLE_SUFFIX, "").trim();
+  const stem = stripped ? truncateContent(stripped, 100) : "Untitled";
+  const taken = new Set(takenTitles);
+  let title = stem + " (Branch)";
+  for (let n = 2; taken.has(title); n++) {
+    title = stem + " (Branch " + n + ")";
+  }
+  return title;
+}
+
+/**
+ * 把一条会话的转录复制成另一条新会话（`/branch`，spec
+ * `commands/branch-command.md`）。
+ *
+ * 复制单位是转录里的**消息行原文**，不是内存里那份上下文：内存里只有最后一个
+ * 压缩边界之后的消息，而派生出来的会话要能 `/rewind` 回压缩之前。逐行照抄带来
+ * 的另外两件事同样必要——消息 id 与时间戳不变，`file_history` 块（里面是快照的
+ * 绝对路径）也跟着过来，于是回滚在新会话里照旧生效。
+ *
+ * 新文件是**新文件**，不是原文件的副本：metadata header 用派生时刻的现场值重写
+ * （createdAt / gitBranch / workdir），标题落一条 `custom-title`。原会话文件一个
+ * 字节都不动（判据就是「`/branch` 之后 `/resume` 回原会话，一切如旧」）。
+ *
+ * @param sourceSessionId - 被复制的会话
+ * @param newSessionId - 新会话的 id
+ * @param workdir - 新会话所属的工作目录（派生会话落在同一条会话的项目目录里）
+ * @param title - 新会话的标题
+ * @param sourceTranscriptPath - 原会话在盘上的真实路径（跨目录恢复时来自
+ *        `SessionData`）。给了就读它，不按 workdir 重算。
+ * @param upToMessageId - 「从这条消息 Fork」的切点（spec `ui/message-actions.md`）：
+ *        只复制到这条消息**所在那一轮结束**为止，原会话一个字都不动。不给就是
+ *        `/branch` 的老行为——整条转录全抄。
+ * @returns 复制过去的消息条数
+ */
+export async function branchSessionTranscript(
+  sourceSessionId: string,
+  newSessionId: string,
+  workdir: string,
+  title: string,
+  sourceTranscriptPath?: string,
+  upToMessageId?: string,
+): Promise<number> {
+  let sourcePath =
+    sourceTranscriptPath ??
+    (await generateSessionFilePath(sourceSessionId, workdir, "main"));
+  try {
+    await fs.access(sourcePath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      throw error;
+    }
+    // 跨项目会话（从别的目录开、或那个 worktree 已经不在了）只在这里找得到。
+    const fallback = await findSessionFileAcrossProjects(
+      sourceSessionId,
+      "main",
+    );
+    if (!fallback) {
+      throw new Error(
+        "Session file not found: " +
+          sourceSessionId +
+          ". /branch needs a persisted conversation.",
+      );
+    }
+    sourcePath = fallback;
+  }
+
+  const raw = await fs.readFile(sourcePath, "utf8");
+  const carried: string[] = [];
+  /**
+   * 与 `carried` 一一对应的消息 id / 角色 / 是不是注入行，只有给了切点时才用
+   * 得上。`isMeta` 决定它算不算轮边界（见 `turnEndIndex`）。
+   */
+  const order: Array<{
+    id: string;
+    role: Message["role"];
+    isMeta?: boolean;
+  }> = [];
+  for (const line of raw.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    try {
+      // 分类规则与所有整份读的读者共用（parseTranscriptLine）：保留条目
+      // （metadata 头、custom-title）不翻过来，消息行则**原件**照抄。
+      const parsed = parseTranscriptLine(trimmed);
+      if (parsed.kind === "message") {
+        carried.push(trimmed);
+        order.push({
+          id: parsed.message.id,
+          role: parsed.message.role,
+          isMeta: parsed.message.isMeta === true,
+        });
+      }
+    } catch {
+      // 文件尾部被中断的 append 残行：跳过它，别让一条坏行挡住派生。
+      logger.warn(
+        "Skipped an unparseable transcript line while branching " +
+          sourceSessionId,
+      );
+    }
+  }
+
+  const kept =
+    upToMessageId === undefined
+      ? carried
+      : carried.slice(
+          0,
+          turnEndIndex(order, upToMessageId, sourceSessionId) + 1,
+        );
+
+  await createSession(newSessionId, workdir, "main");
+  try {
+    const newPath = await getSessionFilePath(newSessionId, workdir, "main");
+    if (kept.length > 0) {
+      await fs.appendFile(newPath, kept.join("\n") + "\n", "utf8");
+    }
+    await setSessionCustomTitle(newSessionId, workdir, title);
+  } catch (error) {
+    // 半成品文件会在会话列表里多出一条空会话，删掉它再往上抛。
+    await deleteSession(newSessionId, workdir, "main").catch(() => {});
+    throw error;
+  }
+  return kept.length;
+}
+
+/**
+ * 「从这条消息 Fork」的切点：这条消息**所在那一轮**最后一条消息的位置。
+ *
+ * 一轮是两次真人输入之间的全部消息 —— 模型一次回复里可能因为工具调用再跑几个
+ * 来回，那些后续的 assistant 消息属于同一轮，必须一起带走；截在中间会在新会话
+ * 里留下一个只有 `tool_use` 没有结果的悬空调用（spec `ui/message-actions.md`
+ * 边界「切点落在轮内」）。用户消息就是轮边界，遇到即停。
+ *
+ * 「用户消息」只算**真人输入**：轮内注入的 `isMeta` 用户行（工具结果摘要、后台
+ * 任务通知、记忆注入这类）也在转录里排成 `role: "user"`，把它们当边界会在
+ * 一轮中间切断 —— 后半段 assistant 消息就丢了。
+ *
+ * 同 id 在压缩 append-only 的转录里可能出现多次（压缩前的原件 + 压缩后的重放），
+ * 取最后一次，与 `findRewindTarget` 的定位口径一致。
+ */
+function turnEndIndex(
+  order: Array<{ id: string; role: Message["role"]; isMeta?: boolean }>,
+  messageId: string,
+  sourceSessionId: string,
+): number {
+  let target = -1;
+  order.forEach((entry, index) => {
+    if (entry.id === messageId) target = index;
+  });
+  if (target < 0) {
+    throw new Error(
+      `Message not found in session ${sourceSessionId}: ${messageId}`,
+    );
+  }
+  if (order[target].role !== "assistant") return target;
+  // 只有真人输入才是轮边界（`isMeta` 的 user 行在一轮中间，跳过它接着走）。
+  const isTurnBoundary = (entry: { role: Message["role"]; isMeta?: boolean }) =>
+    entry.role === "user" && entry.isMeta !== true;
+  let end = target;
+  while (end + 1 < order.length && !isTurnBoundary(order[end + 1])) {
+    end++;
+  }
+  return end;
 }
 
 /**

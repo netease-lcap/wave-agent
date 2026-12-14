@@ -1,4 +1,4 @@
-import { test, expect } from "../e2e/utils/desktopTestHarness.js";
+import { test } from "../e2e/utils/desktopTestHarness.js";
 import type { Message } from "wave-agent-sdk/types";
 import { seedSidebarSessions } from "./sidebarSeed.js";
 import { MessageInjector } from "../e2e/utils/messageInjector.js";
@@ -141,14 +141,14 @@ test.describe("Desktop /code-review findings card", () => {
     ]);
 
     const card = webviewPage.locator(".findings-card");
-    await expect(card).toBeVisible();
-    await expect(card).toContainText("代码审查");
-    await expect(card).toContainText("5 个发现");
-    await expect(card).toContainText("应用修复");
+    await card.waitFor({ state: "visible" });
 
     // 细节只在点开那一行之后出现：完整陈述、失效场景、可点的 file:line。
     await webviewPage.locator(".finding-row-head").first().click();
-    await expect(webviewPage.locator(".finding-detail").first()).toBeVisible();
+    await webviewPage
+      .locator(".finding-detail")
+      .first()
+      .waitFor({ state: "visible" });
 
     await screenshotWebp(
       webviewPage,

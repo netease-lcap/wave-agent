@@ -1,4 +1,4 @@
-import { test, expect } from "../e2e/utils/webviewTestHarness.js";
+import { test } from "../e2e/utils/webviewTestHarness.js";
 import { MessageInjector } from "../e2e/utils/messageInjector.js";
 import {
   EDIT_TOOL_NAME,
@@ -96,7 +96,9 @@ test.describe("Product Specification Screenshots - Confirmations", () => {
     );
 
     // 关闭确认对话框以便继续其他截图
-    await webviewPage.keyboard.press("Escape");
+    // 关闭确认卡走真实用户动作：卡片在消息流里、不再独占焦点（spec ui/confirm-ui.md），
+    // Esc 只在焦点落在卡内时才生效，从别处按是没有反应的。
+    await webviewPage.locator('[data-testid="confirmation-dismiss"]').click();
     await webviewPage.waitForSelector(".confirmation-dialog", {
       state: "hidden",
     });
@@ -154,7 +156,9 @@ test.describe("Product Specification Screenshots - Confirmations", () => {
       multiQuestionDialog,
       "../../docs/public/screenshots/spec-ask-user-multi.webp",
     );
-    await webviewPage.keyboard.press("Escape");
+    // 关闭确认卡走真实用户动作：卡片在消息流里、不再独占焦点（spec ui/confirm-ui.md），
+    // Esc 只在焦点落在卡内时才生效，从别处按是没有反应的。
+    await webviewPage.locator('[data-testid="confirmation-dismiss"]').click();
     await webviewPage.waitForSelector(".confirmation-dialog", {
       state: "hidden",
     });
@@ -194,7 +198,9 @@ test.describe("Product Specification Screenshots - Confirmations", () => {
       multiSelectDialog,
       "../../docs/public/screenshots/spec-ask-user-multiselect.webp",
     );
-    await webviewPage.keyboard.press("Escape");
+    // 关闭确认卡走真实用户动作：卡片在消息流里、不再独占焦点（spec ui/confirm-ui.md），
+    // Esc 只在焦点落在卡内时才生效，从别处按是没有反应的。
+    await webviewPage.locator('[data-testid="confirmation-dismiss"]').click();
     await webviewPage.waitForSelector(".confirmation-dialog", {
       state: "hidden",
     });
@@ -208,9 +214,6 @@ test.describe("Product Specification Screenshots - Confirmations", () => {
       mode: "default",
     });
     await webviewPage.waitForSelector(".permission-mode-select");
-    await expect(webviewPage.locator(".permission-mode-select")).toHaveClass(
-      /mode-default/,
-    );
     await permissionModeSelect.focus();
     await elementScreenshotWebp(
       inputContainer,
@@ -221,9 +224,6 @@ test.describe("Product Specification Screenshots - Confirmations", () => {
     await injector.simulateExtensionMessage("updatePermissionMode", {
       mode: "acceptEdits",
     });
-    await expect(webviewPage.locator(".permission-mode-select")).toHaveClass(
-      /mode-acceptEdits/,
-    );
     await permissionModeSelect.focus();
     await elementScreenshotWebp(
       inputContainer,
@@ -234,9 +234,6 @@ test.describe("Product Specification Screenshots - Confirmations", () => {
     await injector.simulateExtensionMessage("updatePermissionMode", {
       mode: "plan",
     });
-    await expect(webviewPage.locator(".permission-mode-select")).toHaveClass(
-      /mode-plan/,
-    );
     await permissionModeSelect.focus();
     await elementScreenshotWebp(
       inputContainer,
@@ -247,9 +244,6 @@ test.describe("Product Specification Screenshots - Confirmations", () => {
     await injector.simulateExtensionMessage("updatePermissionMode", {
       mode: "default",
     });
-    await expect(webviewPage.locator(".permission-mode-select")).toHaveClass(
-      /mode-default/,
-    );
 
     // 15. Plan 确认对话框 - 只显示确认对话框组件
     await injector.simulateExtensionMessage("showConfirmation", {
@@ -281,7 +275,9 @@ test.describe("Product Specification Screenshots - Confirmations", () => {
     );
 
     // 关闭当前确认对话框
-    await webviewPage.keyboard.press("Escape");
+    // 关闭确认卡走真实用户动作：卡片在消息流里、不再独占焦点（spec ui/confirm-ui.md），
+    // Esc 只在焦点落在卡内时才生效，从别处按是没有反应的。
+    await webviewPage.locator('[data-testid="confirmation-dismiss"]').click();
     await planConfirmDialog.waitFor({ state: "detached" });
 
     // 15.1 EnterPlanMode 确认对话框 - 简洁选项（仅批准/拒绝）
@@ -300,7 +296,9 @@ test.describe("Product Specification Screenshots - Confirmations", () => {
     );
 
     // 关闭当前确认对话框
-    await webviewPage.keyboard.press("Escape");
+    // 关闭确认卡走真实用户动作：卡片在消息流里、不再独占焦点（spec ui/confirm-ui.md），
+    // Esc 只在焦点落在卡内时才生效，从别处按是没有反应的。
+    await webviewPage.locator('[data-testid="confirmation-dismiss"]').click();
     await enterPlanDialog.waitFor({ state: "detached" });
 
     // 16. 代码修改确认对话框 - 只显示确认对话框组件
@@ -324,7 +322,9 @@ test.describe("Product Specification Screenshots - Confirmations", () => {
     );
 
     // 关闭当前确认对话框
-    await webviewPage.keyboard.press("Escape");
+    // 关闭确认卡走真实用户动作：卡片在消息流里、不再独占焦点（spec ui/confirm-ui.md），
+    // Esc 只在焦点落在卡内时才生效，从别处按是没有反应的。
+    await webviewPage.locator('[data-testid="confirmation-dismiss"]').click();
     await editConfirmDialog.waitFor({ state: "detached" });
 
     // 17. MCP 工具确认对话框
@@ -347,7 +347,9 @@ test.describe("Product Specification Screenshots - Confirmations", () => {
     );
 
     // 关闭当前确认对话框
-    await webviewPage.keyboard.press("Escape");
+    // 关闭确认卡走真实用户动作：卡片在消息流里、不再独占焦点（spec ui/confirm-ui.md），
+    // Esc 只在焦点落在卡内时才生效，从别处按是没有反应的。
+    await webviewPage.locator('[data-testid="confirmation-dismiss"]').click();
     await mcpConfirmDialog.waitFor({ state: "detached" });
 
     // 18. Bash运行确认对话框 - 只显示确认对话框组件

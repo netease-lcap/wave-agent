@@ -4,12 +4,17 @@ import { fireEvent, render, screen } from "./test-utils";
 import { OutputsCard } from "../../src/components/sessionRailCards/OutputsCard";
 import { ConnectorsCard } from "../../src/components/sessionRailCards/ConnectorsCard";
 import { collectConversationFiles } from "../../src/utils/conversationFiles";
+import {
+  connectorStatus,
+  sessionRailConnectors,
+} from "../../src/utils/sessionRailData";
 import type { Message, ToolBlock } from "../../src/types";
 
 /**
  * 对话信息栏的「产出」卡与「连接器」卡（spec desktop-session-rail.md「列里首批承载
  * 的卡片」）。两张卡都是纯展示：这里只钉「画出来的字/色对不对」「空数组整卡不渲染」
- * 与「回调给了才可点」三件事，取数不在这一层。
+ * 与「回调给了才可点」三件事，取数不在这一层。连接器卡的行整行是去设置页
+ * 「MCP 服务」一节的热区（spec 场景 26），行尾的状态字仍只是文字。
  *
  * 产出卡的行只有一种内容 —— 本会话**写出**过的文件（读过的文件不进这张卡，那条
  * 口径在 `conversationFiles` 的派生里筛，见 conversationFiles.test.ts 与
@@ -67,7 +72,7 @@ describe("对话信息栏「产出」卡", () => {
     const name = rows[0].querySelector(".session-rail-output-name")!;
     expect(getComputedStyle(name).fontFamily).toContain("monospace");
 
-    // 行尾增删数：增绿删红（outputs.css 里与改动条同一组 gitDecoration token）。
+    // 行尾增删数：增绿删红（outputs.css 里与工具块同一组 gitDecoration token）。
     const add = rows[0].querySelector(".session-rail-output-add")!;
     const del = rows[0].querySelector(".session-rail-output-del")!;
     expect(add.textContent).toBe("+12");
@@ -78,6 +83,36 @@ describe("对话信息栏「产出」卡", () => {
     expect(rows[1].textContent).toBe("util.ts+4−0");
     // label 落在右侧次要信息位（在增删数之前），行文案仍以文件名为首。
     expect(rows[2].textContent).toBe("index.html运营活动原型+40−12");
+  });
+
+  it("行首按扩展名给文件类型图标，认不出的扩展名落通用图标", () => {
+    render(
+      <OutputsCard
+        items={[
+          { path: "/repo/src/app.ts" },
+          { path: "/repo/pages/index.html" },
+          { path: "/repo/notes.unknownext" },
+          { path: "/repo/Makefile" },
+        ]}
+      />,
+    );
+
+    const rows = screen.getAllByTestId(/^outputs-row-/);
+    // 图标在行内、在文件名之前（行本身可点时，图标也落在可点区域里）。
+    expect(rows[0].firstElementChild?.className).toContain(
+      "session-rail-output-icon",
+    );
+    // 断言锚解析出来的图标名（FileTypeIcon 的 data-file-type-icon），与文件树 /
+    // 交付清单同一套图标集；认不出的扩展名与没有扩展名的文件落通用文件图标。
+    const icons = rows.map((row) => row.querySelector("[data-file-type-icon]"));
+    expect(
+      icons.map((icon) => icon?.getAttribute("data-file-type-icon")),
+    ).toEqual(["typescript", "html", "default", "default"]);
+    // 盒 16 与文件树一行同档；纯装饰（文件名本身就是这一行的可访问名）。
+    expect(icons[0]!.getAttribute("width")).toBe("16");
+    expect(icons[0]!.getAttribute("aria-hidden")).toBe("true");
+    // 图标不带文字，行文案与没加图标时逐字相同。
+    expect(rows[0].textContent).toBe("app.ts");
   });
 
   it("没有增删行数时不画（「不知道」不是「0 行」）", () => {
@@ -269,6 +304,35 @@ describe("对话信息栏「产出」卡", () => {
   });
 });
 
+describe("MCP 状态 → 连接器卡状态档", () => {
+  const status = (over: Record<string, unknown>) =>
+    connectorStatus({
+      name: "plane",
+      config: { type: "http", url: "https://mcp.plane.so/http/mcp" },
+      scope: "user",
+      status: "error",
+      ...over,
+    } as Parameters<typeof connectorStatus>[0]);
+
+  it("授权相关的两种状态落到「待授权」，不是「失败」", () => {
+    // 「需要授权」是用户点一下就能好，「本机开不出回调端口」是这台机器的问题：
+    // 两条都不是「服务器坏了」，画成红叉会把用户送去查服务器（spec 场景 18/26）。
+    expect(status({ auth: { state: "required" } })).toBe("auth");
+    expect(status({ auth: { state: "unavailable" } })).toBe("auth");
+  });
+
+  it("其余状态档照旧", () => {
+    expect(status({ status: "connected" })).toBe("connected");
+    expect(status({ status: "reconnecting" })).toBe("connecting");
+    expect(status({ status: "error" })).toBe("failed");
+    // 授权*失败*（被拒 / 换不到 token）仍是失败：它需要用户回去看服务器说什么。
+    expect(status({ status: "error", auth: { state: "failed" } })).toBe(
+      "failed",
+    );
+    expect(status({ status: "disabled" })).toBe("disabled");
+  });
+});
+
 describe("对话信息栏「连接器」卡", () => {
   const SERVERS = [
     { name: "context7", status: "connected" as const, toolCount: 4 },
@@ -304,6 +368,28 @@ describe("对话信息栏「连接器」卡", () => {
     expect(getComputedStyle(connected).color).not.toBe("rgb(241, 76, 76)");
   });
 
+  it("「待授权」不是失败：状态字与颜色都不同", () => {
+    // 状态机里「需要授权」是 error，但对用户不是故障——服务器好好的，差在浏览器
+    // 里点一下（spec ecosystem/mcp.md 场景 26）。
+    render(
+      <ConnectorsCard
+        servers={[
+          { name: "plane", status: "auth" },
+          { name: "gitlab", status: "failed" },
+        ]}
+      />,
+    );
+
+    expect(screen.getByTestId("connectors-status-0").textContent).toBe(
+      "待授权",
+    );
+    expect(screen.getByTestId("connectors-status-1").textContent).toBe("失败");
+    // 待授权用提示黄（--vscode-charts-yellow，#e6a23c），失败才是 errorForeground。
+    const waiting = getComputedStyle(screen.getByTestId("connectors-status-0"));
+    expect(waiting.color).toBe("rgb(230, 162, 60)");
+    expect(waiting.color).not.toBe("rgb(241, 76, 76)");
+  });
+
   it("「连接中」「已停用」各有自己的状态字", () => {
     render(
       <ConnectorsCard
@@ -328,21 +414,6 @@ describe("对话信息栏「连接器」卡", () => {
 
     expect(container.firstChild).toBeNull();
     expect(screen.queryByTestId("session-rail-card-connectors")).toBeNull();
-  });
-
-  it("给了 onOpenSettings 才出现「管理连接器」箭头，点它回调", () => {
-    const onOpenSettings = vi.fn();
-    const { unmount } = render(
-      <ConnectorsCard servers={SERVERS} onOpenSettings={onOpenSettings} />,
-    );
-
-    const open = screen.getByRole("button", { name: "管理连接器" });
-    fireEvent.click(open);
-    expect(onOpenSettings).toHaveBeenCalledTimes(1);
-    unmount();
-
-    render(<ConnectorsCard servers={SERVERS} />);
-    expect(screen.queryByRole("button", { name: "管理连接器" })).toBeNull();
   });
 
   it("超过 3 个折成「还有 N 个」，点它展开、再点收起", () => {
@@ -372,8 +443,113 @@ describe("对话信息栏「连接器」卡", () => {
     expect(more).toHaveAttribute("aria-expanded", "false");
   });
 
+  it("点行打开设置页的 MCP 一节；不给回调时行是只读的", () => {
+    const onOpenMcpSettings = vi.fn();
+    // 被点的那一行原样交出去：设置页靠它的 `scope` 选中来源 Tab（spec
+    // ecosystem/mcp.md 场景 36），不带上就一路落在「用户级 MCP」。
+    const connector = {
+      name: "plane",
+      status: "auth" as const,
+      scope: "user" as const,
+    };
+    const { unmount } = render(
+      <ConnectorsCard
+        servers={[connector]}
+        onOpenMcpSettings={onOpenMcpSettings}
+      />,
+    );
+
+    const row = screen.getByTestId("connectors-row-0");
+    expect(row).toHaveAttribute("role", "button");
+    expect(row).toHaveAttribute("tabindex", "0");
+    // 无障碍名带上名字与状态：读屏用户不看那枚行尾的状态字也知道这台怎么了。
+    expect(row).toHaveAttribute("aria-label", "plane 待授权");
+
+    fireEvent.click(row);
+    expect(onOpenMcpSettings).toHaveBeenCalledTimes(1);
+    expect(onOpenMcpSettings).toHaveBeenCalledWith(connector);
+    unmount();
+
+    // 宿主没给入口时退回只读：不留一颗「点下去没有任何变化」的行。
+    render(<ConnectorsCard servers={[{ name: "plane", status: "auth" }]} />);
+    const staticRow = screen.getByTestId("connectors-row-0");
+    expect(staticRow).not.toHaveAttribute("role");
+    expect(staticRow).not.toHaveAttribute("tabindex");
+    fireEvent.click(staticRow);
+    expect(onOpenMcpSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it("回车与空格等价于点击，空格不再滚动整列", () => {
+    const onOpenMcpSettings = vi.fn();
+    render(
+      <ConnectorsCard
+        servers={[{ name: "gitlab", status: "failed" }]}
+        onOpenMcpSettings={onOpenMcpSettings}
+      />,
+    );
+
+    const row = screen.getByTestId("connectors-row-0");
+    // fireEvent 返回 false = 这次按键被 preventDefault 掉了。
+    expect(fireEvent.keyDown(row, { key: " " })).toBe(false);
+    expect(onOpenMcpSettings).toHaveBeenCalledTimes(1);
+    expect(fireEvent.keyDown(row, { key: "Enter" })).toBe(false);
+    expect(onOpenMcpSettings).toHaveBeenCalledTimes(2);
+  });
+
+  it("五种状态都可点：已连接 / 已停用 也是同一个落点", () => {
+    const onOpenMcpSettings = vi.fn();
+    render(
+      <ConnectorsCard
+        servers={[
+          { name: "context7", status: "connected" },
+          { name: "sentry", status: "connecting" },
+          { name: "plane", status: "auth" },
+          { name: "gitlab", status: "failed" },
+          { name: "old-jira", status: "disabled" },
+        ]}
+        onOpenMcpSettings={onOpenMcpSettings}
+        maxRows={5}
+      />,
+    );
+
+    for (let i = 0; i < 5; i += 1) {
+      fireEvent.click(screen.getByTestId(`connectors-row-${i}`));
+    }
+    expect(onOpenMcpSettings).toHaveBeenCalledTimes(5);
+  });
+
   it("正好 3 个时不出现折叠行", () => {
     render(<ConnectorsCard servers={SERVERS} />);
     expect(screen.queryByTestId("connectors-more")).toBeNull();
+  });
+});
+
+describe("连接器行的来源档", () => {
+  it("getMcpServers 的 scope 原样透传到行（设置页据此选 Tab）", () => {
+    const rows = sessionRailConnectors([
+      {
+        name: "plugin-tools",
+        config: { command: "echo" },
+        scope: "plugin",
+        status: "connected",
+        toolCount: 1,
+      },
+      {
+        name: "no-scope",
+        config: { command: "echo" },
+        status: "disconnected",
+      },
+    ]);
+
+    expect(rows).toEqual([
+      {
+        name: "plugin-tools",
+        status: "connected",
+        scope: "plugin",
+        toolCount: 1,
+      },
+      // 缺失就不带这个字段：回退到「项目级」是设置页的口径，卡里不自造一个。
+      { name: "no-scope", status: "disabled" },
+    ]);
   });
 });

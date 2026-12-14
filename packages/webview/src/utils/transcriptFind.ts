@@ -11,6 +11,7 @@
 //   （`components/FilePane.tsx`），这里抽出来给两处共用。
 
 import type { Message, MessageBlock } from "wave-agent-sdk/types";
+import { executedToolDescription } from "./toolCallLabel";
 
 export interface TranscriptFindOptions {
   caseSensitive: boolean;
@@ -97,9 +98,18 @@ const toolTexts = (
   block: Extract<MessageBlock, { type: "tool" }>,
 ): string[] => {
   const texts: string[] = [];
+  // 工具名在完整转录的工具行上恒可见（「工具名 + 参数摘要」），所以恒进可搜
+  // 文本；描述只可能在折叠卡卡头露出来（`utils/toolCallLabel` 的
+  // `DESCRIPTION_AS_HEAD_TOOLS`，且摘要为空时才轮到它 —— 摘要非空时卡头写的是
+  // 摘要），所以它按下面的条件单独补。
+  const described = executedToolDescription(block);
   if (block.name) texts.push(block.name);
   const summary = block.compactParams || block.parameters;
   if (summary) texts.push(summary);
+  // 摘要为空时卡头摆的就是归一成一行的那段描述（换行压成空格），而 `parameters`
+  // 里是字面的 `\n`：不把它也算成可搜文本，「屏幕上有、数据里没有」的这串字会
+  // 只有高亮、没有命中数。摘要非空时它已经在上面的 `summary` 里，不重复加。
+  if (described && described !== block.compactParams) texts.push(described);
   const result = block.result || block.shortResult;
   // 命令输出保留 ANSI 转义（spec core/bash-tools.md）：屏幕上的文本是剥掉序列
   // 之后的样子，拿带 `\x1b[…m` 的原文去匹配会让用户搜不到眼前看得见的字符。

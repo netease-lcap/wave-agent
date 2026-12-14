@@ -133,33 +133,16 @@ export class InitializationService {
       // Don't throw error to prevent app startup failure
     }
 
-    // Register the MCP servers and start dialing them here — but do not wait for
-    // any of them to come up. The server list has to be complete right after
-    // create (the `/mcp` panel and the settings page read it), and a first
-    // message must not be spent waiting on a server's bootstrap: 2026-11-23
-    // measured 12.75 s from Enter to request, all of it `uvx` starting one
-    // server, while the second turn of the same session took 12 ms. Where the
-    // waiting does live — a 5 s deadline on the turn path, connection continuing
-    // in the background past it, `alwaysLoad: true` as the only server that is
-    // actually waited for — is `AIManager.sendAIMessage` → `waitForTurnDials`
-    // (spec ecosystem/mcp.md「连接 MCP 服务器的时机与超时」). This trades part
-    // of #2758's memory saving (one live tree per active Agent, instead of none
-    // until first use) for that first-turn latency; the destruction-path fixes
-    // from that issue stay.
     try {
       const phaseStart = performance.now();
-      await mcpManager.initialize(workdir, true);
-      // No second `loadConfig()` here: `initialize(workdir, true)` awaits it
-      // before it starts dialing, so the list above is already complete. A
-      // second read would just repeat the same disk work on every create.
       if (lspManager instanceof LspManager) {
         await lspManager.initialize(workdir);
       }
       logger?.debug(
-        `Initialization Phase [MCP and LSP] took ${(performance.now() - phaseStart).toFixed(2)}ms`,
+        `Initialization Phase [LSP] took ${(performance.now() - phaseStart).toFixed(2)}ms`,
       );
     } catch (error) {
-      logger?.error("Failed to initialize MCP servers:", error);
+      logger?.error("Failed to initialize LSP server:", error);
       // Don't throw error to prevent app startup failure
     }
 
@@ -222,6 +205,45 @@ export class InitializationService {
       );
     } catch (error) {
       logger?.error("Failed to initialize hooks system:", error);
+      // Don't throw error to prevent app startup failure
+    }
+
+    // Register the MCP servers and start dialing them here — but do not wait for
+    // any of them to come up. The server list has to be complete right after
+    // create (the `/mcp` panel and the settings page read it), and a first
+    // message must not be spent waiting on a server's bootstrap: 2026-11-23
+    // measured 12.75 s from Enter to request, all of it `uvx` starting one
+    // server, while the second turn of the same session took 12 ms. Where the
+    // waiting does live — a 5 s deadline on the turn path, connection continuing
+    // in the background past it, `alwaysLoad: true` as the only server that is
+    // actually waited for — is `AIManager.sendAIMessage` → `waitForTurnDials`
+    // (spec ecosystem/mcp.md「连接 MCP 服务器的时机与超时」). This trades part
+    // of #2758's memory saving (one live tree per active Agent, instead of none
+    // until first use) for that first-turn latency; the destruction-path fixes
+    // from that issue stay.
+    //
+    // This sits *after* `loadMergedConfiguration` on purpose: `${VAR}` in a
+    // plugin / `.mcp.json` / `~/.wave/mcp.json` server config is resolved when a
+    // connection is established, so the first dial must run once settings.json
+    // `env` is in the session snapshot — otherwise it goes out with the
+    // placeholder still in it and the server answers 401 (the reason this
+    // ordering moved). Registration order no longer matters: `addServer` only
+    // stores the declared `rawConfig`.
+    //
+    // Its own try block, after the hooks/settings one above: a broken
+    // settings.json (caught there) must not cost the user the servers they
+    // configured by hand — MCP init has to be attempted either way.
+    try {
+      const phaseStart = performance.now();
+      await mcpManager.initialize(workdir, true);
+      // No second `loadConfig()` here: `initialize(workdir, true)` awaits it
+      // before it starts dialing, so the list above is already complete. A
+      // second read would just repeat the same disk work on every create.
+      logger?.debug(
+        `Initialization Phase [MCP] took ${(performance.now() - phaseStart).toFixed(2)}ms`,
+      );
+    } catch (error) {
+      logger?.error("Failed to initialize MCP servers:", error);
       // Don't throw error to prevent app startup failure
     }
 

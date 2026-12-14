@@ -18,6 +18,7 @@ import React from "react";
 import { Box, Text } from "ink";
 import { getLastLines } from "wave-agent-sdk";
 import type { WorkflowRun, WorkflowAgentState } from "wave-agent-sdk";
+import { formatTokens } from "../utils/formatTokens.js";
 import {
   WORKFLOW_SIZE_WARNING_AGENTS,
   WORKFLOW_SIZE_WARNING_TOKENS,
@@ -33,14 +34,6 @@ export const formatDuration = (ms: number): string => {
 
 export const formatTime = (timestamp: number): string => {
   return new Date(timestamp).toLocaleTimeString();
-};
-
-export const formatTokens = (tokens: number): string => {
-  if (tokens < 1000) return `${tokens}`;
-  // Millions matter here: a run crosses the 1.5M size threshold already showing
-  // "1500.0k", and the marker line names that threshold.
-  if (tokens < 1_000_000) return `${(tokens / 1000).toFixed(1)}k`;
-  return `${(tokens / 1_000_000).toFixed(1)}M`;
 };
 
 export const workflowStatusColor = (

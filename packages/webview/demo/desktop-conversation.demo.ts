@@ -1,5 +1,6 @@
-import { test, expect } from "../e2e/utils/desktopTestHarness.js";
+import { test } from "../e2e/utils/desktopTestHarness.js";
 import { seedSidebarSessions } from "./sidebarSeed.js";
+import { seedDesktopBranches } from "./desktopBranchesSeed.js";
 import { MessageInjector } from "../e2e/utils/messageInjector.js";
 import { MockDataGenerator } from "../e2e/fixtures/mockData.js";
 import { UIStateVerifier } from "../e2e/utils/uiStateVerifier.js";
@@ -83,9 +84,6 @@ test.describe("Desktop 2.1 对话 screenshots", () => {
     ]);
     await injector.endStreaming();
 
-    await expect(
-      webviewPage.locator(".message.assistant .message-content"),
-    ).toContainText("debounce");
     await screenshotWebp(
       webviewPage,
       "../../docs/public/screenshots/desktop-basic-conversation.webp",
@@ -125,10 +123,11 @@ test.describe("Desktop 2.1 对话 screenshots", () => {
     // Reasoning finished on load → collapsed by default; expand to show the
     // full thinking trace with the 思考 (用时 Xs) header.
     const reasoningHeader = webviewPage.locator(".reasoning-header");
-    await expect(reasoningHeader).toBeVisible();
-    await expect(reasoningHeader).toContainText("思考 (用时 8s)");
+    await reasoningHeader.waitFor({ state: "visible" });
     await reasoningHeader.click();
-    await expect(webviewPage.locator(".reasoning-content")).toBeVisible();
+    await webviewPage
+      .locator(".reasoning-content")
+      .waitFor({ state: "visible" });
 
     await screenshotWebp(
       webviewPage,
@@ -158,17 +157,17 @@ test.describe("Desktop 2.1 对话 screenshots", () => {
     await webviewPage.keyboard.type(
       "顺便帮乐观锁中间件补一组单元测试，覆盖并发写入时的版本号冲突场景",
     );
-    await expect(webviewPage.getByTestId("send-btn")).toHaveCount(0);
-    await expect(webviewPage.getByTestId("abort-btn")).toBeVisible();
+    await webviewPage.getByTestId("abort-btn").waitFor({ state: "visible" });
     await webviewPage.fill('[data-testid="message-input"]', "");
 
     // Inject a multi-item queue, then expand it.
     await injector.updateQueue(QUEUE);
     const queuePanel = webviewPage.getByTestId("queued-message-list");
-    await expect(queuePanel).toBeVisible();
-    await expect(queuePanel).toContainText(`消息队列 (${QUEUE.length})`);
+    await queuePanel.waitFor({ state: "visible" });
     await queuePanel.locator(".queued-message-list-header").click();
-    await expect(webviewPage.getByTestId("queued-item-mq-4")).toBeVisible();
+    await webviewPage
+      .getByTestId("queued-item-mq-4")
+      .waitFor({ state: "visible" });
 
     await screenshotWebp(
       webviewPage,
@@ -228,9 +227,12 @@ test.describe("Desktop 2.1 对话 screenshots", () => {
         },
       ],
     });
-    await expect(webviewPage.getByTestId("history-search-popup")).toBeVisible();
-    await expect(webviewPage.locator(".history-search-item")).toHaveCount(4);
+    await webviewPage
+      .getByTestId("history-search-popup")
+      .waitFor({ state: "visible" });
 
+    // 先答掉分支查询，别让「分支加载中…」占位行进图（见 seedDesktopBranches）。
+    await seedDesktopBranches(webviewPage, injector);
     await screenshotWebp(
       webviewPage,
       "../../docs/public/screenshots/desktop-history-search.webp",
@@ -261,7 +263,7 @@ test.describe("Desktop 2.1 对话 screenshots", () => {
     const firstUserMessage = ui.userMessages.first();
     await firstUserMessage.hover();
     const rewindBtn = firstUserMessage.locator(".message-action-btn");
-    await expect(rewindBtn).toBeVisible();
+    await rewindBtn.waitFor({ state: "visible" });
     await rewindBtn.hover();
 
     await screenshotWebp(

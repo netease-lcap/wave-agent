@@ -23,9 +23,23 @@ vi.mock("../src/services/remoteSettingsService.js", async (importOriginal) => {
     >();
   const getRemoteSettingsSync = () =>
     managedRemote.current as WaveConfiguration | null;
+  // 托管插件偏好：只替换「远端说了什么」这一步，归一（sanitize）与叠加
+  // （applyManagedPluginPreferences）仍走真实实现，四档语义才算被这条集成用例覆盖。
+  const getManagedPluginPreferences = () =>
+    actual.sanitizeManagedPluginPreferences(
+      (managedRemote.current as { pluginInstallPreferences?: unknown } | null)
+        ?.pluginInstallPreferences,
+    );
+  const getManagedEnabledPlugins = () =>
+    actual.sanitizeManagedEnabledPlugins(
+      (managedRemote.current as { enabledPlugins?: unknown } | null)
+        ?.enabledPlugins,
+    );
   return {
     ...actual,
     getRemoteSettingsSync,
+    getManagedPluginPreferences,
+    getManagedEnabledPlugins,
     // 配置链与插件加载读的是这个对象上的同名方法（spec enterprise
     // server-managed-config「托管配置下发插件市场与启用列表」）：初始化与后台
     // 抓取在测试里不需要真跑，读值统一由用例注入。
@@ -156,8 +170,9 @@ describe("Agent Plugin Loading Integration", () => {
       }
       return "";
     } as unknown as typeof fs.readFileSync);
+    // 托管层要求它启用（四档：required 压过本机 false）
     managedRemote.current = {
-      enabledPlugins: { "plugin-project@m1": true },
+      pluginInstallPreferences: { "plugin-project@m1": "required" },
     };
 
     const agent = await Agent.create({ workdir });
@@ -169,9 +184,9 @@ describe("Agent Plugin Loading Integration", () => {
     expect(pluginNames).not.toContain("none");
   });
 
-  it("keeps a managed false force-disabled even when the local chain enables it", async () => {
+  it("keeps a managed not_available force-disabled even when the local chain enables it", async () => {
     managedRemote.current = {
-      enabledPlugins: { "plugin-user@m1": false },
+      pluginInstallPreferences: { "plugin-user@m1": "not_available" },
     };
 
     const agent = await Agent.create({ workdir });
@@ -180,5 +195,20 @@ describe("Agent Plugin Loading Integration", () => {
     const pluginNames = agent["pluginManager"].getPlugins().map((p) => p.name);
     expect(pluginNames).not.toContain("user");
     expect(pluginNames).toContain("project");
+  });
+
+  it("still honours a boolean managed entry (the only shape older payloads have)", async () => {
+    // 兼容的关键路径：托管层只下发布尔（旧版本写的磁盘缓存、或管理员照抄本机
+    // settings.json）时，组织想启用的插件必须照样装起来——同一个键、同一个值域。
+    managedRemote.current = {
+      enabledPlugins: { "plugin-none@m1": true },
+    };
+
+    const agent = await Agent.create({ workdir });
+    activeAgent = agent;
+
+    const pluginNames = agent["pluginManager"].getPlugins().map((p) => p.name);
+    expect(pluginNames).toContain("none");
+    expect(pluginNames).toContain("user");
   });
 });

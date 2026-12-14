@@ -84,7 +84,7 @@ order: 22
 
 作为读工具结果的模型，我希望 PowerShell 分支与 Bash 用同一套退出码口径，并额外认识 `robocopy` 那种「非零也可能成功」的码段，以便不必为每个工具自建一张对照表，也不会把一次命令的失败当成一次没执行成的调用。
 
-**优先级原因**：与 Bash 同一条理由——`success` 只回答「这次调用执行成了吗」，退出码是答案的一部分而不是成败信号（`packages/agent-sdk/src/tools/shellExitCode.ts`，码段对齐 Claude Code 的 `rYi` / `sYi`）。Windows 侧的家族表命令名不同（`findstr` / `where` / `fc`），且 `robocopy` 的 0–7 都是某种程度的成功——照 `exitCode === 0` 一刀切会把它们全报成失败。
+**优先级原因**：与 Bash 同一条理由——`success` 只回答「这次调用执行成了吗」，退出码是答案的一部分而不是成败信号（`packages/agent-sdk/src/tools/shellExitCode.ts`，码段对齐 Claude Code 的家族表）。Windows 侧的家族表命令名不同（`findstr` / `where` / `fc`），且 `robocopy` 的 0–7 都是某种程度的成功——照 `exitCode === 0` 一刀切会把它们全报成失败。
 
 **独立测试**：`tests/tools/shellExitCode.test.ts` 的 `interpretPowerShellExit` 一组覆盖家族表与 `robocopy` 各码段；`powershellTool` 一组覆盖「非家族非零退出仍交完整 `data`」与「spawn 失败才是 `success: false`」。
 
@@ -285,12 +285,13 @@ order: 22
 6. **假设** 没有可用 shell，**当** 执行 helper 时，**则** 该失败必须被归为 `spawn_failed` 而不是让整条遥测链路抛出（`packages/agent-sdk/src/telemetry/headersHelper.ts:135-159`、`:211-217`）。
 7. **假设** 会话 shell 为 PowerShell，**当** 生成内置 Explore / Plan 子 agent 的提示词时，**则** 搜索指引必须改成 `Glob` / `Grep` 工具、只读命令白名单必须换成 PowerShell 版（`Get-ChildItem`、`git status`、`Select-Object -First/-Last` 等）、禁用清单换成 `New-Item` / `Remove-Item` / `Copy-Item` / `Move-Item`（`packages/agent-sdk/src/utils/subagentParser.ts:323`、`packages/agent-sdk/src/utils/shellPromptGuidance.ts:45-48`、`:52-92`、`:114-128`）。
 8. **假设** 会话没有 shell，**当** 生成子 agent 提示词时，**则** 必须明确写「本会话没有 shell 工具，请用文件与搜索工具」（`packages/agent-sdk/src/utils/shellPromptGuidance.ts:89-91`）。
+9. **假设** 核心工具收进了 REPL（`enableReplCoreTools` 默认开），**当** 生成内置 Explore / Plan / general-purpose / vision 子 agent 的提示词时，**则** 那些点名 `Read` / `Grep` / `Glob` / `Bash` 的行必须换成脚本写法（`await tools.Grep({ pattern })`、`await tools.Read({ file_path })`、`await tools.Bash({ command })`，并说明平铺调用会被拒）——子代理的 `tools[]` 里同样没有这七个工具（它们只在池里），提示词写着平铺调用就是在描述一个它没有的工具面，模型照着读会白跑一拍。只读命令白名单、禁用清单与「本会话没有 shell」那句不受池化影响，仍按会话 shell 判定（场景 7/8）。会话未池化时这些行保持平铺写法。
 
 ---
 
 ### 边界情况
 
-- **一次性切换提示**：本实现**没有**任何「本会话改用 PowerShell 执行」的一次性提示（既没有 CC 的 `no_bash_shell` 文案，也没有工具结果头部的一次性 `Note:`）。模型获知执行器的渠道只有两处：系统提示词的 `Shell:` 行（`packages/agent-sdk/src/prompts/index.ts:443-470`）与 PowerShell 工具自己的提示词/错误文本。bash 工具在无 shell 时的报错也只讲 Git Bash，不提 PowerShell 开关（`packages/agent-sdk/src/tools/bashTool.ts:275-278`）。
+- **一次性切换提示**：本实现**没有**任何「本会话改用 PowerShell 执行」的一次性提示（既没有 CC 的一次性切换文案，也没有工具结果头部的一次性 `Note:`）。模型获知执行器的渠道只有两处：系统提示词的 `Shell:` 行（`packages/agent-sdk/src/prompts/index.ts:443-470`）与 PowerShell 工具自己的提示词/错误文本。bash 工具在无 shell 时的报错也只讲 Git Bash，不提 PowerShell 开关（`packages/agent-sdk/src/tools/bashTool.ts:275-278`）。
 - **Git Bash 缺席不再降级到 cmd.exe**：hook、技能/命令注入、`otelHeadersHelper` 三条路径都已删除 cmd.exe 兜底，没有 shell 时一律抛错（`packages/agent-sdk/src/services/hook.ts:220-237`、`packages/agent-sdk/src/utils/markdownParser.ts:294-310`、`packages/agent-sdk/src/telemetry/headersHelper.ts:119-144`）。
 - **每次命令一个新进程**：`cd`（= `Set-Location`）、`$env:` 赋值、函数与 alias 都不跨调用保留；当前目录由 cwd 追踪单独维持（见「工作目录追踪」）。
 - **cwd 追踪是尽力而为**：临时目录不可写、cwd 文件读不到、路径已不存在，都不影响命令结果的成败（`packages/agent-sdk/src/tools/powershellTool/powershellTool.ts:61-65`、`:251-258`）。

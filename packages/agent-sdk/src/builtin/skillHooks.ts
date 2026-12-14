@@ -25,6 +25,26 @@ export interface SkillPromptContext {
    * 就把段落选好，所以地址提前进来；传地址而不传平台结论，判据留在消费侧。
    */
   gitRemoteUrl: string | null;
+  /**
+   * 本会话自己的 CLI —— 入口脚本、运行时、以及是不是 Electron 运行时。
+   *
+   * 桌面端与 IDE 插件把 CLI 打包在安装包里、用自带运行时执行
+   * （`process.execPath` + `~/.wave/cli/<端>/bin/wave-code.js`），客户机的
+   * `PATH` 上没有 `wave`；技能正文里写死的 `wave …` 在那些端上就是
+   * command not found。这三项只能从本进程取：模型看不到 `argv`，
+   * `ps -o args= -p $PPID` 这类反推在 PowerShell 会话里也不成立。
+   *
+   * 与 `gitRemoteUrl` 同一条规矩：这里给的是**事实**，「这份入口能不能照着
+   * 重执行」（例如 tsx 直跑的 `.ts` 源文件）由消费侧判断。
+   */
+  cli: {
+    /** `process.argv[1]`；拿不到时 `null`（消费侧不得据此拼命令）。 */
+    entry: string | null;
+    /** `process.execPath`：node / Electron / IDE 宿主自带的运行时。 */
+    runtime: string;
+    /** `process.versions.electron` 是否在——重执行它需要 `ELECTRON_RUN_AS_NODE=1`。 */
+    electron: boolean;
+  };
 }
 
 export interface BuiltinSkillHook {

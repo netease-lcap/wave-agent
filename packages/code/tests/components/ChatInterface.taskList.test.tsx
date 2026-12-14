@@ -77,6 +77,9 @@ describe("ChatInterface task list", () => {
       // 被问到，但补上这份 mock 免得将来有 band 的用例被一个 TypeError 打断。
       renderModPanel: vi.fn().mockResolvedValue({ tree: null }),
       renderModBand: vi.fn().mockResolvedValue([]),
+      // InputBox 每 300ms 节流问一次输入框那行提示；mock 里缺它会在定时器
+      // 触发时抛 renderModPromptHint is not a function。
+      renderModPromptHint: vi.fn().mockResolvedValue(""),
       handleModPanelEvent: vi.fn().mockResolvedValue(undefined),
       setModPaneView: vi.fn(),
       destroy: vi.fn(),

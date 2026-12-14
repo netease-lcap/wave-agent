@@ -98,6 +98,7 @@ test.describe("收起时的锚点补偿", () => {
       isStreaming: false,
       sessions: [],
       permissionMode: "default",
+      viewMode: "verbose",
     });
     await injector.updateMessages(buildMessages());
     await injector.endStreaming();

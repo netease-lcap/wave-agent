@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { renderChatApp, fireEvent, act, sendCommand } from "./test-utils";
+import { renderChatAppInTurn, fireEvent, act, sendCommand } from "./test-utils";
 import { ENTER_PLAN_MODE_TOOL_NAME } from "wave-agent-sdk/constants";
 
 describe("EnterPlanMode Confirmation Dialog", () => {
@@ -8,7 +8,7 @@ describe("EnterPlanMode Confirmation Dialog", () => {
   });
 
   it("should show EnterPlanMode confirmation with correct buttons", async () => {
-    renderChatApp();
+    renderChatAppInTurn();
 
     await act(async () => {
       sendCommand("showConfirmation", {
@@ -30,14 +30,21 @@ describe("EnterPlanMode Confirmation Dialog", () => {
     expect(applyBtn).toBeInTheDocument();
     expect(applyBtn).toHaveTextContent("批准并继续");
 
-    // Verify "不，现在开始实现" button exists
-    const rejectBtn = document.querySelector(".confirmation-btn-reject");
+    // Verify "不，现在开始实现" button exists。它与右上角那颗关闭键都是否决、走同一个
+    // handler，但计划卡上两者同时存在，所以各有自己的 testid —— 共用一个 id 会让按
+    // testid 定位的调用方（demo / e2e）在 strict mode 下命中两个元素。
+    const rejectBtn = document.querySelector(
+      '[data-testid="confirmation-reject"]',
+    );
     expect(rejectBtn).toBeInTheDocument();
     expect(rejectBtn).toHaveTextContent("不，现在开始实现");
+    expect(
+      document.querySelectorAll('[data-testid="confirmation-dismiss"]'),
+    ).toHaveLength(1);
   });
 
   it('should NOT show "批准并自动接受后续修改" button for EnterPlanMode', async () => {
-    renderChatApp();
+    renderChatAppInTurn();
 
     await act(async () => {
       sendCommand("showConfirmation", {
@@ -49,33 +56,13 @@ describe("EnterPlanMode Confirmation Dialog", () => {
       });
     });
 
-    // Verify auto-confirm button does NOT exist
-    expect(
-      document.querySelector(".confirmation-btn-auto"),
-    ).not.toBeInTheDocument();
-  });
-
-  it('should NOT show "提供反馈" button for EnterPlanMode', async () => {
-    renderChatApp();
-
-    await act(async () => {
-      sendCommand("showConfirmation", {
-        confirmationId: "test_enter_plan_mode",
-        toolName: ENTER_PLAN_MODE_TOOL_NAME,
-        confirmationType: "计划待确认",
-        toolInput: {},
-        hidePersistentOption: true,
-      });
-    });
-
-    // Verify feedback button does NOT exist
-    expect(
-      document.querySelector(".confirmation-btn-feedback"),
-    ).not.toBeInTheDocument();
+    // EnterPlanMode 没有任何「放宽」档 ⇒ 操作条上一颗 `.confirmation-btn-auto` 都没有
+    // （spec「确认操作面板按钮布局」场景 4）。
+    expect(document.querySelectorAll(".confirmation-btn-auto")).toHaveLength(0);
   });
 
   it("should send plan mode permission on approve", async () => {
-    const { vscode } = renderChatApp();
+    const { vscode } = renderChatAppInTurn();
     vscode.postMessage.mockClear();
 
     await act(async () => {
@@ -115,7 +102,7 @@ describe("EnterPlanMode Confirmation Dialog", () => {
   });
 
   it("should send deny message with correct text on reject button click", async () => {
-    const { vscode } = renderChatApp();
+    const { vscode } = renderChatAppInTurn();
     vscode.postMessage.mockClear();
 
     await act(async () => {
@@ -131,7 +118,9 @@ describe("EnterPlanMode Confirmation Dialog", () => {
     // Click "不，现在开始实现"
     await act(async () => {
       fireEvent.click(
-        document.querySelector(".confirmation-btn-reject") as HTMLElement,
+        document.querySelector(
+          '[data-testid="confirmation-reject"]',
+        ) as HTMLElement,
       );
     });
 
@@ -155,7 +144,7 @@ describe("EnterPlanMode Confirmation Dialog", () => {
   });
 
   it("should send deny message on Escape key", async () => {
-    const { vscode } = renderChatApp();
+    const { vscode } = renderChatAppInTurn();
     vscode.postMessage.mockClear();
 
     await act(async () => {
@@ -197,7 +186,7 @@ describe("EnterPlanMode Confirmation Dialog", () => {
   });
 
   it("should NOT show plan content preview for EnterPlanMode", async () => {
-    renderChatApp();
+    renderChatAppInTurn();
 
     await act(async () => {
       sendCommand("showConfirmation", {

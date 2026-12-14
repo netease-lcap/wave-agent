@@ -21,6 +21,7 @@ import type {
   SandboxConfiguration,
   Scope,
   MarketplaceConfig,
+  ManagedPluginPreferences,
 } from "../types/configuration.js";
 import {
   getAllConfigPaths,
@@ -50,6 +51,9 @@ import {
 import { ClientOptions } from "openai";
 import { parseCustomHeaders } from "../utils/stringUtils.js";
 import {
+  applyManagedPluginPreferences,
+  getManagedEnabledPlugins as readManagedEnabledPlugins,
+  getManagedPluginPreferences as readManagedPluginPreferences,
   getRemoteSettingsSync,
   mergeRemoteSettings,
 } from "./remoteSettingsService.js";
@@ -1350,46 +1354,6 @@ export class ConfigurationService {
   }
 
   /**
-   * Add an additional directory to the local settings.local.json
-   * `permissions.additionalDirectories`, so it persists across sessions.
-   */
-  async addAdditionalDirectory(
-    workdir: string,
-    directory: string,
-  ): Promise<void> {
-    const localConfigPath = path.join(workdir, ".wave", "settings.local.json");
-
-    // Ensure .wave directory exists
-    const waveDir = path.join(workdir, ".wave");
-    ensureWaveRuntimeFilesExcluded(workdir);
-    if (!existsSync(waveDir)) {
-      await fs.mkdir(waveDir, { recursive: true });
-    }
-
-    let config: WaveConfiguration = {};
-    if (existsSync(localConfigPath)) {
-      try {
-        const content = await fs.readFile(localConfigPath, "utf-8");
-        config = JSON.parse(content);
-      } catch {
-        // If file is corrupted, start with empty config
-      }
-    }
-
-    if (!config.permissions) {
-      config.permissions = {};
-    }
-    if (!config.permissions.additionalDirectories) {
-      config.permissions.additionalDirectories = [];
-    }
-
-    if (!config.permissions.additionalDirectories.includes(directory)) {
-      config.permissions.additionalDirectories.push(directory);
-      await atomicWriteFile(localConfigPath, JSON.stringify(config, null, 2));
-    }
-  }
-
-  /**
    * Update the enabled state of a plugin in the specified scope
    */
   async updateEnabledPlugin(
@@ -1698,26 +1662,42 @@ export class ConfigurationService {
   }
 
   /**
-   * Get merged enabled plugins from all scopes, with admin-managed (remote)
-   * entries taking precedence per key (spec enterprise server-managed-config
-   * 「托管配置下发插件市场与启用列表」场景 5). A managed `false` therefore
-   * force-disables a plugin no matter what the local files say.
+   * 实际生效的启用图（本地三层 + 托管层偏好叠加后的布尔值），加载器只认 true
+   * (spec enterprise server-managed-config「托管配置下发插件市场与启用列表」场景 5)。
+   *
+   * 托管层不比本地「高一层然后整层压过」，而是按四档偏好逐 key 叠加：`required` /
+   * `not_available` 钉死，`auto_install` 只提供默认值、用户显式停用过就让用户赢，
+   * `available` 不表态。叠加规则集中在 `applyManagedPluginPreferences` 一处。
    */
   getMergedEnabledPlugins(workdir: string): Record<string, boolean> {
     const mergedConfig = loadMergedWaveConfig(workdir);
-    return {
-      ...(mergedConfig?.enabledPlugins || {}),
-      ...(this.getManagedEnabledPlugins() || {}),
+    // 两条通道叠加，顺序不能反：托管层的布尔先按 key 覆盖（与本机同值域的老口径），
+    // 再由四档策略在它之上叠加（required / not_available 钉死）。反过来会让一条
+    // 「托管控了开关、但没给策略」的记录被策略表忽略掉。
+    const withManaged: Record<string, boolean> = {
+      ...(mergedConfig?.enabledPlugins ?? {}),
+      ...(this.getManagedEnabledPlugins() ?? {}),
     };
+    return applyManagedPluginPreferences(
+      withManaged,
+      this.getManagedPluginPreferences(),
+    );
   }
 
   /**
-   * Enabled-plugin entries declared by the remote (managed) settings. `null`
-   * means the managed layer declares none. Doubles as the authoritative
-   * "is this plugin managed by the organization" lookup (spec plugin A-024).
+   * 托管层对插件的四档偏好（`null` = 托管层没声明插件）。这是「这个插件由组织管
+   * 着吗」的唯一判据 (spec plugin A-024)：本机不落标记，管理员撤掉条目即刻恢复。
+   */
+  getManagedPluginPreferences(): ManagedPluginPreferences | null {
+    return readManagedPluginPreferences();
+  }
+
+  /**
+   * 托管层声明的插件开关（布尔，与本机层同值域；`null` = 托管层没声明任何插件）。
+   * 用来回答「组织提过这个插件吗」——提过就不给卸载（它会随登录被重新装回）。
    */
   getManagedEnabledPlugins(): Record<string, boolean> | null {
-    return getRemoteSettingsSync()?.enabledPlugins ?? null;
+    return readManagedEnabledPlugins();
   }
 
   /**

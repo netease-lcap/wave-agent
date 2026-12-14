@@ -90,7 +90,7 @@ Wave runs two independent OTLP pipelines: the **first-party** one (this machine'
 | \`OTEL_EXPORTER_OTLP_ENDPOINT\` | Enables your own OTLP exporter (metrics + logs) and names the collector. | - (off) |
 | \`OTEL_EXPORTER_OTLP_PROTOCOL\` | Exporter protocol, e.g. \`http/protobuf\`. | OTLP default |
 | \`OTEL_EXPORTER_OTLP_HEADERS\` | Static export headers as \`key=value\` pairs separated by commas. Use \`otelHeadersHelper\` instead when the credential rotates. | - |
-| \`OTEL_LOG_USER_PROMPTS\` | Include user prompt text in exported events. | \`false\` |
+| \`OTEL_LOG_USER_PROMPTS\` | Include user prompt text in exported events; when off, the field is reported as \`<REDACTED>\`. | \`false\` |
 | \`OTEL_LOG_TOOL_CONTENT\` | Include tool input/output content in exported events. | \`false\` |
 | \`OTEL_METRICS_INCLUDE_SESSION_ID\` | Add the session id to metric attributes. | \`true\` |
 | \`OTEL_METRICS_INCLUDE_RESOURCE_ATTRIBUTES\` | Add resource attributes to metrics. | \`true\` |
@@ -98,7 +98,7 @@ Wave runs two independent OTLP pipelines: the **first-party** one (this machine'
 | \`OTEL_METRICS_INCLUDE_ENTRYPOINT\` | Add the host entrypoint (cli / desktop / vscode …) attribute to metrics. | \`false\` |
 | \`OTEL_RESOURCE_ATTRIBUTES\` | Extra resource attributes (\`key=value\` pairs, comma separated); Wave's own values win on a conflict. | - |
 | \`OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE\` | Temporality for **your** exporter. It is left at the OTLP default (cumulative) so a collector that computes \`rate()\` / \`increase()\` keeps working; the first-party channel pins delta internally and ignores this. | OTLP default (cumulative) |
-| \`OTEL_HEADERS_DEBOUNCE_MS\` | How often \`otelHeadersHelper\` is re-run to pick up a rotated credential, in milliseconds. | \`1740000\` (29 min) |
+| \`OTEL_HEADERS_HELPER_DEBOUNCE_MS\` | How often \`otelHeadersHelper\` is re-run to pick up a rotated credential, in milliseconds. The pre-alignment name \`OTEL_HEADERS_DEBOUNCE_MS\` is still read as a fallback. | \`1740000\` (29 min) |
 | \`OTEL_SHUTDOWN_TIMEOUT_MS\` | How long a process waits for the exporters to flush on exit. | \`2000\` |
 
 For a rotating credential, use the top-level \`otelHeadersHelper\` key rather than putting headers in \`env\` — its stdout is a JSON object of headers, re-read on a refresh interval so nothing has to be written into config:
@@ -497,6 +497,8 @@ The \`.mcp.json\` file contains a list of MCP server configurations.
 - \`url\`: (For \`sse\`/\`http\`) The endpoint URL of a remote MCP server.
 - \`headers\`: (For \`sse\`/\`http\`) A record of HTTP headers to send with requests (e.g., \`{"Authorization": "Bearer token"}\`).
 - \`alwaysLoad\`: (Optional, default \`false\`) Wait for this server to finish connecting before the first message goes out. Without it a slow-starting server never delays a turn — see "Using MCP Tools" below.
+- \`disabled\`: (Optional, default \`false\`) Switch this server off for good. A disabled server is never dialed — not on session start, not by the reconnect pass, not by a manual connect — and brings no tools. \`/mcp disable <name>\` (or \`Disable\` in the panel) writes this key for you; \`/mcp enable <name>\` (\`Enable\`) deletes it again and dials once. Plugin-provided servers are read-only: their switch belongs to the plugin's own config.
+- \`oauth\`: (Optional, remote servers only) OAuth client settings — \`clientId\`, \`clientSecret\`, \`clientMetadataUrl\`, \`scopes\`, \`callbackPort\`. Leave it out unless the server needs a pre-registered client — see "Remote Servers That Need OAuth" below.
 
 ## Transport Types
 
@@ -566,6 +568,47 @@ For example, if you have a server named \`sqlite\` with a tool named \`query\`, 
 ## Permissions for MCP Tools
 
 By default, MCP tools require user permission before execution. When you grant permission, you can choose to "Allow always" for a specific tool. These persistent rules are stored in your \`settings.json\` under the \`permissions\` field.
+
+## Environment Variable Expansion
+
+\`\${VAR}\` and \`\${VAR:-default}\` inside \`command\`, \`args\`, \`env\` values, \`url\` and \`headers\` are expanded **at connection time**, from the session environment (settings.json \`env\` first, then the OS environment). A variable you add to settings.json while a session is running therefore applies from the next connection attempt — no restart needed.
+
+\`\${WAVE_PLUGIN_ROOT}\` / \`\${CLAUDE_PLUGIN_ROOT}\` are not part of this — they are substituted with the plugin directory when the server is spawned (see below).
+
+> A variable that resolves nowhere is **left in the config as the literal \`\${VAR}\`** and reported in a warning that names it, instead of being replaced with an empty string: an empty \`Authorization: Bearer \` header fails with a bare 401 that names nothing. Put such secrets in settings.json \`env\` or your OS environment.
+
+## Remote Servers That Need OAuth
+
+Many hosted MCP servers (Plane, Linear, Sentry, …) answer \`401\` until the user logs in. Point a server at such an endpoint and Wave walks the standard MCP authorization flow the first time that happens:
+
+1. discovers the authorization server (RFC 9728 protected-resource metadata, then \`oauth-authorization-server\` / \`openid-configuration\`),
+2. registers itself if needed (RFC 7591 dynamic registration — or the \`clientId\` / \`clientMetadataUrl\` you configured),
+3. hands the user an authorization URL (PKCE S256, \`resource\` = the server URL) to open in a browser,
+4. catches the callback on \`http://127.0.0.1:<random port>/callback\` and writes the tokens to \`~/.wave/mcp-oauth.json\` (mode \`0600\`),
+5. reconnects that server by itself.
+
+\`\`\`json
+{
+  "mcpServers": {
+    "plane": { "type": "http", "url": "https://mcp.plane.so/http/mcp" }
+  }
+}
+\`\`\`
+
+That is a **one-time** step per server. Tokens refresh silently afterwards and the file is read by every later session, so the same config needs nothing else.
+
+In the GUI a server in that state shows \`需要授权\` with a \`去授权\` button that opens the same URL. In a terminal the session's \`/mcp\` panel is the same entry: open a server, pick \`Authenticate\` (or \`Re-authenticate\`) from its menu and the browser opens with the authorization URL; inside that screen \`c\` copies the link and the always-on \`URL >\` line takes a pasted callback URL back; \`Clear authentication\` (in the menu, confirmed first) forgets the stored credentials. All of it works on a machine whose browser is elsewhere, since the URL can be copied out and the callback pasted back.
+
+If no loopback port can be opened (sandboxed host, port taken, or a policy that forbids listening on \`127.0.0.1\`), that is **this machine**, not the server: the server is shown as "this machine cannot finish the authorization" (not a red server error, and no 「去授权」 button), and the \`/mcp\` panel shows the same explanation instead of an authorization URL — there is no authorization to start. Fix the machine side instead: pin a port that can be listened on with \`oauth.callbackPort\`, or send a static credential via \`headers.Authorization\` (e.g. a pre-issued token) so the server never needs OAuth.
+
+\`oauth\` keys, all optional:
+
+- \`clientId\` / \`clientSecret\`: a client registered ahead of time; no registration request is made.
+- \`clientMetadataUrl\`: a URL-based client identity (SEP-991) the authorization server fetches instead of registering you.
+- \`scopes\`: space-separated scopes to request when the server suggests none.
+- \`callbackPort\`: pin the loopback port, for a client whose redirect URI is registered against a fixed one.
+
+Credentials never go in \`.mcp.json\` — that file is committed to git. Tokens live only in \`~/.wave/mcp-oauth.json\`, which is not shared and not synced. \`清除授权\` in the \`/mcp\` panel or the settings page deletes them locally, after trying the authorization server's revocation endpoint when it publishes one.
 
 ## Plugin MCP Servers
 
@@ -840,12 +883,12 @@ The Safe Zone is the set of paths where Wave may perform sensitive operations (e
 
 - The session's working directory.
 - Every entry of \`permissions.additionalDirectories\`. A leading \`~\` expands to your home directory and a relative path resolves against the working directory; the resolved paths are also listed in the system prompt so the agent knows they exist.
-- Directories granted for the current session only: \`wave --add-dir <path>\` at startup, \`/add-dir <path>\` mid-session, or the "Yes, and allow all edits in \`<dir>/\`" answer in an out-of-zone confirmation. None of these are written to a config file.
+- Directories granted for the current session only: the "Yes, and allow all edits in \`<dir>/\`" answer in an out-of-zone confirmation. It is not written to a config file — to keep a directory across sessions, add it to \`permissions.additionalDirectories\` instead.
 - While auto-memory is on: the auto-memory directory and the user memory file \`~/.wave/AGENTS.md\`, so the agent can maintain its own memory without prompting. These are permission grants only — they are not user-declared working directories, and a \`cd\` there is reset to the session's directory.
 
 Nothing else is inside it: \`.wave/\`, \`~/.wave/\` as a whole and the system temporary directory are ordinary paths that still need approval.
 
-You can extend the Safe Zone by adding \`additionalDirectories\` to your \`permissions\` configuration in \`settings.json\`.
+You can extend the Safe Zone by adding \`additionalDirectories\` to your \`permissions\` configuration in \`settings.json\`. This is the only persistent way to grant a directory — there is no slash command or startup flag for it. Entries take effect immediately (live reload), and the skills shipped under a listed directory (\`.wave/skills\`, \`.claude/skills\`, \`.agents/skills\`) load as project skills in the same session. If the user only needs a directory for right now, the out-of-zone confirmation's "Yes, and allow all edits in \`<dir>/\`" answer grants it for the current session without touching config.
 
 ## Permission Modes
 
@@ -1063,13 +1106,14 @@ Plugins installed from a marketplace (or added through the UI) are recorded in \
 \`\`\`json
 {
   "enabledPlugins": {
+    "code-review@internal": true,
     "review-plugin@my-plugins": true,
     "noisy-plugin@my-plugins": false
   }
 }
 \`\`\`
 
-The canonical key is \`plugin-name@marketplace-name\`; a plugin with no marketplace uses its plain name (and produces a format warning). The remote (managed) layer wins per key, so an organization can force a plugin off no matter what the local files say.
+The canonical key is \`plugin-name@marketplace-name\`; a plugin with no marketplace uses its plain name (and produces a format warning). The value is **always a boolean** — in your own files and in the managed layer alike (an organization pushes \`true\` / \`false\` through the same key, so a cached or hand-written body keeps working). Installation **policy** — force it on, hand it over pre-installed but switchable, merely offer it, or forbid it — rides a separate, managed-only key: \`pluginInstallPreferences\`, whose four-tier values are documented in MANAGED.md.
 
 \`enabledPlugins\` and \`marketplaces\` are read by the plugin subsystem, not by the settings live reload: a hand edit of these two keys takes effect when the plugins are next (re)loaded — a new session, \`Agent.reloadPlugins()\`, or an install/enable action in the marketplace UI. An organization push of either key is applied in place, without a restart.
 
@@ -1095,9 +1139,10 @@ Built-in plugins are not listed in \`~/.wave/plugins/installed_plugins.json\`, a
 
 Enabling it adds:
 
-- a \`SessionStart\` hook that injects the spec-first workflow guidance (update the spec before the code) into every session's context
-- the \`specify\` skill, which creates or updates spec files under \`docs/specs/\` (falling back to \`specs/\`)
-- an allow rule for \`Bash(node *spec-count.js*)\`, so the bundled spec validator runs without a permission prompt
+- a \`SessionStart\` hook that injects the spec-first **routing** guidance (which stage skill to load, and when) into every session's context — the stage rules themselves live in the skill bodies, close to the work they govern
+- the \`specify\` skill, which creates or updates spec files under \`docs/specs/\` (falling back to \`specs/\`) and hands off to the execution skill once the spec is confirmed
+- the \`execute\` skill, which asks once for an execution mode and runs the spec's acceptance scenarios to completion, closing with the whole-change review and the optional \`code-review\` pass
+- an allow rule for \`Bash(node *spec-count.mjs*)\`, so the bundled spec validator runs without a permission prompt
 
 **Enable it per project, not globally.** Its whole purpose is to gate work on that project's own spec directory, and the hook fires in *every* session the scope covers — so \`"sdd@builtin": true\` belongs in \`<workdir>/.wave/settings.json\` (or \`settings.local.json\`), not in \`~/.wave/settings.json\`. In a user-scope enable it would inject spec-first instructions into unrelated repositories that have no specs directory at all.
 
@@ -1470,7 +1515,7 @@ A command shipped by a plugin is namespaced (\`/my-plugin:review\`). \`\${WAVE_P
 `,
   "skills/settings/SKILL.md": `---
 name: settings
-description: Use this when the user wants to view, update, or learn how to configure Wave — settings.json, hooks, env vars, permissions, MCP servers, memory, skills, subagents, slash commands, plugins, marketplaces, sandbox, telemetry, model / completion toggles.
+description: Use this when the user wants to view, update, or learn how to configure Wave — settings.json, hooks, env vars, permissions, MCP servers, memory, skills, subagents, slash commands, plugins, marketplaces, sandbox, telemetry, model / completion toggles, or the managed / organization-pushed config an enterprise admin pushes to its members.
 ---
 
 # Wave Settings Skill
@@ -1488,7 +1533,7 @@ Changes to \`settings.json\` take effect immediately without restarting Wave: ho
 Two kinds of keys are the exception and say so where they are documented: \`cleanupPeriodDays\` is read once at startup, and \`enabledPlugins\` / \`marketplaces\` are re-read by the plugin subsystem rather than by this watch.
 
 Wave looks for \`settings.json\` in three scopes, with one server-managed layer on top:
-1.  **Remote (managed)**: settings pushed by the organization from the server. Only the keys it declares win over local files; the settings page shows them locked, marked "managed by your organization".
+1.  **Remote (managed)**: settings pushed by the organization from the server — a platform body plus, in SaaS, the enterprise's own body, merged server-side into one. Only the keys it declares win over local files; the settings page shows them locked, marked "managed by your organization". See [MANAGED.md](\${WAVE_SKILL_DIR}/MANAGED.md) for what may go in, how the two bodies merge, and why list-shaped keys are add-only.
 2.  **User Scope**: Global settings for all projects. Located at \`~/.wave/settings.json\`.
 3.  **Project Scope**: Settings specific to the current project. Located at \`.wave/settings.json\` in your project root.
 4.  **Local Scope**: Local overrides for the current project (not committed to git). Located at \`.wave/settings.local.json\`.
@@ -1583,15 +1628,15 @@ To write a mod — the \`$\` surface, the event set, element types and limits �
 - \`enableArtifact\`: Enable the Artifact tools — \`Artifact\` (publish local \`.html\`/\`.md\` files as shareable, default-private web pages; read/list them; manage their assets) and \`ArtifactComments\` (read and answer the review comments people leave on a published page; deferred, so it reaches the model through the on-demand pool rather than the flat tool list) — and makes WebFetch read artifact URLs through its own channel. Defaults to \`true\` for a signed-in account and \`false\` when nobody is signed in (every Artifact request carries the SSO token); set \`true\` to register the tools even without an account, or \`false\` to turn them off. Toggling it hot-reloads the tool registry, and signing in/out re-evaluates it too.
 - \`enableWebSearch\`: Whether the \`WebSearch\` tool is registered. Default \`false\` — private deployments ship without web search and they are the many, so the opt-in side is the default; set \`true\` to turn it on for a workspace (or a whole deployment, from the server). A managed value wins over local files, and a deployment whose search endpoint answers \`404\` keeps the tool hidden even when this is \`true\`.
 - \`enableRepl\`: Whether the REPL tool is registered — one long-lived JavaScript context the model uses to orchestrate the tools that are not declared directly to it. Default \`true\`; setting \`false\` declares the pooled tools flat again (the old key \`enableExec\` is still accepted, locally and from the server). The user-facing name of this tool is **REPL**; 「Code Mode」 is only the concept name that the settings row pairs with it; the tool name itself, permission rules and \`--tools\` keep using \`REPL\`. There is no settings-page switch for it.
-- \`enableReplCoreTools\`: Whether \`Read\` / \`Glob\` / \`Grep\` / \`Bash\` / \`PowerShell\` / \`Write\` / \`Edit\` are pooled into REPL (the Code Mode tool) too, instead of being declared directly to the model. Default \`false\`; it has no effect when \`enableRepl\` is \`false\`. This is the one switch the settings page exposes, under the title 「核心工具收进 REPL（Code Mode）」 — so when someone asks how to turn it on without editing files, that page is the answer.
+- \`enableReplCoreTools\`: Whether \`Read\` / \`Glob\` / \`Grep\` / \`Bash\` / \`PowerShell\` / \`Write\` / \`Edit\` are pooled into REPL (the Code Mode tool) too, instead of being declared directly to the model. Default \`true\`; it has no effect when \`enableRepl\` is \`false\`. This is the one switch the settings page exposes, under the title 「核心工具收进 REPL（Code Mode）」 — so when someone asks how to turn it on without editing files, that page is the answer.
 - \`enableKnowledgeBase\`: Whether the three enterprise knowledge-base tools (\`kb_search\` / \`kb_get_doc\` / \`kb_suggest\`) are registered. Default \`false\` — they widen what every conversation can pull into context. A managed value wins over local files.
 - \`env.WAVE_ENABLE_TASK_TOOLS\`: The four task-list tools (\`TaskCreate\` / \`TaskGet\` / \`TaskUpdate\` / \`TaskList\`) are **not** registered by default — the definitions, their on-demand discovery and the task reminder cost context every turn. Set \`"1"\` (or \`"true"\`) in the \`env\` block to bring them back; \`"0"\`/\`"false"\` reads the same as unset. An \`env\` value wins over the process environment, and toggling it hot-reloads the tool registry. Disabling them also removes the "use the task tools" system-prompt line and the task reminder. \`TaskStop\`, the \`/tasks\` background-task panel and any tasks already on disk are unaffected.
 - \`enableRemoteControl\`: Whether this machine may serve its sessions to a paired phone over the relay (default \`true\`). Serving still needs an explicit \`wave remote-control on\` or GUI action, so exposure stays opt-in.
 - \`completionEnabled\` / \`completionModel\`: Inline code completion on/off (default on) and the model it uses (defaults to the fast model). Escape hatch: \`env.WAVE_COMPLETION_MODEL\`.
 - \`nextEditEnabled\`: Next-edit suggestion (default \`false\` — it rewrites code you already wrote, so it is opt-in).
 - \`leanPrompt\`: Send the condensed prompt set (default \`true\`). Text only — the tool set, parameter schemas and permission decisions are unchanged; set \`false\` to send the full prompt and full tool descriptions.
-- \`viewMode\`: Which shape the transcript opens in. \`"default"\` is the full transcript; \`"focus"\` keeps every assistant paragraph on screen and folds the process between them into one line each. Default \`"default"\`; \`"verbose"\` is only accepted so a settings file written for Claude Code still loads, and it reads as non-focus. The settings page exposes it as the 「聚焦视图」 switch on every end. This key is the \`persistent default only\` — \`/focus [on|off]\` switches the current session on top of it and writes nothing.
-- \`prefersReducedMotion\`: Set \`true\` to stop the CLI's status-row motion (default \`false\`). The \`✻\` keeps still instead of cycling through its frames, and the live activity line (\`● Running Bash…\`) loses the highlight that sweeps across it — the mark instead blinks a solid \`●\` on a two-second cycle. It only affects the terminal: the webview follows the operating system's "reduce motion" setting through CSS and ignores this key. Same key name as Claude Code's setting.
+- \`viewMode\`: Which shape the transcript opens in. \`"focus"\` (the default) keeps every assistant paragraph on screen and folds the process between them into one line each; \`"verbose"\` shows the full transcript. Unset follows \`"focus"\`, and any value other than those two — including the retired spelling \`"default"\` — reads as unset. The settings page exposes it as the 「聚焦视图」 switch on every end (on out of the box; turning it off writes \`"verbose"\`). This key is the \`persistent default only\` — \`/focus [on|off]\` switches the current session on top of it and writes nothing.
+- \`prefersReducedMotion\`: Set \`true\` to stop the CLI's status-row motion (default \`false\`). The \`✻\` keeps still instead of cycling through its frames, and the live activity line (\`● Bash\`) loses the highlight that sweeps across it — the mark instead blinks a solid \`●\` on a two-second cycle. It only affects the terminal: the webview follows the operating system's "reduce motion" setting through CSS and ignores this key. Same key name as Claude Code's setting.
 - \`cleanupPeriodDays\`: Retention in days for **both** session transcripts and stale temporary worktrees (default \`30\`; \`0\` disables cleanup). Read once per process at startup, so it is the one key here that live reload does not revisit. Auto-memory directories are never deleted, and if the settings file has validation errors while this key is set, cleanup is skipped entirely rather than guessed from a half-read config. On the worktree side only the throwaway ones wave creates for a subagent's \`isolation: worktree\` are eligible (name prefix \`sa-\`, which user-chosen names may not use) — a worktree you asked for by name, or one with uncommitted/unpushed work, is never touched.
 - \`nonDeferrableBuiltins\`: Built-in tool names that must stay declared instead of being loaded on demand (the "do not defer" override).
 
@@ -1613,7 +1658,11 @@ The top-level \`sandbox\` key runs Bash commands inside an OS-level sandbox (fil
 
 \`DISABLE_TELEMETRY\` stops every reporting pipeline; \`OTEL_EXPORTER_OTLP_*\` points Wave at your own collector; the top-level \`otelHeadersHelper\` supplies a rotating credential. See the Telemetry section of [ENV.md](\${WAVE_SKILL_DIR}/ENV.md).
 
-### 14. Other Settings
+### 14. Managed Configuration (organization-pushed)
+
+Settings an enterprise admin maintains in the enterprise console: the keys that may go in, how the platform body and the enterprise body merge, why \`permissions\` / \`hooks\` are add-only once pushed, and how to produce a body a human can paste into the console. See [MANAGED.md](\${WAVE_SKILL_DIR}/MANAGED.md).
+
+### 15. Other Settings
 - \`language\`: Preferred language for agent communication, injected verbatim into the system prompt. The settings page offers \`zh-CN\` / \`en-US\`; the default is \`zh-CN\`.
 - \`model\` / \`fastModel\` / \`completionModel\`: Model scalars, each winning over its \`WAVE_*\` environment variable.
 - \`autoMemoryEnabled\`: Enable or disable auto-memory (default: \`true\`).
@@ -1642,6 +1691,8 @@ You can ask me to:
 - "How do I sandbox Bash commands?"
 - "How do I turn off telemetry?"
 - "How do I enable inline completion?"
+- "How do I push a config to everyone in my enterprise?"
+- "How do I write a managed config for the console?"
 
 I will guide you through the process and ensure your configuration is valid.
 `,
@@ -1834,5 +1885,100 @@ After loading, \`\${WAVE_PLUGIN_ROOT}\` is replaced with \`/path/to/my-plugin/\`
 - **Focused Expertise**: Define subagents with clear, specific roles (e.g., "Testing Expert", "Refactoring Specialist").
 - **Detailed System Prompts**: Provide clear instructions and guidelines in the system prompt to ensure consistent behavior.
 - **Tool Selection**: Only provide the tools that are necessary for the subagent's role.
+`,
+  "skills/settings/MANAGED.md": `# Managed (Organization-Pushed) Configuration
+
+A session's configuration is not only what the files say. A **managed layer** is pushed from the server and merged on top of every local scope; this page covers what may go in it, how it merges, and what a member cannot undo from \`settings.json\`.
+
+## Two sources, one body
+
+- **Platform (global)** — maintained by whoever operates the deployment; every enterprise receives it.
+- **Enterprise layer** — in SaaS deployments, maintained by the enterprise admin in the enterprise console (「配置下发」), and reaching only that enterprise's members. A private deployment has no second layer: its console page edits the platform body itself.
+
+The client never sees two layers: the server merges them and the session receives **one body**, so every rule below applies to the result, not to a layer.
+
+## What can be pushed
+
+Every key \`settings.json\` accepts, in the same shape: \`env\`, \`models\`, \`permissions\`, \`hooks\`, \`enabledPlugins\` (booleans, exactly like a member's own file), \`marketplaces\`, the feature toggles (\`enableArtifact\`, \`enableWebSearch\`, \`enableRepl\`, …), \`model\` / \`fastModel\`, \`language\`, \`sandbox\`, \`otelHeadersHelper\` — plus one key **only the managed layer has**: \`pluginInstallPreferences\` (installation policy, four tiers — see the plugin section below).
+
+Two things the layer does not give you:
+
+- **Models are still filtered by the operator's catalog.** A model that is disabled, or outside the enterprise's visibility scope, is dropped before delivery; a model with an alias arrives under that alias, and \`model\` / \`env.WAVE_MODEL\` are rewritten with it. A body cannot widen what an enterprise is allowed to bill.
+- **Unknown keys are stored and ignored.** The console validates "valid JSON, top-level object" and nothing else, so a typo saves fine and silently does nothing.
+
+## How the layers merge
+
+The same rules as "managed vs. your own file":
+
+| Key shape | Result |
+| :--- | :--- |
+| scalars (\`model\`, \`language\`, toggles) | enterprise overwrites platform; the managed layer overwrites every local scope |
+| maps (\`env\`, \`marketplaces\`) | merged per key, the higher layer wins a collision |
+| \`enabledPlugins\` | merged per key like any other map — **booleans**, the same shape a member's file uses |
+| \`pluginInstallPreferences\` (managed only) | merged per key; four-tier values, see the plugin section below |
+| lists (\`permissions.allow\` / \`deny\` / \`ask\` / \`additionalDirectories\`, \`hooks\` per event) | **concatenated and deduplicated** — never replaced |
+
+## What a member cannot do locally
+
+- A managed scalar cannot be overridden from \`settings.json\`. The settings page shows it locked, marked "managed by your organization".
+- A managed plugin cannot be uninstalled — it would come back on the next sign-in. Its **switch** is pinned by whichever channel names it: a plain \`enabledPlugins\` entry (the old shape) pins it to that value (greyed out, exactly as before), and \`"required"\` pins it on. Only \`"auto_install"\` leaves the switch to the member.
+- A managed list entry cannot be removed locally — lists concatenate. **The same holds one level up**: an enterprise admin who rewrites \`permissions.deny\` cannot delete an entry the platform pushed; the result is both lists joined. Managed lists are add-only in both directions, so never promise a user that an entry can be taken out.
+- The project scope can never set \`otelHeadersHelper\` — only the user file and the managed layer may name a command that runs on this machine.
+
+## Plugin push: two channels
+
+\`enabledPlugins\` stays a **boolean map in the managed layer too** — same key, same values as a member's own file, so a body written for an older client, a cached body, or a snippet copied from a local \`settings.json\` all keep working:
+
+- \`"x@mkt": true\` — the organization pins the switch on (auto-installed and enabled; a member's \`false\` loses, and the row's button is greyed out);
+- \`"x@mkt": false\` — the organization pins it off (it does not load).
+
+Installation **policy** — who may install it, who may turn it off, whether it shows up at all — is a separate, managed-only key, \`pluginInstallPreferences\`. Same key shape \`<plugin>@<marketplace>\`, four-tier values:
+
+| Value | Auto-installed | Member can turn it off | Member can uninstall |
+| :--- | :--- | :--- | :--- |
+| \`"required"\` | yes | **no** — the button is greyed out with "managed by your organization" | no |
+| \`"auto_install"\` | yes | **yes** — for "the company installed it, I don't want it" | no |
+| \`"available"\` | no | yes | yes — it is only marked as offered, not pushed |
+| \`"not_available"\` | no | — | — — it does not load and does not appear in the marketplace list |
+
+Rules an admin should know before choosing:
+
+- **\`"auto_install"\` is the normal choice** for "everyone should have this". It arrives installed and enabled, and a member who turns it off stays off (the local file wins over that default).
+- **\`"required"\` is the only value that pins the switch.** Use it for a plugin the organization is accountable for (audit, security). A member sees the row, sees the greyed button, and cannot override it.
+- **A managed plugin is never uninstallable** (named in either channel): it would come back on the next sign-in. \`"auto_install"\` is exactly the "turn it off but keep my books straight" path — a plain \`enabledPlugins\` entry cannot be used for that, it pins the switch.
+- **A boolean entry pins the switch; only a policy can leave it free.** \`enabledPlugins\` keeps the meaning it always had — \`"x@mkt": true\` = on and not switchable, \`"x@mkt": false\` = off and not switchable. To hand the switch to the member, write \`"auto_install"\` in \`pluginInstallPreferences\` and drop the boolean entry.
+- **Never put the four-tier strings into \`enabledPlugins\`.** A client older than this key validates that map as booleans and would discard the **whole** managed body (\`env\`, \`models\`, \`permissions\`, hooks and all) — put the policy in \`pluginInstallPreferences\`, which older clients simply ignore.
+- **A value this session does not recognise is dropped with a warning** (a non-boolean in \`enabledPlugins\` likewise) and the rest of the managed body still applies — one typo no longer discards \`env\` / \`models\`.
+
+## Writing a body for the console
+
+A session has no write access to the managed layer. What you can do is produce the JSON for a human to paste into the enterprise console:
+
+1. Look the keys up first — [ENV.md](\${WAVE_SKILL_DIR}/ENV.md), [PERMISSIONS.md](\${WAVE_SKILL_DIR}/PERMISSIONS.md), [HOOKS.md](\${WAVE_SKILL_DIR}/HOOKS.md), [MODELS.md](\${WAVE_SKILL_DIR}/MODELS.md), [PLUGINS.md](\${WAVE_SKILL_DIR}/PLUGINS.md). Never guess a key name.
+2. Output one top-level JSON object, in the shape \`settings.json\` uses.
+3. For each key, say whether a member's own \`settings.json\` can override it (the table above).
+4. Say when it lands: within the polling window (up to an hour), or immediately on the member's next sign-in / restart.
+
+\`\`\`json
+{
+  "model": "gemini-3-flash",
+  "env": { "WAVE_FAST_MODEL": "gemini-2.5-flash" },
+  "permissions": { "deny": ["WebFetch"] },
+  "enabledPlugins": { "code-review@internal": true },
+  "pluginInstallPreferences": { "code-review@internal": "auto_install" }
+}
+\`\`\`
+
+## Failure and staleness
+
+- Endpoint unreachable: the cached copy is used; with no cache the session runs on local settings alone — a broken endpoint never blocks startup.
+- Nothing configured (no platform body and no enterprise body): the cache is cleared and local settings apply.
+- Signing out clears the layer; signing back in re-fetches it.
+
+## Things not to tell a user
+
+- Not "change it in your \`settings.json\`" — for a managed scalar that is false.
+- Not "you can drop the platform's deny rule" — managed lists are add-only.
+- Not "it takes effect right away" — the poll is up to an hour unless they sign in again.
 `,
 };

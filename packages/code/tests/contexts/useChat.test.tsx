@@ -37,7 +37,7 @@ const hostNotice = vi.hoisted(() => ({
 // `settings.json` 的持久默认：只在这里变。`/focus` 是会话级覆盖，换会话后要回到
 // 它（bug：复位挂在 `/resume` 上，`/clear` 就把开关带进了新会话）。
 const preferences = vi.hoisted(() => ({
-  viewMode: "default" as "focus" | "default",
+  viewMode: "verbose" as "focus" | "verbose",
 }));
 
 // Mock wave-agent-sdk
@@ -156,7 +156,6 @@ describe("ChatProvider", () => {
     getContextWindow: vi.fn(() => 128000),
     getWorkflowRuns: vi.fn(() => []),
     getAdditionalDirectories: vi.fn(() => [] as string[]),
-    addAdditionalDirectory: vi.fn(),
     renameSession: vi.fn(),
   };
 
@@ -164,7 +163,7 @@ describe("ChatProvider", () => {
     vi.useFakeTimers();
     vi.clearAllMocks();
     hostNotice.subscribers.length = 0;
-    preferences.viewMode = "default";
+    preferences.viewMode = "verbose";
     // 权限档位是会被改的状态：`setPermissionMode` 之后 `getPermissionMode` 就该
     // 读到新值（与真 agent 一致）。`clearAllMocks` 只清调用记录、不清实现，所以
     // 每个用例都换一对新 mock，别把上一轮的状态带进来。
@@ -3105,180 +3104,6 @@ describe("ChatProvider", () => {
 
     await vi.waitFor(() => {
       expect(lastValue?.queuedMessages).toHaveLength(0);
-    });
-  });
-
-  describe("/add-dir", () => {
-    const lastAssistantText = (val?: ChatContextType): string => {
-      const msgs = val?.messages ?? [];
-      const last = msgs[msgs.length - 1];
-      const block = last?.blocks.find((b) => b.type === "text");
-      return (block as { content?: string } | undefined)?.content ?? "";
-    };
-
-    it("bare command shows usage and current additional directories", async () => {
-      vi.mocked(mockAgent.getAdditionalDirectories).mockReturnValue([
-        "/opt/shared",
-      ]);
-      let lastValue: ChatContextType | undefined;
-      const onHookValue = (val: ChatContextType) => {
-        lastValue = val;
-      };
-
-      renderWithProvider(onHookValue);
-
-      await vi.waitFor(() => {
-        expect(lastValue).toBeDefined();
-      });
-
-      await lastValue!.addDir();
-
-      await vi.waitFor(() => {
-        const content = lastAssistantText(lastValue);
-        expect(content).toContain("Usage: /add-dir <path> [--remember]");
-        expect(content).toContain("Additional working directories:");
-        expect(content).toContain("  - /opt/shared");
-      });
-      expect(mockAgent.getAdditionalDirectories).toHaveBeenCalled();
-      expect(mockAgent.addAdditionalDirectory).not.toHaveBeenCalled();
-    });
-
-    it("adds a directory session-level without persistence by default", async () => {
-      mockAgent.addAdditionalDirectory.mockResolvedValue({
-        resultType: "success",
-        absolutePath: "/opt/config",
-      });
-      let lastValue: ChatContextType | undefined;
-      const onHookValue = (val: ChatContextType) => {
-        lastValue = val;
-      };
-
-      renderWithProvider(onHookValue);
-
-      await vi.waitFor(() => {
-        expect(lastValue).toBeDefined();
-      });
-
-      await lastValue!.addDir("./config");
-
-      expect(mockAgent.addAdditionalDirectory).toHaveBeenCalledWith(
-        "./config",
-        {
-          remember: false,
-        },
-      );
-      await vi.waitFor(() => {
-        const content = lastAssistantText(lastValue);
-        expect(content).toContain("Added /opt/config to the session Safe Zone");
-        expect(content).not.toContain("remembered");
-      });
-    });
-
-    it("persists the directory when --remember is passed", async () => {
-      mockAgent.addAdditionalDirectory.mockResolvedValue({
-        resultType: "success",
-        absolutePath: "/opt/config",
-      });
-      let lastValue: ChatContextType | undefined;
-      const onHookValue = (val: ChatContextType) => {
-        lastValue = val;
-      };
-
-      renderWithProvider(onHookValue);
-
-      await vi.waitFor(() => {
-        expect(lastValue).toBeDefined();
-      });
-
-      await lastValue!.addDir("./config --remember");
-
-      expect(mockAgent.addAdditionalDirectory).toHaveBeenCalledWith(
-        "./config",
-        {
-          remember: true,
-        },
-      );
-      await vi.waitFor(() => {
-        expect(lastAssistantText(lastValue)).toContain(" (remembered)");
-      });
-    });
-
-    it("tells the user when the path does not exist", async () => {
-      mockAgent.addAdditionalDirectory.mockResolvedValue({
-        resultType: "pathNotFound",
-        directoryPath: "/opt/missing",
-        absolutePath: "/opt/missing",
-      });
-      let lastValue: ChatContextType | undefined;
-      const onHookValue = (val: ChatContextType) => {
-        lastValue = val;
-      };
-
-      renderWithProvider(onHookValue);
-
-      await vi.waitFor(() => {
-        expect(lastValue).toBeDefined();
-      });
-
-      await lastValue!.addDir("/opt/missing --remember");
-
-      await vi.waitFor(() => {
-        expect(lastAssistantText(lastValue)).toContain(
-          "Path /opt/missing was not found.",
-        );
-      });
-    });
-
-    it("points at the parent directory when the path is a file", async () => {
-      mockAgent.addAdditionalDirectory.mockResolvedValue({
-        resultType: "notADirectory",
-        directoryPath: "/opt/config.json",
-        absolutePath: "/opt/config.json",
-      });
-      let lastValue: ChatContextType | undefined;
-      const onHookValue = (val: ChatContextType) => {
-        lastValue = val;
-      };
-
-      renderWithProvider(onHookValue);
-
-      await vi.waitFor(() => {
-        expect(lastValue).toBeDefined();
-      });
-
-      await lastValue!.addDir("/opt/config.json");
-
-      await vi.waitFor(() => {
-        expect(lastAssistantText(lastValue)).toContain(
-          "Did you mean to add the parent directory /opt?",
-        );
-      });
-    });
-
-    it("reports a directory that is already reachable", async () => {
-      mockAgent.addAdditionalDirectory.mockResolvedValue({
-        resultType: "alreadyInWorkingDirectory",
-        directoryPath: "/repo/src",
-        workingDir: "/repo",
-      });
-      let lastValue: ChatContextType | undefined;
-      const onHookValue = (val: ChatContextType) => {
-        lastValue = val;
-      };
-
-      renderWithProvider(onHookValue);
-
-      await vi.waitFor(() => {
-        expect(lastValue).toBeDefined();
-      });
-
-      await lastValue!.addDir("/repo/src");
-
-      await vi.waitFor(() => {
-        expect(lastAssistantText(lastValue)).toContain(
-          "is already accessible within the working directory /repo.",
-        );
-      });
     });
   });
 

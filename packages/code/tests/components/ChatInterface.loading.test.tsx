@@ -64,6 +64,9 @@ describe("ChatInterface Loading State", () => {
     renderModBand: vi.fn().mockResolvedValue([]),
     sendModPanelEvent: vi.fn(),
     reportModPaneView: vi.fn(),
+    // InputBox 每 300ms 节流问一次输入框那行提示；mock 里缺它会在定时器触发时
+    // 抛 renderModPromptHint is not a function（整套跑得慢时必现）。
+    renderModPromptHint: vi.fn().mockResolvedValue(""),
   } as unknown as ChatContextType;
 
   const mockInputManager = {
@@ -78,7 +81,16 @@ describe("ChatInterface Loading State", () => {
     vi.mocked(useChat).mockReturnValue({
       ...mockChatContext,
       isLoading: true,
-      latestTotalTokens: 1234,
+      // 行尾那枚 tokens 数的是「这一轮已经流出多少」（spec ui/focus-view.md
+      // 场景 3），从消息里派生，不再读 latestTotalTokens。
+      messages: [
+        {
+          id: "a1",
+          role: "assistant",
+          blocks: [{ type: "text", content: "你好", stage: "streaming" }],
+          timestamp: "2026-01-01T00:00:01.000Z",
+        },
+      ],
     } as unknown as ChatContextType);
     vi.mocked(useInputManager).mockReturnValue(
       mockInputManager as unknown as ReturnType<typeof useInputManager>,
@@ -91,7 +103,133 @@ describe("ChatInterface Loading State", () => {
     const output = lastFrame();
 
     expect(output).toMatch(
-      new RegExp(`${MARK} Working \\| 1,234 tokens \\| Esc to abort`),
+      new RegExp(`${MARK} Working \\| 2 tokens \\| Esc to abort`),
+    );
+  });
+
+  it("keeps counting across the requests of one turn", () => {
+    // 一轮里模型会被请求多次：调完工具是一次新请求、新开一条 assistant 消息，
+    // 中途还会插进 isMeta 的注入行。这枚数字是**本轮**累计 —— 第二次响应接着
+    // 涨，不归零（2026-12-07 用户报「改成实时增长之后总是过一会儿就清零」）。
+    vi.mocked(useChat).mockReturnValue({
+      ...mockChatContext,
+      isLoading: true,
+      messages: [
+        {
+          id: "u1",
+          role: "user",
+          blocks: [{ type: "text", content: "跑一下测试" }],
+          timestamp: "2026-01-01T00:00:00.000Z",
+        },
+        {
+          id: "a1",
+          role: "assistant",
+          blocks: [
+            { type: "text", content: "先跑一遍", stage: "end" },
+            {
+              type: "tool",
+              name: "Bash",
+              compactParams: "Bash pnpm test",
+              stage: "end",
+              result: "all green",
+            },
+          ],
+          timestamp: "2026-01-01T00:00:01.000Z",
+        },
+        {
+          id: "m1",
+          role: "user",
+          isMeta: true,
+          blocks: [{ type: "text", content: "记忆注入" }],
+          timestamp: "2026-01-01T00:00:02.000Z",
+        },
+        {
+          id: "a2",
+          role: "assistant",
+          blocks: [{ type: "text", content: "然后再看", stage: "streaming" }],
+          timestamp: "2026-01-01T00:00:03.000Z",
+        },
+      ],
+    } as unknown as ChatContextType);
+    vi.mocked(useInputManager).mockReturnValue(
+      mockInputManager as unknown as ReturnType<typeof useInputManager>,
+    );
+    vi.mocked(useTasks).mockReturnValue(
+      [] as unknown as ReturnType<typeof useTasks>,
+    );
+
+    const { lastFrame } = render(<ChatInterface />);
+    const output = lastFrame();
+
+    // 4（第一次响应）+ 4（工具跑完后的第二次响应）；工具结果与注入行不算。
+    expect(output).toMatch(
+      new RegExp(`${MARK} Working \\| 8 tokens \\| Esc to abort`),
+    );
+  });
+
+  it("restarts the count after a background notification woke a new turn", () => {
+    // 主 agent 收尾时子代理完成的通知把它唤醒：这是**新的一轮**（spec
+    // core/background-task-notification.md 场景 9），数字从 0 重新涨。通知行
+    // 本身也是 isMeta，与轮中注入的记忆 / 技能列表同形 —— 唯一的区别是 SDK 给
+    // 它打了 `startsTurn`（轮末 drain 会在同一次循环里再跑一轮，isLoading 全程
+    // 都是 true，没有边沿可看）。所以整段 loading 一直为 true，切段只认这个标。
+    const beforeWake = [
+      {
+        id: "u1",
+        role: "user",
+        blocks: [{ type: "text", content: "跑一下测试" }],
+        timestamp: "2026-01-01T00:00:00.000Z",
+      },
+      {
+        id: "a1",
+        role: "assistant",
+        blocks: [{ type: "text", content: "先跑一遍", stage: "end" }],
+        timestamp: "2026-01-01T00:00:01.000Z",
+      },
+    ];
+    vi.mocked(useInputManager).mockReturnValue(
+      mockInputManager as unknown as ReturnType<typeof useInputManager>,
+    );
+    vi.mocked(useTasks).mockReturnValue(
+      [] as unknown as ReturnType<typeof useTasks>,
+    );
+
+    vi.mocked(useChat).mockReturnValue({
+      ...mockChatContext,
+      isLoading: true,
+      messages: beforeWake,
+    } as unknown as ChatContextType);
+    const view = render(<ChatInterface />);
+    expect(view.lastFrame()).toMatch(
+      new RegExp(`${MARK} Working \\| 4 tokens \\| Esc to abort`),
+    );
+
+    // 被通知唤醒：通知行（startsTurn）+ 唤醒后新的响应。数字只算唤醒之后的 2。
+    // 注意 loading 一直是 true —— 场景 9 就是这条路径，没有下降沿。
+    vi.mocked(useChat).mockReturnValue({
+      ...mockChatContext,
+      isLoading: true,
+      messages: [
+        ...beforeWake,
+        {
+          id: "n1",
+          role: "user",
+          isMeta: true,
+          startsTurn: true,
+          blocks: [],
+          timestamp: "2026-01-01T00:00:20.000Z",
+        },
+        {
+          id: "a2",
+          role: "assistant",
+          blocks: [{ type: "text", content: "醒了", stage: "streaming" }],
+          timestamp: "2026-01-01T00:10:00.000Z",
+        },
+      ],
+    } as unknown as ChatContextType);
+    view.rerender(<ChatInterface />);
+    expect(view.lastFrame()).toMatch(
+      new RegExp(`${MARK} Working \\| 2 tokens \\| Esc to abort`),
     );
   });
 
@@ -152,7 +290,7 @@ describe("ChatInterface Loading State", () => {
     expect(output).toMatch(new RegExp(`${MARK} Command is running\\.\\.\\.`));
   });
 
-  it("names the running call in the state line in focus view", () => {
+  it("names the running call in the state line in focus view", async () => {
     const messages = [
       {
         id: "u1",
@@ -181,7 +319,6 @@ describe("ChatInterface Loading State", () => {
       messages,
       focusView: true,
       isLoading: true,
-      latestTotalTokens: 1234,
     } as unknown as ChatContextType);
     vi.mocked(useInputManager).mockReturnValue(
       mockInputManager as unknown as ReturnType<typeof useInputManager>,
@@ -192,19 +329,20 @@ describe("ChatInterface Loading State", () => {
 
     const view = render(<ChatInterface />);
     const running = view.lastFrame() ?? "";
-    // Focus view: what the turn is doing is a row in the message list, without
-    // a mark of its own. The state line below carries the constant label `Working` plus the
-    // tokens and the abort hint, so neither of those moves while the turn runs.
-    expect(running).toContain("● Running Bash…");
+    // Focus view: what the segment is about is a row in the message list,
+    // without a mark of its own. The state line below carries the constant
+    // label `Working` plus the tokens and the abort hint, so neither of those
+    // moves while the turn runs.
+    expect(running).toContain("● Bash");
     expect(running).not.toMatch(new RegExp(`${MARK} Running`));
     expect(running).toMatch(
-      new RegExp(`${MARK} Working \\| 1,234 tokens \\| Esc to abort`),
+      new RegExp(`${MARK} Working \\| 4 tokens \\| Esc to abort`),
     );
     expect(running.split("Working").length - 1).toBe(1);
 
-    // The call is done and the model is reasoning again: the list's row stays,
-    // it only changes what it says — and the tokens/abort row below does not
-    // move at all.
+    // The call is done and the model is reasoning again: the list's row keeps
+    // naming that call instead of falling back (spec ui/focus-view.md 场景 2,
+    // 2026-12-15) — and the tokens/abort row below does not move at all.
     vi.mocked(useChat).mockReturnValue({
       ...mockChatContext,
       messages: [
@@ -218,15 +356,21 @@ describe("ChatInterface Loading State", () => {
       ],
       focusView: true,
       isLoading: true,
-      latestTotalTokens: 1234,
     } as unknown as ChatContextType);
     view.rerender(<ChatInterface />);
+    // 只有正文落屏封了这一段，这行才会回落到兜底那句；工具跑完不算
+    // （spec ui/focus-view.md 场景 2，2026-12-15）。
+    await vi.waitFor(
+      () => {
+        expect(view.lastFrame() ?? "").not.toContain("Thinking");
+      },
+      { timeout: 3000 },
+    );
     const thinking = view.lastFrame() ?? "";
-    expect(thinking).toContain("● Thinking…");
-    expect(thinking).not.toMatch(new RegExp(`${MARK} Thinking`));
-    expect(thinking).not.toContain("Running");
+    expect(thinking).toContain("● Bash");
+    expect(thinking).not.toMatch(new RegExp(`${MARK} Bash`));
     expect(thinking).toMatch(
-      new RegExp(`${MARK} Working \\| 1,234 tokens \\| Esc to abort`),
+      new RegExp(`${MARK} Working \\| 3 tokens \\| Esc to abort`),
     );
 
     // An automatic compaction in between: the compaction takes the state row

@@ -201,8 +201,8 @@ export function findingLocation(finding: ReportedFinding): string {
 }
 
 /**
- * 点「应用修复」时发给模型的那条消息（与 `undoTurnChangesPrompt` 同一机制：
- * 不新增宿主能力，把清单序列化成一条普通消息，让模型自己改）。
+ * 点「应用修复」时发给模型的那条消息（不新增宿主能力：把清单序列化成一条普通
+ * 消息，让模型自己改）。
  */
 export function applyFindingsPrompt(
   findings: readonly ReportedFinding[],

@@ -181,6 +181,7 @@ export class BrowserWindow {
 type PowerListener = () => void;
 const powerListeners = new Map<string, Set<PowerListener>>();
 let systemIdleState: "active" | "idle" | "locked" | "unknown" = "active";
+let onBatteryPower = false;
 export const powerMonitor = {
   on: vi.fn((event: string, cb: PowerListener) => {
     const set = powerListeners.get(event) ?? new Set<PowerListener>();
@@ -192,6 +193,7 @@ export const powerMonitor = {
   }),
   getSystemIdleState: vi.fn(() => systemIdleState),
   getSystemIdleTime: vi.fn(() => 0),
+  isOnBatteryPower: vi.fn(() => onBatteryPower),
   /** Test helper: fire a power event (`suspend` / `resume` / …). */
   __emit(event: string): void {
     for (const cb of [...(powerListeners.get(event) ?? [])]) cb();
@@ -200,11 +202,42 @@ export const powerMonitor = {
   __setIdleState(state: typeof systemIdleState): void {
     systemIdleState = state;
   },
+  /** Test helper: what `isOnBatteryPower` reports next. */
+  __setOnBattery(v: boolean): void {
+    onBatteryPower = v;
+  },
   __reset(): void {
     powerListeners.clear();
     systemIdleState = "active";
+    onBatteryPower = false;
     vi.mocked(this.on).mockClear();
     vi.mocked(this.off).mockClear();
+  },
+};
+
+/**
+ * powerSaveBlocker mock: `start`/`stop` back the keep-awake service (spec
+ * desktop-keep-awake). Ids count up like the real API, and `__active()` lets a
+ * test assert a block really was released instead of trusting the log line.
+ */
+let nextPowerSaveBlockerId = 0;
+const activePowerSaveBlockers = new Set<number>();
+export const powerSaveBlocker = {
+  start: vi.fn(() => {
+    nextPowerSaveBlockerId += 1;
+    activePowerSaveBlockers.add(nextPowerSaveBlockerId);
+    return nextPowerSaveBlockerId;
+  }),
+  stop: vi.fn((id: number) => activePowerSaveBlockers.delete(id)),
+  isStarted: vi.fn((id: number) => activePowerSaveBlockers.has(id)),
+  /** Test helper: the blocker ids still preventing suspension. */
+  __active(): number[] {
+    return [...activePowerSaveBlockers];
+  },
+  __reset(): void {
+    activePowerSaveBlockers.clear();
+    vi.mocked(this.start).mockClear();
+    vi.mocked(this.stop).mockClear();
   },
 };
 

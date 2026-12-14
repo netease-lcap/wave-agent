@@ -1,4 +1,5 @@
 import { execFileAsyncHidden } from "../utils/execFileHidden.js";
+import { createGitMissingError } from "../utils/gitInstallHint.js";
 
 export class GitService {
   private getTimeout(): number {
@@ -38,9 +39,9 @@ export class GitService {
       );
     }
     if (!(await this.isGitAvailable())) {
-      throw new Error(
-        "Git is not installed or not found in PATH. Please install Git to use Git/GitHub marketplaces.",
-      );
+      // Same sentence every other git surface uses, including the install step
+      // and "restart the app" (spec ecosystem/plugin.md 场景 1/2).
+      throw createGitMissingError();
     }
 
     let url = urlOrRepo;
@@ -78,9 +79,9 @@ export class GitService {
       );
     }
     if (!(await this.isGitAvailable())) {
-      throw new Error(
-        "Git is not installed or not found in PATH. Please install Git to use Git/GitHub marketplaces.",
-      );
+      // Same sentence every other git surface uses, including the install step
+      // and "restart the app" (spec ecosystem/plugin.md 场景 1/2).
+      throw createGitMissingError();
     }
     try {
       await execFileAsyncHidden(
@@ -106,9 +107,9 @@ export class GitService {
       );
     }
     if (!(await this.isGitAvailable())) {
-      throw new Error(
-        "Git is not installed or not found in PATH. Please install Git to use Git/GitHub marketplaces.",
-      );
+      // Same sentence every other git surface uses, including the install step
+      // and "restart the app" (spec ecosystem/plugin.md 场景 1/2).
+      throw createGitMissingError();
     }
     try {
       await execFileAsyncHidden("git", ["-C", targetPath, "pull"], {

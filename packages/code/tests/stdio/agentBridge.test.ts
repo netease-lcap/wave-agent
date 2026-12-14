@@ -21,6 +21,7 @@ import {
   normalizeEntrypoint,
   getAutoCompactThreshold,
   execFileAsyncHidden,
+  isGitMissingError,
   readRecentWorkdirs,
   rememberRecentWorkdir,
   forgetRecentWorkdir,
@@ -168,10 +169,9 @@ function createMockAgent(overrides: Record<string, unknown> = {}) {
     compact: vi.fn().mockResolvedValue(undefined),
     getPermissionMode: vi.fn().mockReturnValue("default"),
     setPermissionMode: vi.fn(),
-    // 本会话的附加目录（CLI 的 `/add-dir`）：环境卡读它、并让用户从卡上加一条。
-    // 桥只负责把这两个方法递出去 —— 去重与「会话级生效」都在 SDK 里。
+    // 本会话的附加目录（权限闸门的授权依据读它）：桥只负责把方法递出去 ——
+    // 去重与「哪些目录算数」都在 SDK 里。
     getAdditionalDirectories: vi.fn().mockReturnValue([]),
-    addAdditionalDirectory: vi.fn().mockResolvedValue(undefined),
     getMcpServers: vi.fn().mockReturnValue([]),
     connectMcpServer: vi.fn().mockResolvedValue(true),
     disconnectMcpServer: vi.fn().mockResolvedValue(true),
@@ -1382,6 +1382,43 @@ test("abortMessage forwards the queue options a host sends", async () => {
   });
 });
 
+// 中断 = 这一轮作废，挂在它身上的待审批也一起作废（spec ui/confirm-ui.md 边界
+// 「中断本轮之后那张卡会残留吗」）。只从表里删是不够的：`toolManager.execute`
+// 正 await 那个 promise，没人答就等于这次工具调用永远停在「跑着」，而回合的
+// 收尾（上下文落盘、turn 结束、队列续跑）全排在它后面。答案按「用户中止」给
+// （deny + 那句取消文案），与点掉卡片同一语义。
+test("abortMessage answers the turn's pending permission", async () => {
+  const { bridge, notifications } = createBridge();
+  const mockAgent = createMockAgent();
+  vi.mocked(Agent.create).mockResolvedValue(mockAgent);
+
+  const result = await bridge.handleRequest("initialize", {});
+  const sessionId = (result as { sessionId: string }).sessionId;
+  const canUseTool = vi.mocked(Agent.create).mock.calls[0][0].canUseTool!;
+  const permissionPromise = canUseTool({
+    toolName: "Bash",
+    permissionMode: "default",
+    toolInput: { command: "pnpm install" },
+  });
+
+  await vi.waitFor(() => {
+    expect(notifications.some((n) => n.method === "permissionRequest")).toBe(
+      true,
+    );
+  });
+
+  await bridge.handleRequest("abortMessage", {}, sessionId);
+
+  await expect(permissionPromise).resolves.toEqual({
+    behavior: "deny",
+    message: "Operation cancelled by user",
+  });
+  // 撤卡走的是「别处答完」那条广播，远控页 / 桌面端据此把卡收掉。
+  expect(
+    notifications.filter((n) => n.method === "permissionResolved"),
+  ).toHaveLength(1);
+});
+
 test("clearMessages calls agent.clearMessages", async () => {
   const { bridge } = createBridge();
   const mockAgent = createMockAgent();
@@ -1880,43 +1917,6 @@ test("getAdditionalDirectories returns the session list", async () => {
   );
 
   expect(r).toEqual({ directories });
-});
-
-test("addAdditionalDirectory adds to the session and answers with the new list", async () => {
-  const { bridge } = createBridge();
-  const mockAgent = createMockAgent({
-    getAdditionalDirectories: vi.fn().mockReturnValue(["/work/shared"]),
-  });
-  vi.mocked(Agent.create).mockResolvedValue(mockAgent);
-
-  const result = await bridge.handleRequest("initialize", {});
-  const sessionId = (result as { sessionId: string }).sessionId;
-  const r = await bridge.handleRequest(
-    "addAdditionalDirectory",
-    { directory: "/work/shared" },
-    sessionId,
-  );
-
-  // 加进会话 = 交给 SDK 那个方法（安全区 / 系统提示词 / 子代理继承都由它负责），
-  // 回包是**加完之后**的整份列表 —— 界面照它画，不再自己问一次。
-  expect(mockAgent.addAdditionalDirectory).toHaveBeenCalledWith("/work/shared");
-  expect(r).toEqual({ directories: ["/work/shared"] });
-});
-
-test("addAdditionalDirectory without a directory is rejected", async () => {
-  const { bridge } = createBridge();
-  vi.mocked(Agent.create).mockResolvedValue(createMockAgent());
-
-  const result = await bridge.handleRequest("initialize", {});
-  const sessionId = (result as { sessionId: string }).sessionId;
-
-  await expect(
-    bridge.handleRequest(
-      "addAdditionalDirectory",
-      { directory: "" },
-      sessionId,
-    ),
-  ).rejects.toThrow("directory is required");
 });
 
 test("getMcpServers returns server list", async () => {
@@ -3609,7 +3609,8 @@ test("listPlugins fills in the fields a sparse plugin entry omits", async () => 
     plugins: Array<Record<string, unknown>>;
   };
 
-  // mergedEnabled 里没有该插件的 false 记录 → 视为启用（与配置合并语义一致）
+  // mergedEnabled 里没有这个插件的记录 → 与加载器同源的口径就是「没启用」
+  // （spec ecosystem/plugin A-019：加载器只在值为 true 时装载，列表不能更宽松）
   expect(result.plugins[0]).toEqual({
     id: "my-plugin@official",
     name: "my-plugin",
@@ -3618,8 +3619,10 @@ test("listPlugins fills in the fields a sparse plugin entry omits", async () => 
     installed: false,
     version: undefined,
     latestVersion: undefined,
-    enabled: true,
+    enabled: false,
     scope: undefined,
+    managed: undefined,
+    locked: undefined,
   });
 });
 
@@ -4061,6 +4064,103 @@ test("initialize with an unknown restoreSessionId creates a new agent", async ()
     permissionMode: "default",
     latestTotalTokens: 100,
   });
+});
+
+// ── branchSession: 按 mode 分两档 ────────────────────────────────
+
+test("branchSession without a mode detaches: the new conversation goes live and the original keeps running", async () => {
+  const { bridge } = createBridge();
+  const original = createMockAgent({
+    branchSession: vi.fn(async () => ({
+      sessionId: "forked-1",
+      title: "Forked",
+    })),
+  });
+  const forked = createMockAgent({ sessionId: "forked-1" });
+  vi.mocked(Agent.create).mockImplementation(async (options) =>
+    options?.restoreSessionId === "forked-1" ? forked : original,
+  );
+
+  const init = (await bridge.handleRequest("initialize", {
+    workdir: "/test/workdir",
+  })) as { sessionId: string };
+
+  const created = await bridge.handleRequest(
+    "branchSession",
+    { upToMessageId: "a2" },
+    init.sessionId,
+  );
+
+  expect(created).toEqual({ sessionId: "forked-1", title: "Forked" });
+  // 桌面端 / daemon 是多槽位宿主：默认 detach，把「停不停」交回 SDK 的
+  // 「复制但不切换」那一档（spec ui/message-actions.md 故事 3 场景 8）。
+  expect(vi.mocked(original.branchSession)).toHaveBeenCalledWith(undefined, {
+    upToMessageId: "a2",
+    mode: "detach",
+  });
+  // 原 entry 一字不动：还在途的那一轮照旧跑完。
+  expect(original.abortMessage).not.toHaveBeenCalled();
+  expect(original.destroy).not.toHaveBeenCalled();
+
+  // 派生会话被挂成注册表里的一等公民（按 id 重挂一条已有会话），桌面端
+  // 随后带同一个 id 进来会命中它，不会重复创建。
+  expect(vi.mocked(Agent.create)).toHaveBeenCalledTimes(2);
+  expect(vi.mocked(Agent.create).mock.calls[1][0].restoreSessionId).toBe(
+    "forked-1",
+  );
+  await bridge.handleRequest("abortMessage", {}, "forked-1");
+  expect(forked.abortMessage).toHaveBeenCalled();
+  expect(original.abortMessage).not.toHaveBeenCalled();
+});
+
+test("branchSession with mode interrupt leaves the switch to the SDK (single-slot hosts)", async () => {
+  const { bridge } = createBridge();
+  const original = createMockAgent({
+    branchSession: vi.fn(async () => ({
+      sessionId: "forked-2",
+      title: "Forked",
+    })),
+  });
+  vi.mocked(Agent.create).mockResolvedValue(original);
+
+  const init = (await bridge.handleRequest("initialize", {
+    workdir: "/test/workdir",
+  })) as { sessionId: string };
+
+  const created = await bridge.handleRequest(
+    "branchSession",
+    { upToMessageId: "a2", mode: "interrupt" },
+    init.sessionId,
+  );
+
+  expect(created).toEqual({ sessionId: "forked-2", title: "Forked" });
+  expect(vi.mocked(original.branchSession)).toHaveBeenCalledWith(undefined, {
+    upToMessageId: "a2",
+    mode: "interrupt",
+  });
+  // 单槽位宿主由 SDK 自己「先中断再切」：桥不再为它另开一个 agent。
+  expect(vi.mocked(Agent.create)).toHaveBeenCalledTimes(1);
+});
+
+test("branchSession passes the SDK's null straight through (empty conversation)", async () => {
+  const { bridge } = createBridge();
+  const original = createMockAgent({
+    branchSession: vi.fn(async () => null),
+  });
+  vi.mocked(Agent.create).mockResolvedValue(original);
+
+  const init = (await bridge.handleRequest("initialize", {
+    workdir: "/test/workdir",
+  })) as { sessionId: string };
+
+  const created = await bridge.handleRequest(
+    "branchSession",
+    { upToMessageId: "a2" },
+    init.sessionId,
+  );
+
+  expect(created).toBeNull();
+  expect(vi.mocked(Agent.create)).toHaveBeenCalledTimes(1);
 });
 
 test("initialize from-disk re-attach recovers the creation workdir from the transcript header", async () => {
@@ -5113,6 +5213,41 @@ test("listGitBranches throws when not a git repo", async () => {
   await expect(
     bridge.handleRequest("listGitBranches", { workdir: "/not-a-repo" }),
   ).rejects.toThrow("Not a git repository");
+});
+
+test("listGitBranches answers git-unavailable instead of throwing when git is missing", async () => {
+  const { bridge } = createBridge();
+  // This file automocks the whole SDK (`vi.mock("wave-agent-sdk")`), which turns
+  // every exported function into a bare `vi.fn()` — including the predicate the
+  // bridge branches on. Take the real pair from the actual module so the test
+  // exercises the production wiring rather than a stub of it.
+  const actualSdk =
+    await vi.importActual<typeof import("wave-agent-sdk")>("wave-agent-sdk");
+  vi.mocked(isGitMissingError).mockImplementation(actualSdk.isGitMissingError);
+
+  // 宿主把「git 根本没起来」与「这个目录不是仓库」分开答：前者让控件留在原位但
+  // 不可操作并说明原因，后者整行隐藏（spec desktop/desktop-sessions.md 场景 4）。
+  vi.mocked(execFileAsyncHidden).mockRejectedValue(
+    actualSdk.createGitMissingError("linux"),
+  );
+
+  const result = (await bridge.handleRequest("listGitBranches", {
+    workdir: "/repo",
+  })) as {
+    branches: string[];
+    current: string | null;
+    reason?: string;
+    platform?: string;
+  };
+
+  expect(result).toEqual({
+    branches: [],
+    current: null,
+    reason: "git-unavailable",
+    // 真正跑 git 的是这个进程，所以装法按它的系统说（桌面 pane 可能连的是远端
+    // 主机，窗口那台机器的系统不一定是缺 git 的那台）。
+    platform: process.platform,
+  });
 });
 
 test("listGitBranches returns null current on detached HEAD", async () => {

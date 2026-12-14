@@ -83,7 +83,7 @@ class WaveSettingsFileEditor(
         holder.registerSettingsEditor(this)
         bridge.onMessage = { msg -> handler.handle(msg) }
         // JCEF loads the page asynchronously, so a settingsState posted right after openFile is
-        // dropped. Re-deliver the workdir on every main-frame load end so the 个性化 view always
+        // dropped. Re-deliver the workdir on every main-frame load end so the 记忆 view always
         // knows which project it targets (mirrors VSCE's guaranteed postSettingsMessage delivery).
         browser.jbCefClient.addLoadHandler(object : CefLoadHandlerAdapter() {
             override fun onLoadEnd(b: CefBrowser, frame: CefFrame, httpStatusCode: Int) {
@@ -103,7 +103,7 @@ class WaveSettingsFileEditor(
         }
     }
 
-    /** Stores and pushes the settings 个性化 workdir + optional nav (re-delivered on load end). */
+    /** Stores and pushes the settings 记忆 workdir + optional nav (re-delivered on load end). */
     fun pushWorkdir(workdir: String, nav: String? = null) {
         lastWorkdir = workdir
         if (nav != null) lastNav = nav

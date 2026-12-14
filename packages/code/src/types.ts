@@ -5,8 +5,6 @@ export interface BaseAppProps {
   bypassPermissions?: boolean;
   permissionMode?: PermissionMode;
   pluginDirs?: string[];
-  /** Additional directories to add to the session Safe Zone (from --add-dir). */
-  additionalDirectories?: string[];
   /**
    * 本次会话要加载的技能来源（--skills-sources）。值域只有 user / project 两档：
    * builtin 恒加载，plugin 由 --plugin-dir 控制（与 Claude Code 的边界一致）。

@@ -33,7 +33,7 @@
  *
  * **`Edit` / `Write` / `REPL` 不需要剥**：我方 `EditResultData`（`edit.ts`
  * 文件头）本来就没有 CC 的 `oldString` / `newString` / `originalFile`，正文只剩
- * 改动行数与路径。`structuredPatch` 是**有意保留**的那一份：工具块、改动条与
+ * 改动行数与路径。`structuredPatch` 是**有意保留**的那一份：工具块与
  * 差异面板都靠它显示「这一次到底改了什么」，而 git 看不到工作区外的文件。它只是
  * 变化行的窗口（每段默认 3 行上下文），不是整份文件 —— CC 的 Edit 同样只清
  * `content` + `originalFile`、保留 patch；它的 REPL 只删 `seen`、正文保留。

@@ -262,6 +262,10 @@ describe("AIManager mid-turn notification injection (background-task-notificatio
     );
     expect(notificationMessages).toHaveLength(1);
     expect(notificationMessages[0]?.isMeta).toBe(true);
+    // 轮中 drain 的这批通知不算新的一段：界面按整轮累计，不重新起算。
+    expect(messageManager.addNotificationMessage).not.toHaveBeenCalledWith(
+      expect.objectContaining({ startsTurn: true }),
+    );
     expect(queue.hasNotifications()).toBe(false);
   });
 
@@ -292,6 +296,33 @@ describe("AIManager mid-turn notification injection (background-task-notificatio
     expect(queue.hasNotifications()).toBe(false);
   });
 
+  it("轮末注入的那批通知带 startsTurn：段起点只能随消息流下发", async () => {
+    const { aiManager, queue, messageManager } = buildHarness();
+
+    let calls = 0;
+    callAgentMock.mockImplementation(() => {
+      calls++;
+      if (calls === 1) {
+        // 任务在本轮正要收尾时完成：走轮末 drain，重启的是同一次 sendAIMessage。
+        queue.enqueueNotification(NOTIFICATION_XML);
+      }
+      return textResponse();
+    });
+
+    await aiManager.sendAIMessage();
+
+    // 两个请求（这一轮 + 通知驱动的续跑）在同一次 sendAIMessage 里跑完，`isLoading`
+    // 只在这条路径**末尾**落回一次 false —— 中间那次 setIsLoading(true) 是复挂同
+    // 一个值，界面没有任何边沿可看。所以「这一段另起」只能是运行时给的事实：
+    // 轮末 drain 的那批通知打在 `startsTurn` 上，界面从消息流里读段起点
+    // （spec ui/focus-view.md 场景 3）。
+    expect(callAgentMock).toHaveBeenCalledTimes(2);
+    expect(messageManager.addNotificationMessage).toHaveBeenCalledTimes(1);
+    expect(messageManager.addNotificationMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ startsTurn: true }),
+    );
+  });
+
   it("does not inject while the model ends the turn — the turn-end path owns it", async () => {
     const { aiManager, queue, messageManager } = buildHarness();
 
@@ -312,6 +343,10 @@ describe("AIManager mid-turn notification injection (background-task-notificatio
     // starts. Injected exactly once; the queue is empty afterwards.
     expect(callAgentMock).toHaveBeenCalledTimes(2);
     expect(messageManager.addNotificationMessage).toHaveBeenCalledTimes(1);
+    // 这条是轮末注入：它开启的是新的一段，所以打 startsTurn。
+    expect(messageManager.addNotificationMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ startsTurn: true }),
+    );
     expect(queue.hasNotifications()).toBe(false);
   });
 });

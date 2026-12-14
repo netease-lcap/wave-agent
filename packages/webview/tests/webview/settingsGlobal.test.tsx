@@ -6,23 +6,31 @@ import SettingsPage, {
   COMPLETION_MODEL_UNSET_LABEL,
   ENV_SOURCE_HINT,
   UNSET_OPTION_LABEL,
+  VIEW_MODE_UNSET_LABEL,
 } from "../../src/components/SettingsPage";
 import type { ConfigurationData } from "../../src/types";
 import {
   DEFAULT_LANGUAGE,
   DEFAULT_WAVE_CONTEXT_WINDOW,
 } from "wave-agent-sdk/dist/utils/constants.js";
+import { DEFAULT_VIEW_MODE } from "wave-agent-sdk/constants";
 
 /**
  * 引 SDK 的默认值做「显示 ≡ 生效」守卫（spec agent-config 边界说明「语言默认
  * 值」）：设置页未设置态文案里写的默认值必须与 SDK 解析链末尾的兜底同源，否则
- * 会出现「设置页写着中文、实际按别的语言回复」或「占位符写 200K、实际是别的数」
+ * 会出现「设置页写着中文、实际按别的语言回复」或「占位符写 200k、实际是别的数」
  * 这类分叉。跨包引用只读常量，不引入 SDK 运行时代码路径。
  */
 
 function renderGlobalView(options?: {
   themeSource?: "system" | "light" | "dark";
   updateChannel?: "stable" | "beta";
+  /** 桌面端保活三开关快照（spec desktop-keep-awake 故事 1）。不传 = 插件端。 */
+  keepAwakeSettings?: {
+    enabled: boolean;
+    whileWorking: boolean;
+    onBattery: boolean;
+  } | null;
   /** 设置页初值（来自 settings.json）。不传 = 沿用「已设置语言」的常规回包。 */
   configurationData?: ConfigurationData;
   onSave?: (data: ConfigurationData) => void;
@@ -31,9 +39,10 @@ function renderGlobalView(options?: {
 }) {
   const onThemeChange = vi.fn();
   const onUpdateChannelChange = vi.fn();
+  const onKeepAwakeChange = vi.fn();
   const onSave = vi.fn();
   const onLoadConfiguredModels = vi.fn();
-  render(
+  const result = render(
     <SettingsPage
       configurationData={options?.configurationData ?? { language: "zh-CN" }}
       onSave={options?.onSave ?? onSave}
@@ -43,6 +52,8 @@ function renderGlobalView(options?: {
       onThemeChange={onThemeChange}
       updateChannel={options?.updateChannel}
       onUpdateChannelChange={onUpdateChannelChange}
+      keepAwakeSettings={options?.keepAwakeSettings}
+      onKeepAwakeChange={onKeepAwakeChange}
       onClose={() => {}}
       userAgentsContent={null}
       projectAgentsContent={null}
@@ -50,8 +61,10 @@ function renderGlobalView(options?: {
     />,
   );
   return {
+    rerender: result.rerender,
     onThemeChange,
     onUpdateChannelChange,
+    onKeepAwakeChange,
     onSave,
     onLoadConfiguredModels,
   };
@@ -125,10 +138,10 @@ describe("SettingsPage「上下文长度」行（未设置时用占位符显示�
 
     const input = contextLengthInput();
     expect(input.value).toBe("");
-    // 占位符里的 200K 必须来自 SDK 默认（DEFAULT_WAVE_CONTEXT_WINDOW = 200000），
+    // 占位符里的 200k 必须来自 SDK 默认（DEFAULT_WAVE_CONTEXT_WINDOW = 200000），
     // 不得各写一份数字（spec agent-config 场景 7）。
     expect(input.placeholder).toBe(
-      `跟随模型配置（默认 ${DEFAULT_WAVE_CONTEXT_WINDOW / 1000}K）`,
+      `跟随模型配置（默认 ${DEFAULT_WAVE_CONTEXT_WINDOW / 1000}k）`,
     );
   });
 
@@ -523,7 +536,7 @@ describe("SettingsPage 被组织配置覆盖的键：显示生效值 + 置灰 + 
     });
 
     const input = contextLengthInput();
-    // 生效值来自 OS 环境变量：不得回落成占位符（否则页面显示 200K 与实际生效的
+    // 生效值来自 OS 环境变量：不得回落成占位符（否则页面显示 200k 与实际生效的
     // 64K 分叉）。
     expect(input.value).toBe("64");
     expect(input).toBeEnabled();
@@ -665,7 +678,7 @@ describe("SettingsPage「代码补全 / 补全模型」两行（spec ui/code-com
 
     // 切到别的视图再回到全局设置：重读一次（与「项目设置」进视图重读同一模式，
     // 宿主回包不构成触发源，否则 fetch→reply→fetch 死循环）。
-    fireEvent.click(screen.getByRole("button", { name: "个性化" }));
+    fireEvent.click(screen.getByRole("button", { name: "记忆" }));
     fireEvent.click(screen.getByRole("button", { name: "全局设置" }));
 
     expect(onLoadConfiguredModels).toHaveBeenCalledTimes(2);
@@ -752,7 +765,7 @@ describe("SettingsPage 补全两行的宿主门禁（spec ui/code-completion.md 
     expect(onLoadConfiguredModels).not.toHaveBeenCalled();
 
     // 切换视图再回来也不拉：门禁与「进视图重读」是同一个 effect 内的两个条件
-    fireEvent.click(screen.getByRole("button", { name: "个性化" }));
+    fireEvent.click(screen.getByRole("button", { name: "记忆" }));
     fireEvent.click(screen.getByRole("button", { name: "全局设置" }));
 
     expect(onLoadConfiguredModels).not.toHaveBeenCalled();
@@ -884,12 +897,12 @@ describe("SettingsPage「企业知识库」行（顶层 enableKnowledgeBase，�
 
 /**
  * 核心工具收进 REPL（Code Mode）（spec core/repl-tool.md「设置页里的核心工具收进
- * REPL（Code Mode）」）：键 `enableReplCoreTools`，缺省关、不做未设置占位态、组织托管
+ * REPL（Code Mode）」）：键 `enableReplCoreTools`，缺省开、不做未设置占位态、组织托管
  * 时置灰。总开关 `enableRepl` 不进设置页——它不在本页的 `ConfigurationData`
  * 里，所以这一行没有「因总开关关闭而置灰」的形态可断言，也不该有：本页没有
  * 解除该禁用态的入口。
  */
-describe("SettingsPage「核心工具收进 REPL（Code Mode）」行（顶层 enableReplCoreTools，缺省关）", () => {
+describe("SettingsPage「核心工具收进 REPL（Code Mode）」行（顶层 enableReplCoreTools，缺省开）", () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
@@ -911,35 +924,35 @@ describe("SettingsPage「核心工具收进 REPL（Code Mode）」行（顶层 e
     return row as HTMLElement;
   }
 
-  it("未设置该键时显示为关（真实默认就是关，不做未设置占位态）", () => {
+  it("未设置该键时显示为开（真实默认就是开，不做未设置占位态）", () => {
     renderGlobalView({ configurationData: {} });
 
-    expect(replSwitch().checked).toBe(false);
+    expect(replSwitch().checked).toBe(true);
     expect(replSwitch().disabled).toBe(false);
   });
 
-  it("文件里已是开时回填为开", () => {
-    renderGlobalView({ configurationData: { enableReplCoreTools: true } });
+  it("文件里已是关时回填为关", () => {
+    renderGlobalView({ configurationData: { enableReplCoreTools: false } });
 
-    expect(replSwitch().checked).toBe(true);
+    expect(replSwitch().checked).toBe(false);
   });
 
-  it("拨到开 → 立刻只写该键", () => {
+  it("关掉 → 立刻写显式 false（不删键）", () => {
     const { onSave } = renderGlobalView({ configurationData: {} });
 
     fireEvent.click(replSwitch());
 
-    expect(onSave).toHaveBeenCalledWith({ enableReplCoreTools: true });
+    expect(onSave).toHaveBeenCalledWith({ enableReplCoreTools: false });
   });
 
-  it("关掉 → 立刻写显式 false（不删键）", () => {
+  it("打开 → 立刻写显式 true（不删键）", () => {
     const { onSave } = renderGlobalView({
-      configurationData: { enableReplCoreTools: true },
+      configurationData: { enableReplCoreTools: false },
     });
 
     fireEvent.click(replSwitch());
 
-    expect(onSave).toHaveBeenCalledWith({ enableReplCoreTools: false });
+    expect(onSave).toHaveBeenCalledWith({ enableReplCoreTools: true });
   });
 
   it("组织托管（来源 remote）：显示生效值 + 置灰 + 「由组织配置管理」", () => {
@@ -968,11 +981,13 @@ describe("SettingsPage「核心工具收进 REPL（Code Mode）」行（顶层 e
 });
 
 /**
- * 聚焦视图（spec ui/focus-view.md 场景 1）：开关只在这一处 —— 聊天界面上没有按钮。
+ * 视图档位（spec ui/focus-view.md 场景 1）：只在这一处 —— 聊天界面上没有按钮。
  * 它 2026-12-01 升格成 settings.json 的顶层键 `viewMode`（「默认视图」），四端读
- * 同一份配置；`/focus` 只是本会话的临时覆盖，不落盘。
+ * 同一份配置；`/focus` 只是本会话的临时覆盖，不落盘。控件 2026-12-10 由开关换成
+ * 下拉（将来可能不止两档），未设置态与「AI 回复语言」同一口径：未写这个键时下拉
+ * 显示「未设置（默认：聚焦视图）」，选中它保持未设置、不写盘。
  */
-describe("SettingsPage「聚焦视图」行（落 settings.json 的 viewMode）", () => {
+describe("SettingsPage「视图档位」行（落 settings.json 的 viewMode，下拉）", () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
@@ -981,40 +996,177 @@ describe("SettingsPage「聚焦视图」行（落 settings.json 的 viewMode）"
     delete window.waveHostType;
   });
 
-  function focusSwitch(): HTMLInputElement {
-    return screen.getByLabelText("聚焦视图") as HTMLInputElement;
+  function viewModeSelect(): HTMLSelectElement {
+    return screen.getByLabelText("视图档位") as HTMLSelectElement;
   }
 
-  it("缺省关：settings.json 没有 viewMode 时开关是关的", () => {
+  it("未设置时显示「未设置（默认：聚焦视图）」，其默认值与 SDK 缺省档同档", () => {
     renderGlobalView({ configurationData: {} });
 
-    expect(focusSwitch().checked).toBe(false);
+    const select = viewModeSelect();
+    // 未设置 = 文件里没有该键：必须显式表达「未设置」（下拉没有 placeholder 语义），
+    // 而不是假装选中一个真实值（与「AI 回复语言」同一口径）。
+    expect(select.value).toBe("");
+    expect(select.selectedOptions[0].textContent).toBe(VIEW_MODE_UNSET_LABEL);
+    // 「显示 ≡ 生效」：未设置态声明的默认档必须就是缺省档（focus = 「聚焦视图」项），
+    // 否则用户会看到「设置里写着聚焦视图、聊天却是完整转录」。
+    expect(DEFAULT_VIEW_MODE).toBe("focus");
+    const focus = [...select.options].find((o) => o.value === "focus");
+    expect(focus?.textContent).toBe("聚焦视图");
+    expect(VIEW_MODE_UNSET_LABEL).toContain("聚焦视图");
   });
 
-  it("viewMode 已是 focus 时回填为开（verbose 等其它值按非聚焦读）", () => {
+  it("viewMode 是 verbose 时选中「完整转录」，且不再提供「未设置」项", () => {
+    renderGlobalView({ configurationData: { viewMode: "verbose" } });
+
+    const select = viewModeSelect();
+    expect(select.value).toBe("verbose");
+    expect(select.selectedOptions[0].textContent).toBe("完整转录");
+    expect(
+      [...select.options].some((o) => o.textContent === VIEW_MODE_UNSET_LABEL),
+    ).toBe(false);
+  });
+
+  it("viewMode 是 focus 时选中「聚焦视图」", () => {
     renderGlobalView({ configurationData: { viewMode: "focus" } });
-    expect(focusSwitch().checked).toBe(true);
+    expect(viewModeSelect().value).toBe("focus");
   });
 
-  it('拨到开 → 写 viewMode: "focus"', () => {
+  it("未知值（含退役的 default）按未设置处理", () => {
+    renderGlobalView({ configurationData: { viewMode: "default" as never } });
+    expect(viewModeSelect().value).toBe("");
+  });
+
+  it('未设置时选「完整转录」→ 写 viewMode: "verbose"', () => {
     const { onSave } = renderGlobalView({ configurationData: {} });
 
-    fireEvent.click(focusSwitch());
+    fireEvent.change(viewModeSelect(), { target: { value: "verbose" } });
 
-    expect(onSave).toHaveBeenCalledWith(
-      expect.objectContaining({ viewMode: "focus" }),
-    );
+    expect(onSave).toHaveBeenCalledWith({ viewMode: "verbose" });
   });
 
-  it("关掉 → 写回 default（不删键：CLI 侧按同一份值启动）", () => {
+  it('从「完整转录」换回「聚焦视图」→ 写 viewMode: "focus"', () => {
     const { onSave } = renderGlobalView({
-      configurationData: { viewMode: "focus" },
+      configurationData: { viewMode: "verbose" },
     });
 
-    fireEvent.click(focusSwitch());
+    fireEvent.change(viewModeSelect(), { target: { value: "focus" } });
 
-    expect(onSave).toHaveBeenCalledWith(
-      expect.objectContaining({ viewMode: "default" }),
+    expect(onSave).toHaveBeenCalledWith({ viewMode: "focus" });
+  });
+
+  it("选中「未设置」不写盘（省略键 = 不改该键）", () => {
+    const { onSave } = renderGlobalView({ configurationData: {} });
+
+    fireEvent.change(viewModeSelect(), { target: { value: "" } });
+
+    expect(onSave).not.toHaveBeenCalled();
+  });
+});
+
+describe("SettingsPage 桌面端保活三行（spec desktop-keep-awake 故事 1）", () => {
+  const ALL_ON = { enabled: true, whileWorking: true, onBattery: true };
+
+  function keepAwakeSwitch(label: string): HTMLInputElement {
+    return screen.getByLabelText(label) as HTMLInputElement;
+  }
+
+  it("未传入快照（插件端 / 快照还没到）：三行都不渲染", () => {
+    renderGlobalView({ themeSource: "system" });
+
+    expect(screen.queryByLabelText("保持电脑唤醒")).not.toBeInTheDocument();
+    expect(
+      screen.queryByLabelText("工作时保持电脑唤醒"),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("电池供电时也保持")).not.toBeInTheDocument();
+  });
+
+  it("快照到达后三行都在「桌面端设置」区块里，取值来自快照", () => {
+    const { onKeepAwakeChange } = renderGlobalView({
+      themeSource: "system",
+      keepAwakeSettings: ALL_ON,
+    });
+
+    const section = sectionFor("桌面端设置");
+    expect(within(section).getByLabelText("保持电脑唤醒")).toBeTruthy();
+    expect(keepAwakeSwitch("保持电脑唤醒").checked).toBe(true);
+    expect(keepAwakeSwitch("工作时保持电脑唤醒").checked).toBe(true);
+    expect(keepAwakeSwitch("电池供电时也保持").checked).toBe(true);
+
+    fireEvent.click(keepAwakeSwitch("保持电脑唤醒"));
+    expect(onKeepAwakeChange).toHaveBeenCalledWith({ enabled: false });
+  });
+
+  it("总开关为关：两个细化项不渲染，只留总开关一行", () => {
+    const { onKeepAwakeChange } = renderGlobalView({
+      themeSource: "system",
+      keepAwakeSettings: {
+        enabled: false,
+        whileWorking: true,
+        onBattery: false,
+      },
+    });
+
+    expect(keepAwakeSwitch("保持电脑唤醒").checked).toBe(false);
+    // 隐藏而非置灰（story 1 场景 3）：取值照旧记在偏好里，但没有可点的对象。
+    expect(
+      screen.queryByLabelText("工作时保持电脑唤醒"),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("电池供电时也保持")).not.toBeInTheDocument();
+    expect(onKeepAwakeChange).not.toHaveBeenCalled();
+  });
+
+  it("「工作时保持电脑唤醒」为关：电池项作为子项跟着不渲染", () => {
+    renderGlobalView({
+      themeSource: "system",
+      keepAwakeSettings: {
+        enabled: true,
+        whileWorking: false,
+        onBattery: true,
+      },
+    });
+
+    expect(keepAwakeSwitch("保持电脑唤醒").checked).toBe(true);
+    expect(keepAwakeSwitch("工作时保持电脑唤醒").checked).toBe(false);
+    // story 3 场景 6：父项关掉后没有可取舍的对象。
+    expect(screen.queryByLabelText("电池供电时也保持")).not.toBeInTheDocument();
+  });
+
+  it("打开总开关后两个细化项出现，并可按各自取值修改", () => {
+    const { onKeepAwakeChange, rerender } = renderGlobalView({
+      themeSource: "system",
+      keepAwakeSettings: {
+        enabled: false,
+        whileWorking: true,
+        onBattery: true,
+      },
+    });
+    expect(
+      screen.queryByLabelText("工作时保持电脑唤醒"),
+    ).not.toBeInTheDocument();
+
+    rerender(
+      <SettingsPage
+        configurationData={{ language: "zh-CN" }}
+        themeSource="system"
+        updateChannel="stable"
+        keepAwakeSettings={{
+          enabled: true,
+          whileWorking: true,
+          onBattery: true,
+        }}
+        onKeepAwakeChange={onKeepAwakeChange}
+        onClose={() => {}}
+        userAgentsContent={null}
+        projectAgentsContent={null}
+        onLoadAgentsContent={() => {}}
+      />,
     );
+
+    const working = keepAwakeSwitch("工作时保持电脑唤醒");
+    expect(working.checked).toBe(true);
+    expect(keepAwakeSwitch("电池供电时也保持").checked).toBe(true);
+    fireEvent.click(working);
+    expect(onKeepAwakeChange).toHaveBeenCalledWith({ whileWorking: false });
   });
 });

@@ -145,6 +145,14 @@ function startDaemon(socketPath: string): LaunchedDaemon {
   const log = openDaemonLogForChild();
   const child = spawnHidden(process.execPath, [entry, "--daemon", socketPath], {
     detached: true,
+    // The CLI drops ELECTRON_RUN_AS_NODE at startup (utils/argvCompat.ts) so
+    // that tools can launch Electron programs; this child is the same bundle
+    // re-executed and still needs the flag to run headless instead of opening
+    // a second app window. Set it only when we are in fact the Electron
+    // runtime: a plain node CLI must not hand its daemon a flag node ignores.
+    env: process.versions.electron
+      ? { ...process.env, ELECTRON_RUN_AS_NODE: "1" }
+      : process.env,
     // No-op here, kept for intent only: `windowsHide` reaches the child as
     // CREATE_NO_WINDOW, which Windows ignores when DETACHED_PROCESS is also
     // set — and `detached` is exactly that. The daemon's console window (if it

@@ -33,6 +33,11 @@ export interface AskUserQuestion {
  */
 export interface AskUserQuestionAnnotation {
   preview?: string;
+  /**
+   * 备注（Notes）能力已于 2026-12-10 移除——预览题改为保留「其他」，自定义答案
+   * 走「其他」的输入框。字段只为重放旧 transcript 保留：新回执里出现 `notes`
+   * 会被准入校验整份拒绝。
+   */
   notes?: string;
 }
 

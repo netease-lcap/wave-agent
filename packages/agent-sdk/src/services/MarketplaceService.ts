@@ -25,6 +25,7 @@ import {
 import { ConfigurationService } from "./configurationService.js";
 import type { MarketplaceConfig, Scope } from "../types/configuration.js";
 import { logger, logError, logWarn } from "../utils/globalLogger.js";
+import { isGitMissingError } from "../utils/gitInstallHint.js";
 
 /**
  * Marketplace Service
@@ -629,6 +630,12 @@ export class MarketplaceService {
           try {
             await this.gitService.clone(urlOrRepo, targetPath, ref);
           } catch (error) {
+            // Missing git is an environment problem, not a problem with the
+            // source the user typed — keep the shared sentence unwrapped so the
+            // CLI / GUI show "install git, restart the app" instead of a
+            // "failed to add" prefix that reads like a bad URL (spec
+            // ecosystem/plugin.md 场景 1).
+            if (isGitMissingError(error)) throw error;
             throw new Error(
               `Failed to add marketplace from Git: ${error instanceof Error ? error.message : String(error)}`,
             );
@@ -1189,6 +1196,10 @@ export class MarketplaceService {
         if (tempCloneDir && existsSync(tempCloneDir)) {
           await fs.rm(tempCloneDir, { recursive: true, force: true });
         }
+        // 缺 git 是环境问题，不是「这个插件装不上」：共享那句里已经有安装
+        // 办法与「装完重启应用」，再包一层只会把原因压到句尾（同
+        // addMarketplace，spec ecosystem/plugin.md 场景 2）。
+        if (isGitMissingError(error)) throw error;
         throw new Error(
           `Failed to install plugin ${pluginName}: ${error instanceof Error ? error.message : String(error)}`,
         );
@@ -1247,48 +1258,6 @@ export class MarketplaceService {
           await fs.rm(plugin.cachePath, { recursive: true, force: true });
         }
       }
-    });
-  }
-
-  /**
-   * Moves a plugin's install record to another location（「更换安装作用域」）:
-   * the record currently at [from] (or the plugin's only record when [from] is
-   * omitted or unknown) is rewritten to [to], so that uninstalling the plugin
-   * at its new scope still finds it (spec plugin A-015). A duplicate record
-   * already at [to] wins and the moved one is dropped.
-   */
-  async relocatePlugin(
-    pluginAtMarketplace: string,
-    from: PluginInstallLocation | undefined,
-    to: PluginInstallLocation,
-  ): Promise<void> {
-    return this.withLock(async () => {
-      const [pluginName, marketplaceName] = pluginAtMarketplace.split("@");
-      if (!pluginName || !marketplaceName) {
-        throw new Error("Invalid plugin format. Use name@marketplace");
-      }
-
-      const installedRegistry = await this.getInstalledPlugins();
-      const records = installedRegistry.plugins.filter(
-        (p) => p.name === pluginName && p.marketplace === marketplaceName,
-      );
-      const source = from
-        ? records.find((p) => this.matchesInstallLocation(p, from))
-        : records[0];
-      if (!source) return;
-
-      const duplicate = records.find(
-        (p) => p !== source && this.matchesInstallLocation(p, to),
-      );
-      if (duplicate) {
-        installedRegistry.plugins = installedRegistry.plugins.filter(
-          (p) => p !== source,
-        );
-      } else {
-        source.scope = to.scope;
-        source.projectPath = to.projectPath;
-      }
-      await this.saveInstalledPlugins(installedRegistry);
     });
   }
 

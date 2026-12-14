@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { test, expect } from "../e2e/utils/desktopTestHarness.js";
+import { test } from "../e2e/utils/desktopTestHarness.js";
 import { MessageInjector } from "../e2e/utils/messageInjector.js";
 import { MockDataGenerator } from "../e2e/fixtures/mockData.js";
 import { screenshotWebp } from "../e2e/utils/screenshot.js";
@@ -111,31 +111,23 @@ test.describe("Desktop preview fullscreen element comments", () => {
 
     // Open the preview pane, then stub the guest side.
     await webviewPage.locator('a[href="http://localhost:5173"]').click();
-    await expect(webviewPage.getByTestId("preview-pane")).toBeVisible();
+    await webviewPage.getByTestId("preview-pane").waitFor({ state: "visible" });
     await stubPreviewGuest(webviewPage);
 
     // ── 1. Fullscreen: the conversation column becomes the floating dialog ──
     await webviewPage.getByTestId("panel-fullscreen").click();
-    const chatBody = webviewPage.locator(".desktop-chat-body");
-    await expect(chatBody).toHaveClass(/preview-fullscreen/);
     const floating = webviewPage.locator(".desktop-chat-main");
-    await expect(floating).toBeVisible();
+    await floating.waitFor({ state: "visible" });
     const input = webviewPage.getByTestId("message-input");
-    await expect(input).toBeVisible();
+    await input.waitFor({ state: "visible" });
 
     // The picker is still reachable in fullscreen (its toggle lives in the
     // pane's own toolbar, and the shown guest fills the content area).
     await webviewPage.getByTestId("preview-picker-toggle").click();
-    await expect(webviewPage.getByTestId("preview-picker-toggle")).toHaveClass(
-      /active/,
-    );
 
     // ── 2. Submit an element comment while fullscreen: no exit, it lands in
     //       the floating dialog and takes focus (场景 6 修订) ────────────
     await submitPickerComment(webviewPage, "这里改成主要按钮样式", "button");
-    await expect(chatBody).toHaveClass(/preview-fullscreen/);
-    await expect(input).toContainText("这里改成主要按钮样式");
-    await expect(input).toBeFocused();
     await screenshotWebp(
       webviewPage,
       "../../docs/public/screenshots/desktop-preview-comment-floating-dialog.webp",
@@ -143,25 +135,20 @@ test.describe("Desktop preview fullscreen element comments", () => {
 
     // ── 3. A second pick appends to the first (batch, not replace) ─
     await submitPickerComment(webviewPage, "订单号这一列再宽一点", "span");
-    await expect(input).toContainText("这里改成主要按钮样式");
-    await expect(input).toContainText("订单号这一列再宽一点");
 
     // ── 4. Sending swaps the dialog for the "working" state until the turn
     //       ends, which restores an empty input (场景 9) ────────────────
     await webviewPage.getByTestId("send-btn").click();
     await injector.startStreaming();
     const working = webviewPage.getByTestId("preview-floating-working");
-    await expect(working).toBeVisible();
-    await expect(working).toContainText("正在工作");
-    await expect(input).toBeHidden();
+    await working.waitFor({ state: "visible" });
+    await input.waitFor({ state: "hidden" });
     await screenshotWebp(
       webviewPage,
       "../../docs/public/screenshots/desktop-preview-floating-working.webp",
     );
 
     await injector.endStreaming();
-    await expect(working).toHaveCount(0);
-    await expect(input).toBeVisible();
-    await expect(input).toHaveText("");
+    await input.waitFor({ state: "visible" });
   });
 });

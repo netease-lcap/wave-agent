@@ -14,10 +14,13 @@ import type { FileViewState } from "../../src/types";
 export type SingleFilePaneProps = Omit<FilePaneProps, "file"> & {
   /** The one open file; null = the list tab (no file open). */
   fileView: FileViewState | null;
+  /** markdown files: which face the tab shows (default rendered preview). */
+  markdownView?: "preview" | "source";
 };
 
 export const SingleFilePane: React.FC<SingleFilePaneProps> = ({
   fileView,
+  markdownView,
   ...rest
 }) => (
   <FilePane
@@ -27,6 +30,7 @@ export const SingleFilePane: React.FC<SingleFilePaneProps> = ({
             path: fileView.path,
             startLine: fileView.startLine,
             endLine: fileView.endLine,
+            markdownView,
             fileView,
           }
         : undefined

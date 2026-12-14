@@ -30,8 +30,8 @@ export type DiffRowKind =
 export interface DiffRowSide {
   /**
    * Raw line index inside the hunks text. Unique within one file, so it doubles
-   * as the React key and as the comment-target id (`line-comment-add-<index>`,
-   * which the existing tests pin).
+   * as the React key and as the line-comment target (`data-comment-unit` on the
+   * row, `diff-line-add-<index>` on its hover ＋).
    */
   index: number;
   /** Line content without the leading +/-/space marker. */

@@ -84,6 +84,7 @@ export function bootDesktop(options: {
     isStreaming = false,
     extra = {},
   } = options;
+  const { configurationData, ...rest } = extra;
   sendCommand("desktopWorkdirState", {
     workdir,
     recentWorkdirs: [workdir],
@@ -94,14 +95,20 @@ export function bootDesktop(options: {
     sessions: [],
     isAuthenticated: true,
     permissionMode: "default",
-    ...extra,
+    // 与 `renderChatApp` 同一口径：这套用例断言完整转录里的工具块与几何，档位
+    // 显式钉成 `"verbose"`（产品缺省是聚焦视图，聚焦那档由 focusView 自己摆）。
+    configurationData: {
+      viewMode: "verbose",
+      ...(configurationData as Record<string, unknown> | undefined),
+    },
+    ...rest,
   });
   if (messages.length) sendCommand("updateMessages", { messages });
 }
 
 /**
  * 一条最普通的用户消息。对话信息栏在「新对话页」（还没有任何可见消息）上整列
- * 不出现（spec desktop-session-rail.md 场景 51），所以凡是要量这一列的用例都得
+ * 不出现（spec desktop-session-rail.md 场景 55），所以凡是要量这一列的用例都得
  * 先让会话真正开始 —— 下面那个 helper 就是那条消息。
  */
 export const FIRST_USER_MESSAGE = {

@@ -24,10 +24,22 @@ function tmpPathFor(targetPath: string): string {
 export async function atomicWriteFile(
   filePath: string,
   data: string,
+  options: { mode?: number } = {},
 ): Promise<void> {
   const tmpPath = tmpPathFor(filePath);
   try {
-    await fsp.writeFile(tmpPath, data, "utf-8");
+    // `mode` is only honoured when the file is created — which is always the
+    // case here, since the temp name is unique per write. Callers that store
+    // secrets pass 0o600; the chmod after the write makes sure a umask cannot
+    // quietly widen it.
+    await fsp.writeFile(
+      tmpPath,
+      data,
+      options.mode === undefined
+        ? "utf-8"
+        : { encoding: "utf-8", mode: options.mode },
+    );
+    if (options.mode !== undefined) await fsp.chmod(tmpPath, options.mode);
     await fsp.rename(tmpPath, filePath);
   } catch (error) {
     try {

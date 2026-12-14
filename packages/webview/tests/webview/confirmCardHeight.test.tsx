@@ -1,13 +1,10 @@
 /**
- * 提问卡片高度跟内容（ask-user-tool.md「提问卡片高度跟内容、不再固定封顶」）。
+ * 卡片高度跟内容（confirm-ui.md「卡片整体跟内容、卡内各区自滚」）。
  *
- * 卡片此前固定 `max-height: min(70vh, 560px)`：选项一多，可见高度就停在 560px，
- * 其余选项要卡内滚动才看得到；CC 桌面端的提问卡是 `max-height: none`。放开之后
- * 超面板高度不再靠「卡内滚动」兜底，而是「卡片收缩 + 弹窗主体内部滚」——后者是
- * `.input-area-container--confirm` 那条 flex 收缩链，只能在真实浏览器里量。
- *
- * 迁移自 `e2e/confirm-card-height.e2e.ts`：那边原来写「jsdom 不解析外部样式表，
- * 高度/溢出一律量不到」，而本套件跑在真 Chromium 里，量到的就是真布局。
+ * 卡片此前固定 `max-height: min(70vh, 560px)` 且带一块地板高度：选项一多，可见
+ * 高度就停在 560px，其余选项要卡内滚动才看得到。卡片进消息流之后，封顶与地板都
+ * 没有意义了 —— 它就是列表里的一行，超高由**列表那根滚动条**带走，不再靠「卡片
+ * 收缩 + 弹窗主体内部滚」。这两条都只能在真实浏览器里量。
  */
 
 import { describe, it, expect } from "vitest";
@@ -159,32 +156,47 @@ describe("提问卡片高度跟内容", () => {
     expect(sizes.optionsFullyVisible.every(Boolean)).toBe(true);
   });
 
-  it("面板变矮时卡片收缩，改由主体内部滚", async () => {
+  it("面板变矮时卡片不收缩：超高由消息列表滚（spec 场景 2 / 3）", async () => {
     await openQuestion(SHORT, "card-height-short");
 
     const sizes = measure();
-    // 卡片收在面板内（不顶出视口），高度由可用高度而不是内容决定。
-    expect(sizes.card!.bottom).toBeLessThanOrEqual(sizes.viewportHeight + 1);
-    expect(sizes.card!.height).toBeLessThan(OLD_CAP);
-    // 底部按钮栏与卡头都还在屏上可点。
-    expect(sizes.nav!.visible).toBe(true);
-    expect(sizes.nav!.bottom).toBeLessThanOrEqual(sizes.card!.bottom + 1);
-    // 主体内部滚：选项区这一支是滚动容器（题干 / 进度条 / 按钮栏都不动），
-    // 滚到底能看到最后一个选项。
-    expect(sizes.list!.scrollHeight).toBeGreaterThan(sizes.list!.clientHeight);
-    const list = document.querySelector(".options-list") as HTMLElement;
-    list.scrollTop = list.scrollHeight;
-    const items = document.querySelectorAll(".option-item");
-    const last = items[items.length - 1].getBoundingClientRect();
-    const listBox = list.getBoundingClientRect();
+    // 卡片高度仍跟内容走（不因面板矮就被压回去），也一样不留地板。
+    expect(sizes.card!.height).toBeGreaterThan(OLD_CAP + 40);
+    // 选项区不再是滚动容器：8 个选项 +「其他」一次全见，一个都没被裁。
+    expect(sizes.list!.scrollHeight).toBeLessThanOrEqual(
+      sizes.list!.clientHeight + 1,
+    );
+    expect(sizes.optionsFullyVisible).toHaveLength(9);
+    expect(sizes.optionsFullyVisible.every(Boolean)).toBe(true);
+    // 页面这一层滚：列表内容高于视口，按钮栏随卡一起滚（不再钉在视口底部）。
+    const container = document.querySelector(
+      ".messages-container",
+    ) as HTMLElement;
+    expect(container.scrollHeight).toBeGreaterThan(container.clientHeight);
+    // 按钮栏没有钉在视口底部：滚到顶时它在流的末尾、落在视口之外。
+    // （以前这里断的是「卡底越过视口底」，卡挂进流里之后列表会跟到底，那一刻
+    //  卡底已经在视口内 —— 那条只反映滚动位置，不反映「钉底」这个事实。）
+    container.scrollTop = 0;
     expect(
-      last.bottom <= listBox.bottom + 1 && last.top >= listBox.top - 1,
-    ).toBe(true);
+      document.querySelector(".question-navigation")!.getBoundingClientRect()
+        .bottom,
+    ).toBeGreaterThan(sizes.viewportHeight);
+    // 滚到卡片底部，按钮栏还在、还能点。
+    container.scrollTop = container.scrollHeight;
+    await expect
+      .poll(() => {
+        const nav = document
+          .querySelector(".question-navigation")!
+          .getBoundingClientRect();
+        return nav.bottom <= window.innerHeight + 1 && nav.height > 0;
+      })
+      .toBe(true);
   });
 
-  it("其余确认类型仍是通用卡（封顶留在身上）", async () => {
+  it("其余确认类型同样不封顶（没有问句卡专属的差异）", async () => {
     await page.viewport(TALL.width, TALL.height);
     renderDesktop();
+    seedConversation();
     sendCommand("showConfirmation", {
       confirmationId: "card-height-bash",
       confirmationType: "命令执行待确认",
@@ -214,10 +226,9 @@ describe("提问卡片高度跟内容", () => {
       };
     })();
 
-    // 没有问句卡那个「不限高」标记，封顶留在身上
-    //（900px 高的视口里 min(70vh, 560px) 解出来就是 560px）。
+    // 封顶与「问句卡不限高」那个例外一起撤掉了：所有确认类型同一套。
     expect(card.isAskUser).toBe(false);
-    expect(card.maxHeight).toBe("560px");
-    expect(card.height).toBeLessThan(OLD_CAP + 1);
+    expect(card.maxHeight).toBe("none");
+    expect(card.height).toBeGreaterThan(0);
   });
 });

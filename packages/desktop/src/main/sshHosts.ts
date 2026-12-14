@@ -285,6 +285,59 @@ export function buildSshTunnelArgs(
 }
 
 /**
+ * Spawn args for a plain TCP forward — `ssh -N -L <localEnd>:<remoteEnd>`.
+ *
+ * Same tunnel shape as `buildSshTunnelArgs`, but the remote end is an address
+ * (`127.0.0.1:<port>`) instead of a daemon unix socket, and the local end is
+ * always `127.0.0.1:<port>`. `host` is a connection entry id, so the target is
+ * resolved through `sshTargetArgs` — handing the id straight to ssh got away
+ * with it only while hosts had no entries.
+ *
+ * `exitOnForwardFailure` makes ssh exit when it cannot bind the local end,
+ * instead of idling with the failed forward quietly dropped: the caller then
+ * learns the tunnel is down from the process exiting, rather than by opening a
+ * browser at a port somebody else owns.
+ *
+ * ServerAliveInterval/CountMax are always on, for the same reason as in
+ * `buildSshTunnelArgs`: after a machine sleep the TCP connection is half-open
+ * (no RST/FIN) and only these probes notice in bounded time. A tunnel that
+ * looks `ready` but is dead behind a half-open socket is worse than no tunnel —
+ * our callers reuse a ready entry and open a browser at a port that will never
+ * answer.
+ */
+export function buildSshPortForwardArgs(
+  host: string,
+  localEnd: string,
+  remoteEnd: string,
+  options: {
+    exitOnForwardFailure?: boolean;
+    /**
+     * `-v`: ssh then reports `Local forwarding listening on …` on stderr, which
+     * is the only reliable "the local end is bound" signal. Probing the port is
+     * not enough on machines where something intercepts loopback connections
+     * (corporate security agents accept every 127.0.0.1 connect and reset it
+     * right after): the probe succeeds before ssh has even finished its
+     * handshake.
+     */
+    verbose?: boolean;
+  } = {},
+): string[] {
+  return [
+    ...SSH_BASE_OPTIONS,
+    ...(options.exitOnForwardFailure ? ["-o", "ExitOnForwardFailure=yes"] : []),
+    "-o",
+    "ServerAliveInterval=15",
+    "-o",
+    "ServerAliveCountMax=4",
+    ...(options.verbose ? ["-v"] : []),
+    "-N",
+    "-L",
+    `${localEnd}:${remoteEnd}`,
+    ...sshTargetArgs(host),
+  ];
+}
+
+/**
  * Single-quote a string for a remote shell command. ssh joins every argv
  * after the hostname into one remote command line, so any user-supplied path
  * (remote cwd, git pathspecs, untracked file paths) must be shell-escaped.

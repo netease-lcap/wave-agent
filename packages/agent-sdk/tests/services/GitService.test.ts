@@ -93,7 +93,12 @@ describe("GitService", () => {
     answerGit("", "", new Error("command not found"));
 
     await expect(service.clone("owner/repo", "/path")).rejects.toThrow(
-      "Git is not installed or not found in PATH. Please install Git to use Git/GitHub marketplaces.",
+      "Git is required but was not found.",
+    );
+    // 提示必须能照着做：平台装法 + 「装完重启应用」同在一句里
+    // （spec multi-agent/worktree.md 场景 1 / ecosystem/plugin.md 场景 1）。
+    await expect(service.clone("owner/repo", "/path")).rejects.toThrow(
+      /Install Git .*then restart the app\./,
     );
   });
 

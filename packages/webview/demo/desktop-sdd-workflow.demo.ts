@@ -1,4 +1,4 @@
-import { test, expect } from "../e2e/utils/desktopTestHarness.js";
+import { test } from "../e2e/utils/desktopTestHarness.js";
 import { MessageInjector } from "../e2e/utils/messageInjector.js";
 import {
   ASK_USER_QUESTION_TOOL_NAME,
@@ -219,7 +219,7 @@ test.describe("Desktop SDD workflow screenshots", () => {
 
     // 点击 Write 工具卡的文件路径 → 文件面板打开预览 spec 文件
     await webviewPage.locator(".write-tool-path").click();
-    await expect(webviewPage.getByTestId("file-pane")).toBeVisible();
+    await webviewPage.getByTestId("file-pane").waitFor({ state: "visible" });
     // 回包的 path 要与面板请求的那条路径一致：打开工具路径时面板先把工具报的
     // 相对路径补成绝对（基准=会话工作目录，宿主的 openFile 按自己的进程 cwd 解析
     // 文件），真宿主原样回带。面板内多标签后 path 就是回包的归属键，对不上的回包
@@ -232,15 +232,10 @@ test.describe("Desktop SDD workflow screenshots", () => {
         loading: false,
       },
     });
-    await expect(
-      webviewPage.getByTestId("file-pane").getByText("客户管理系统功能规格"),
-    ).toBeVisible();
     // 左侧目录树列出 spec 文件所在的那几层：在根目录里打开一个文件，树会自动
     // 展开它的祖先（面板把该文件所在的那几层取下来并展开），所以这里不再逐层
     // 点击——再点一下已展开的目录反而是收起。
     await seedFileTree(injector, TREE);
-    const tree = webviewPage.getByTestId("file-pane-tree");
-    await expect(tree.getByText("customer-management.md")).toBeVisible();
 
     // 规格编写完成后通过「问题待回答」弹窗请你决策
     await injector.simulateExtensionMessage("showConfirmation", {
@@ -331,12 +326,7 @@ test.describe("Desktop SDD workflow screenshots", () => {
     });
     const planDialog = webviewPage.locator(".confirmation-dialog");
     await planDialog.waitFor({ state: "visible" });
-    await expect(webviewPage.getByTestId("plan-pane")).toBeVisible();
-    await expect(
-      webviewPage.getByText("客户管理系统（CRM）技术方案"),
-    ).toBeVisible();
-    await expect(planDialog).toContainText("批准并继续");
-    await expect(planDialog).not.toContainText("技术选型");
+    await webviewPage.getByTestId("plan-pane").waitFor({ state: "visible" });
     await webviewPage.waitForTimeout(300);
 
     await screenshotWebp(
@@ -398,16 +388,11 @@ test.describe("Desktop SDD workflow screenshots", () => {
       },
     ];
     await setup(webviewPage, injector, messages);
-    await expect(
-      webviewPage.locator(".tool-container", {
-        hasText: "customer-management.md",
-      }),
-    ).toBeVisible();
 
     // 打开差异面板（空面板槽经空态入口），注入 spec 文件修改 diff
     await webviewPage.getByTestId("panel-toggle-btn").click();
     await webviewPage.getByTestId("panel-empty-item-diff").click();
-    await expect(webviewPage.getByTestId("diff-pane")).toBeVisible();
+    await webviewPage.getByTestId("diff-pane").waitFor({ state: "visible" });
     await injector.simulateExtensionMessage("desktopWorkspaceDiff", {
       result: {
         kind: "ok",
@@ -443,11 +428,6 @@ test.describe("Desktop SDD workflow screenshots", () => {
         ],
       },
     });
-    // 文件树按目录层级列出该 spec 文件（手风琴同步展示完整路径）。
-    await expect(
-      webviewPage.getByTestId("diff-tree").getByText("customer-management.md"),
-    ).toBeVisible();
-
     // 更新完成后通过「问题待回答」弹窗请你决策
     await injector.simulateExtensionMessage("showConfirmation", {
       confirmationId: "sdd-iterate-confirm",

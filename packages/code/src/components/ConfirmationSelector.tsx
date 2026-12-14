@@ -37,8 +37,8 @@ const PREVIEW_GAP = 4;
 const PREVIEW_MIN_WIDTH = 20;
 /** Shown when the focused option carries no preview (or only whitespace). */
 const NO_PREVIEW_PLACEHOLDER = "(这个选项没有预览)";
-/** Shown before any option is focused: a preview question starts with none. */
-const NO_FOCUS_PLACEHOLDER = "(↑↓ 选一个选项查看预览)";
+/** Shown when the focused row is "Other": that row carries no preview. */
+const OTHER_NO_PREVIEW_PLACEHOLDER = "(「其他」没有预览)";
 /** The preview body is never allotted fewer rows than this… */
 const PREVIEW_MIN_LINES = 3;
 /** …nor more than this, however tall the terminal is. */
@@ -46,10 +46,9 @@ const PREVIEW_MAX_LINES = 20;
 /**
  * Rows the card spends on everything except the option list and the preview
  * body: top margin (1), header line + its margin (2), the preview's two rules
- * and its cut-off marker (3), the Notes row with its margin (2), the key hint
- * with its margin (2).
+ * and its cut-off marker (3), the key hint with its margin (2).
  */
-const PREVIEW_CHROME_ROWS = 10;
+const PREVIEW_CHROME_ROWS = 8;
 
 /**
  * A preview panel: markdown rendered to ANSI, framed with a top and a bottom
@@ -153,11 +152,8 @@ export const ConfirmationSelector: React.FC<ConfirmationSelectorProps> = ({
 
   const [questionState, questionDispatch] = useReducer(questionReducer, {
     currentQuestionIndex: 0,
-    // The first question decides whether anything starts out focused: a preview
-    // question starts with no focus, Enter then submits only the notes.
-    ...initialQuestionState(questions[0]),
+    ...initialQuestionState(),
     userAnswers: {},
-    isEditingNotes: false,
     savedStates: {},
     decision: null,
   });
@@ -232,9 +228,7 @@ export const ConfirmationSelector: React.FC<ConfirmationSelectorProps> = ({
   };
 
   useInput((input, key) => {
-    // Esc leaves the notes field first; only outside it does it cancel the
-    // whole prompt.
-    if (key.escape && !questionState.isEditingNotes) {
+    if (key.escape) {
       onCancel();
       return;
     }
@@ -253,7 +247,7 @@ export const ConfirmationSelector: React.FC<ConfirmationSelectorProps> = ({
 
   // Terminal budget for the side-by-side layout: the left column is fixed so
   // the option list cannot shift the preview, and the preview gets whatever
-  // width is left. Rows for the header, options, notes and hint are reserved
+  // width is left. Rows for the header, options and hint are reserved
   // before handing the rest to the preview content.
   const { rows, columns } = useTerminalSize();
   const previewQuestion =
@@ -324,71 +318,70 @@ export const ConfirmationSelector: React.FC<ConfirmationSelectorProps> = ({
                 flexShrink={0}
                 width={previewQuestion ? leftWidth : undefined}
               >
-                {(previewQuestion
-                  ? currentQuestion.options
-                  : [...currentQuestion.options, { label: "Other" }]
-                ).map((option, index) => {
-                  const isSelected =
-                    questionState.selectedOptionIndex === index;
-                  const isChecked = currentQuestion.multiSelect
-                    ? questionState.selectedOptionIndices.has(index)
-                    : isSelected;
-                  const isOther = index === currentQuestion.options.length;
-                  const isPreview = previewQuestion;
-                  return (
-                    <Box key={index}>
-                      {/* Preview questions wrap long labels inside the fixed
+                {[...currentQuestion.options, { label: "Other" }].map(
+                  (option, index) => {
+                    const isSelected =
+                      questionState.selectedOptionIndex === index;
+                    const isChecked = currentQuestion.multiSelect
+                      ? questionState.selectedOptionIndices.has(index)
+                      : isSelected;
+                    const isOther = index === currentQuestion.options.length;
+                    const isPreview = previewQuestion;
+                    return (
+                      <Box key={index}>
+                        {/* Preview questions wrap long labels inside the fixed
                           left column instead of truncating them, and drop the
                           description: the preview panel already carries what
                           the option looks like, so the label only has to be
                           readable in full. */}
-                      <Text
-                        color={isSelected ? "black" : "white"}
-                        backgroundColor={isSelected ? "yellow" : undefined}
-                      >
-                        {isSelected ? "> " : "  "}
-                        {currentQuestion.multiSelect
-                          ? isChecked
-                            ? "[x] "
-                            : "[ ] "
-                          : ""}
-                        {/* Preview questions number their options so the label
+                        <Text
+                          color={isSelected ? "black" : "white"}
+                          backgroundColor={isSelected ? "yellow" : undefined}
+                        >
+                          {isSelected ? "> " : "  "}
+                          {currentQuestion.multiSelect
+                            ? isChecked
+                              ? "[x] "
+                              : "[ ] "
+                            : ""}
+                          {/* Preview questions number their options so the label
                             never has to shout; the plain list keeps its
                             existing shape. */}
-                        {isPreview ? `${index + 1}. ` : ""}
-                        {option.label}
-                        {option.description && !isPreview
-                          ? ` - ${option.description}`
-                          : ""}
-                        {isOther && isSelected && (
-                          <Text>
-                            :{" "}
-                            {questionState.otherText ? (
-                              <>
-                                {questionState.otherText.slice(
-                                  0,
-                                  questionState.otherCursorPosition,
-                                )}
-                                <Text backgroundColor="white" color="black">
-                                  {questionState.otherText[
-                                    questionState.otherCursorPosition
-                                  ] || " "}
+                          {isPreview && !isOther ? `${index + 1}. ` : ""}
+                          {option.label}
+                          {option.description && !isPreview
+                            ? ` - ${option.description}`
+                            : ""}
+                          {isOther && isSelected && (
+                            <Text>
+                              :{" "}
+                              {questionState.otherText ? (
+                                <>
+                                  {questionState.otherText.slice(
+                                    0,
+                                    questionState.otherCursorPosition,
+                                  )}
+                                  <Text backgroundColor="white" color="black">
+                                    {questionState.otherText[
+                                      questionState.otherCursorPosition
+                                    ] || " "}
+                                  </Text>
+                                  {questionState.otherText.slice(
+                                    questionState.otherCursorPosition + 1,
+                                  )}
+                                </>
+                              ) : (
+                                <Text color="gray" dimColor>
+                                  [Type your answer...]
                                 </Text>
-                                {questionState.otherText.slice(
-                                  questionState.otherCursorPosition + 1,
-                                )}
-                              </>
-                            ) : (
-                              <Text color="gray" dimColor>
-                                [Type your answer...]
-                              </Text>
-                            )}
-                          </Text>
-                        )}
-                      </Text>
-                    </Box>
-                  );
-                })}
+                              )}
+                            </Text>
+                          )}
+                        </Text>
+                      </Box>
+                    );
+                  },
+                )}
               </Box>
               {previewQuestion && (
                 <Box
@@ -401,38 +394,12 @@ export const ConfirmationSelector: React.FC<ConfirmationSelectorProps> = ({
                     width={previewWidth}
                     maxLines={previewMaxLines}
                     placeholder={
-                      questionState.selectedOptionIndex < 0
-                        ? NO_FOCUS_PLACEHOLDER
+                      questionState.selectedOptionIndex >=
+                      currentQuestion.options.length
+                        ? OTHER_NO_PREVIEW_PLACEHOLDER
                         : undefined
                     }
                   />
-                  <Box marginTop={1}>
-                    <Text color="cyan">Notes: </Text>
-                    {questionState.isEditingNotes ? (
-                      <Text
-                        wrap="truncate"
-                        backgroundColor="black"
-                        color="white"
-                      >
-                        {questionState.notesText.slice(
-                          0,
-                          questionState.notesCursorPosition,
-                        )}
-                        <Text backgroundColor="white" color="black">
-                          {questionState.notesText[
-                            questionState.notesCursorPosition
-                          ] || " "}
-                        </Text>
-                        {questionState.notesText.slice(
-                          questionState.notesCursorPosition + 1,
-                        )}
-                      </Text>
-                    ) : (
-                      <Text dimColor>
-                        {questionState.notesText || "press n to add notes"}
-                      </Text>
-                    )}
-                  </Box>
                 </Box>
               )}
             </Box>
@@ -442,11 +409,9 @@ export const ConfirmationSelector: React.FC<ConfirmationSelectorProps> = ({
                 {questions.length} •
                 {currentQuestion.multiSelect ? " Space to toggle •" : ""}
                 {previewQuestion
-                  ? questionState.isEditingNotes
-                    ? " Enter or Esc to leave notes • Ctrl+C to cancel"
-                    : ` ↑↓ to select • Enter to confirm • n to add notes${
-                        questions.length > 1 ? " • Tab to switch questions" : ""
-                      } • Esc to cancel`
+                  ? ` ↑↓ to select • Enter to confirm${
+                      questions.length > 1 ? " • Tab to switch questions" : ""
+                    } • Esc to cancel`
                   : " Use ↑↓ or Tab to navigate • Enter to confirm"}
               </Text>
             </Box>

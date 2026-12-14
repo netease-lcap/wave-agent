@@ -14,6 +14,8 @@ const h = vi.hoisted(() => ({
 
 class FakeChild extends EventEmitter {
   kill = vi.fn();
+  /** MCP 隧道用 `-v` 的 bind 报告当就绪信号（stdio 带 pipe）。 */
+  stderr = Object.assign(new EventEmitter(), { setEncoding: vi.fn() });
 }
 
 class FakeSocket extends EventEmitter {
@@ -53,7 +55,9 @@ vi.mock("net", () => ({
 }));
 
 import {
+  MCP_AUTH_TUNNEL_IDLE_MS,
   PortForwardManager,
+  mcpAuthorizationCallbackPort,
   rewriteForwardedUrl,
 } from "../src/main/portForward";
 
@@ -106,6 +110,12 @@ describe("PortForwardManager.acquire", () => {
       "ssh",
       [
         ...SSH_BASE_OPTIONS,
+        // 每条 -N -L 都开应用层心跳：合盖/换网后 TCP 半开没有 RST，只有它能
+        // 在有界时间内发现死隧道（buildSshTunnelArgs 的同一理由）。
+        "-o",
+        "ServerAliveInterval=15",
+        "-o",
+        "ServerAliveCountMax=4",
         "-N",
         "-L",
         "127.0.0.1:5173:localhost:5173",
@@ -298,6 +308,12 @@ describe("PortForwardManager.forwardAuthCallback", () => {
       "ssh",
       [
         ...SSH_BASE_OPTIONS,
+        // 每条 -N -L 都开应用层心跳：合盖/换网后 TCP 半开没有 RST，只有它能
+        // 在有界时间内发现死隧道（buildSshTunnelArgs 的同一理由）。
+        "-o",
+        "ServerAliveInterval=15",
+        "-o",
+        "ServerAliveCountMax=4",
         "-N",
         "-L",
         "127.0.0.1:3456:127.0.0.1:3456",
@@ -398,5 +414,162 @@ describe("PortForwardManager.forwardAuthCallback", () => {
     );
     await expect(p).rejects.toThrow("转发进程启动失败：ENOENT");
     manager.dispose();
+  });
+});
+
+const mcpAuthUrl = (port = 41234): string =>
+  "https://as.example.com/authorize?client_id=wave&response_type=code" +
+  "&code_challenge=x&state=abc" +
+  "&redirect_uri=" +
+  encodeURIComponent("http://127.0.0.1:" + port + "/callback");
+
+describe("mcpAuthorizationCallbackPort", () => {
+  it("takes the loopback port out of redirect_uri", () => {
+    expect(mcpAuthorizationCallbackPort(mcpAuthUrl())).toBe(41234);
+    expect(mcpAuthorizationCallbackPort(mcpAuthUrl(8080))).toBe(8080);
+  });
+
+  it("returns undefined when there is nothing a tunnel could serve", () => {
+    expect(
+      mcpAuthorizationCallbackPort("https://as.example.com/authorize?state=x"),
+    ).toBe(undefined);
+    // A public callback is reachable by the authorization server itself.
+    expect(
+      mcpAuthorizationCallbackPort(
+        "https://as.example.com/authorize?redirect_uri=" +
+          encodeURIComponent("https://wave.example.com/callback"),
+      ),
+    ).toBe(undefined);
+    // Custom scheme (desktop deep link) needs no port forward either.
+    expect(
+      mcpAuthorizationCallbackPort(
+        "https://as.example.com/authorize?redirect_uri=wave%3A%2Fcallback",
+      ),
+    ).toBe(undefined);
+    expect(mcpAuthorizationCallbackPort("not a url")).toBe(undefined);
+  });
+});
+
+describe("PortForwardManager.forwardMcpCallback", () => {
+  /** ssh -v 打印的那一行 = 本地端真的 bind 了（就绪判据，见 waitForBindSignal）。 */
+  const BIND_LINE =
+    "debug1: Local forwarding listening on 127.0.0.1 port 41234.\n";
+
+  beforeEach(() => {
+    h.spawn.mockImplementation(() => {
+      const child = new FakeChild();
+      queueMicrotask(() => child.stderr.emit("data", BIND_LINE));
+      return child;
+    });
+  });
+
+  it("tunnels the remote 127.0.0.1 port into the SAME local port", async () => {
+    const manager = new PortForwardManager();
+    const result = await manager.forwardMcpCallback("prod", mcpAuthUrl());
+
+    // The local port must equal the remote one: redirect_uri (registered with DCR)
+    // and the callback server's Host check both pin it (场景 37).
+    expect(h.spawn.mock.calls[0][1]).toEqual([
+      ...SSH_BASE_OPTIONS,
+      "-o",
+      "ExitOnForwardFailure=yes",
+      // 应用层心跳：隧道被复用，半开的 socket 不会自己退出（见上一条用例）。
+      "-o",
+      "ServerAliveInterval=15",
+      "-o",
+      "ServerAliveCountMax=4",
+      // -v：就绪判据来自 ssh 自己的 bind 报告，不是端口探测（本机回环拦截器
+      // 会让探测在 ssh 握手完成前就成功）。
+      "-v",
+      "-N",
+      "-L",
+      "127.0.0.1:41234:127.0.0.1:41234",
+      "prod",
+    ]);
+    // The URL handed to the browser is untouched — rewriting redirect_uri would
+    // need the authorization server and the callback server to accept a string
+    // neither of them ever saw.
+    expect(result.url).toBe(mcpAuthUrl());
+    manager.dispose();
+  });
+
+  it("refuses a taken local port instead of trying the next one", async () => {
+    const manager = new PortForwardManager();
+    h.listenResults.set(41234, false);
+
+    await expect(
+      manager.forwardMcpCallback("prod", mcpAuthUrl()),
+    ).rejects.toThrow("41234 端口已被占用");
+    expect(h.spawn).not.toHaveBeenCalled();
+    manager.dispose();
+  });
+
+  it("rejects URLs whose redirect_uri is not a loopback callback", async () => {
+    const manager = new PortForwardManager();
+    await expect(
+      manager.forwardMcpCallback("prod", "https://as.example.com/authorize"),
+    ).rejects.toThrow("没有可转发的本机回调地址");
+    expect(h.spawn).not.toHaveBeenCalled();
+    manager.dispose();
+  });
+
+  it("reuses one tunnel per (host, port) across repeated authorizations", async () => {
+    const manager = new PortForwardManager();
+    await manager.forwardMcpCallback("prod", mcpAuthUrl());
+    await manager.forwardMcpCallback("prod", mcpAuthUrl());
+    expect(h.spawn).toHaveBeenCalledTimes(1);
+    manager.dispose();
+  });
+
+  it("two authorizations racing share one tunnel and both keep the URL", async () => {
+    const manager = new PortForwardManager();
+    // 连点两下「去授权」：第二份必须等第一份的隧道（不能另起一条 ssh）。
+    const [first, second] = await Promise.all([
+      manager.forwardMcpCallback("prod", mcpAuthUrl()),
+      manager.forwardMcpCallback("prod", mcpAuthUrl()),
+    ]);
+    expect(h.spawn).toHaveBeenCalledTimes(1);
+    // redirect_uri 一个字都不能改（注册字符串 + 回调服务器的 Host 校验）。
+    expect(first.url).toBe(mcpAuthUrl());
+    expect(second.url).toBe(mcpAuthUrl());
+    manager.dispose();
+  });
+
+  it("a failed forward rejects the concurrent waiter too", async () => {
+    const manager = new PortForwardManager();
+    h.listenResults.set(41234, false);
+    const [first, second] = await Promise.allSettled([
+      manager.forwardMcpCallback("prod", mcpAuthUrl()),
+      manager.forwardMcpCallback("prod", mcpAuthUrl()),
+    ]);
+    expect(first.status).toBe("rejected");
+    expect(second.status).toBe("rejected");
+    expect(h.spawn).not.toHaveBeenCalled();
+    manager.dispose();
+  });
+
+  it("closes an idle tunnel and rebuilds it on the next authorization", async () => {
+    vi.useFakeTimers();
+    try {
+      const manager = new PortForwardManager();
+      await manager.forwardMcpCallback("prod", mcpAuthUrl());
+      const child = lastChild();
+      await vi.advanceTimersByTimeAsync(MCP_AUTH_TUNNEL_IDLE_MS);
+      expect(child.kill).toHaveBeenCalledTimes(1);
+
+      await manager.forwardMcpCallback("prod", mcpAuthUrl());
+      expect(h.spawn).toHaveBeenCalledTimes(2);
+      manager.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("dispose kills the MCP tunnel too", async () => {
+    const manager = new PortForwardManager();
+    await manager.forwardMcpCallback("prod", mcpAuthUrl());
+    const child = lastChild();
+    manager.dispose();
+    expect(child.kill).toHaveBeenCalledTimes(1);
   });
 });

@@ -11,7 +11,7 @@ import type { WorkspaceDiffFile } from "../../src/components/DiffPane";
  * 一套通用方框，解析规则本身在 `pierreFileIcons.test.ts`、目录树那处在
  * `fileTreeTypeIcons.test.tsx`，这里只钉「这两处接上了、形状与尺寸没变、插件端没被
  * 牵连」。（原来的第三处「当前对话的文件」清单已按 CC 删掉，见 spec「文件面板的引导
- * 空态」。）
+ * 空态」。）rail 产出卡的行首那颗在 `sessionRailCardsOutputs.test.tsx` 里钉。
  *
  * 断言锚 `data-file-type-icon`（语义：解析出来的图标名），不锚图标字体类名 ——
  * 与 tests 里其它图标断言同一口径。

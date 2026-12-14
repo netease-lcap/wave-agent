@@ -13,6 +13,7 @@ import type {
 import { AIManager } from "./aiManager.js";
 import { MessageManager } from "./messageManager.js";
 import { ToolManager } from "./toolManager.js";
+import { FORK_SUBAGENT_TYPE } from "../constants/subagents.js";
 import {
   AGENT_TOOL_NAME,
   ENTER_WORKTREE_TOOL_NAME,
@@ -29,6 +30,7 @@ import {
 import { BackgroundTaskManager } from "./backgroundTaskManager.js";
 import { resolveTempDir } from "../utils/tempDir.js";
 import { getMaxSubagentSpawnDepth } from "../utils/subagentDepth.js";
+import { isGitMissingError } from "../utils/gitInstallHint.js";
 import { MessageQueue } from "./messageQueue.js";
 import { logger } from "../utils/globalLogger.js";
 import { taskNotificationToXml } from "../utils/notificationXml.js";
@@ -362,7 +364,14 @@ export class SubagentManager {
     }
     const mainModelReadsImages = this.mainModelSupportsVision();
     return this.cachedConfigurations.filter(
-      (config) => !this.isRedundantVisionFallback(config, mainModelReadsImages),
+      (config) =>
+        !this.isRedundantVisionFallback(config, mainModelReadsImages) &&
+        // `fork` is a reserved built-in name (spec
+        // multi-agent/fork-subagent-tool): the `Agent` tool synthesizes it on
+        // `subagent_type: "fork"` before any lookup, so a same-named file on
+        // disk can never be dispatched — listing it as an editable definition
+        // would advertise an agent nothing can reach.
+        config.name !== FORK_SUBAGENT_TYPE,
     );
   }
 
@@ -425,6 +434,11 @@ export class SubagentManager {
   }
 
   private async resolveSubagent(name: string) {
+    // No special case for `fork`: it is not a definition this method can hand
+    // out. The `Agent` tool synthesizes it before it ever gets here, so the name
+    // is reserved at the entry point instead of being resolvable by every caller
+    // of `findSubagent` (workflows and skills included) — a plain agent name
+    // that only one tool knows how to run is a trap.
     // Check cached configurations first (includes plugin agents)
     if (this.cachedConfigurations !== null) {
       const cached = this.cachedConfigurations.find(
@@ -532,6 +546,14 @@ export class SubagentManager {
        */
       inheritParentContext?: boolean;
       /**
+       * Which conversation `inheritParentContext` copies from: the caller's own
+       * MessageManager (`ToolContext.messageManager`, or the conversation a
+       * slash command runs in). Omitted means the main session's — correct only
+       * for a call made from the session itself; a named subagent that starts a
+       * fork must pass its own, or the fork would inherit the wrong history.
+       */
+      inheritFrom?: MessageManager;
+      /**
        * 派发它的那个代理的实例 id（ToolContext.agentId）。主代理派出的不带，
        * 子代理派的带上一层自己的 id——宿主的子代理清单据此挂到正确的父下。
        */
@@ -606,6 +628,11 @@ export class SubagentManager {
       try {
         worktreeState = await this.createSubagentWorktree();
       } catch (error) {
+        // 创建侧的四个入口（CLI -w / EnterWorktree / 子代理 / 市场）共用同一
+        // 层文案，不做逐点特判：缺 git 那句自带安装办法与「装完重启应用」，
+        // 套上「子代理起不来」的前缀会让人以为是隔离配置的问题
+        // （spec multi-agent/worktree.md 场景 3）。
+        if (isGitMissingError(error)) throw error;
         throw new Error(
           `Cannot run subagent in an isolated worktree: ${error instanceof Error ? error.message : String(error)}`,
         );
@@ -741,7 +768,12 @@ export class SubagentManager {
       // prompt, so the inherited conversation reads as history that leads up to
       // the task rather than as something the subagent did itself.
       if (parameters.inheritParentContext) {
-        this.seedFromParentContext(messageManager);
+        this.seedFromParentContext(messageManager, parameters.inheritFrom);
+        // A fork's identity, not just its starting history: the Agent tool
+        // refuses another fork from here (spec multi-agent/fork-subagent-tool
+        // 「fork 里不许再要 fork」). Kept as a container slot so the tool reads
+        // it through ToolContext like the mod/depth guards.
+        subagentContainer.register("ForkChild", true);
       }
 
       // Create isolated ToolManager for the subagent to ensure it uses the subagent's PermissionManager
@@ -859,15 +891,25 @@ export class SubagentManager {
    *   re-run here.
    * - **Taken once.** The copy is made at creation time; messages the parent
    *   appends while the subagent runs are deliberately not picked up.
+   * - **From the caller, not from the main session.** `source` is the
+   *   conversation the dispatch was made in. They are the same object only when
+   *   the session itself is dispatching: a named subagent may fork too, and
+   *   reading the root container here would hand it the main session's history
+   *   instead of the one it is actually continuing.
    *
    * `countLifetime: false` because this is one of the wholesale handovers the
    * list documents (session restore, compaction, rewind): the inherited rounds
    * belong to the parent session's lifetime totals, not to this subagent's.
    */
-  private seedFromParentContext(target: MessageManager): void {
-    const parentMessages = this.container.has("MessageManager")
-      ? this.container.get<MessageManager>("MessageManager")
-      : undefined;
+  private seedFromParentContext(
+    target: MessageManager,
+    source?: MessageManager,
+  ): void {
+    const parentMessages =
+      source ??
+      (this.container.has("MessageManager")
+        ? this.container.get<MessageManager>("MessageManager")
+        : undefined);
     if (!parentMessages) {
       return;
     }

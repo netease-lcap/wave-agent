@@ -93,7 +93,6 @@ export async function startPrintCli(options: PrintCliOptions): Promise<void> {
     bypassPermissions,
     permissionMode,
     pluginDirs,
-    additionalDirectories,
     skillsSources,
     tools,
     allowedTools,
@@ -199,7 +198,6 @@ export async function startPrintCli(options: PrintCliOptions): Promise<void> {
       permissionMode:
         permissionMode || (bypassPermissions ? "bypassPermissions" : undefined),
       plugins: pluginDirs?.map((path) => ({ type: "local", path })),
-      additionalDirectories,
       skillsSources,
       tools,
       allowedTools,

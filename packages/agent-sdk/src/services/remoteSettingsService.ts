@@ -5,6 +5,9 @@ import * as path from "node:path";
 import { authService, createAuthAwareFetch } from "./authService.js";
 import { emitHostNotice } from "./hostNotice.js";
 import type {
+  ManagedPluginPreferences,
+  PluginInstallPreference,
+  RemoteManagedSettings,
   RemoteSettingsCache,
   RemoteSettingsFetchResult,
   RemoteSettingsResponse,
@@ -274,8 +277,163 @@ export function startBackgroundFetch(): void {
     });
 }
 
-export function getRemoteSettingsSync(): WaveConfiguration | null {
+export function getRemoteSettingsSync(): RemoteManagedSettings | null {
   return _cachedSettings?.settings ?? null;
+}
+
+/** 托管层安装策略（`pluginInstallPreferences`）的合法取值（spec enterprise
+ *  server-managed-config「托管配置下发插件市场与插件安装策略」）。四档枚举对齐
+ *  Claude Code 的 `installation_preference`：只有 `required` 才是「组织钉死」，
+ *  `auto_install` 装好之后成员可以自己停用。 */
+let _sanitizedEnabled: { raw: unknown; value: Record<string, boolean> } | null =
+  null;
+
+let _sanitizedSignedPreferences: {
+  raw: unknown;
+  value: ManagedPluginPreferences;
+} | null = null;
+
+const PLUGIN_PREFERENCES: readonly PluginInstallPreference[] = [
+  "required",
+  "auto_install",
+  "available",
+  "not_available",
+];
+
+function isPluginPreference(value: unknown): value is PluginInstallPreference {
+  return (
+    typeof value === "string" &&
+    (PLUGIN_PREFERENCES as readonly string[]).includes(value)
+  );
+}
+
+/**
+ * 把托管层 `pluginInstallPreferences` 归一成四档：认不出的值逐条丢弃并告警，**不牵
+ * 连整份托管配置**（一个写错的键不该把管理员下发的 env / models / permissions 也拖
+ * 下水，这也是 Claude Code 的做法：invalid entry 被忽略、其余照常生效）。
+ */
+export function sanitizeManagedPluginPreferences(
+  raw: unknown,
+): ManagedPluginPreferences {
+  // 结果按**原始对象引用**记忆：这个函数被「列插件 / 每次启停 / 每次插件重载」反复
+  // 调用，不记的话一个写错的键会在一次设置页浏览里刷几十条同样的 warning。每次拉取
+  // 都会换一份新对象，缓存自然失效。
+  if (_sanitizedSignedPreferences && _sanitizedSignedPreferences.raw === raw) {
+    return _sanitizedSignedPreferences.value;
+  }
+  const out: ManagedPluginPreferences = {};
+  // 数组也是 object：不单挡掉的话会凭下标造出 `"0"` / `"1"` 这种幽灵策略
+  // （控制台把该键渲染成列表时就是这个形状），比整份丢弃更容易被误当成生效。
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    if (Array.isArray(raw)) {
+      logger.warn(
+        "managed pluginInstallPreferences: expected an object of pluginId → preference, got an array; ignoring it",
+      );
+    }
+    _sanitizedSignedPreferences = { raw, value: out };
+    return out;
+  }
+  for (const [pluginId, value] of Object.entries(
+    raw as Record<string, unknown>,
+  )) {
+    if (isPluginPreference(value)) {
+      out[pluginId] = value;
+      continue;
+    }
+    logger.warn(
+      `managed pluginInstallPreferences: ignoring invalid preference for '${pluginId}' (${JSON.stringify(value)}); expected one of ${PLUGIN_PREFERENCES.join(" / ")}`,
+    );
+  }
+  _sanitizedSignedPreferences = { raw, value: out };
+  return out;
+}
+
+/**
+ * 托管层 `enabledPlugins` 归一：只认布尔值，其余逐条丢弃并告警。
+ *
+ * **值域与本机层完全一致**（这是兼容的关键：旧客户端、旧缓存、管理员照抄本机
+ * settings.json 的布尔都读得懂）。丢弃而不是让非法值流进合并结果，是因为那份合并
+ * 结果随后要过 `validateConfigurationObject`——一条非法值会把**整份**托管配置判成
+ * 非法（env / models / permissions 一起失效）。
+ */
+export function sanitizeManagedEnabledPlugins(
+  raw: unknown,
+): Record<string, boolean> {
+  if (_sanitizedEnabled && _sanitizedEnabled.raw === raw) {
+    return _sanitizedEnabled.value;
+  }
+  const out: Record<string, boolean> = {};
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    _sanitizedEnabled = { raw, value: out };
+    return out;
+  }
+  for (const [pluginId, value] of Object.entries(
+    raw as Record<string, unknown>,
+  )) {
+    if (typeof value === "boolean") {
+      out[pluginId] = value;
+      continue;
+    }
+    logger.warn(
+      `managed enabledPlugins: ignoring non-boolean entry for '${pluginId}' (${JSON.stringify(value)}); expected true or false`,
+    );
+  }
+  _sanitizedEnabled = { raw, value: out };
+  return out;
+}
+
+/**
+ * 托管层声明的插件开关（布尔；`null` = 托管层没声明任何插件）。两层同值域，所以
+ * 它是「组织把这个开关定成了什么」的直接答案；「组织允不允许你动它」看
+ * {@link getManagedPluginPreferences}。
+ */
+export function getManagedEnabledPlugins(): Record<string, boolean> | null {
+  const raw = getRemoteSettingsSync()?.enabledPlugins;
+  if (!raw) return null;
+  return sanitizeManagedEnabledPlugins(raw);
+}
+
+/**
+ * 托管层对某个插件的安装策略（`null` = 托管层没声明任何策略）。这是「组织钉死了它吗」
+ * 的唯一判据（spec plugin A-024/A-026）：本机不落任何标记，管理员撤掉条目即刻恢复。
+ */
+export function getManagedPluginPreferences(): ManagedPluginPreferences | null {
+  // 走 getRemoteSettingsSync() 而不是直接读 _cachedSettings：托管正文只有一个出口，
+  // 测试与将来的覆盖实现都从这一个函数注入（读模块内状态会让那条缝失效）。
+  const raw = getRemoteSettingsSync()?.pluginInstallPreferences;
+  if (!raw) return null;
+  return sanitizeManagedPluginPreferences(raw);
+}
+/**
+ * 把四档偏好叠加到本地启用记录上，得到**实际生效**的布尔图（加载器只认 true）。
+ *
+ * 叠加规则（spec enterprise server-managed-config 场景 5 / 71-73）：
+ * - `required`：托管赢，恒为 true；
+ * - `auto_install`：作为默认值——本机显式 `false`（用户自己停用过）优先，其余为 true；
+ * - `available`：不表态，保持本地值（没有记录就是未启用、不自动安装）；
+ * - `not_available`：托管赢，恒为 false（本机曾经启用过也不装载）。
+ */
+export function applyManagedPluginPreferences(
+  local: Record<string, boolean> | undefined,
+  managed: ManagedPluginPreferences | null | undefined,
+): Record<string, boolean> {
+  const merged: Record<string, boolean> = { ...(local ?? {}) };
+  for (const [pluginId, preference] of Object.entries(managed ?? {})) {
+    switch (preference) {
+      case "required":
+        merged[pluginId] = true;
+        break;
+      case "auto_install":
+        if (merged[pluginId] !== false) merged[pluginId] = true;
+        break;
+      case "not_available":
+        merged[pluginId] = false;
+        break;
+      case "available":
+        break;
+    }
+  }
+  return merged;
 }
 
 export async function refresh(): Promise<RemoteSettingsFetchResult> {
@@ -365,7 +523,7 @@ function mergeHooks(
 
 export function mergeRemoteSettings(
   localMerged: WaveConfiguration,
-  remote: WaveConfiguration,
+  remote: RemoteManagedSettings,
 ): WaveConfiguration {
   const result: WaveConfiguration = { ...localMerged };
 
@@ -437,11 +595,18 @@ export function mergeRemoteSettings(
       ...localMerged.marketplaces,
       ...remote.marketplaces,
     };
-  if (remote.enabledPlugins !== undefined)
+  // 托管层的 `enabledPlugins` 与本机层**同值域**（布尔），所以照旧按 key 覆盖——
+  // 旧客户端、旧缓存、管理员照抄本机 settings.json 的布尔都走这一条。非法值在这里
+  // 逐条剔掉：它们一旦进合并结果，`validateConfigurationObject` 会把整份托管配置判
+  // 成非法（env / models / permissions 一起失效）。
+  // 四档策略（pluginInstallPreferences）不参与这次合并——它在
+  // `ConfigurationService.getMergedEnabledPlugins` 里叠加，因为那是加载器真正读的图。
+  if (remote.enabledPlugins !== undefined) {
     result.enabledPlugins = {
       ...localMerged.enabledPlugins,
-      ...remote.enabledPlugins,
+      ...sanitizeManagedEnabledPlugins(remote.enabledPlugins),
     };
+  }
   if (remote.enableArtifact !== undefined)
     result.enableArtifact = remote.enableArtifact;
   // The REPL switches, both spellings: the managed layer is the authority here

@@ -3,7 +3,7 @@
  *
  * 形状照 CC 的 `structuredPatch`（`tools/FileEditTool/types.ts`、`FileWriteTool.ts`）：
  * `diff` 包的 `structuredPatch()` 输出的 hunk 数组，每行带 ` ` / `+` / `-` 前缀。
- * 宿主的改动条、工具块 diff、右侧 diff 面板都从这一份数据渲染，不再各自读盘现算 ——
+ * 宿主的工具块 diff 与右侧 diff 面板都从这一份数据渲染，不再各自读盘现算 ——
  * 写完之后再读盘，读到的是新内容，算不出这次改了什么。
  *
  * 只落 hunk、不落全文：CC 的 `originalFile` / `content` 我方不进 `data`（见

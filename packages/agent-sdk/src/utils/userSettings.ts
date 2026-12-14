@@ -42,7 +42,7 @@ import type {
   UserPreferenceSettings,
   UserPreferenceSource,
   ViewMode,
-  WaveConfiguration,
+  RemoteManagedSettings,
 } from "../types/configuration.js";
 
 export type { UserPreferenceSettings };
@@ -100,11 +100,14 @@ function nonEmptyString(raw: unknown): string | undefined {
   return typeof raw === "string" && raw.trim() !== "" ? raw : undefined;
 }
 
-/** 视图档位（`viewMode` 顶层键）：只认这三个值，其余当作「没设置」。 */
+/**
+ * 视图档位（`viewMode` 顶层键）：只认这两档，其余当作「没设置」。本产品没有
+ * 第三档，旧的 `"default"` 已退役 —— 它与任何陌生值一样读作未设置（不留别名，
+ * 不像 `enableExec` 那样向后兼容）。未设置不等于普通视图：缺省档是 `"focus"`，
+ * 消费方一律用 constants/viewMode.ts 的 `isFocusViewMode`，别写 `=== "focus"`。
+ */
 function asViewMode(raw: unknown): ViewMode | undefined {
-  return raw === "default" || raw === "verbose" || raw === "focus"
-    ? raw
-    : undefined;
+  return raw === "verbose" || raw === "focus" ? raw : undefined;
 }
 
 /** 按优先级取第一个提供了值的层。 */
@@ -190,14 +193,13 @@ function toSettings(data: Record<string, unknown>): UserPreferenceSettings {
   if (typeof data.enableKnowledgeBase === "boolean") {
     settings.enableKnowledgeBase = data.enableKnowledgeBase;
   }
-  // 核心工具收进 REPL（顶层键，缺省为关；spec core/repl-tool.md 边界说明
+  // 核心工具收进 REPL（顶层键，缺省为开；spec core/repl-tool.md 边界说明
   // 「设置页只露二级开关」——总开关 `enableRepl` 不是用户偏好，这里只读二级开关）。
   if (typeof data.enableReplCoreTools === "boolean") {
     settings.enableReplCoreTools = data.enableReplCoreTools;
   }
-  // 默认视图（顶层键，缺省 default；spec ui/focus-view.md 场景 1）。`verbose`
-  // 是 CC 那一档的兼容值，我们不做那档视图，读取时如实透出、由解析链判定
-  // （只有 focus 才算聚焦）。
+  // 默认视图（顶层键，缺省 focus；spec ui/focus-view.md 场景 1）：只有 focus /
+  // verbose 两档，别的值当未设置（未设置就是聚焦视图）。
   const viewMode = asViewMode(data.viewMode);
   if (viewMode !== undefined) settings.viewMode = viewMode;
   // 减少动效（顶层键，缺省为关；spec ui/focus-view.md 场景 11）：只有显式的
@@ -251,7 +253,7 @@ export function readUserPreferenceSettings(
  * @param env - 机器环境变量（默认 `process.env`，便于测试注入）
  */
 export function readUserPreferenceView(
-  remote: WaveConfiguration | null = getRemoteSettingsSync(),
+  remote: RemoteManagedSettings | null = getRemoteSettingsSync(),
   filePath: string = userSettingsFilePath(),
   env: Record<string, string | undefined> = process.env,
 ): UserPreferenceView {
@@ -375,7 +377,7 @@ export function readUserPreferenceView(
   }
 
   // 核心工具收进 REPL（Code Mode）：托管层优先于用户级文件，与 `isReplCoreToolsEnabled`
-  // 的判定顺序一致（remote → 本地合并 → 默认关；该键没有 env 落点）。
+  // 的判定顺序一致（remote → 本地合并 → 默认开；该键没有 env 落点）。
   const enableReplCoreTools = selectPreference<boolean>([
     ["remote", remote?.enableReplCoreTools],
     ["user", user.enableReplCoreTools],
@@ -384,8 +386,8 @@ export function readUserPreferenceView(
     values.enableReplCoreTools = enableReplCoreTools.value;
     sources.enableReplCoreTools = enableReplCoreTools.source;
   }
-  // 默认视图（`viewMode` 顶层键，缺省 default）：托管层优先于用户级文件，与
-  // `resolveViewMode` 的判定顺序一致（remote → 本地合并 → 默认 default；该键
+  // 默认视图（`viewMode` 顶层键，缺省 focus）：托管层优先于用户级文件，与
+  // `resolveViewMode` 的判定顺序一致（remote → 本地合并 → 默认 focus；该键
   // 没有 env 落点）。注意这里给的是**持久默认**，会话级的 /focus 覆盖不在
   // 本视图里（那个不落盘）。
   const viewMode = selectPreference<ViewMode>([

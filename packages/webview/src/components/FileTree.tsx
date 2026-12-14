@@ -323,8 +323,8 @@ export const FileTree: React.FC<FileTreeProps> = ({
       <div className="file-tree-filter-row">
         {/* 2026-11-17 评论（她点 `input.file-tree-filter`）：「按输入框规范优化这里的
             样式，这里可以不用加搜索按钮，需要支持清空，参考
-            `div.desktop-sidebar-search-field` 这里」⇒ 桌面端按侧栏「搜索会话」字段的
-            形制包一层：放大镜 + 有内容时的清空键。**放大镜随后被她拿掉**（「放大镜
+            `div.desktop-sidebar-search-field` 这里」（该 class 已随侧栏搜索框删除，
+            形制以本类为准）⇒ 桌面端包一层：放大镜 + 有内容时的清空键。**放大镜随后被她拿掉**（「放大镜
             可以拿掉」）—— 这个框本来就是给目录树就地筛选的，位置已经说明它是筛选框，
             不占一颗图标；清空键保留。参照物只存在于桌面端，故结构也只在桌面端渲染，
             插件端与远控维持原来的单颗 input（与设置页插件市场搜索框同一处理）。 */}
@@ -466,7 +466,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
                     <span className="file-tree-caret" aria-hidden="true" />
                   )}
                   {/* 文件夹 / 文件图标（1029 第十三轮）：桌面端换成产品里已在用的两颗
-                      官方矢量 —— 目录 = FolderIcon（与侧栏会话分组头、工作目录下拉同一颗，
+                      官方矢量 —— 目录 = FolderIcon（与工作目录下拉同一颗，
                       展开 / 收起就是文件夹开合），文件 = 按文件类型解析的 FileTypeIcon
                       （spec「文件行按类型显示图标」；数据来自 @pierre/trees 的图标集，
                       与 Claude 桌面端文件树同一套图形/配色）。codicon 是字体字形：笔画由字体

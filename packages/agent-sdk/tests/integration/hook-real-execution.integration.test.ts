@@ -36,6 +36,16 @@ vi.mock("../../src/services/aiService.js", async (importOriginal) => {
   };
 });
 
+// 七个核心工具默认进池、不在 `tools[]`；这里的脚本模型是平铺调用 `Write`，要验的
+// 是 PreToolUse / PostToolUse 对它的拦截，与池化无关，故把二级开关钉成关。
+vi.mock("../../src/services/replAvailability.js", () => ({
+  REPL_DEFAULT_ENABLED: true,
+  REPL_CORE_TOOLS_DEFAULT_ENABLED: true,
+  isReplEnabled: () => true,
+  isReplCoreToolsEnabled: () => false,
+  getNonDeferrableBuiltins: () => new Set<string>(),
+}));
+
 // Let hook commands really spawn (executeCommand short-circuits under test).
 process.env.TEST_HOOK_EXECUTION = "true";
 

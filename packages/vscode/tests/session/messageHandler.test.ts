@@ -33,6 +33,7 @@ import {
 } from "../../src/session/messageHandler";
 import type { ChatSession } from "../../src/session/chatSession";
 import type { McpServerStatus } from "wave-agent-sdk";
+import { PLUGIN_CHANGE_PENDING_MESSAGE } from "wave-agent-sdk/host";
 import type { ConfigurationService } from "../../src/services/configurationService";
 import type { FileService } from "../../src/services/fileService";
 import type { SessionService } from "../../src/services/sessionService";
@@ -2140,6 +2141,40 @@ describe("MessageHandler settings tab", () => {
       );
     });
 
+    test("enablePlugin/disablePlugin forward the row's scope and only hint the pending reload", async () => {
+      // spec plugin A-025：开关只写当前作用域那一层的 enabledPlugins，成功后刷新列表，
+      // 且**没有**结果文案（原型未定义启停文案，桌面端同口径）——只给一次待应用提示。
+      const enablePlugin = vi.fn().mockResolvedValue(undefined);
+      const disablePlugin = vi.fn().mockResolvedValue(undefined);
+      const listPlugins = vi.fn().mockResolvedValue([]);
+      const handler = settingsHandler({
+        enablePlugin,
+        disablePlugin,
+        listPlugins,
+      });
+
+      await handler.handleSettingsMessage({
+        command: "disablePlugin",
+        pluginId: "demo@mkt",
+        scope: "local",
+      });
+      expect(disablePlugin).toHaveBeenCalledWith("demo@mkt", "local");
+      expect(listPlugins).toHaveBeenCalled();
+      expect(vscode.window.showInformationMessage).not.toHaveBeenCalledWith(
+        "已停用「demo」",
+      );
+
+      await handler.handleSettingsMessage({
+        command: "enablePlugin",
+        pluginId: "demo@mkt",
+        scope: "local",
+      });
+      expect(enablePlugin).toHaveBeenCalledWith("demo@mkt", "local");
+      expect(vscode.window.showInformationMessage).toHaveBeenCalledWith(
+        PLUGIN_CHANGE_PENDING_MESSAGE,
+      );
+    });
+
     test("uninstallPlugin reports the plugin name taken from the plugin id", async () => {
       const handler = settingsHandler({
         uninstallPlugin: vi.fn().mockResolvedValue(undefined),
@@ -2182,21 +2217,6 @@ describe("MessageHandler settings tab", () => {
       });
       expect(vscode.window.showInformationMessage).toHaveBeenCalledWith(
         "已更新「demo」至 v1.2.0",
-      );
-    });
-
-    test("setPluginScope reports the target scope", async () => {
-      const handler = settingsHandler({
-        setPluginScope: vi.fn().mockResolvedValue("local"),
-        listPlugins: vi.fn().mockResolvedValue([]),
-      });
-      await handler.handleSettingsMessage({
-        command: "setPluginScope",
-        pluginId: "demo@mkt",
-        scope: "local",
-      });
-      expect(vscode.window.showInformationMessage).toHaveBeenCalledWith(
-        "已更新「demo」的作用域：local",
       );
     });
 

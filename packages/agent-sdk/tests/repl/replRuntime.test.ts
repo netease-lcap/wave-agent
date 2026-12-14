@@ -1555,9 +1555,10 @@ describe("termination reasons are distinguishable", () => {
     );
 
     expect(result.ok).toBe(false);
-    expect(result.error).toContain("step budget");
-    // The realm reports both budgets through one callback, so both are named.
-    expect(result.error).toContain("synchronous wall clock");
+    // The ceiling that fired is named, with its limit, and the other one is not:
+    // a message that hedges between both sends the model to the wrong fix.
+    expect(result.error).toContain("step budget 30 steps");
+    expect(result.error).not.toContain("wall clock");
   });
 
   it("stops an ask-mode script at 600000 ms, counting the wait", async () => {
@@ -2262,7 +2263,7 @@ describe("the mark the GUI judges a block by", () => {
 /**
  * 嵌套调用碰过的文件（`data.fileOps`）。
  *
- * 宿主侧四处读路径（本轮改动条、产出卡、本对话文件列表、文件面板自动刷新）在
+ * 宿主侧三处读路径（产出卡、本对话文件列表、文件面板自动刷新）在
  * 核心工具收进 REPL 之后没有顶层 `Write` / `Edit` 块可读，只能靠这份记录。
  * 判据是结果形状而不是工具名：这里故意用 `Echo` / `Fail` 两个名字与文件无关的
  * 工具，证明收集走的是 `data`，不是白名单。

@@ -10,13 +10,19 @@
  * hosts never releases it. Only deleting the session (releaseSession), the ssh
  * process dying on its own, or the app quitting (dispose) tears it down
  * (scenario 18).
+ *
+ * Two one-shot forwards ride the same machinery: the SSO login callback
+ * (forwardAuthCallback, closed when the login settles) and the MCP
+ * authorization callback (forwardMcpCallback, idle-closed — the remote callback
+ * listener outlives a single flow, so its tunnel may be reused, but nothing
+ * keeps an ssh process alive indefinitely).
  */
 
 import * as net from "net";
 import { type ChildProcess } from "child_process";
 import { spawnHidden } from "wave-agent-sdk/host";
 
-import { LOCAL_HOST, SSH_BASE_OPTIONS } from "./sshHosts";
+import { LOCAL_HOST, buildSshPortForwardArgs } from "./sshHosts";
 
 /** Local port assignment attempts (remote port, remote port+1, …) before failing. */
 const MAX_PORT_ATTEMPTS = 20;
@@ -25,6 +31,13 @@ const READY_TIMEOUT_MS = 15_000;
 /** Probe interval while waiting for the tunnel's local port to accept. */
 const READY_PROBE_MS = 200;
 const MAX_PORT = 65_535;
+/**
+ * How long an MCP authorization tunnel may sit unused before it is closed
+ * (spec ecosystem/mcp.md 场景 37). Same order as the authorization flow's own
+ * timeout: past that point nobody is waiting for a callback on it any more, and
+ * re-authorizing rebuilds the tunnel.
+ */
+export const MCP_AUTH_TUNNEL_IDLE_MS = 10 * 60 * 1000;
 
 export type ForwardState = "connecting" | "ready" | "failed";
 
@@ -35,6 +48,17 @@ interface ForwardWaiter {
 }
 
 export interface ForwardEntry {
+  /**
+   * 这条转发是哪一种 —— 三种的远端地址、就绪判据与回给调用方的 URL 各不相同，
+   * 靠它在一处决定，别再靠「entry 在哪个 Map 里」反查。
+   *
+   * - `preview`：预览面板，远端 `localhost`（服务可能只绑 IPv6/任意回环），
+   *   URL 改写成 `127.0.0.1:<本地端口>`。
+   * - `auth`：SSO 登录回调，远端 `127.0.0.1`，URL 的 `callback_url` 改写成本地端口。
+   * - `mcp`：MCP 授权回调，远端 `127.0.0.1`、本地端口必须与远端**相同**，
+   *   URL 原样返回（redirect_uri 是注册字符串）。
+   */
+  kind: TunnelKind;
   host: string;
   remotePort: number;
   localPort: number;
@@ -45,6 +69,8 @@ export interface ForwardEntry {
   waiters: ForwardWaiter[];
   error?: string;
 }
+
+export type TunnelKind = "preview" | "auth" | "mcp";
 
 export interface ForwardResult {
   /** Rewritten loopback URL the preview pane loads. */
@@ -74,11 +100,49 @@ export function rewriteForwardedUrl(url: string, localPort: number): string {
   return `${u.protocol}//127.0.0.1:${localPort}${u.pathname}${u.search}${u.hash}`;
 }
 
+/**
+ * The loopback port an MCP authorization URL redirects back to, or `undefined`
+ * when there is nothing to forward (no `redirect_uri`, or it is not an
+ * `http://127.0.0.1:<port>`-style callback — a custom scheme or a public
+ * callback needs no tunnel).
+ *
+ * `redirect_uri` is what the SDK put in the authorization request, i.e. exactly
+ * the string dynamic registration registered (spec ecosystem/mcp.md 场景 28/37).
+ */
+export function mcpAuthorizationCallbackPort(url: string): number | undefined {
+  let authorization: URL;
+  try {
+    authorization = new URL(url);
+  } catch {
+    return undefined;
+  }
+  const redirect = authorization.searchParams.get("redirect_uri");
+  if (!redirect) return undefined;
+  let callback: URL;
+  try {
+    callback = new URL(redirect);
+  } catch {
+    return undefined;
+  }
+  if (callback.protocol !== "http:") return undefined;
+  const host = callback.hostname;
+  const loopback =
+    host === "127.0.0.1" || host === "localhost" || host === "[::1]";
+  if (!loopback) return undefined;
+  const port = Number(callback.port || 80);
+  if (!Number.isInteger(port) || port < 1 || port > MAX_PORT) return undefined;
+  return port;
+}
+
 export class PortForwardManager {
   /** Session-scoped preview tunnels (acquire/releaseSession). */
   private entries = new Map<string, ForwardEntry>();
   /** One-shot SSO callback tunnels (forwardAuthCallback), closed on login settle. */
   private authEntries = new Map<string, ForwardEntry>();
+  /** MCP authorization tunnels (forwardMcpCallback), idle-closed and reusable. */
+  private mcpEntries = new Map<string, ForwardEntry>();
+  /** Idle timer per MCP tunnel key, cleared together with its entry. */
+  private mcpTimers = new Map<string, NodeJS.Timeout>();
 
   private key(host: string, remotePort: number): string {
     return `${host}\u0000${remotePort}`;
@@ -88,7 +152,9 @@ export class PortForwardManager {
   private isTracked(entry: ForwardEntry): boolean {
     const key = this.key(entry.host, entry.remotePort);
     return (
-      this.entries.get(key) === entry || this.authEntries.get(key) === entry
+      this.entries.get(key) === entry ||
+      this.authEntries.get(key) === entry ||
+      this.mcpEntries.get(key) === entry
     );
   }
 
@@ -97,6 +163,10 @@ export class PortForwardManager {
     const key = this.key(entry.host, entry.remotePort);
     if (this.entries.get(key) === entry) this.entries.delete(key);
     if (this.authEntries.get(key) === entry) this.authEntries.delete(key);
+    if (this.mcpEntries.get(key) === entry) {
+      this.mcpEntries.delete(key);
+      this.clearMcpTimer(key);
+    }
   }
 
   /**
@@ -145,6 +215,7 @@ export class PortForwardManager {
     // Set the entry into the map synchronously so a concurrent acquire of the
     // same (host, port) sees it instead of starting a second tunnel.
     const entry: ForwardEntry = {
+      kind: "preview",
       host,
       remotePort,
       localPort: 0,
@@ -171,6 +242,7 @@ export class PortForwardManager {
   ): Promise<AuthCallbackForward> {
     const remotePort = this.parseCallbackPort(authUrl);
     const entry: ForwardEntry = {
+      kind: "auth",
       host,
       remotePort,
       localPort: 0,
@@ -196,6 +268,90 @@ export class PortForwardManager {
       authUrl: rewritten.toString(),
       close: () => this.stopForward(entry),
     };
+  }
+
+  /**
+   * Forward a remote host's MCP authorization callback to this machine's
+   * loopback and hand back the URL unchanged (spec ecosystem/mcp.md 场景 37).
+   *
+   * **The local port must be the remote port.** The authorization request
+   * advertises `redirect_uri=http://127.0.0.1:<port>/callback` — the exact
+   * string dynamic registration registered — and the remote callback server
+   * rejects any request whose Host header is not its own authority. Rewriting
+   * `redirect_uri` to a free local port would therefore have to be accepted by
+   * both the authorization server and the callback server, which is not ours to
+   * decide. A taken local port is a hard failure (the caller falls back to the
+   * paste box), never "try the next port".
+   *
+   * The tunnel is reused per (host, port) — the remote listener outlives a
+   * single flow — and closed after {@link MCP_AUTH_TUNNEL_IDLE_MS} of no use.
+   */
+  async forwardMcpCallback(host: string, url: string): Promise<ForwardResult> {
+    const remotePort = mcpAuthorizationCallbackPort(url);
+    if (remotePort === undefined) {
+      throw new Error("授权地址里没有可转发的本机回调地址");
+    }
+    const key = this.key(host, remotePort);
+    const existing = this.mcpEntries.get(key);
+    if (existing && existing.state === "ready") {
+      this.touchMcpTimer(existing);
+      return { url, originalUrl: url };
+    }
+    if (existing && existing.state === "connecting") {
+      // 双击「去授权」会连着来两次：第二份必须等第一份的隧道，而不是另起一条
+      // ssh（那一条会撞上 EADDRINUSE，还会把第一份的进程变成没人管的孤儿）。
+      return new Promise<ForwardResult>((resolve, reject) => {
+        existing.waiters.push({ url, resolve, reject });
+      });
+    }
+    // 先占位再 await：连点两次「去授权」时，第二份要落在上面那条 connecting 分支
+    // 上等这一份，而不是从 canBind 开始各走一遍。
+    const entry: ForwardEntry = {
+      kind: "mcp",
+      host,
+      remotePort,
+      localPort: remotePort,
+      sessionIds: new Set(),
+      state: "connecting",
+      proc: null,
+      waiters: [],
+    };
+    this.mcpEntries.set(key, entry);
+    try {
+      if (!(await this.canBind(remotePort))) {
+        throw new Error(
+          `本机 ${remotePort} 端口已被占用，无法把授权回调转发到这里；可在这一行改用粘贴回调完成授权`,
+        );
+      }
+      await this.spawnForward(entry, { localPort: remotePort });
+    } catch (err) {
+      // failForward also rejects any concurrent waiter; idempotent when
+      // spawnForward already failed the entry.
+      this.failForward(entry, err instanceof Error ? err.message : String(err));
+      throw new Error(`授权回调端口转发失败：${entry.error}`);
+    }
+    this.touchMcpTimer(entry);
+    return { url, originalUrl: url };
+  }
+
+  /** (Re)arm the idle timer of a live MCP tunnel; it dies when it elapses. */
+  private touchMcpTimer(entry: ForwardEntry): void {
+    const key = this.key(entry.host, entry.remotePort);
+    this.clearMcpTimer(key);
+    const timer = setTimeout(
+      () => this.stopForward(entry),
+      MCP_AUTH_TUNNEL_IDLE_MS,
+    );
+    // An idle tunnel must never be the reason the app refuses to quit.
+    timer.unref?.();
+    this.mcpTimers.set(key, timer);
+  }
+
+  private clearMcpTimer(key: string): void {
+    const timer = this.mcpTimers.get(key);
+    if (!timer) return;
+    clearTimeout(timer);
+    this.mcpTimers.delete(key);
   }
 
   private parseCallbackPort(authUrl: string): number {
@@ -236,10 +392,22 @@ export class PortForwardManager {
   dispose(): void {
     for (const entry of [...this.entries.values()]) this.stopForward(entry);
     for (const entry of [...this.authEntries.values()]) this.stopForward(entry);
+    for (const entry of [...this.mcpEntries.values()]) this.stopForward(entry);
   }
 
   private resultFor(entry: ForwardEntry, url: string): ForwardResult {
     return { url: rewriteForwardedUrl(url, entry.localPort), originalUrl: url };
+  }
+
+  /**
+   * Like {@link resultFor}, but the MCP tunnel hands the URL back untouched: its
+   * `redirect_uri` is the registered string and must keep pointing at the same
+   * port, so rewriting it would defeat the whole forward.
+   */
+  private resultForEntry(entry: ForwardEntry, url: string): ForwardResult {
+    // MCP hands the URL back untouched (see ForwardEntry.kind).
+    if (entry.kind === "mcp") return { url, originalUrl: url };
+    return this.resultFor(entry, url);
   }
 
   private async startForward(entry: ForwardEntry): Promise<void> {
@@ -251,30 +419,56 @@ export class PortForwardManager {
     }
   }
 
-  private async spawnForward(entry: ForwardEntry): Promise<void> {
-    const localPort = await this.pickLocalPort(entry.remotePort);
+  private async spawnForward(
+    entry: ForwardEntry,
+    options: {
+      /** Bind exactly this local port instead of preferred-then-next-free. */
+      localPort?: number;
+    } = {},
+  ): Promise<void> {
+    const localPort =
+      options.localPort ?? (await this.pickLocalPort(entry.remotePort));
     entry.localPort = localPort;
-    // The SSO callback server binds the remote 127.0.0.1 explicitly, so the
-    // remote end must be 127.0.0.1 (not localhost, which ssh may resolve to ::1
-    // and miss an IPv4-only listener). Preview tunnels use localhost (the
+    // The SSO and MCP callback servers bind the remote 127.0.0.1 explicitly, so
+    // their remote end must be 127.0.0.1 (not localhost, which ssh may resolve
+    // to ::1 and miss an IPv4-only listener). Preview tunnels use localhost (the
     // service may listen on either loopback).
     const remoteEnd =
-      this.authEntries.get(this.key(entry.host, entry.remotePort)) === entry
-        ? `127.0.0.1:${entry.remotePort}`
-        : `localhost:${entry.remotePort}`;
-    // `-N -L` are ssh OPTIONS and must precede the hostname — buildSshSpawnArgs
-    // (remote-command form) is not applicable here.
+      entry.kind === "preview"
+        ? `localhost:${entry.remotePort}`
+        : `127.0.0.1:${entry.remotePort}`;
+    // MCP needs the bind report (see waitForBindSignal); its tunnel is also the
+    // only one whose local port must be exactly the remote one, so it is the one
+    // that must fail loudly instead of idling.
+    const wantsBindSignal = entry.kind === "mcp";
+    let markBound: (() => void) | undefined;
+    const bound = new Promise<void>((resolve) => {
+      markBound = resolve;
+    });
     const proc = spawnHidden(
       "ssh",
-      [
-        ...SSH_BASE_OPTIONS,
-        "-N",
-        "-L",
-        `127.0.0.1:${localPort}:${remoteEnd}`,
-        entry.host,
-      ],
-      { stdio: "ignore", windowsHide: true },
+      // `-N -L` are ssh OPTIONS and must precede the hostname — buildSshSpawnArgs
+      // (remote-command form) is not applicable here.
+      buildSshPortForwardArgs(entry.host, `127.0.0.1:${localPort}`, remoteEnd, {
+        exitOnForwardFailure: wantsBindSignal,
+        verbose: wantsBindSignal,
+      }),
+      wantsBindSignal
+        ? { stdio: ["ignore", "ignore", "pipe"], windowsHide: true }
+        : { stdio: "ignore", windowsHide: true },
     );
+    if (wantsBindSignal && proc.stderr) {
+      proc.stderr.setEncoding("utf8");
+      // Keep the tail: one debug line per -L, printed the moment the local end
+      // is bound, and a read boundary can fall in the middle of it — matching
+      // per chunk would then never see the whole sentence and the wait would
+      // end in a 15s timeout on a tunnel that is actually up.
+      let stderrTail = "";
+      proc.stderr.on("data", (chunk: string) => {
+        stderrTail = (stderrTail + chunk).slice(-4_096);
+        if (stderrTail.includes("Local forwarding listening on")) markBound?.();
+      });
+    }
     entry.proc = proc;
     proc.on("error", (err) => {
       this.failForward(entry, `转发进程启动失败：${err.message}`);
@@ -290,11 +484,13 @@ export class PortForwardManager {
           : `转发进程被信号终止（${signal}）`,
       );
     });
-    await this.waitForReady(entry);
+    await (wantsBindSignal
+      ? this.waitForBindSignal(entry, bound, proc)
+      : this.waitForReady(entry));
     if (entry.state !== "connecting")
       throw new Error(entry.error ?? "转发建立失败");
     entry.state = "ready";
-    for (const w of entry.waiters) w.resolve(this.resultFor(entry, w.url));
+    for (const w of entry.waiters) w.resolve(this.resultForEntry(entry, w.url));
     entry.waiters = [];
   }
 
@@ -336,6 +532,54 @@ export class PortForwardManager {
     });
   }
 
+  /**
+   * Readiness from ssh's own bind report rather than from the port accepting
+   * connections.
+   *
+   * Why the port probe is not enough: on machines where something intercepts
+   * loopback TCP (corporate security agents accept every 127.0.0.1 connect and
+   * reset it immediately) the probe succeeds before ssh has even finished its
+   * handshake — the tunnel is declared ready, the browser is opened, and its
+   * first request is reset. With -v ssh prints `Local forwarding listening on
+   * 127.0.0.1 port <n>.` exactly when the forward really exists, which is the
+   * moment we want.
+   */
+  private waitForBindSignal(
+    entry: ForwardEntry,
+    bound: Promise<void>,
+    proc: ChildProcess,
+  ): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.failForward(
+          entry,
+          "转发建立超时：ssh 没能建起这条隧道（远端不可达，或端口转发被拒）",
+        );
+        reject(new Error(entry.error));
+      }, READY_TIMEOUT_MS);
+      // ssh exiting before it binds (auth refused, forward rejected) must fail
+      // now instead of waiting out the timeout — and so must a spawn that never
+      // produced a process at all (ssh missing from PATH only emits "error",
+      // "exit" is not guaranteed).
+      proc.once("exit", () => {
+        clearTimeout(timer);
+        reject(new Error(entry.error ?? "转发进程已退出"));
+      });
+      proc.once("error", (error) => {
+        clearTimeout(timer);
+        reject(new Error(entry.error ?? `转发进程启动失败：${error.message}`));
+      });
+      void bound.then(() => {
+        clearTimeout(timer);
+        if (entry.state !== "connecting") {
+          reject(new Error(entry.error ?? "转发建立失败"));
+          return;
+        }
+        resolve();
+      });
+    });
+  }
+
   private async pickLocalPort(preferred: number): Promise<number> {
     for (let i = 0; i < MAX_PORT_ATTEMPTS; i++) {
       const candidate = preferred + i;
@@ -354,6 +598,9 @@ export class PortForwardManager {
       if (entry.state !== "failed" && entry.localPort === port) return true;
     }
     for (const entry of this.authEntries.values()) {
+      if (entry.state !== "failed" && entry.localPort === port) return true;
+    }
+    for (const entry of this.mcpEntries.values()) {
       if (entry.state !== "failed" && entry.localPort === port) return true;
     }
     return false;

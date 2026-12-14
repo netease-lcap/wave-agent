@@ -27,18 +27,46 @@
   transition: width 0.2s ease;
 }
 
-.session-rail-context-tokens {
-  font-size: 12px;
-  line-height: 20px;
-  color: var(--vscode-descriptionForeground, #999);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+/* 阈值分档（spec desktop-session-rail.md 场景 98）：与用量环同一套阈值
+   —— ≥75 warning、≥90 danger。单色条的填充与卡头那行百分比文字都按它取色；
+   有构成报告时条本身是分类色（那一段的信息量在「谁最大」），分档只落在卡头文字上。 */
+.session-rail-context-meter-fill.is-warning {
+  background-color: var(--vscode-list-warningForeground, #e5ba7d);
 }
 
-/* 卡头只有百分比文字，没有第二枚用量指示器：正文那条说的就是同一件事（曾经
-   照 CC 在卡头配过一枚 24×10 的迷你胶囊，展开态与正文重复，已删）。 */
+.session-rail-context-meter-fill.is-danger {
+  background-color: var(--vscode-errorForeground, #f48771);
+}
+
+/* 卡头数字行左端（spec 场景 7）：与右端同一行；列只有 280 宽，宽了先省这一段，
+   别挤掉右端那个读数。 */
+.session-rail-context-summary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-rail-context-summary.is-warning {
+  color: var(--vscode-list-warningForeground, #e5ba7d);
+}
+
+.session-rail-context-summary.is-danger {
+  color: var(--vscode-errorForeground, #f48771);
+}
+
+/* 卡头数字行右端的「已用 / 窗口」（spec 场景 7）：紧凑写法（`12.3k / 200k`），
+   千分位留给 /context 浮层那份精确读数。字号/行高跟随 `.session-rail-card-detail`
+   那一行，这里不再另定一档。 */
+.session-rail-context-tokens {
+  flex: 0 0 auto;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* 卡头数字行是两个数（左百分比、右已用 / 窗口），没有第二枚用量指示器：同一个
+   百分比正文那条说的就是同一件事（曾经照 CC 在卡头配过一枚 24×10 的迷你胶囊，
+   展开态与正文重复，已删）。 */
 
 /* 分段条的一段：按 tokens 分到的宽度，颜色随分类（与 /context 浮层同源）。 */
 .session-rail-context-segment {
@@ -110,7 +138,9 @@
    变量（浅深两档由 host-desktop.css 定义，这里不另写一套色）。
    早先这里写的是「透明底、hover 才出面」的文字钮（照「服务」卡行尾那颗停止钮），
    但那是**行内工具**的口径；这颗是卡底部的卡级行动，透明底只会读成一行纯文字。
-   生成中照常可点，所以不写任何 :disabled。 */
+   这一轮还在回复 / 压缩时它**留在原位、置灰**（spec 场景 6）—— 禁用态必须自己上色，
+   不写 `:disabled` 的话按钮看起来照旧可点，读起来是「点了没反应」。
+   用量不到半个窗口时这一行根本不渲染（场景 25），那条闸在组件里，不靠 CSS。 */
 .session-rail-context-compact {
   display: inline-flex;
   align-items: center;
@@ -139,11 +169,22 @@
   cursor: pointer;
 }
 
-.session-rail-context-compact:hover {
+.session-rail-context-compact:hover:not(:disabled) {
   background-color: var(
     --vscode-button-secondaryHoverBackground,
     var(--cc-action-secondary-hover, #e3e6ea)
   );
+}
+
+.session-rail-context-compact:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+/* 禁用态外面那层气泡容器：卡片正文是纵向 flex，容器的默认 `inline-flex` 会被拉满
+   一行宽，气泡按整行宽居中就飘到按钮外面去了 —— 让它贴着按钮自己的宽度。 */
+.session-rail-context-compact-tooltip {
+  align-self: flex-start;
 }
 
 .session-rail-context-compact:focus-visible {

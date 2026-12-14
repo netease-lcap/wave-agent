@@ -12,10 +12,11 @@
  * 消息仍按修改前询问执行」。
  */
 
-import { existsSync } from "fs";
+import { existsSync, mkdirSync, writeFileSync } from "fs";
 import path from "path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  REALHOST_HOME,
   assertNoUnexpectedRejections,
   clearFakeModelEndpoint,
   createRealHost,
@@ -30,8 +31,24 @@ let ctx: RealHost;
 let model: FakeModelServer;
 let dirA: string;
 
+/**
+ * 判据落在「这次顶层 `Write` 要不要先问人」上，所以钉住平铺形态：核心工具默认
+ * 进 REPL 池（`enableReplCoreTools`），那七个工具就不再是顶层声明，假模型的
+ * `Write` 会被直接拒（"not declared as a flat tool"），确认卡根本不会出现 ——
+ * 这条用例要测的是档位有没有交给真会话，不是工具长什么样。
+ */
+function pinFlatToolSurface() {
+  const dir = path.join(REALHOST_HOME, ".wave");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    path.join(dir, "settings.json"),
+    JSON.stringify({ enableReplCoreTools: false }),
+  );
+}
+
 beforeEach(async () => {
   const dirs = resetRealHostState();
+  pinFlatToolSurface();
   dirA = dirs.dirA;
   model = await startFakeModelServer();
   useFakeModelEndpoint(model.baseURL);

@@ -13,8 +13,13 @@ export const MarketplaceList: React.FC<MarketplaceListProps> = ({
 }) => {
   if (marketplaces.length === 0) {
     return (
-      <Box padding={1}>
+      <Box padding={1} flexDirection="column">
         <Text dimColor>No marketplaces registered.</Text>
+        {/* 空态不留一句「什么都没有」就走：加市场这条路的入口在前面（Press 'a'），
+            而它需要的东西是 git —— 先说清，省得用户敲完来源才发现环境缺件
+            （spec ecosystem/plugin.md「git 不可用时说清市场为什么用不了」场景 3）。
+            这里不预检 git：装上与否都由添加时那条失败信息给答案。 */}
+        <Text dimColor>Adding a marketplace requires git.</Text>
       </Box>
     );
   }

@@ -13,11 +13,7 @@ import {
   WRITE_TOOL_NAME,
   isShellToolName,
 } from "wave-agent-sdk/constants";
-import {
-  CloseIcon,
-  ConversationCloseIcon,
-  QueueChevronIcon,
-} from "./HeaderIcons";
+import { CloseIcon, ConversationCloseIcon } from "./HeaderIcons";
 import { isDesktopHost } from "../utils/platform";
 import type {
   ConfirmationDialogProps,
@@ -66,7 +62,9 @@ const PLAN_ALLOWED_TAGS = [
   "td",
   "del",
 ];
-const PLAN_ALLOWED_ATTR = ["href", "title", "align"];
+// start 是有序列表的起始编号（marked 对 start !== 1 的列表输出 <ol start="10">）：
+// 不放行时 DOMPurify 会静默剥掉，接着 9 往下写的 10. 显示成 1.。
+const PLAN_ALLOWED_ATTR = ["href", "title", "align", "start"];
 
 /**
  * Render model-authored markdown to sanitised HTML. Used for the plan body and
@@ -83,14 +81,6 @@ const renderMarkdownHtml = (content: string): string =>
 /** The preview text of one option, or "" when it has none (blank counts as none). */
 const optionPreview = (option: { preview?: string }): string =>
   typeof option.preview === "string" ? option.preview : "";
-
-/**
- * 预览态「只写了备注、一个选项都没选」时答案位置上的哨兵值（与 CC 2.1.327 的
- * `"(notes only)"` 同形）。备注本身就算一份有效答案，这里给模型一个明确的
- * 「未选选项」标记，而不是空串 —— 空串读起来像「答了但内容为空」
- * （spec `ask-user-tool.md`「选项预览与备注」场景 9 / 10）。
- */
-const NOTES_ONLY_ANSWER = "(notes only)";
 
 /**
  * Whether this question switches to the preview layout: single-select only, and
@@ -120,19 +110,6 @@ const previewPanelLines = (
       (o) => optionPreview(o).replace(/\n+$/, "").split("\n").length + 1,
     ),
   );
-
-// Selector for the dialog's focusable elements. Used by the modal focus trap:
-// Tab/Shift+Tab cycle within the dialog so focus never leaks into the message
-// list behind it. Elements with an explicit tabIndex="-1" (the hidden radio /
-// checkbox inputs inside option labels) are excluded, as are disabled buttons.
-const DIALOG_FOCUSABLE_SELECTOR =
-  'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
-
-function getDialogFocusables(dialog: HTMLElement): HTMLElement[] {
-  return Array.from(
-    dialog.querySelectorAll<HTMLElement>(DIALOG_FOCUSABLE_SELECTOR),
-  ).filter((el) => el.tabIndex !== -1);
-}
 
 /** Last path segment of a directory path (handles both `/` and `\` separators). */
 function lastPathSegment(dirPath: string): string {
@@ -286,11 +263,36 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
   // 走而不是跟着选中走 —— 用户要在没定下来之前就来回比较。切题时重置为该题
   // 默认聚焦项。
   const [previewFocusIndex, setPreviewFocusIndex] = useState(0);
-  // 预览态下「其他」被一行备注取代，按题干存（与 otherInputs 同构，切题不丢）。
-  const [notesInputs, setNotesInputs] = useState<Record<string, string>>({});
-  const [feedback, setFeedback] = useState("");
-  const [showFeedbackInput, setShowFeedbackInput] = useState(false);
-  const [isComposing, setIsComposing] = useState(false);
+
+  // 「提供反馈」= 带反馈的拒绝：shell / Write / Edit / MCP / 计划审批卡都有这一颗
+  // （#3383 之前的形态，2026-12-09 回滚回来）。点开换成一格意见输入，提交时把意见
+  // 随 deny 交回模型——只拒这一次工具调用、模型按意见重来（CC CLI 权限对话框的
+  // `tell Claude what to do differently` 就是这条路）。
+  // 右上角关闭键与 Esc 仍只表示「关闭 = 中止本轮」，与这条语义分开。
+  const canProvideFeedback =
+    confirmation.toolName === EXIT_PLAN_MODE_TOOL_NAME ||
+    isShellToolName(confirmation.toolName) ||
+    [EDIT_TOOL_NAME, WRITE_TOOL_NAME].includes(confirmation.toolName) ||
+    confirmation.toolName.startsWith("mcp__");
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [feedbackText, setFeedbackText] = useState("");
+  const feedbackInputRef = useRef<HTMLInputElement | null>(null);
+  const feedbackToggleRef = useRef<HTMLButtonElement | null>(null);
+  // 收起之后要把焦点还回「提供反馈」——那颗键此刻还没渲染出来（它和意见框分属
+  // 两个分支），所以不能在 handler 里同步 focus，得等这一帧渲完。
+  const restoreFeedbackFocusRef = useRef(false);
+
+  // 展开就把光标放进意见框：用户刚点了「提供反馈」，下一步本来就只剩打字。
+  useLayoutEffect(() => {
+    if (feedbackOpen) {
+      feedbackInputRef.current?.focus({ preventScroll: true });
+      return;
+    }
+    if (restoreFeedbackFocusRef.current) {
+      restoreFeedbackFocusRef.current = false;
+      feedbackToggleRef.current?.focus({ preventScroll: true });
+    }
+  }, [feedbackOpen]);
 
   // ---- Modal focus management ----
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -322,36 +324,6 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
     return () => observer.disconnect();
   }, [confirmation.toolName, measureQuestionsList]);
 
-  // ---- 选项区折叠（仅 AskUserQuestion，见 ask-user-tool.md「提问弹窗选项区可折叠」）----
-  // 收起的是选项交互区：题干 chip、进度条与底部三按钮留在原位，作答前必须展开。
-  // 折叠态随本组件实例生灭——ChatApp 用 confirmationId 作 key 重挂载，队列里的
-  // 下一个确认因此自动回到展开态。
-  const [optionsCollapsed, setOptionsCollapsed] = useState(false);
-  // display:none 会丢掉列表的滚动位置（浏览器不保留被折叠元素的滚动状态），
-  // 折叠时记下、展开后回填（场景 3「折叠前选项区的滚动位置不丢失」）。预览面板
-  // 与选项列各滚各的，两栏位置都要留（ask-user-tool.md 边界「两栏滚动位置保持」）。
-  const optionsScrollTopRef = useRef(0);
-  const previewScrollTopRef = useRef(0);
-  const previewRef = useRef<HTMLDivElement>(null);
-
-  const toggleOptionsCollapsed = useCallback(() => {
-    if (!optionsCollapsed) {
-      const el = questionsListRef.current;
-      if (el) optionsScrollTopRef.current = el.scrollTop;
-      const previewEl = previewRef.current;
-      if (previewEl) previewScrollTopRef.current = previewEl.scrollTop;
-    }
-    setOptionsCollapsed((prev) => !prev);
-  }, [optionsCollapsed]);
-
-  useLayoutEffect(() => {
-    if (optionsCollapsed) return;
-    const el = questionsListRef.current;
-    if (el) el.scrollTop = optionsScrollTopRef.current;
-    const previewEl = previewRef.current;
-    if (previewEl) previewEl.scrollTop = previewScrollTopRef.current;
-  }, [optionsCollapsed]);
-
   // The element focused before the dialog took focus; restored on dismiss.
   const previousFocusRef = useRef<HTMLElement | null>(null);
 
@@ -373,33 +345,32 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
   );
 
   const restoreFocus = useCallback(() => {
-    // 关闭的这一刻输入区还是隐藏的（有待确认弹窗时整块 `display:none`，见
-    // ChatApp 的 `input-area-container`），此刻 `focus()` 会被浏览器直接忽略
-    // ——真机上焦点就停在 <body> 上再也回不来。等 React 把弹窗摘掉、输入区
-    // 重新可见之后再还焦点（spec「确认弹窗焦点圈」场景 4）。
+    // 等到 React 把卡片摘掉之后再还焦点：`restoreFocus` 是在 onConfirm/onReject
+    // **之前**调的，同步执行会撞上「卡片还在、焦点一动又被拉回卡里」。
+    // `preventScroll` 是必须的：卡片在消息流里，不带它的 `focus()` 会把列表
+    // 滚一段去「让焦点元素可见」（spec「确认卡的焦点与快捷键」场景 9）。
     requestAnimationFrame(() => {
-      // 队列里紧接着又来了一个确认：焦点归新弹窗管，不去抢。
+      // 队列里紧接着又来了一个确认：焦点归新卡管，不去抢。
       if (dialogRef.current) return;
       const prev = previousFocusRef.current;
       if (prev && document.contains(prev)) {
-        prev.focus();
+        prev.focus({ preventScroll: true });
         return;
       }
       document
         .querySelector<HTMLElement>(
           '[data-testid="message-input"], .message-input textarea',
         )
-        ?.focus();
+        ?.focus({ preventScroll: true });
     });
   }, []);
 
   // On mount / when a new confirmation replaces the current one: remember the
   // previously focused element so it can be restored on dismiss. Focus is
-  // deliberately NOT moved into the dialog — it may pop up while the user is
+  // deliberately NOT moved into the card — it may pop up while the user is
   // typing (same pane, a sibling pane, or another window) and must not
-  // interrupt (spec「确认弹窗焦点圈」场景 1：焦点保持原位). Keyboard users
-  // reach it with Tab — the focus trap pulls the first Tab into the dialog —
-  // or with a click.
+  // interrupt (spec「确认卡的焦点与快捷键」场景 1：焦点保持原位). 卡片在消息流里、
+  // 不是模态对话框：键盘用户用 Tab 正常走到它，或直接点。
   useEffect(() => {
     previousFocusRef.current =
       document.activeElement instanceof HTMLElement
@@ -424,6 +395,32 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
     confirmation.confirmationId,
     confirmation.toolName,
   ]);
+
+  // 第一步的「提供反馈」：只展开意见输入，不作任何答复。
+  const openFeedback = useCallback(() => {
+    setFeedbackOpen(true);
+  }, []);
+
+  // 意见框旁的「取消」/ Esc：收起输入框，卡片仍是待确认。
+  // （旧版这里按 Esc 会直接拒绝并中止本轮；收起更不容易误伤，故保留。
+  //   要严格照旧版就把这条分支删掉，Esc 会走 handleReject。）
+  const closeFeedback = useCallback(() => {
+    setFeedbackOpen(false);
+    setFeedbackText("");
+    restoreFeedbackFocusRef.current = true;
+  }, []);
+
+  // 「发送反馈」：把意见随 deny 交回模型——只拒这一次工具调用、模型按意见重来。
+  // 空意见没有可提交的东西——那颗键此时本来就是禁用态，这里再兜一次。
+  const submitFeedback = useCallback(() => {
+    const text = feedbackText.trim();
+    if (!text) return;
+    restoreFocus();
+    onConfirm(confirmation.confirmationId, {
+      behavior: "deny",
+      message: text,
+    });
+  }, [feedbackText, restoreFocus, onConfirm, confirmation.confirmationId]);
 
   const handleOptionChange = useCallback(
     (
@@ -505,12 +502,14 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
             focusIndex === q.options.length ? "other" : focusIndex
           }"]`,
         )
-        ?.focus();
+        // `preventScroll`：卡片住在消息流里，浏览器为「让焦点元素可见」会把
+        // 整份列表滚一段 —— 卡内的焦点移动不该动列表（spec 场景 9）。
+        ?.focus({ preventScroll: true });
       return;
     }
 
     if (isOtherChecked && !wasOtherSelectedRef.current) {
-      otherInputRef.current?.focus();
+      otherInputRef.current?.focus({ preventScroll: true });
     }
     wasOtherSelectedRef.current = isOtherChecked;
   }, [
@@ -521,17 +520,31 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
     getDefaultOptionFocus,
   ]);
 
-  const handleCompositionStart = useCallback(() => {
-    setIsComposing(true);
-  }, []);
+  // 卡内按键（spec「确认卡的焦点与快捷键」场景 4/6）：Esc 与 ← / → 只在**焦点
+  // 落在卡内**时生效。以前挂在 window 上，是因为卡是独占视口的模态对话框；卡进
+  // 消息流后输入框一直可用，window 级监听会把「用户在输入框里按 Esc 中断本轮」
+  // 也判成拒绝这次工具调用。改成 React 的 onKeyDown 挂在卡根节点上：键从卡内
+  // 冒泡上来才算；Tab 不再被拦，Tab 正常走进走出卡片（非模态）。
+  const handleDialogKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLDivElement>) => {
+      // 输入法组字中按 Esc 是「取消这次组字」，不是「拒绝这次调用」：整支键处理
+      // 直接放行给 IME，既不 preventDefault 也不算答复。判据与 CC 桌面端同一份
+      // （`isComposing || keyCode === 229`，它 4 处 Esc 处理都这么判）。
+      const native = e.nativeEvent;
+      if (
+        e.key === "Escape" &&
+        (native.isComposing || native.keyCode === 229)
+      ) {
+        return;
+      }
 
-  const handleCompositionEnd = useCallback(() => {
-    setIsComposing(false);
-  }, []);
+      // 意见输入开着时 Esc 只收起它，不构成任何答复。
+      if (e.key === "Escape" && feedbackOpen) {
+        e.preventDefault();
+        closeFeedback();
+        return;
+      }
 
-  useEffect(() => {
-    // Add keyboard listener for confirmation dialog
-    const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         handleReject();
         return;
@@ -562,37 +575,48 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
           }
         }
       }
+    },
+    [
+      handleReject,
+      confirmation.toolName,
+      confirmation.toolInput,
+      feedbackOpen,
+      closeFeedback,
+    ],
+  );
 
-      // Modal focus trap: Tab/Shift+Tab cycle within the dialog so focus never
-      // leaks into the message list / input behind it. When focus is somehow
-      // outside the dialog (e.g. a queued confirmation replaced the current
-      // one), the next Tab pulls it back in.
-      if (e.key === "Tab") {
-        const dialog = dialogRef.current;
-        if (dialog) {
-          const focusables = getDialogFocusables(dialog);
-          if (focusables.length > 0) {
-            const active = document.activeElement;
-            const first = focusables[0];
-            const last = focusables[focusables.length - 1];
-            if (e.shiftKey) {
-              if (active === first || !dialog.contains(active)) {
-                e.preventDefault();
-                last.focus();
-              }
-            } else if (active === last || !dialog.contains(active)) {
-              e.preventDefault();
-              first.focus();
-            }
-          }
-        }
-        return;
+  const isQuestionAnswered = useCallback(
+    (index: number): boolean => {
+      if (confirmation.toolName !== ASK_USER_QUESTION_TOOL_NAME) return true;
+      const questions = (
+        confirmation.toolInput as unknown as AskUserQuestionInput
+      ).questions;
+      const q = questions[index];
+      if (!q) return true;
+      const answer = answers[q.question];
+      const other = otherInputs[q.question];
+      if (q.multiSelect) {
+        return (
+          (Array.isArray(answer) && answer.length > 0) ||
+          (otherSelected[q.question] && !!other && !!other.trim())
+        );
       }
-    };
+      return (
+        !!(answer && answer !== "__other__") ||
+        (answer === "__other__" && !!other && !!other.trim())
+      );
+    },
+    [confirmation, answers, otherInputs, otherSelected],
+  );
 
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [handleReject, confirmation.toolName, confirmation.toolInput]);
+  /** 未答题数：唯一用途是「未答完 ⇒ 主按钮禁用」（场景 7），口径与进度条一致。 */
+  const unansweredCount = useCallback((): number => {
+    if (confirmation.toolName !== ASK_USER_QUESTION_TOOL_NAME) return 0;
+    const questions = (
+      confirmation.toolInput as unknown as AskUserQuestionInput
+    ).questions;
+    return questions.filter((_, i) => !isQuestionAnswered(i)).length;
+  }, [confirmation, isQuestionAnswered]);
 
   const handleConfirm = useCallback(() => {
     restoreFocus();
@@ -606,36 +630,23 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
       isShellToolName(confirmation.toolName) ||
       [EDIT_TOOL_NAME, WRITE_TOOL_NAME].includes(confirmation.toolName)
     ) {
-      if (showFeedbackInput) {
-        onConfirm(confirmation.confirmationId, {
-          behavior: "deny",
-          message: feedback,
-        });
-      } else {
-        onConfirm(confirmation.confirmationId, {
-          behavior: "allow",
-          newPermissionMode:
-            confirmation.toolName === EXIT_PLAN_MODE_TOOL_NAME
-              ? "default"
-              : undefined,
-        });
-      }
+      onConfirm(confirmation.confirmationId, {
+        behavior: "allow",
+        newPermissionMode:
+          confirmation.toolName === EXIT_PLAN_MODE_TOOL_NAME
+            ? "default"
+            : undefined,
+      });
     } else if (confirmation.toolName.startsWith("mcp__")) {
-      if (showFeedbackInput) {
-        onConfirm(confirmation.confirmationId, {
-          behavior: "deny",
-          message: feedback,
-        });
-      } else {
-        onConfirm(confirmation.confirmationId, {
-          behavior: "allow",
-        });
-      }
+      onConfirm(confirmation.confirmationId, {
+        behavior: "allow",
+      });
     } else if (confirmation.toolName === ASK_USER_QUESTION_TOOL_NAME) {
+      // 未答完不提交（场景 7）：主按钮已禁用，这里兜住 Enter / 点击两条路径。
+      if (unansweredCount() > 0) return;
       // Combine selected options and "Other" inputs
       const finalAnswers: Record<string, string | string[]> = { ...answers };
-      const annotations: Record<string, { preview?: string; notes?: string }> =
-        {};
+      const annotations: Record<string, { preview?: string }> = {};
       const questions = (
         confirmation.toolInput as unknown as AskUserQuestionInput
       ).questions;
@@ -654,7 +665,8 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
           ) {
             finalAnswers[qKey] = [...current, otherVal];
           }
-          // 一个都没勾 = 没答：整条省略，别把空数组当答案交给模型。
+          // 兜底（上面的闸门已挡住未答完的提交）：一个都没勾 = 没答，整条省略，
+          // 别把空数组当答案交给模型。
           const merged = (finalAnswers[qKey] as string[]) || [];
           if (merged.length === 0) delete finalAnswers[qKey];
         } else if (finalAnswers[qKey] === "__other__") {
@@ -668,28 +680,15 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
           }
         }
 
-        // 预览态：把选中项的预览全文与备注随答案一起回传，模型拿到的不是一个
-        // 光秃秃的标签（ask-user-tool.md「选项预览与备注」场景 9 / 10）。空预览 /
-        // 空备注不进 annotations，避免给模型塞无内容的骨架。
+        // 预览态：把选中项的预览全文随答案一起回传，模型拿到的不是一个光秃秃的
+        // 标签（ask-user-tool.md「选项预览」场景 10）。空预览不进 annotations；选
+        // 「其他」时没有预览可带，答案就是用户输入的文本。
         if (!questionHasPreview(q)) return;
-        const notes = (notesInputs[qKey] || "").trim();
         const answer = finalAnswers[qKey];
         const label = typeof answer === "string" ? answer : "";
         const selected = q.options.find((o) => o.label === label);
-        // 备注本身就是一种有效答案：没选选项、只写了备注时答案位置写哨兵值，
-        // 备注进 annotations。
-        if (!selected && !label && notes) {
-          finalAnswers[qKey] = NOTES_ONLY_ANSWER;
-          annotations[qKey] = { notes };
-          return;
-        }
         const preview = selected ? optionPreview(selected) : "";
-        if (preview.trim() || notes) {
-          annotations[qKey] = {
-            ...(preview.trim() ? { preview } : {}),
-            ...(notes ? { notes } : {}),
-          };
-        }
+        if (preview.trim()) annotations[qKey] = { preview };
       });
 
       onConfirm(confirmation.confirmationId, {
@@ -705,13 +704,11 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
   }, [
     confirmation,
     onConfirm,
-    showFeedbackInput,
-    feedback,
     answers,
     otherInputs,
     otherSelected,
-    notesInputs,
     restoreFocus,
+    unansweredCount,
   ]);
 
   const handleAutoConfirm = useCallback(() => {
@@ -753,10 +750,10 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
   }, [onConfirm, confirmation.confirmationId, restoreFocus]);
 
   // Approve this operation and add the out-of-Safe-Zone target directory to the
-  // session Safe Zone — in-memory only (the user can persist it via /add-dir
-  // --remember). The SDK also registers session-level Edit/Write rules for that
-  // directory, so later edits there are not prompted again. Only offered when
-  // the host reports such a directory.
+  // session Safe Zone — in-memory only; to keep it across sessions the user adds
+  // `permissions.additionalDirectories` to settings.json. The SDK also registers
+  // session-level Edit/Write rules for that directory, so later edits there are
+  // not prompted again. Only offered when the host reports such a directory.
   const handleAddDirConfirm = useCallback(() => {
     restoreFocus();
     onConfirm(confirmation.confirmationId, {
@@ -836,9 +833,11 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
     // 预览态：单选 + 至少一个选项带非空白 preview。多选题目一律忽略 preview
     // （ask-user-tool.md「选项预览与备注」场景 1）。
     const isPreviewQuestion = questionHasPreview(q);
-    // 预览跟焦点走 —— 用户还没选定就要能来回比较（场景 6）。
+    // 预览跟焦点走 —— 用户还没选定就要能来回比较（场景 6）。焦点落在「其他」
+    // 上时 previewFocusIndex 指向 `options.length`，这里取到 undefined ⇒ 空串，
+    // 面板走「这个选项没有预览」占位，不再沿用上一个选项的预览。
     const activePreview = isPreviewQuestion
-      ? optionPreview(q.options[previewFocusIndex] ?? q.options[0])
+      ? optionPreview(q.options[previewFocusIndex] ?? {})
       : "";
     // 面板高度上限按整题最长预览算（同一题内换选项不高不矮），见 previewPanelLines。
     const previewLines = isPreviewQuestion ? previewPanelLines(q) : 0;
@@ -872,12 +871,7 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
             </div>
           )}
           <div className="question-header-row">
-            {/* key 让换题时换节点：题干是滚动容器，复用节点会把上一题的滚动
-                位置带到新题目上（ask-user-tool.md「题干超长时在题干区域内滚动」
-                场景 4）。 */}
-            <span key={currentQuestionIndex} className="question-header-chip">
-              {q.question}
-            </span>
+            <span className="question-header-chip">{q.question}</span>
           </div>
           <div
             className={`question-body${isPreviewQuestion ? " is-preview" : ""}`}
@@ -898,7 +892,7 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
                       ? "selected"
                       : ""
                   }`}
-                  tabIndex={optionsCollapsed ? -1 : 0}
+                  tabIndex={0}
                   // 焦点或**悬停**决定右侧预览显示哪一个（对齐 CC 桌面端：它的
                   // onFocus 与 onMouseEnter 是同一个处理函数；鼠标移出只清悬停态，
                   // 不改预览）。两者都不改选中状态。
@@ -914,13 +908,11 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
                   }
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
-                      // Enter 与「提交回答」等价（按钮恒可点，未答完也提交，
-                      // 未答的题整条省略），但不改变选中状态（不把 Enter 当作
+                      // Enter 与「提交回答」等价（未答完不提交，闸门在
+                      // handleConfirm），但不改变选中状态（不把 Enter 当作
                       // 选中键）。
                       e.preventDefault();
-                      if (!isConfirmDisabled()) {
-                        handleConfirm();
-                      }
+                      handleConfirm();
                     } else if (e.key === " ") {
                       e.preventDefault();
                       handleOptionChange(
@@ -977,118 +969,123 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
                   )}
                 </label>
               ))}
-              {!isPreviewQuestion &&
-                (() => {
-                  const isOtherChecked = q.multiSelect
-                    ? !!otherSelected[q.question]
-                    : answers[q.question] === "__other__";
-                  return (
-                    <label
-                      data-option-index="other"
-                      className={`option-item other-option ${
-                        isOtherChecked ? "selected" : ""
-                      }`}
-                      tabIndex={optionsCollapsed ? -1 : 0}
-                      onKeyDown={(e) => {
-                        // The Other textarea stopPropagation's its own keys, so
-                        // keydown here always originates from the label itself.
-                        if (e.key === "Enter") {
-                          // Enter 与「提交回答」等价（与普通选项一致，未答完也
-                          // 提交），不负责选中「其他」。
-                          e.preventDefault();
-                          if (!isConfirmDisabled()) {
-                            handleConfirm();
-                          }
-                        } else if (e.key === " ") {
-                          e.preventDefault();
-                          if (q.multiSelect) {
-                            setOtherSelected((prev) => ({
-                              ...prev,
-                              [q.question]: !prev[q.question],
-                            }));
-                          } else {
-                            setAnswers((prev) => ({
-                              ...prev,
-                              [q.question]: "__other__",
-                            }));
-                          }
+              {(() => {
+                const isOtherChecked = q.multiSelect
+                  ? !!otherSelected[q.question]
+                  : answers[q.question] === "__other__";
+                return (
+                  <label
+                    data-option-index="other"
+                    className={`option-item other-option ${
+                      isOtherChecked ? "selected" : ""
+                    }`}
+                    tabIndex={0}
+                    // 预览题也保留「其他」；焦点落到它上面时预览面板显示占位
+                    // （「其他」没有 preview），见 ask-user-tool.md「预览态与
+                    // 『其他』的关系」。
+                    onFocus={
+                      isPreviewQuestion
+                        ? () => setPreviewFocusIndex(q.options.length)
+                        : undefined
+                    }
+                    onMouseEnter={
+                      isPreviewQuestion
+                        ? () => setPreviewFocusIndex(q.options.length)
+                        : undefined
+                    }
+                    onKeyDown={(e) => {
+                      // The Other textarea stopPropagation's its own keys, so
+                      // keydown here always originates from the label itself.
+                      if (e.key === "Enter") {
+                        // Enter 与「提交回答」等价（与普通选项一致，未答完
+                        // 不提交），不负责选中「其他」。
+                        e.preventDefault();
+                        handleConfirm();
+                      } else if (e.key === " ") {
+                        e.preventDefault();
+                        if (q.multiSelect) {
+                          setOtherSelected((prev) => ({
+                            ...prev,
+                            [q.question]: !prev[q.question],
+                          }));
+                        } else {
+                          setAnswers((prev) => ({
+                            ...prev,
+                            [q.question]: "__other__",
+                          }));
+                        }
+                      }
+                    }}
+                  >
+                    <input
+                      type={q.multiSelect ? "checkbox" : "radio"}
+                      name={`question-${currentQuestionIndex}`}
+                      className="option-input-hidden"
+                      tabIndex={-1}
+                      checked={isOtherChecked}
+                      onChange={(e) => {
+                        if (q.multiSelect) {
+                          setOtherSelected((prev) => ({
+                            ...prev,
+                            [q.question]: e.target.checked,
+                          }));
+                        } else {
+                          setAnswers((prev) => ({
+                            ...prev,
+                            [q.question]: "__other__",
+                          }));
                         }
                       }}
-                    >
-                      <input
-                        type={q.multiSelect ? "checkbox" : "radio"}
-                        name={`question-${currentQuestionIndex}`}
-                        className="option-input-hidden"
-                        tabIndex={-1}
-                        checked={isOtherChecked}
-                        onChange={(e) => {
-                          if (q.multiSelect) {
-                            setOtherSelected((prev) => ({
-                              ...prev,
-                              [q.question]: e.target.checked,
-                            }));
-                          } else {
-                            setAnswers((prev) => ({
-                              ...prev,
-                              [q.question]: "__other__",
-                            }));
-                          }
-                        }}
-                      />
-                      <div className="option-row">
-                        <div className="option-indicator">
-                          <OptionIndicator
-                            multiSelect={!!q.multiSelect}
-                            checked={isOtherChecked}
-                          />
-                        </div>
-                        <div className="option-label">其他</div>
+                    />
+                    <div className="option-row">
+                      <div className="option-indicator">
+                        <OptionIndicator
+                          multiSelect={!!q.multiSelect}
+                          checked={isOtherChecked}
+                        />
                       </div>
-                      {isOtherChecked ? (
-                        <div className="option-other-body">
-                          <textarea
-                            className="other-text-input"
-                            placeholder="输入自定义回答..."
-                            value={otherInputs[q.question] || ""}
-                            ref={otherInputRef}
-                            onChange={(e) => {
-                              handleOtherInputChange(
-                                q.question,
-                                e.target.value,
-                              );
-                            }}
-                            onKeyDown={(e) => {
-                              // Inside the textarea every key is text editing;
-                              // keep it from reaching dialog-level shortcuts
-                              // (matches Claude's IDE/desktop AskUserQuestion).
-                              if (!e.metaKey && !e.ctrlKey) e.stopPropagation();
-                              if (e.key === "Enter" && !e.shiftKey) {
-                                if (e.nativeEvent.isComposing) return;
-                                e.preventDefault();
-                                // Enter 与「提交回答」等价：未答的题不阻塞提交
-                                // （整条省略），它也从不让输入框跳到下一题（见
-                                //「多问题循环轮播」spec）。
-                                const applyBtn =
-                                  dialogRef.current?.querySelector<HTMLButtonElement>(
-                                    ".confirmation-btn-apply",
-                                  );
-                                if (applyBtn && !applyBtn.disabled) {
-                                  applyBtn.click();
-                                }
+                      <div className="option-label">其他</div>
+                    </div>
+                    {isOtherChecked ? (
+                      <div className="option-other-body">
+                        <textarea
+                          className="other-text-input"
+                          placeholder="输入自定义回答..."
+                          value={otherInputs[q.question] || ""}
+                          ref={otherInputRef}
+                          onChange={(e) => {
+                            handleOtherInputChange(q.question, e.target.value);
+                          }}
+                          onKeyDown={(e) => {
+                            // Inside the textarea every key is text editing;
+                            // keep it from reaching dialog-level shortcuts
+                            // (matches Claude's IDE/desktop AskUserQuestion).
+                            if (!e.metaKey && !e.ctrlKey) e.stopPropagation();
+                            if (e.key === "Enter" && !e.shiftKey) {
+                              if (e.nativeEvent.isComposing) return;
+                              e.preventDefault();
+                              // Enter 与「提交回答」等价：主按钮未答完时禁用，
+                              // 这里跟着不提交（下方已判 disabled）。它也从不让
+                              // 输入框跳到下一题（见「多问题循环轮播」spec）。
+                              const applyBtn =
+                                dialogRef.current?.querySelector<HTMLButtonElement>(
+                                  ".confirmation-btn-apply",
+                                );
+                              if (applyBtn && !applyBtn.disabled) {
+                                applyBtn.click();
                               }
-                            }}
-                            onCompositionStart={handleCompositionStart}
-                            onCompositionEnd={handleCompositionEnd}
-                          />
-                        </div>
-                      ) : (
-                        <div className="option-description">
-                          输入自定义回答...
-                        </div>
-                      )}
-                    </label>
-                  );
-                })()}
+                            }
+                          }}
+                        />
+                      </div>
+                    ) : (
+                      <div className="option-description">
+                        输入自定义回答...
+                      </div>
+                    )}
+                  </label>
+                );
+              })()}
             </div>
             {isPreviewQuestion && (
               <div
@@ -1096,7 +1093,6 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
                 role="region"
                 aria-label="选项预览"
                 data-testid="option-preview"
-                ref={previewRef}
                 style={
                   {
                     "--preview-lines": previewLines,
@@ -1118,39 +1114,6 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
               </div>
             )}
           </div>
-          {isPreviewQuestion && (
-            <div className="option-notes">
-              <div className="option-notes-label">备注</div>
-              <textarea
-                className="other-text-input"
-                placeholder="可选，补充说明..."
-                aria-label="备注"
-                value={notesInputs[q.question] || ""}
-                onChange={(e) =>
-                  setNotesInputs((prev) => ({
-                    ...prev,
-                    [q.question]: e.target.value,
-                  }))
-                }
-                onKeyDown={(e) => {
-                  // 与「其他」输入框同一套按键语义：内部按键不冒泡到弹窗级
-                  // 快捷键，Enter 与「提交回答」等价（未答的题不阻塞提交）。
-                  if (!e.metaKey && !e.ctrlKey) e.stopPropagation();
-                  if (e.key === "Enter" && !e.shiftKey) {
-                    if (e.nativeEvent.isComposing) return;
-                    e.preventDefault();
-                    const applyBtn =
-                      dialogRef.current?.querySelector<HTMLButtonElement>(
-                        ".confirmation-btn-apply",
-                      );
-                    if (applyBtn && !applyBtn.disabled) {
-                      applyBtn.click();
-                    }
-                  }
-                }}
-              />
-            </div>
-          )}
         </div>
       </div>
     );
@@ -1168,8 +1131,10 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
     ).questions;
     if (!questions || questions.length === 0) return null;
     const multi = questions.length > 1;
-    // 未答不再禁用主按钮，改由按钮旁这行提示表达（场景 7）。
-    const unanswered = unansweredCount();
+    // 未答完时主按钮禁用（场景 7）：「其他」回来之后「以上都不是」有了出口，
+    // 不再需要「未答也能提交」那把逃生梯。禁用的状态本身就说清了差什么，
+    // 不再另挂「还有 N 题未答」旁注。
+    const canSubmit = unansweredCount() === 0;
     return (
       <div className="question-navigation">
         {multi && (
@@ -1204,102 +1169,79 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
           type="button"
           className="confirmation-btn confirmation-btn-apply"
           onClick={handleConfirm}
-          disabled={isConfirmDisabled()}
+          disabled={!canSubmit}
         >
           <span className="btn-text">
             提交回答
             <span className="btn-enter-hint">⏎</span>
           </span>
         </button>
-        {/* 排在按钮簇之后：三按钮保持等宽相邻，提示只是贴在主按钮右侧的旁注
-            （不可聚焦，不影响 Tab 顺序）。 */}
-        {unanswered > 0 && (
-          <span
-            className="question-navigation-hint"
-            data-testid="question-navigation-hint"
-          >
-            还有 {unanswered} 题未答
-          </span>
-        )}
       </div>
     );
   };
 
-  const isQuestionAnswered = useCallback(
-    (index: number): boolean => {
-      if (confirmation.toolName !== ASK_USER_QUESTION_TOOL_NAME) return true;
-      const questions = (
-        confirmation.toolInput as unknown as AskUserQuestionInput
-      ).questions;
-      const q = questions[index];
-      if (!q) return true;
-      const answer = answers[q.question];
-      const other = otherInputs[q.question];
-      if (q.multiSelect) {
-        return (
-          (Array.isArray(answer) && answer.length > 0) ||
-          (otherSelected[q.question] && !!other && !!other.trim())
-        );
-      }
-      // 预览态下备注也是一份有效答案：只写备注、没选选项同样算答过
-      // （ask-user-tool.md「选项预览与备注」场景 9）。
-      if (questionHasPreview(q) && !!notesInputs[q.question]?.trim()) {
-        return true;
-      }
-      return (
-        !!(answer && answer !== "__other__") ||
-        (answer === "__other__" && !!other && !!other.trim())
-      );
-    },
-    [confirmation, answers, otherInputs, otherSelected, notesInputs],
-  );
-
-  /** 未答题数：底部「还有 N 题未答」提示用，口径与进度条 / 提交完全一致。 */
-  const unansweredCount = useCallback((): number => {
-    if (confirmation.toolName !== ASK_USER_QUESTION_TOOL_NAME) return 0;
-    const questions = (
-      confirmation.toolInput as unknown as AskUserQuestionInput
-    ).questions;
-    return questions.filter((_, i) => !isQuestionAnswered(i)).length;
-  }, [confirmation, isQuestionAnswered]);
-
-  const isConfirmDisabled = useCallback(() => {
-    // 提问卡不再因未答而禁用提交：未答只给「还有 N 题未答」提示，提交时把
-    // 未答的题整条省略（ask-user-tool.md「多问题循环轮播」场景 7 / 8，与 CLI
-    // 「未答不阻塞回车提交」同一语义）。
-    if (confirmation.toolName === ASK_USER_QUESTION_TOOL_NAME) return false;
-    const isPlanModeTool =
-      confirmation.toolName === EXIT_PLAN_MODE_TOOL_NAME ||
-      confirmation.toolName === ENTER_PLAN_MODE_TOOL_NAME;
-    if (
-      (isPlanModeTool ||
-        isShellToolName(confirmation.toolName) ||
-        [EDIT_TOOL_NAME, WRITE_TOOL_NAME].includes(confirmation.toolName) ||
-        confirmation.toolName.startsWith("mcp__")) &&
-      showFeedbackInput
-    ) {
-      return !feedback.trim();
-    }
-    return false;
-  }, [confirmation, showFeedbackInput, feedback]);
+  // 放宽档：顺序与旧操作条一致——跳过权限确认 → 允许本会话编辑某目录 →
+  // 「是，且不再询问…」→「批准并自动接受后续修改」。它们**直接平铺在操作条里**
+  // （`confirmation-btn-auto`），不再收进 ▾ 下拉：用户 2026-12-09 要求把 #3383
+  // 收进菜单的那一档回滚成平铺。一条都没有时这几颗不渲染。
+  const allowVariants: Array<{
+    key: string;
+    label: string;
+    onSelect: () => void;
+  }> = [];
+  if (
+    confirmation.toolName === EXIT_PLAN_MODE_TOOL_NAME ||
+    (isShellToolName(confirmation.toolName) &&
+      confirmation.permissionMode !== "plan")
+  ) {
+    allowVariants.push({
+      key: "bypass",
+      label: "是，并跳过权限确认",
+      onSelect: handleBypassConfirm,
+    });
+  }
+  if (
+    [EDIT_TOOL_NAME, WRITE_TOOL_NAME].includes(confirmation.toolName) &&
+    !!confirmation.outsideSafeZoneDirectory
+  ) {
+    allowVariants.push({
+      key: "add-dir",
+      label: `是，且允许本会话编辑 ${lastPathSegment(
+        confirmation.outsideSafeZoneDirectory,
+      )}/`,
+      onSelect: handleAddDirConfirm,
+    });
+  }
+  if (
+    confirmation.toolName !== ASK_USER_QUESTION_TOOL_NAME &&
+    confirmation.toolName !== EXIT_PLAN_MODE_TOOL_NAME &&
+    confirmation.toolName !== ENTER_PLAN_MODE_TOOL_NAME &&
+    !confirmation.hidePersistentOption
+  ) {
+    allowVariants.push({
+      key: "auto",
+      label: getAutoOptionText(),
+      onSelect: handleAutoConfirm,
+    });
+  }
+  if (confirmation.toolName === EXIT_PLAN_MODE_TOOL_NAME) {
+    allowVariants.push({
+      key: "auto-accept",
+      label: "批准并自动接受后续修改",
+      onSelect: handleAutoConfirm,
+    });
+  }
 
   return (
     <div
       ref={dialogRef}
-      className={`confirmation-dialog${
-        optionsCollapsed ? " is-options-collapsed" : ""
-      }`}
+      className="confirmation-dialog"
       tabIndex={-1}
+      onKeyDown={handleDialogKeyDown}
     >
-      {/* is-ask-user：问句卡不限高（高度跟内容走），其余确认类型保留
-          min(70vh, 560px) 封顶 —— 见 ConfirmationDialog.css。 */}
-      <div
-        className={`confirmation-dialog-inner${
-          confirmation.toolName === ASK_USER_QUESTION_TOOL_NAME
-            ? " is-ask-user"
-            : ""
-        }`}
-      >
+      {/* 卡片高度跟内容走，不再封顶（spec「卡片整体跟内容、卡内各区自滚」）；
+          超高由消息列表那根滚动条带走，卡内的差异区/命令区/计划区各自限高自滚。 */}
+      <div className="confirmation-dialog-inner">
         <div className="confirmation-body">
           <div className="confirmation-header">
             <div className="confirmation-header-top">
@@ -1358,74 +1300,96 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
 
         {confirmation.toolName !== ASK_USER_QUESTION_TOOL_NAME && (
           <div className="confirmation-actions">
-            {!showFeedbackInput ? (
-              <>
-                {(confirmation.toolName === EXIT_PLAN_MODE_TOOL_NAME ||
-                  isShellToolName(confirmation.toolName) ||
-                  [EDIT_TOOL_NAME, WRITE_TOOL_NAME].includes(
-                    confirmation.toolName,
-                  ) ||
-                  confirmation.toolName.startsWith("mcp__")) && (
+            {feedbackOpen ? (
+              /* 意见态：操作条整条换成「一格输入 + `[取消] [发送反馈]`」（#3383 之前
+                 的形态）。批准侧在这时收起，免得「一边写意见、一边还能顺手批准」；
+                 意见为空时提交键禁用——没有意见就没有可提交的东西。
+                 输入框整宽、按钮行靠右，Enter 提交（输入法组字中不算）。 */
+              <div className="feedback-flow">
+                <input
+                  ref={feedbackInputRef}
+                  type="text"
+                  className="feedback-textarea"
+                  placeholder="输入您的反馈或修改建议..."
+                  aria-label="反馈意见"
+                  value={feedbackText}
+                  onChange={(e) => setFeedbackText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (
+                      e.key === "Enter" &&
+                      !e.shiftKey &&
+                      !e.nativeEvent.isComposing
+                    ) {
+                      e.preventDefault();
+                      submitFeedback();
+                    }
+                  }}
+                />
+                <div className="feedback-actions">
                   <button
+                    type="button"
+                    className="confirmation-btn confirmation-btn-reject"
+                    data-testid="confirmation-feedback-cancel"
+                    onClick={closeFeedback}
+                  >
+                    <span className="btn-text">取消</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="confirmation-btn confirmation-btn-apply"
+                    data-testid="confirmation-feedback-submit"
+                    disabled={!feedbackText.trim()}
+                    onClick={submitFeedback}
+                  >
+                    <span className="btn-text">发送反馈</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                {/* 否决回到右上角那颗「关闭」：操作条只留批准侧，四类卡形态统一
+                    （原来为了「卡在消息流里、叉读起来像删消息」把它挪成「拒绝」，
+                    该取舍已撤回）。`confirmation-dismiss` 现在由头部那颗承载。
+                    Esc（焦点在卡内）仍等价。EnterPlanMode 有自己的语义化否决
+                    （「不，现在开始实现」），不受这条影响。
+                    两颗都是否决、也走同一个 handler，但**不共用 testid**：计划卡上
+                    它们同时存在，共用一个 id 会让按 testid 定位的 demo / e2e 在
+                    strict mode 下命中两个元素（2026-12-10 排查 Pages 部署红）。 */}
+
+                {/* 「提供反馈」：否决侧的第二条路——右上角的叉是「关掉、本轮中止」，
+                  这颗是把意见交回模型、只拒这一次工具调用（shell / Write / Edit /
+                  MCP / 计划审批卡都有，与 #3383 之前一致）。 */}
+                {canProvideFeedback && (
+                  <button
+                    ref={feedbackToggleRef}
+                    type="button"
                     className="confirmation-btn confirmation-btn-feedback"
-                    onClick={() => setShowFeedbackInput(true)}
+                    data-testid="confirmation-feedback-toggle"
+                    onClick={openFeedback}
                   >
                     <span className="btn-text">提供反馈</span>
                   </button>
                 )}
 
-                {(confirmation.toolName === EXIT_PLAN_MODE_TOOL_NAME ||
-                  (isShellToolName(confirmation.toolName) &&
-                    confirmation.permissionMode !== "plan")) && (
+                {/* 放宽档平铺在操作条里（原来它们收在主按钮右侧的 ▾ 菜单里，
+                    2026-12-09 一并回滚）：跳过权限确认 / 允许本会话编辑某目录 /
+                    不再询问 / 批准并自动接受后续修改，按钮多时靠 flex-wrap 折行。 */}
+                {allowVariants.map((option) => (
                   <button
+                    key={option.key}
+                    type="button"
                     className="confirmation-btn confirmation-btn-auto"
-                    onClick={handleBypassConfirm}
+                    data-testid={`confirmation-allow-${option.key}`}
+                    onClick={option.onSelect}
                   >
-                    <span className="btn-text">是，并跳过权限确认</span>
+                    <span className="btn-text">{option.label}</span>
                   </button>
-                )}
-
-                {[EDIT_TOOL_NAME, WRITE_TOOL_NAME].includes(
-                  confirmation.toolName,
-                ) &&
-                  !!confirmation.outsideSafeZoneDirectory && (
-                    <button
-                      className="confirmation-btn confirmation-btn-auto"
-                      onClick={handleAddDirConfirm}
-                    >
-                      <span className="btn-text">
-                        {`是，且允许本会话编辑 ${lastPathSegment(
-                          confirmation.outsideSafeZoneDirectory,
-                        )}/`}
-                      </span>
-                    </button>
-                  )}
-
-                {confirmation.toolName !== ASK_USER_QUESTION_TOOL_NAME &&
-                  confirmation.toolName !== EXIT_PLAN_MODE_TOOL_NAME &&
-                  confirmation.toolName !== ENTER_PLAN_MODE_TOOL_NAME &&
-                  !showFeedbackInput &&
-                  !confirmation.hidePersistentOption && (
-                    <button
-                      className="confirmation-btn confirmation-btn-auto"
-                      onClick={handleAutoConfirm}
-                    >
-                      <span className="btn-text">{getAutoOptionText()}</span>
-                    </button>
-                  )}
-
-                {confirmation.toolName === EXIT_PLAN_MODE_TOOL_NAME && (
-                  <button
-                    className="confirmation-btn confirmation-btn-auto"
-                    onClick={handleAutoConfirm}
-                  >
-                    <span className="btn-text">批准并自动接受后续修改</span>
-                  </button>
-                )}
+                ))}
 
                 {confirmation.toolName === ENTER_PLAN_MODE_TOOL_NAME && (
                   <button
                     className="confirmation-btn confirmation-btn-reject"
+                    data-testid="confirmation-reject"
                     onClick={handleReject}
                   >
                     <span className="btn-text">不，现在开始实现</span>
@@ -1435,7 +1399,6 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
                 <button
                   className="confirmation-btn confirmation-btn-apply"
                   onClick={handleConfirm}
-                  disabled={isConfirmDisabled()}
                 >
                   <span className="btn-text">
                     {confirmation.toolName === EXIT_PLAN_MODE_TOOL_NAME ||
@@ -1450,71 +1413,25 @@ const ConfirmationDialogImpl: React.FC<ConfirmationDialogProps> = ({
                   </span>
                 </button>
               </>
-            ) : (
-              <div className="feedback-flow">
-                <input
-                  type="text"
-                  className="feedback-textarea"
-                  placeholder="输入您的反馈或修改建议..."
-                  value={feedback}
-                  onChange={(e) => setFeedback(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !isComposing) {
-                      handleConfirm();
-                    }
-                  }}
-                  onCompositionStart={handleCompositionStart}
-                  onCompositionEnd={handleCompositionEnd}
-                  autoFocus
-                />
-                <div className="feedback-actions">
-                  <button
-                    className="confirmation-btn confirmation-btn-reject"
-                    onClick={() => setShowFeedbackInput(false)}
-                  >
-                    取消
-                  </button>
-                  <button
-                    className="confirmation-btn confirmation-btn-apply"
-                    onClick={handleConfirm}
-                    disabled={!feedback.trim()}
-                  >
-                    发送反馈
-                  </button>
-                </div>
-              </div>
             )}
           </div>
         )}
 
+        {/* 头部右上角这颗关闭是所有确认卡的否决入口（用户 2026-12-09：形态统一，
+            不再分「提问卡有叉、审批卡有操作条拒绝按钮」）。远控页 spec 场景 27
+            就是按这枚图标量手指热区的。 */}
         <div className="confirmation-header-actions">
-          {confirmation.toolName === ASK_USER_QUESTION_TOOL_NAME && (
-            <button
-              type="button"
-              className="confirmation-collapse-btn"
-              data-testid="confirmation-collapse-toggle"
-              onClick={toggleOptionsCollapsed}
-              aria-expanded={!optionsCollapsed}
-              aria-label={optionsCollapsed ? "展开选项" : "折叠选项"}
-              title={optionsCollapsed ? "展开选项" : "折叠选项"}
-            >
-              <QueueChevronIcon
-                className={`confirmation-collapse-chevron${
-                  optionsCollapsed ? "" : " expanded"
-                }`}
-              />
-            </button>
-          )}
           <button
             type="button"
             className="confirmation-close-btn"
+            data-testid="confirmation-dismiss"
             onClick={handleReject}
             aria-label="关闭"
             title="关闭"
           >
             {/* 桌面端与 pane 头部关闭同一官方矢量（用户 0916：「toast 关闭 /
-                确认弹层关闭应该是和 pane 头部关闭用同一个图标」）；插件端
-                保持原 CloseIcon 不变 */}
+              确认弹层关闭应该是和 pane 头部关闭用同一个图标」）；插件端
+              保持原 CloseIcon 不变 */}
             {isDesktopHost() ? (
               <ConversationCloseIcon className="confirmation-close-btn-icon" />
             ) : (

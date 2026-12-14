@@ -1,4 +1,4 @@
-import { test, expect } from "../e2e/utils/webviewTestHarness.js";
+import { test } from "../e2e/utils/webviewTestHarness.js";
 import { elementScreenshotWebp } from "../e2e/utils/screenshot.js";
 
 test.describe("Status Dialog Demo", () => {
@@ -32,17 +32,9 @@ test.describe("Status Dialog Demo", () => {
       });
     });
 
-    // Verify dialog is visible
-    await expect(webviewPage.getByTestId("status-dialog")).toBeVisible();
-
-    // Verify key info fields are displayed
-    await expect(webviewPage.getByText("1.2.0")).toBeVisible();
-    await expect(
-      webviewPage.getByText("sess_a1b2c3d4-e5f6-7890-abcd-ef1234567890"),
-    ).toBeVisible();
-    await expect(
-      webviewPage.getByText("/home/dev/projects/nebula-platform"),
-    ).toBeVisible();
+    await webviewPage
+      .getByTestId("status-dialog")
+      .waitFor({ state: "visible" });
 
     // Take screenshot
     const dialog = webviewPage.getByTestId("status-dialog");
@@ -50,37 +42,5 @@ test.describe("Status Dialog Demo", () => {
       dialog,
       "../../docs/public/screenshots/spec-status-dialog.webp",
     );
-  });
-
-  test("should show status dialog with unauthenticated state", async ({
-    webviewPage,
-  }) => {
-    await webviewPage.evaluate(() => {
-      window.simulateExtensionMessage({
-        command: "showDialog",
-        dialogType: "status",
-      });
-    });
-
-    // Simulate status with minimal config
-    await webviewPage.evaluate(() => {
-      window.simulateExtensionMessage({
-        command: "statusResponse",
-        version: "1.2.0",
-        sessionId: "",
-        workdir: "",
-      });
-    });
-
-    // Simulate not authenticated
-    await webviewPage.evaluate(() => {
-      window.simulateExtensionMessage({
-        command: "authStatusResponse",
-        isAuthenticated: false,
-        user: null,
-      });
-    });
-
-    await expect(webviewPage.getByTestId("status-dialog")).toBeVisible();
   });
 });

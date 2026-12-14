@@ -118,26 +118,35 @@ describe("Desktop sidebar keyboard navigation", () => {
     // 从树之前开始 Tab：插件市场 / 创作集入口 → 分组头和会话行都在 Tab 序列里
     // （claude.ai 模型），删除按钮永远不在。
     screen.getByTestId("desktop-new-session").focus();
-    // 新对话 → 插件市场 → 定时任务 → 创作集 是侧边栏里从上到下相邻的四个入口按钮，
-    // Tab 依次经过后三者（入口本身见 spec ecosystem/plugin.md「插件市场」场景 1、
+    // 新对话 → 搜索 → 插件市场 → 定时任务 → 创作集 是侧边栏里从上到下相邻的五个
+    // 入口按钮，Tab 依次经过后四者（入口本身见 desktop/desktop-search-palette.md
+    // 故事 3 场景 9、ecosystem/plugin.md「插件市场」场景 1、
     // automation/scheduled-tasks.md 与 desktop/desktop-artifacts.md「创作集整页」）。
+    await userEvent.keyboard("{Tab}");
+    await expectActive("desktop-sidebar-search");
     await userEvent.keyboard("{Tab}");
     await expectActive("desktop-plugin-market");
     await userEvent.keyboard("{Tab}");
     await expectActive("desktop-scheduled-tasks");
     await userEvent.keyboard("{Tab}");
     await expectActive("desktop-artifacts");
+    const groupNewEntry = (workdir: string) =>
+      `desktop-session-group-new-local:${workdir}`;
     const tabStops: (string | null)[] = [];
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 7; i++) {
       await userEvent.keyboard("{Tab}");
       tabStops.push(activeIsGroupHeader() ? "group-header" : activeTestId());
     }
-    // 顺序：header A → s1 → s2 → header B → s3（删除按钮被跳过）。
+    // 顺序：header A → 新建 A → s1 → s2 → header B → 新建 B → s3（删除按钮被
+    // 跳过）。分组行尾的「新建对话」留在 Tab 序列里——它没有别的键盘通路
+    // （spec desktop-sessions.md「侧栏分组标题上直接新建对话」场景 9）。
     expect(tabStops).toEqual([
       "group-header",
+      groupNewEntry(DIR_A),
       "desktop-session-main-s1",
       "desktop-session-main-s2",
       "group-header",
+      groupNewEntry(DIR_B),
       "desktop-session-main-s3",
     ]);
 

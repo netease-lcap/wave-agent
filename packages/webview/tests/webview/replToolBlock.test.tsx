@@ -50,17 +50,40 @@ function renderRepl(options: {
 }
 
 describe("REPL tool block", () => {
-  it("renders the script with javascript highlighting, byte for byte", () => {
-    const code = "const n = await Read({ file_path: 'a.ts' });\nreturn n;";
+  it("renders the script with javascript highlighting, byte for byte inside", () => {
+    const code = "const n = await Read({ file_path: 'a.ts' });\n\nreturn n;";
     const { code: element } = renderRepl({
       code,
       data: { ok: true, stdout: [] },
     });
 
     expect(element).not.toBeNull();
+    // 内部换行与空行逐字节保留（着色只加行内元素）；首尾空行另见下一个用例。
     expect(element?.textContent).toBe(code);
     const tokens = Array.from(element?.querySelectorAll("span") ?? []);
     expect(tokens.length).toBeGreaterThan(0);
+  });
+
+  it("strips blank edges of the script instead of drawing a blank first line", () => {
+    // 场景 18：模型给的 `code` 常以 `\n` 开头（本机转录里 3.4% 的调用带前导换行、
+    // 43% 带尾换行），`pre-wrap` 下脚本区顶上就是实打实一整行空白。只剥首尾，内部
+    // 空行与首行缩进逐字节保留——缩进是排版语义。
+    const { code: element } = renderRepl({
+      code: "\nconst a = 1;\n\n  const b = 2;\n\n",
+      data: { ok: true, stdout: [] },
+    });
+
+    expect(element?.textContent).toBe("const a = 1;\n\n  const b = 2;");
+  });
+
+  it("falls back to the generic tool row when the script is only blank lines", () => {
+    // 剥完为空 = 没有脚本可读，不画一张空卡片。
+    const { card } = renderRepl({
+      code: "\n\n  \n",
+      data: { ok: true, stdout: [] },
+    });
+
+    expect(card).toBeNull();
   });
 
   it("shows self.log output and the returned value in one output area", () => {
@@ -185,6 +208,48 @@ describe("REPL tool block", () => {
     expect(getComputedStyle(code as HTMLElement).whiteSpace).toBe("pre-wrap");
     expect(input.scrollWidth).toBeLessThanOrEqual(input.clientWidth + 1);
     expect(getComputedStyle(output as HTMLElement).whiteSpace).toBe("pre-wrap");
+  });
+
+  it("strips blank edges from a log stream instead of drawing blank lines", () => {
+    // 流里的 \n 是真实数据（`repl.ts` 的 stdout 就是流原文），但元素边缘那一行
+    // 在 `pre-wrap` 下会渲染成实打实的空行——那正是「REPL 渲染多了一行」。
+    const { output } = renderRepl({
+      code: "self.log('\\nbuilding\\ndone\\n');",
+      data: { ok: true, stdout: ["\nbuilding\ndone\n"] },
+    });
+
+    const logLine = output?.firstElementChild as HTMLElement | null;
+    expect(logLine?.textContent).toBe("building\ndone");
+  });
+
+  it("still renders the output area for a stream that is only a blank line", () => {
+    // 纯空行流是「脚本产出了一段空的流」，与「什么也没产出」不是同一件事：
+    // 剥完归零后元素照留，只是不占可见的行。
+    const { output } = renderRepl({
+      code: "self.log('');",
+      data: { ok: true, stdout: ["\n"] },
+    });
+
+    expect(output).not.toBeNull();
+    expect(output?.children.length).toBe(1);
+    expect(output?.textContent).toBe("");
+  });
+
+  it("renders host stderr notes between the log and the result", () => {
+    const { output } = renderRepl({
+      code: "self.log('building');\nreturn 42;",
+      data: {
+        ok: true,
+        stdout: ["building"],
+        stderr: ["cannot open /tmp/x"],
+        result: "42",
+      },
+    });
+
+    const lines = Array.from(output?.children ?? []).map(
+      (child) => child.textContent,
+    );
+    expect(lines).toEqual(["building", "[stderr] cannot open /tmp/x", "=> 42"]);
   });
 
   it("linkifies urls in the output but never in the script", () => {

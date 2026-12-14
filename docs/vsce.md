@@ -278,7 +278,7 @@ const label = ▍ // ← 建议给出 formatPrice({ cents: amount, currency }, "
 
 <figure><img src="/screenshots/spec-settings-global.webp" alt="全局设置（基础设置）" /><figcaption>全局设置（基础设置）</figcaption></figure>
 
-<figure><img src="/screenshots/spec-settings-personalization.webp" alt="个性化（AGENTS.md 与自动记忆）" /><figcaption>个性化（AGENTS.md 与自动记忆）</figcaption></figure>
+<figure><img src="/screenshots/spec-settings-personalization.webp" alt="记忆（AGENTS.md 与自动记忆）" /><figcaption>记忆（AGENTS.md 与自动记忆）</figcaption></figure>
 
 <figure><img src="/screenshots/spec-hooks-list.webp" alt="钩子管理" /><figcaption>钩子管理</figcaption></figure>
 

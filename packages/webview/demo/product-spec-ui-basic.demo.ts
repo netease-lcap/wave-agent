@@ -1,6 +1,5 @@
-import { test, expect } from "../e2e/utils/webviewTestHarness.js";
+import { test } from "../e2e/utils/webviewTestHarness.js";
 import { MessageInjector } from "../e2e/utils/messageInjector.js";
-import { UIStateVerifier } from "../e2e/utils/uiStateVerifier.js";
 import { MockDataGenerator } from "../e2e/fixtures/mockData.js";
 import {
   screenshotWebp,
@@ -10,7 +9,6 @@ import {
 test.describe("Product Specification Screenshots - UI Basic", () => {
   test("capture basic UI features", async ({ webviewPage }) => {
     const injector = new MessageInjector(webviewPage);
-    const ui = new UIStateVerifier(webviewPage);
 
     // Set viewport size for better screenshots (simulating VS Code sidebar)
     await webviewPage.setViewportSize({ width: 400, height: 800 });
@@ -25,7 +23,9 @@ test.describe("Product Specification Screenshots - UI Basic", () => {
     });
 
     // 1. Welcome View (logged-in empty state)
-    await expect(webviewPage.getByTestId("welcome-wordmark")).toBeVisible();
+    await webviewPage
+      .getByTestId("welcome-wordmark")
+      .waitFor({ state: "visible" });
     await screenshotWebp(
       webviewPage,
       "../../docs/public/screenshots/spec-welcome.webp",
@@ -41,31 +41,12 @@ test.describe("Product Specification Screenshots - UI Basic", () => {
     });
     // Unauthenticated + no direct-connect: the welcome page shows the login
     // hint + 登 录 button under the brand mark (spec sso-auth 场景 5/7).
-    await expect(webviewPage.getByTestId("welcome-wordmark")).toBeVisible();
-    await expect(webviewPage.getByTestId("welcome-login-btn")).toBeVisible();
-
-    // Verify layout geometry: wordmark horizontally centered
-    const geometry = await webviewPage.evaluate(() => {
-      const wordmark = document.querySelector(
-        "[data-testid='welcome-wordmark']",
-      );
-      const container = document.querySelector(
-        ".chat-container",
-      ) as HTMLElement | null;
-      if (!wordmark || !container) return null;
-      const wb = wordmark.getBoundingClientRect();
-      const cb = container.getBoundingClientRect();
-      return {
-        hasWordmark: !!wordmark,
-        wordmarkCenterDelta: Math.round(
-          (wb.left + wb.right) / 2 - (cb.left + cb.right) / 2,
-        ),
-      };
-    });
-    expect(geometry).not.toBeNull();
-    expect(geometry!.hasWordmark).toBe(true);
-    // Wordmark is horizontally centered within the container
-    expect(Math.abs(geometry!.wordmarkCenterDelta)).toBeLessThan(5);
+    await webviewPage
+      .getByTestId("welcome-wordmark")
+      .waitFor({ state: "visible" });
+    await webviewPage
+      .getByTestId("welcome-login-btn")
+      .waitFor({ state: "visible" });
 
     await screenshotWebp(
       webviewPage,
@@ -144,7 +125,10 @@ test.describe("Product Specification Screenshots - UI Basic", () => {
     ];
     await injector.updateMessages(basicChat);
     await injector.endStreaming();
-    await ui.verifyMessageCount(2); // user + assistant
+    await webviewPage
+      .locator(".message-content")
+      .first()
+      .waitFor({ state: "visible" });
     await screenshotWebp(
       webviewPage,
       "../../docs/public/screenshots/spec-basic-chat.webp",

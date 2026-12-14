@@ -534,6 +534,7 @@ describe("SubagentManager instance lifecycle and tool tracking", () => {
         description: "Test",
         prompt: "Test",
         subagent_type: "short-result-test",
+        run_in_background: false,
       },
       context,
     );

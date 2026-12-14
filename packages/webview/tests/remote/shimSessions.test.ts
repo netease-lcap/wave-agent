@@ -76,7 +76,7 @@ class FakeSocket {
    * `viewMode`）：真机器总会答，不答的话整份快照就等在那里，`setInitialState`
    * 永远不发出。要观察这一次读本身（取值、老机器 `-32601`）的用例自己接管。
    */
-  autoAnswer: Record<string, unknown> = { getViewMode: "default" };
+  autoAnswer: Record<string, unknown> = { getViewMode: "verbose" };
   onopen: (() => void) | null = null;
   onmessage: ((event: { data: string }) => void) | null = null;
   onclose: ((event: { code: number }) => void) | null = null;
@@ -145,7 +145,7 @@ function startPage(search: string, handshake = true) {
   // 这台机器认识「默认视图档位」这个读（`settings.json` 顶层 `viewMode`）：它是快照里
   // 与其余三个读并行的第四个读，机器总会答。用例只关心别的行为，所以默认自己答掉；
   // 要观察这一次读的用例（取值、老机器 `-32601`）自己接管。
-  socket.autoAnswer = { getViewMode: "default" };
+  socket.autoAnswer = { getViewMode: "verbose" };
   if (handshake) {
     socket.open();
     socket.receive({ type: "auth_ok" });
@@ -2884,6 +2884,45 @@ describe("remote page shim", () => {
     });
   });
 
+  test("a worktree creation is not charged the 20 s read budget", async () => {
+    const { page } = await openPage();
+
+    page.api.postMessage({
+      command: "newSessionCreate",
+      workdir: "/repo",
+      useWorktree: true,
+      baseBranch: "main",
+      requestId: "mk-slow",
+    });
+    await flush();
+    expect(page.socket.framesFor("createWorktree")).toHaveLength(1);
+
+    // 20 s of silence is exactly what a real `git worktree add` looks like on a
+    // big repository (measured 16.7-18.0 s on this machine, 24.0 s cold), so the
+    // 「超时（中继或电脑侧没有响应）」 budget must not be spent on it — see
+    // SLOW_WRITE_METHODS in the shim. A false timeout is not just a wrong
+    // message: the page abandons the flow, and the worktree the machine did
+    // finish is left behind with no session.
+    await vi.advanceTimersByTimeAsync(20000);
+    await flush();
+    expect(
+      page.posted.some((m) => m.command === "newSessionCreateFailed"),
+    ).toBe(false);
+    // …and the page does not fire the request a second time on its own.
+    expect(page.socket.framesFor("createWorktree")).toHaveLength(1);
+
+    // The reply lands whenever the checkout finishes, and the flow continues.
+    await page.answer("createWorktree", {
+      name: "warm-bear",
+      path: "/repo/.wave/worktrees/warm-bear",
+      branch: "warm-bear",
+      repoRoot: "/repo",
+    });
+    expect(page.socket.framesFor("initialize")[0].params).toMatchObject({
+      workdir: "/repo/.wave/worktrees/warm-bear",
+    });
+  });
+
   test("a refused creation leaves the page where it was, with the reason said", async () => {
     const { page } = await openPage();
     const pulls = page.requests("getMessages");
@@ -3566,8 +3605,8 @@ describe("remote page shim — 聚焦视图的默认档位", () => {
   });
 
   // 换会话时先发出去的那份快照是 shim 自己拼的（不是 `getViewMode` 的回包，见
-  // `switchSession`）。它漏掉 `viewMode` 时页面只能把「没带」当成 `"default"` ——
-  // 手机上切一次会话，聚焦视图就静默退回普通模式。
+  // `switchSession`）。它漏掉 `viewMode` 时页面只能把「没带」当成缺省档 ——
+  // 手机上切一次会话，档位就跟这台机器的实际值对不上了。
   test("换会话那份乐观快照沿用已经读到的档位", async () => {
     const page = await openUpToTheViewModeRead();
     await page.answer("getViewMode", "focus");

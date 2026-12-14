@@ -20,6 +20,14 @@
       }
     ],
     "typescript/ban-ts-comment": "error",
+    "no-unused-vars": [
+      "error",
+      {
+        "ignoreRestSiblings": true,
+        "argsIgnorePattern": "^_",
+        "varsIgnorePattern": "^_"
+      }
+    ],
     "typescript/no-floating-promises": "error",
     "typescript/unbound-method": "off",
     "typescript/restrict-template-expressions": "off",

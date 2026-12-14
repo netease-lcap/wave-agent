@@ -981,10 +981,10 @@ export class ChatProvider implements vscode.WebviewViewProvider {
    * + the chat webview's "openSettings" message; spec 场景 10). The settings
    * panel is independent of any chat session — it serves config/AGENTS.md via
    * the shared configService/utilityClient (messageHandler.handleSettingsMessage).
-   * The project workdir is pushed on open so the 个性化 view's project-scope
+   * The project workdir is pushed on open so the 记忆 view's project-scope
    * AGENTS.md editor knows which project it targets (settings-preview-entry
-   * reads the settingsState message). nav（"subagents" | "skills"）随
-   * settingsState 下发，/agents、/skills 斜杠命令据此选中对应选项卡。
+   * reads the settingsState message). nav（"subagents" | "skills" | "personalization"）随
+   * settingsState 下发，/agents、/skills、/memory 斜杠命令据此选中对应选项卡。
    */
   public async openSettings(nav?: string) {
     const panel = this.webviewManager.getOrCreateSettingsPanel();

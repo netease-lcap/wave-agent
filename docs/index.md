@@ -12,24 +12,16 @@ CodeWave IDE 是面向开发者团队的 AI 智能编程系统。无论你习惯
 
 CodeWave IDE提供多种产品形态，满足从个人开发者到企业团队的不同使用方式。所有形态共享同一套会话、产物与团队数据，切换形态不打断工作流。
 
-- **桌面端**：macOS / Windows 全覆盖。并排多会话，Localhost原型预览与元素标注，提升开发效率；Windows 上还可直接选择本机 WSL 发行版或 SSH 远端主机作为会话所在地。
+- **桌面端**：macOS / Windows 全覆盖。并排多会话，Localhost原型预览与元素标注，提升开发效率。Linux 环境也能当会话所在地：Windows 上可直接选本机 WSL 2 发行版，或经 SSH 接任意 Linux 服务器、开发机、云主机；两者都不必在远端预装 Node.js，读写、搜索、bash、git 全作用在远端文件系统，SSH 会话还由远端 daemon 托管，关掉桌面端仍在继续跑。
 - **VSCode插件**：在编辑器内直接发起会话，选中代码一键解释、重构与生成，产物落地为真实文件。
 - **JetBrains 插件**：IntelliJ IDEA、WebStorm 等 JetBrains IDE。
 - **CLI**：提供两种运行模式：启动基于 React Ink 的终端 UI，支持实时对话、流式输出和完整的交互体验；非交互式运行，接收输入并一次性输出结果，适用于脚本集成和自动化流水线。
 - **SDK**：核心 Node.js SDK，负责 AI 模型集成、工具系统、记忆管理与会话持久化。
 - **Web 端**：浏览器直接打开，PC 与手机都能用（手机可安装为 Web App），远程接管电脑上运行的 agent 会话——看进度、批操作、接着对话。
 
-## 使用场景
-
-无论是日常功能迭代，还是复杂工程攻坚，CodeWave IDE都能胜任，典型场景包括：
-
-- **从 0 到 1 创建项目**：只要用自然语言描述想要什么，智能体便会拆解需求、生成代码、运行验证并给出结果预览。
-- **维护已有代码库**：在项目上下文中精准定位相关文件、理清依赖关系，在既有实现之上进行修改、重构与问题排查。
-- **提升编码效率**：跨会话记忆不再重复踩坑和提问；把高频流程固化成指令/技能/钩子一句话即可复用；多会话并行开发，子代理并行分工，一个人相当于一个团队。
-
 ## 产品特色
 
-除了形态齐全，CodeWave IDE 在团队治理、长任务稳定性与上下文成本上做了针对性设计，也把评审、测试、老系统迁移这类研发流程做成了开箱可用的能力：
+除了形态齐全，CodeWave IDE 在团队治理、长任务稳定性与上下文成本上做了针对性设计，也把评审与验证、老系统迁移这类研发流程做成了开箱可用的能力，并让这些产出能在团队里直接分享协同：
 
 <div class="feature-grid">
   <div class="feature-card">
@@ -39,6 +31,10 @@ CodeWave IDE提供多种产品形态，满足从个人开发者到企业团队�
   <div class="feature-card">
     <div class="feature-card-title">多智能体与并发</div>
     <p>worktree 手动并发、子代理自动并发、动态工作流编排。一天处理上百个缺陷单，一次扫描重构超大型代码库。</p>
+  </div>
+  <div class="feature-card">
+    <div class="feature-card-title">多角色协同</div>
+    <p>产品看原型、设计比方案、开发读改动、测试对结论。Artifacts 把产出发布成网页，私有分享给成员或企业，评论回流，由 AI 回应。</p>
   </div>
   <div class="feature-card">
     <div class="feature-card-title">跨会话记忆</div>
@@ -53,12 +49,8 @@ CodeWave IDE提供多种产品形态，满足从个人开发者到企业团队�
     <p>无需额外安装插件，开箱即用规格驱动开发，需求先落规格再动代码，自动生成详细规格文档，减少返工、提升可维护性。</p>
   </div>
   <div class="feature-card">
-    <div class="feature-card-title">代码评审</div>
-    <p>内置 /code-review：只报经核实的问题，带文件:行号与严重程度，可顺手改掉或贴回 PR，也能在 CI 里拦住不合格合并。</p>
-  </div>
-  <div class="feature-card">
-    <div class="feature-card-title">自动化测试</div>
-    <p>内置 /run 与 /verify：把应用真跑起来点一遍、截图，并判定这次改动是否真的生效，给出可复核的结论与证据。</p>
+    <div class="feature-card-title">评审与验证</div>
+    <p>内置 /code-review 与 /verify：评审只报经核实的问题，带文件:行号与严重程度；验证把应用跑起来点一遍，判定是否真生效。</p>
   </div>
   <div class="feature-card">
     <div class="feature-card-title">代码现代化</div>

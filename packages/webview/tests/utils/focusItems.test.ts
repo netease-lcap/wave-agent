@@ -2,11 +2,16 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   ASK_USER_QUESTION_TOOL_NAME,
+  POLL_TOOL_NAME,
   REPORT_FINDINGS_TOOL_NAME,
   SEND_USER_FILE_TOOL_NAME,
 } from "wave-agent-sdk/constants";
 import type { Message, MessageBlock } from "wave-agent-sdk/types";
-import { buildFocusItems } from "../../src/utils/focusItems";
+import {
+  buildFocusItems,
+  foldLabel,
+  sourceMessageId,
+} from "../../src/utils/focusItems";
 
 const user = (id: string): Message => ({
   id,
@@ -129,8 +134,11 @@ describe("buildFocusItems", () => {
       assistant("a1", [tool("t1", "end")]),
       assistant("a2", [text("答复")]),
     ];
-    const { items, rowIndexByMessageIndex, lastRowByMessageIndex } =
-      buildFocusItems(messages, false, false);
+    const { items, rowIndexByMessageIndex } = buildFocusItems(
+      messages,
+      false,
+      false,
+    );
 
     expect(items.map((item) => item.kind)).toEqual([
       "message",
@@ -138,7 +146,6 @@ describe("buildFocusItems", () => {
       "message",
     ]);
     expect(rowIndexByMessageIndex).toEqual([0, 1, 2]);
-    expect(lastRowByMessageIndex).toEqual([0, 1, 2]);
   });
 
   it("进行中按文本块切分：两段文本之间的工具收成一张卡，文本各自成行", () => {
@@ -152,8 +159,11 @@ describe("buildFocusItems", () => {
       ]),
       assistant("a2", [tool("t3", "end"), text("改好了")]),
     ];
-    const { items, rowIndexByMessageIndex, lastRowByMessageIndex } =
-      buildFocusItems(messages, true, true);
+    const { items, rowIndexByMessageIndex } = buildFocusItems(
+      messages,
+      true,
+      true,
+    );
 
     expect(rows(items)).toEqual(["u1", "a1:b0", "<focus-fold:a1:b1>", "a2:b1"]);
     const fold = foldsOf(items)[0];
@@ -166,11 +176,10 @@ describe("buildFocusItems", () => {
     // a1 的末段、a2 的首段都在卡里：两边各自的首/末坐标都指向卡头那一行
     // （a1 首段是卡外文本，所以它的首坐标仍是 1）。
     expect(rowIndexByMessageIndex).toEqual([0, 1, 2]);
-    expect(lastRowByMessageIndex).toEqual([0, 2, 3]);
   });
 
-  it("结算后中间的叙述一起进整轮卡，只留最后一段文本", () => {
-    // 同一批消息，只是这一轮已经结束：a1 开头那段叙述也折进卡。
+  it("结算后形态与进行中一致：中间叙述仍各自成行，不合并卡", () => {
+    // 同一批消息，只是这一轮已经结束：行序列与场景 3 逐行相同。
     const messages = [
       user("u1"),
       assistant("a1", [
@@ -180,22 +189,23 @@ describe("buildFocusItems", () => {
       ]),
       assistant("a2", [tool("t3", "end"), text("改好了")]),
     ];
-    const { items, rowIndexByMessageIndex, lastRowByMessageIndex } =
-      buildFocusItems(messages, true, false);
+    const { items, rowIndexByMessageIndex } = buildFocusItems(
+      messages,
+      true,
+      false,
+    );
 
-    expect(rows(items)).toEqual(["u1", "<focus-fold:a1:b1>", "a2:b1"]);
+    expect(rows(items)).toEqual(["u1", "a1:b0", "<focus-fold:a1:b1>", "a2:b1"]);
     const fold = foldsOf(items)[0];
-    // 卡内按原始顺序：被折的叙述 → 两次工具 → 跨到 a2 的那次工具。
+    // 卡内只有过程段：跨消息的那几次工具，叙述一段也没被收进来。
     expect(fold.messages.map((message) => message.id)).toEqual([
-      "a1:b0",
       "a1:b1",
       "a2:b0",
     ]);
     expect(fold.callCount).toBe(3);
     expect(fold.coveredMessageIndexes).toEqual([1, 2]);
-    // 整轮都在卡里，唯一卡外的行是末段文本。
-    expect(rowIndexByMessageIndex).toEqual([0, 1, 1]);
-    expect(lastRowByMessageIndex).toEqual([0, 1, 2]);
+    // a1 首段是卡外叙述、给了它自己的行；卡内那两段合起来在行 2。
+    expect(rowIndexByMessageIndex).toEqual([0, 1, 2]);
   });
 
   it("进行中一轮有多段文本时，每两段之间各一张卡，原始顺序不变", () => {
@@ -222,7 +232,7 @@ describe("buildFocusItems", () => {
     expect(foldsOf(items).map((fold) => fold.callCount)).toEqual([1, 1]);
   });
 
-  it("结算后同一轮合成一张卡：中间两段叙述都收进去，只留末段", () => {
+  it("结算后一轮有多段文本时与进行中一致：每两段之间各一张卡", () => {
     const messages = [
       user("u1"),
       assistant("a1", [
@@ -234,18 +244,20 @@ describe("buildFocusItems", () => {
       ]),
     ];
     const { items } = itemsOf(messages);
-    const fold = foldsOf(items)[0];
 
-    expect(rows(items)).toEqual(["u1", "<focus-fold:a1:b1>", "a1:b4"]);
-    expect(foldsOf(items)).toHaveLength(1);
-    // 卡内的原始顺序：叙述甲 → 工具 → 叙述乙 → 工具。
-    expect(fold.messages.map((message) => message.id)).toEqual([
+    expect(rows(items)).toEqual([
+      "u1",
       "a1:b0",
-      "a1:b1",
+      "<focus-fold:a1:b1>",
       "a1:b2",
-      "a1:b3",
+      "<focus-fold:a1:b3>",
+      "a1:b4",
     ]);
-    expect(fold.callCount).toBe(2);
+    // 卡的组成也不因结束而变：两张卡都只装过程段。
+    expect(
+      foldsOf(items).map((fold) => fold.messages.map((message) => message.id)),
+    ).toEqual([["a1:b1"], ["a1:b3"]]);
+    expect(foldsOf(items).map((fold) => fold.callCount)).toEqual([1, 1]);
   });
 
   it("整轮没有文本时整轮一张卡（跨消息）", () => {
@@ -319,15 +331,15 @@ describe("buildFocusItems", () => {
     ];
     const { items } = itemsOf(messages);
 
-    // 叙述甲折进第一张卡；交付卡与末段叙述乙仍在卡外，把整轮卡切成两张。
+    // 叙述甲自成一行；交付卡常驻卡外、把过程段切成两张，末段叙述乙仍在最末。
     expect(rows(items)).toEqual([
+      "a1:b0",
       "<focus-fold:a1:b1>",
       "a1:b2",
       "<focus-fold:a1:b3>",
       "a1:b4",
     ]);
     expect(foldsOf(items)[0].messages.map((message) => message.id)).toEqual([
-      "a1:b0",
       "a1:b1",
     ]);
     // 交付那次调用不进任何卡的计数（它已经独立可见）。
@@ -362,8 +374,9 @@ describe("buildFocusItems", () => {
     ];
     const { items } = itemsOf(messages);
 
-    // 与交付卡片同款：清单常驻卡外，把整轮卡切成两张，末段叙述仍在最末。
+    // 与交付卡片同款：清单常驻卡外，把过程段切成两张卡，叙述各自成行。
     expect(rows(items)).toEqual([
+      "a1:b0",
       "<focus-fold:a1:b1>",
       "a1:b2",
       "<focus-fold:a1:b3>",
@@ -428,14 +441,16 @@ describe("buildFocusItems", () => {
         text("甲"),
         tool("t1", "end"),
         text("乙"),
-        tool("t2", "running"),
+        tool("t2", "running", { compactParams: "pnpm test" }),
       ]),
     ];
     const { items } = buildFocusItems(messages, true, true);
     const folds = foldsOf(items);
 
     expect(folds.map((fold) => fold.live)).toEqual([false, true]);
-    expect(folds[1].runningToolName).toBe("Bash");
+    // 进行态卡头是「这一卡里最后一个已开始执行的调用」的摘要：工具名与参数在同一个
+    // 字符串里（spec ui/focus-view.md 场景 3）。
+    expect(folds[1].lastToolLabel).toBe("Bash pnpm test");
   });
 
   it("文本还在流式输出时，最后那张卡仍是进行态", () => {
@@ -446,7 +461,419 @@ describe("buildFocusItems", () => {
     const fold = foldsOf(items)[0];
 
     expect(fold.live).toBe(true);
-    expect(fold.runningToolName).toBeUndefined();
+    // 卡里那个工具已经跑完，卡头仍显示它（2026-12-15：跑完不回落）。
+    expect(fold.lastToolLabel).toBe("Bash");
+  });
+
+  it("参数还在流式写时不出工具名，工具开始执行才一次给全", () => {
+    const labelOf = (stage: "start" | "streaming" | "running") =>
+      foldsOf(
+        buildFocusItems(
+          [
+            assistant("a1", [
+              text("甲"),
+              tool("t1", stage, { compactParams: "pnpm test" }),
+            ]),
+          ],
+          true,
+          true,
+        ).items,
+      )[0]?.lastToolLabel;
+
+    // start / streaming 是参数还在传的那几秒：卡头不出只有工具名的那一帧
+    // （2026-12-15 报障：参数到了再变宽，同一次调用抖两次）。
+    expect(labelOf("start")).toBeUndefined();
+    expect(labelOf("streaming")).toBeUndefined();
+    expect(labelOf("running")).toBe("Bash pnpm test");
+  });
+
+  it("工具跑完之后卡头仍是它，不回落「正在思考」", () => {
+    const messages = [
+      assistant("a1", [
+        text("甲"),
+        tool("t1", "end", { compactParams: "pnpm test" }),
+        reasoning("再看看"),
+      ]),
+    ];
+    const fold = foldsOf(buildFocusItems(messages, true, true).items)[0];
+
+    expect(fold.live).toBe(true);
+    expect(fold.lastToolLabel).toBe("Bash pnpm test");
+  });
+
+  it("进行态的调用给了 description 时，卡头只写它，工具名一个字都不出现", () => {
+    // 2026-12-08 定案：running 态有这个参数时不拼「Bash · 描述」，也不给 shell
+    // 类工具开豁免 —— 工具名在这种文案里不回答任何问题。
+    const labelWith = (name: string) =>
+      foldsOf(
+        buildFocusItems(
+          [
+            assistant("a1", [
+              text("甲"),
+              tool("t1", "running", {
+                name,
+                compactParams: "跑折叠卡相关的 e2e",
+                parameters: JSON.stringify({
+                  command: "pnpm -F wave-webview run test:e2e",
+                  description: "跑折叠卡相关的 e2e",
+                }),
+              }),
+            ]),
+          ],
+          true,
+          true,
+        ).items,
+      )[0]?.lastToolLabel;
+
+    for (const name of [
+      "Bash",
+      "PowerShell",
+      "Agent",
+      "REPL",
+      "TaskCreate",
+      "TaskUpdate",
+    ]) {
+      expect(labelWith(name)).toBe("跑折叠卡相关的 e2e");
+    }
+
+    // 摘要优先用 `compactParams`（formatter 的产物），所以 `Agent` 自带的
+    // 「agent 类型: 」前缀照留 —— 卡头与 formatter 不分叉。
+    const agent = foldsOf(
+      buildFocusItems(
+        [
+          assistant("a1", [
+            text("甲"),
+            tool("t1", "running", {
+              name: "Agent",
+              compactParams: "Explore: 查 focusItems 的渲染点",
+              parameters: JSON.stringify({
+                subagent_type: "Explore",
+                description: "查 focusItems 的渲染点",
+                prompt: "找一下折叠卡卡头是哪段代码拼出来的",
+              }),
+            }),
+          ]),
+        ],
+        true,
+        true,
+      ).items,
+    )[0];
+    expect(agent.lastToolLabel).toBe("Explore: 查 focusItems 的渲染点");
+  });
+
+  it("description 是空串 / 纯空白 / 非字符串时当作没有，退回工具名 + compactParams", () => {
+    const labelWith = (description: unknown) =>
+      foldsOf(
+        buildFocusItems(
+          [
+            assistant("a1", [
+              text("甲"),
+              tool("t1", "running", {
+                compactParams: "pnpm test",
+                parameters: JSON.stringify({
+                  command: "pnpm test",
+                  description,
+                }),
+              }),
+            ]),
+          ],
+          true,
+          true,
+        ).items,
+      )[0]?.lastToolLabel;
+
+    expect(labelWith("")).toBe("Bash pnpm test");
+    expect(labelWith("  \n\t ")).toBe("Bash pnpm test");
+    expect(labelWith(42)).toBe("Bash pnpm test");
+    expect(labelWith(null)).toBe("Bash pnpm test");
+    expect(labelWith(["跑测试"])).toBe("Bash pnpm test");
+  });
+
+  it("description 跨行时压成一行再上卡头", () => {
+    const fold = foldsOf(
+      buildFocusItems(
+        [
+          assistant("a1", [
+            text("甲"),
+            tool("t1", "running", {
+              name: "TaskCreate",
+              compactParams: "",
+              parameters: JSON.stringify({
+                subject: "把折叠卡文案改成 description",
+                description:
+                  "有 description 的工具，进行中卡头只显示 description\n第二段：不要再拼工具名",
+              }),
+            }),
+          ]),
+        ],
+        true,
+        true,
+      ).items,
+    )[0];
+
+    // 卡头恒为一行：连续空白（含换行）压成一个空格。
+    expect(fold.lastToolLabel).toBe(
+      "有 description 的工具，进行中卡头只显示 description 第二段：不要再拼工具名",
+    );
+  });
+
+  it("集外工具（MCP）带 description 也不让位：卡头仍是工具名", () => {
+    // 2026-12-08 限缩：允许集只放我们自己声明了「description = 给人看的一句话」
+    // 的工具。MCP / 插件工具那个字段是它自己 schema 的字段（常常是工单 / 评论
+    // 正文），拿它顶掉 mcp__server__tool 等于丢掉「哪个连接器、哪个动作」这个
+    // 唯一稳定的身份 —— 集外一律「工具名 + 摘要」。
+    const fold = foldsOf(
+      buildFocusItems(
+        [
+          assistant("a1", [
+            text("甲"),
+            tool("t1", "running", {
+              name: "mcp__github__create_issue",
+              compactParams: "",
+              parameters: JSON.stringify({
+                description: "登录接口 500 的工单正文",
+              }),
+            }),
+          ]),
+        ],
+        true,
+        true,
+      ).items,
+    )[0];
+
+    expect(fold.lastToolLabel).toBe("mcp__github__create_issue");
+  });
+
+  it("已经 end 的调用也只写 description（2026-12-08 口径顺延）", () => {
+    // 判据从「只 running」放宽成「已经进入执行阶段」（`running` 或 `end`）：
+    // 同一次调用跑完之后卡头文案不变，不再把工具名补回来 —— 那条「描述 → 工具名 +
+    // 描述」的跳变正是要消掉的东西（2026-12-08 定案）。
+    const foldAt = (stage: "running" | "end") =>
+      foldsOf(
+        buildFocusItems(
+          [
+            assistant("a1", [
+              text("甲"),
+              tool("t1", stage, {
+                compactParams: "跑折叠卡相关的 e2e",
+                parameters: JSON.stringify({
+                  command: "pnpm -F wave-webview run test:e2e",
+                  description: "跑折叠卡相关的 e2e",
+                }),
+              }),
+            ]),
+          ],
+          true,
+          true,
+        ).items,
+      )[0];
+
+    const running = foldAt("running");
+    const ended = foldAt("end");
+    expect(ended.live).toBe(true);
+    expect(ended.lastToolLabel).toBe("跑折叠卡相关的 e2e");
+    // 逐字不跳变：跑之中与跑完之后读到的是同一个字符串。
+    expect(ended.lastToolLabel).toBe(running.lastToolLabel);
+  });
+
+  it("start / streaming 的调用不上卡头文案（判据没被顺手放宽到参数还在流的那几秒）", () => {
+    // 这两档参数还没收齐（`compactParams` 还没算出来），卡头退回兜底那句；
+    // 同一判据放宽到执行阶段时**不能**把它们也带上 —— 否则「先写工具名、参数到了
+    // 再补上」那条 2026-12-15 的抖又回来了。
+    for (const stage of ["start", "streaming"] as const) {
+      const fold = foldsOf(
+        buildFocusItems(
+          [
+            assistant("a1", [
+              text("甲"),
+              tool("t1", stage, {
+                compactParams: "跑折叠卡相关的 e2e",
+                parameters: JSON.stringify({
+                  command: "pnpm -F wave-webview run test:e2e",
+                  description: "跑折叠卡相关的 e2e",
+                }),
+              }),
+            ]),
+          ],
+          true,
+          true,
+        ).items,
+      )[0];
+
+      expect(fold.lastToolLabel).toBeUndefined();
+      expect(foldLabel(fold)).toBe("正在思考");
+    }
+  });
+
+  it("parameters 不是 JSON（bash 模式的 ! 命令整串就是命令）时当作没有 description", () => {
+    const fold = foldsOf(
+      buildFocusItems(
+        [
+          assistant("a1", [
+            text("甲"),
+            tool("t1", "running", {
+              compactParams: "ls -la",
+              parameters: "ls -la",
+            }),
+          ]),
+        ],
+        true,
+        true,
+      ).items,
+    )[0];
+
+    expect(fold.lastToolLabel).toBe("Bash ls -la");
+  });
+
+  it("Poll 不进卡头，卡头留在上一次非 Poll 的调用上", () => {
+    const messages = [
+      assistant("a1", [
+        text("甲"),
+        tool("t1", "end", { compactParams: "pnpm test" }),
+        tool("t2", "running", { name: POLL_TOOL_NAME, compactParams: "2" }),
+      ]),
+    ];
+    const fold = foldsOf(buildFocusItems(messages, true, true).items)[0];
+
+    // `Poll` 是 REPL 异步车道的等待（派发出去的脚本还没回来），卡头写「Poll」
+    // 等于什么都没说 —— 留在最近一次非 `Poll` 的调用上（2026-12-15）。
+    expect(fold.lastToolLabel).toBe("Bash pnpm test");
+  });
+
+  it("卡里一次非 Poll 的调用都没有时退回兜底文案", () => {
+    const messages = [
+      assistant("a1", [
+        text("甲"),
+        tool("t1", "running", { name: POLL_TOOL_NAME }),
+      ]),
+    ];
+    const fold = foldsOf(buildFocusItems(messages, true, true).items)[0];
+
+    expect(fold.lastToolLabel).toBeUndefined();
+    expect(foldLabel(fold)).toBe("正在思考");
+  });
+
+  it("Poll 落在后一条消息里时，卡头回落前一条消息的调用", () => {
+    // 卡可以跨消息：判据不在单条消息内，而在这张卡的整段过程里。
+    const messages = [
+      assistant("a0", [tool("t0", "end", { compactParams: "pnpm test" })]),
+      assistant("a1", [tool("t1", "running", { name: POLL_TOOL_NAME })]),
+    ];
+    const fold = foldsOf(buildFocusItems(messages, true, true).items)[0];
+
+    expect(fold.messages).toHaveLength(2);
+    expect(fold.lastToolLabel).toBe("Bash pnpm test");
+  });
+
+  it("进行态卡带上这一轮开始的时刻，结算卡不带", () => {
+    const live = [
+      assistant("a1", [text("甲"), tool("t1", "end"), tool("t2", "running")]),
+    ];
+    expect(
+      foldsOf(buildFocusItems(live, true, true).items)[0].liveStartedAt,
+    ).toBe(Date.parse("2025-01-01T00:00:00.000Z"));
+
+    const ended = [assistant("a1", [text("甲"), tool("t1", "end")])];
+    expect(
+      foldsOf(buildFocusItems(ended, true, false).items)[0].liveStartedAt,
+    ).toBeUndefined();
+  });
+
+  it("一轮被中间叙述切成两张卡时，进行态那张仍按这一轮的起点计时", () => {
+    const messages = [
+      {
+        ...assistant("a1", [tool("t1", "end"), text("甲")]),
+        timestamp: "2025-01-01T00:00:00.000Z",
+      },
+      {
+        ...assistant("a2", [tool("t2", "running"), text("乙")]),
+        timestamp: "2025-01-01T00:00:30.000Z",
+      },
+    ];
+    const folds = foldsOf(buildFocusItems(messages, true, true).items);
+
+    // 叙述甲把这一轮切成两张卡：前一张已经结算（不带秒数），进行态是后面那张。
+    // 秒数仍按**这一轮**的起点算（取本轮第一条助手消息，不是这张卡的第一段）：
+    // 它回答「这一轮跑了多久」。
+    expect(folds.map((fold) => fold.live)).toEqual([false, true]);
+    expect(folds[1].liveStartedAt).toBe(Date.parse("2025-01-01T00:00:00.000Z"));
+  });
+
+  it("被后台通知唤醒的一段重新起算：时长只算唤醒之后", () => {
+    const messages = [
+      {
+        ...assistant("a1", [tool("t1", "end"), text("甲乙丙丁")]),
+        timestamp: "2025-01-01T00:00:00.000Z",
+      },
+      {
+        ...assistant("a2", [text("戊己"), tool("t2", "running")]),
+        timestamp: "2025-01-01T00:10:00.000Z",
+      },
+    ];
+
+    // 没有分段信息：整轮口径 —— 唤醒前那一段与等待的十分钟空档都算进来
+    // （2026-03 之前的行为）。
+    const wholeFolds = foldsOf(buildFocusItems(messages, true, true).items);
+    const whole = wholeFolds[wholeFolds.length - 1];
+    expect(whole.live).toBe(true);
+    expect(whole.liveStartedAt).toBe(Date.parse("2025-01-01T00:00:00.000Z"));
+
+    // 段起点落在第二条消息上（唤醒行带 `startsTurn`，它的 timestamp 就是段起点 ——
+    // 由 MessageList 从消息流里读出来传进来）：卡还是同一张 —— 通知不切断这一轮
+    // 的分组 —— 但时长从唤醒后的第一条助手消息重新起算。
+    const segmentFolds = foldsOf(
+      buildFocusItems(
+        messages,
+        true,
+        true,
+        undefined,
+        undefined,
+        undefined,
+        Date.parse("2025-01-01T00:10:00.000Z"),
+      ).items,
+    );
+    const segment = segmentFolds[segmentFolds.length - 1];
+    expect(segment.key).toBe(whole.key);
+    expect(segment.liveStartedAt).toBe(Date.parse("2025-01-01T00:10:00.000Z"));
+  });
+
+  it("段起点之后还没有助手消息时，上一段的卡保持结算态（不变回进行态）", () => {
+    const messages = [
+      assistant("a1", [text("甲乙丙丁"), tool("t1", "running")]),
+    ];
+    const settled = foldsOf(buildFocusItems(messages, true, false).items)[0];
+    // 刚被唤醒、模型还没开口：段起点落在唯一那条助手消息之后，段内为空。
+    const woken = foldsOf(
+      buildFocusItems(
+        messages,
+        true,
+        true,
+        undefined,
+        undefined,
+        undefined,
+        Date.parse("2025-01-01T00:00:30.000Z"),
+      ).items,
+    )[0];
+
+    // 宿主已经推了 `isStreaming`（新一轮开始），但这一段一个字都还没写：上一段
+    // 那张卡仍是结算态 —— 先变进行态、等新块落地再变一次，用户看到的就是「已完结
+    // 的卡又动了一下」（2026-12-17 报障）。时长同样不显示。
+    expect(woken.key).toBe(settled.key);
+    expect(woken.live).toBe(false);
+    expect(foldLabel(woken)).toBe(foldLabel(settled));
+    expect(woken.liveStartedAt).toBeUndefined();
+  });
+
+  it("轮首消息的 timestamp 解析不出来时不带开始时刻（界面就不显示秒数）", () => {
+    const messages = [
+      {
+        ...assistant("a1", [text("甲"), tool("t1", "running")]),
+        timestamp: "not-a-date",
+      },
+    ];
+    expect(
+      foldsOf(buildFocusItems(messages, true, true).items)[0].liveStartedAt,
+    ).toBeUndefined();
   });
 
   it("中断的那一轮按已结束处理（运行时信号已停）", () => {
@@ -494,10 +921,77 @@ describe("buildFocusItems", () => {
       "<focus-fold:a1:b1>",
       "a1:b1",
       "compaction",
+      // 压缩临时块也是卡内的一行，收起行排在它之后（它就是这一组的收尾）。
+      "foldEnd",
     ]);
     expect(foldsOf(items)[0].live).toBe(true);
   });
 
+  it("压缩进行中：卡里还没有工具时写「正在压缩」，已有工具就让位", () => {
+    // spec ui/focus-view.md 场景 3：压缩是两次请求之间插进来的中间请求，卡头还
+    // 没有工具时写「正在思考」会让人以为它还在原来那条路上跑。
+    const noTool = [user("u1"), assistant("a1", [reasoning("在想")])];
+    const compacting = buildFocusItems(
+      noTool,
+      true,
+      true,
+      undefined,
+      undefined,
+      true,
+    );
+    expect(foldLabel(foldsOf(compacting.items)[0])).toBe("正在压缩");
+
+    const done = buildFocusItems(
+      noTool,
+      true,
+      true,
+      undefined,
+      undefined,
+      false,
+    );
+    expect(foldLabel(foldsOf(done.items)[0])).toBe("正在思考");
+
+    // 卡里已经有工具跑过：卡头永远显示本卡最后一个工具，压缩不抢（2026-12-15）。
+    const withTool = [user("u1"), assistant("a1", [tool("t1", "running")])];
+    const holding = buildFocusItems(
+      withTool,
+      true,
+      true,
+      undefined,
+      undefined,
+      true,
+    );
+    expect(foldLabel(foldsOf(holding.items)[0])).toBe("Bash");
+  });
+
+  it("展开态在卡末多一条收起行，收起态没有", () => {
+    const messages = [
+      user("u1"),
+      assistant("a1", [tool("t1", "end"), tool("t2", "end")]),
+    ];
+    const collapsed = buildFocusItems(messages, true, false);
+    expect(collapsed.items.some((item) => item.kind === "foldEnd")).toBe(false);
+
+    const expanded = new Set(["focus-fold:a1:b0"]);
+    const { items } = buildFocusItems(messages, true, false, expanded);
+    const end = items[items.length - 1];
+    // 卡头 → 卡内两条活动 → 收起行：它就是这张卡在列表里的最后一行。
+    expect(end.kind).toBe("foldEnd");
+    expect(end.kind === "foldEnd" && end.key).toBe(
+      "focus-fold-end:focus-fold:a1:b0",
+    );
+    expect(end.kind === "foldEnd" && end.foldKey).toBe("focus-fold:a1:b0");
+    // aria-label 要用卡头那条文案（两边同源，见 focusItems 的 foldLabel）。
+    expect(end.kind === "foldEnd" && end.label).toBe("2 次工具调用");
+  });
+
+  it("进行中展开的卡：收起行读的是进行态那条文案", () => {
+    const messages = [user("u1"), assistant("a1", [tool("t1", "running")])];
+    const expanded = new Set(["focus-fold:a1:b0"]);
+    const { items } = buildFocusItems(messages, true, true, expanded);
+    const end = items.find((item) => item.kind === "foldEnd");
+    expect(end?.kind === "foldEnd" && end.label).toBe("Bash");
+  });
   it("空闲时手动压缩：没有卡就退回列表末尾一行", () => {
     const messages = [assistant("a1", [text("甲")])];
     const { items } = buildFocusItems(
@@ -530,7 +1024,7 @@ describe("buildFocusItems", () => {
     expect(rows(items)).toEqual(["<focus-fold:a1:b0>", "a1:b1"]);
   });
 
-  it("轮中压缩（后面还有工具）：整轮仍是一张卡，计数不拆半", () => {
+  it("轮中压缩（后面还有工具）：叙述把它切成两张卡，压缩块进后面那张", () => {
     const messages = [
       user("u1"),
       assistant("a1", [tool("t1", "end"), text("甲")]),
@@ -538,11 +1032,23 @@ describe("buildFocusItems", () => {
       assistant("a2", [tool("t2", "end"), text("答复")]),
     ];
     const { items } = itemsOf(messages);
+    const folds = foldsOf(items);
 
-    // 压缩块算过程 ⇒ 它是卡内的一段、不是卡边界：卡头计数是这一轮真实的 2 次。
-    expect(rows(items)).toEqual(["u1", "<focus-fold:a1:b0>", "a2:b1"]);
-    expect(foldsOf(items)).toHaveLength(1);
-    expect(foldsOf(items)[0].callCount).toBe(2);
+    // 叙述「甲」自成一行、把这一轮的过程切成两半；压缩块后面还有工具（t2），
+    // 所以它按过程算、进后面那张卡，不另起一张卡。
+    expect(rows(items)).toEqual([
+      "u1",
+      "<focus-fold:a1:b0>",
+      "a1:b1",
+      "<focus-fold:aC:b0>",
+      "a2:b1",
+    ]);
+    expect(folds).toHaveLength(2);
+    expect(folds[1].messages.map((message) => message.id)).toEqual([
+      "aC:b0",
+      "a2:b0",
+    ]);
+    expect(folds.map((fold) => fold.callCount)).toEqual([1, 1]);
   });
 
   it("压缩落在轮尾：自成一行留卡外，不进上面那张卡", () => {
@@ -627,29 +1133,34 @@ describe("buildFocusItems", () => {
       assistant("a2", [tool("t3", "end"), text("改好了")]),
     ];
     const expanded = new Set(["focus-fold:a1:b1"]);
-    const { items, rowIndexByMessageIndex, lastRowByMessageIndex } =
-      buildFocusItems(messages, true, false, expanded);
+    const { items, rowIndexByMessageIndex } = buildFocusItems(
+      messages,
+      true,
+      false,
+      expanded,
+    );
 
-    // 结算态：a1 的叙述「我先看一下」被折进卡，展开后按原始顺序成行。
+    // 卡外文本（叙述甲、末段答复）原样不动；卡内的过程段展开后各自成行。
     expect(rows(items)).toEqual([
       "u1",
-      "<focus-fold:a1:b1>",
       "a1:b0",
+      "<focus-fold:a1:b1>",
       "a1:b1",
       "a2:b0",
+      // 收起行是这一组的最后一行；卡外那条轮尾答复排在它后面。
+      "foldEnd",
       "a2:b1",
     ]);
-    // 卡内的片段（叙述与过程）都带 foldKey（渲染层据此区分卡内行 / 卡外行）。
-    expect(items[2].kind === "message" && items[2].foldKey).toBe(
-      "focus-fold:a1:b1",
-    );
+    // 卡内的片段带 foldKey（渲染层据此区分卡内行 / 卡外行），卡外文本不带。
     expect(items[3].kind === "message" && items[3].foldKey).toBe(
       "focus-fold:a1:b1",
     );
-    expect(items[1].kind === "fold" && items[1].key).toBe("focus-fold:a1:b1");
-    expect(rowIndexByMessageIndex).toEqual([0, 2, 4]);
-    // a1 的最后一条可见片段是卡内那行（展开后才有自己的行）。
-    expect(lastRowByMessageIndex).toEqual([0, 3, 5]);
+    expect(items[4].kind === "message" && items[4].foldKey).toBe(
+      "focus-fold:a1:b1",
+    );
+    expect(items[1].kind === "message" && items[1].foldKey).toBeUndefined();
+    expect(items[2].kind === "fold" && items[2].key).toBe("focus-fold:a1:b1");
+    expect(rowIndexByMessageIndex).toEqual([0, 1, 4]);
   });
 
   it("卡的 key 取自卡内首块：轮内追加消息不会把用户展开的卡收回去", () => {
@@ -670,9 +1181,7 @@ describe("buildFocusItems", () => {
     expect(foldsOf(after.items)).toHaveLength(1);
   });
 
-  it("轮结束塌缩时卡的身份不变：刚展开的卡不会被收回去", () => {
-    // 进行中第一张卡从工具那段开头（叙述在卡外），结算后它前面多出被折的
-    // 叙述、并进同一张卡 —— 身份仍取那段过程，展开态跟着延续。
+  it("轮结束不重排：行序列与进行中逐行相同，卡的身份与展开态都延续", () => {
     const messages = [
       user("u1"),
       assistant("a1", [text("甲"), tool("t1", "end"), text("乙")]),
@@ -681,24 +1190,21 @@ describe("buildFocusItems", () => {
     const live = buildFocusItems(messages, true, true, expanded);
     const settled = buildFocusItems(messages, true, false, expanded);
 
-    expect(foldsOf(live.items)[0].key).toBe("focus-fold:a1:b1");
     // 进行中：叙述甲在卡外、卡是展开态（用户刚点开的就是它）。
     expect(rows(live.items)).toEqual([
       "u1",
       "a1:b0",
       "<focus-fold:a1:b1>",
       "a1:b1",
+      "foldEnd",
       "a1:b2",
     ]);
-    // 结算后叙述甲并进同一张卡，身份没变 ⇒ 仍是展开态，甲按原文就地成行。
+    // 结算后一行都不挪（不合并卡、不把叙述收起来），卡的身份也没变 ⇒ 展开态
+    // 延续；唯一的变化是这张卡从进行态切成结算态。
     expect(foldsOf(settled.items)[0].key).toBe("focus-fold:a1:b1");
-    expect(rows(settled.items)).toEqual([
-      "u1",
-      "<focus-fold:a1:b1>",
-      "a1:b0",
-      "a1:b1",
-      "a1:b2",
-    ]);
+    expect(rows(settled.items)).toEqual(rows(live.items));
+    expect(foldsOf(live.items)[0].live).toBe(true);
+    expect(foldsOf(settled.items)[0].live).toBe(false);
   });
 
   it("一轮没有过程块时不折叙述：不凭空多一张只有叙述的卡", () => {
@@ -729,17 +1235,17 @@ describe("buildFocusItems", () => {
     ];
     const { items } = buildFocusItems(messages, true, false);
 
-    // 叙述甲进卡；末段叙述乙与 error 收尾行同处一行留在卡外。
-    expect(rows(items)).toEqual(["<focus-fold:a1:b1>", "a1:b2"]);
-    expect(items[1].kind === "message" && items[1].message.blocks).toEqual([
+    // 叙述甲、工具段、末段叙述乙各就各位；乙与 error 收尾行同处一行留在卡外。
+    expect(rows(items)).toEqual(["a1:b0", "<focus-fold:a1:b1>", "a1:b2"]);
+    expect(items[2].kind === "message" && items[2].message.blocks).toEqual([
       text("乙"),
       notice("error", "已中断"),
     ]);
   });
 
-  it("末段正文刚 finalize、下一块还在路上时这一轮仍在进行中，不塌缩", () => {
+  it("末段正文刚 finalize、下一块还在路上时这一轮仍在进行中", () => {
     // 真机上这一瞬只有几毫秒：正文块被 finalize 成 end，工具块的通知还没到。
-    // 只按形状判「已结束」会把这轮整片叙述折进卡，下一帧又展开 —— 列表「闪一下」。
+    // 只按形状判「已结束」，最后那张卡会当场切结算文案、下一帧又切回进行态。
     const messages = [
       user("u1"),
       assistant("a1", [text("甲"), tool("t1", "end")]),
@@ -783,7 +1289,7 @@ describe("buildFocusItems", () => {
     ];
     const { items } = buildFocusItems(messages, true, true);
 
-    expect(rows(items)).toEqual(["u1", "<focus-fold:a1:b1>", "a1:b2"]);
+    expect(rows(items)).toEqual(["u1", "a1:b0", "<focus-fold:a1:b1>", "a1:b2"]);
     expect(foldsOf(items)[0].live).toBe(false);
   });
 
@@ -859,5 +1365,19 @@ describe("buildFocusItems", () => {
 
     expect(items[0].kind).toBe("notice");
     expect(rowIndexByMessageIndex).toEqual([1]);
+  });
+});
+
+describe("sourceMessageId", () => {
+  it("把片段 id 还原成转录里的原消息 id", () => {
+    expect(sourceMessageId("msg-abc:b0")).toBe("msg-abc");
+    expect(sourceMessageId("a1:b12")).toBe("a1");
+  });
+
+  it("本来就不是片段 id 就原样返回（完整转录档位走的都是这条）", () => {
+    expect(sourceMessageId("msg-abc")).toBe("msg-abc");
+    // 消息 id 里本来就带冒号也不是不可能，只认末尾那段 `:b<数字>`。
+    expect(sourceMessageId("msg-a:b")).toBe("msg-a:b");
+    expect(sourceMessageId("msg-a:b1c")).toBe("msg-a:b1c");
   });
 });

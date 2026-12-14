@@ -15,7 +15,7 @@ export const sddPlugin: Record<string, string> = {
         "hooks": [
           {
             "type": "command",
-            "command": "node \\"\${WAVE_PLUGIN_ROOT}/scripts/session-start.js\\""
+            "command": "node \\"\${WAVE_PLUGIN_ROOT}/scripts/session-start.mjs\\""
           }
         ]
       }
@@ -23,27 +23,29 @@ export const sddPlugin: Record<string, string> = {
   }
 }
 `,
-  "plugins/sdd/scripts/session-start.js": `#!/usr/bin/env node
+  "plugins/sdd/scripts/session-start.mjs": `#!/usr/bin/env node
 // SessionStart hook for the sdd built-in plugin.
 // Emits the spec-first workflow guidance as additionalContext (JSON form),
 // resolving the absolute path to the plugin's spec-count validator so the
 // agent can run it from its bash tool (which does not carry WAVE_PLUGIN_ROOT).
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
+// This file lives at <pluginRoot>/scripts/session-start.mjs, so the plugin root
+// is its own directory's parent. Derive it with fileURLToPath: URL#pathname
+// keeps percent-escapes and yields "/C:/..." on Windows, and resolving ".."
+// against a directory URL then drops one more segment.
 const root =
   process.env.WAVE_PLUGIN_ROOT ||
-  path.dirname(new URL("..", import.meta.url).pathname);
-const specCount = \`node \${JSON.stringify(path.join(root, "scripts", "spec-count.js"))}\`;
+  path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const specCount = \`node \${JSON.stringify(path.join(root, "scripts", "spec-count.mjs"))}\`;
 
 const guidance = [
-  "Spec-First Workflow（规格优先工作流）：",
-  "- 需求增加或变更时，优先更新 spec：先更新对应规格说明（新增用户故事、验收场景），待用户确认 spec 后再实现代码。spec 是功能设计的权威来源，不是 changelog。",
-  "- 边界模糊时也先写 spec 草稿请用户确认，不要直接改代码。",
-  "- 规格编写技能（specify）由 AI 自动触发：对话中涉及新需求或需求变更时主动创建或更新规格文件，不需要用户手动调用（不出现在斜杠命令列表中）。",
+  "Spec-First Workflow（规格优先工作流）：引导只说明何时该读哪份阶段规则，流程细节在各阶段技能正文里。",
+  "- 需求增加、变更或涉及功能边界时：先更新规格说明——加载 \`sdd:specify\` 技能，不要先改代码。",
+  "- 规格已确认（或技术方案已批准）、要开始实现时：加载 \`sdd:execute\` 技能，按它的正文执行。",
   \`- 新增或修改 spec 后运行校验：\${specCount}（自动检测 docs/specs/，否则 specs/，否则退出）。\`,
-  "- 规格确认与阶段衔接一次完成：通过 AskUserQuestion 单选让用户点击决策（选项只传「直接实现 / 制定技术方案」，并在问题文案中说明如需调整规格可选「其他」输入修改意见；「其他」由 AskUserQuestion 自动附加，勿手动添加；选「其他」=规格需调整，按反馈修改后再次询问）。",
-  "- 可选技术方案阶段：制定技术方案并批准后再编码；也可跳过——最短流程=规格+执行，最长=规格+技术方案+执行。",
-  "- 进入执行阶段时用一次单选选执行方式（普通执行 / 子代理驱动 / 工作流编排），选定后按任务清单一路做到底，中途不询问是否继续。",
+  "- 两个技能都由 AI 按对话时机自动触发，不出现在斜杠命令列表中。",
 ].join("\\n");
 
 // JSON form → parsed as hookSpecificOutput.additionalContext by the hook manager.
@@ -51,9 +53,11 @@ console.log(
   JSON.stringify({ hookSpecificOutput: { additionalContext: guidance } }),
 );
 `,
-  "plugins/sdd/scripts/spec-count.js": `#!/usr/bin/env node
+  "plugins/sdd/scripts/spec-count.mjs": `#!/usr/bin/env node
 // Generic, self-contained spec validator. Counts user stories and acceptance
-// scenarios under the project's specs directory and warns on missing sections.
+// scenarios under the project's specs directory and warns on missing sections,
+// on scenario numbers that don't run 1..N inside a user story, and on scenario
+// items that don't start with **假设**.
 // Detects the specs dir: prefers docs/specs/, else specs/, else exits gracefully.
 // No dependency on any project's VitePress/docs-site modules.
 import fs from "node:fs";
@@ -86,6 +90,47 @@ function countAcceptanceScenarios(content) {
   return m ? m.length : 0;
 }
 
+// 每个用户故事内的场景列表检查：编号须 1..N 连续、每条以 **假设** 开头。
+// 只扫「**验收场景**：」之后的块——故事正文自己也可能带编号列表，
+// 全文扫会把那些正文条目误判成场景。
+function checkStoryScenarios(content) {
+  const warnings = [];
+  let story = null;
+  const verify = () => {
+    if (!story) return;
+    const idx = story.lines.findIndex((l) => /^\\*\\*验收场景\\*\\*[：:]/.test(l));
+    if (idx === -1) return;
+    const items = [];
+    for (let i = idx + 1; i < story.lines.length; i++) {
+      const line = story.lines[i];
+      if (/^---\\s*$/.test(line)) break;
+      const m = line.match(/^(\\d+)\\.\\s+(.*)$/);
+      if (m) items.push({ num: Number(m[1]), text: m[2] });
+    }
+    const nums = items.map((it) => it.num);
+    if (nums.some((n, i) => n !== i + 1))
+      warnings.push(
+        story.title + ": 验收场景编号应为 1.." + items.length + "，实际 " + nums.join(", "),
+      );
+    for (const item of items)
+      if (!item.text.startsWith("**假设**"))
+        warnings.push(
+          story.title + ": 第 " + item.num + " 条验收场景不是「**假设** … **当** … **则** …」句式",
+        );
+  };
+  for (const line of content.split(/\\r?\\n/)) {
+    const h = line.match(/^#{2,3}\\s+(.*)$/);
+    if (h) {
+      verify();
+      story = /^用户故事/.test(h[1]) ? { title: h[1], lines: [] } : null;
+      continue;
+    }
+    if (story) story.lines.push(line);
+  }
+  verify();
+  return warnings;
+}
+
 const specsDir = detectSpecsDir();
 if (!specsDir) {
   console.log("未找到规格目录（docs/specs/ 或 specs/），跳过校验。");
@@ -109,6 +154,7 @@ for (const fp of specFiles) {
   totals.specs++;
   totals.us += usCount;
   totals.ac += acCount;
+  for (const w of checkStoryScenarios(content)) warnings.push(rel + ": " + w);
   if (!content.match(/^## 用户场景与测试/m))
     warnings.push(\`\${rel}: 缺少 "## 用户场景与测试" 章节\`);
   if (usCount === 0)
@@ -131,7 +177,7 @@ if (warnings.length) {
 `,
   "plugins/sdd/skills/specify/SKILL.md": `---
 name: specify
-description: 根据自然语言描述创建或更新功能规格说明，并通过单选衔接可选技术方案与执行阶段。
+description: 当对话出现新的功能需求、需求变更，或要做的东西还没有对应规格说明时使用。
 user-invocable: false
 ---
 
@@ -172,23 +218,15 @@ $ARGUMENTS
    - 运行会话引导中给出的 spec-count 校验命令（自动检测 docs/specs/，否则 specs/，否则跳过）
    - 输出规格文件路径，并通过 AskUserQuestion 单选请求决策（选项只传：直接实现 / 制定技术方案；AskUserQuestion 会自动附加「其他」选项，勿手动添加「其他」；在问题文案中说明如需调整规格可选「其他」并输入修改意见）
    - 用户选「其他」并输入意见 → 视为规格需要调整：按用户反馈更新规格后重新校验，并再次单选
-   - 选「直接实现」→ 进入执行阶段（第 6 步）
-   - 选「制定技术方案」→ 调用 EnterPlanMode 进入技术方案模式，制定技术方案（技术选型、架构设计、实现步骤）并写入计划文件；用 ExitPlanMode 请求批准——被拒绝则按反馈更新方案后重新请求，批准后进入执行阶段（第 6 步）
+   - 选「直接实现」→ 进入第 6 步
+   - 选「制定技术方案」→ 进入第 6 步，先走技术方案模式
 
-6. **执行阶段**：
+6. **交接执行阶段**：
 
-   先做一次 AskUserQuestion 单选（两条入口共用、不沿用此前选择，「其他」由工具自动提供），问题文案里给一句推荐及理由（看规格的用户故事条数与各故事「独立测试」的独立程度）：
-   - 普通执行 —— 本会话逐项写完，最后整体评审。
-   - 子代理驱动 —— 每任务一个 general-purpose 子代理实现 + 一个评审；不通过就把阻断项回灌重做一个来回，仍不通过就问用户。
-   - 工作流编排 —— 用 Workflow 按任务清单跑（脚本自己写），后台执行，可用 /workflows 看进度。
+   规格定稿后本技能不再往下实现：执行方式选择、三档执行、整体评审与收尾评审都归执行技能 \`sdd:execute\`。按第 5 步的选择交接：
 
-   任务清单直接取自已确认规格里的验收场景（一条验收场景 = 一个任务，1-8 个），它是三档唯一的任务源；选定后一路做到底：不中途问「要不要继续」、不重复问执行方式。
-
-   - 普通执行：逐项实现，做完一次整体评审。
-   - 子代理驱动：任务之间互不依赖就并发（每个带 \`isolation: "worktree"\`，改动留在各自工作树，共享文件也不冲突；但隔离工作树看不到彼此的产出，有依赖的任务必须串行）；收口时按序合并各工作树、解决冲突、合并后重跑验证，再逐任务评审各支自己的 diff。
-   - 工作流编排：写阶段串行（工作流的 agent 拿不到工作树隔离），只读阶段可并行；起起来后等完成通知，自己不再动手实现同一批任务。
-
-   整体评审三档都做一次。会话被压缩或重启后，按规格里的验收场景与 git log 判断做到哪，别重复已完成的任务。
+   - 选「直接实现」→ **REQUIRED SUB-SKILL**：加载 \`sdd:execute\`，按它的正文执行。
+   - 选「制定技术方案」→ 先在 EnterPlanMode 里制定技术方案（技术选型、架构设计、实现步骤）并写入计划文件，用 ExitPlanMode 请求批准（被拒绝则按反馈更新方案后重新请求）；批准后同样加载 \`sdd:execute\`。
 
 ## 指南
 
@@ -196,6 +234,42 @@ $ARGUMENTS
 - 不包含实现细节（不涉及技术栈、API、代码结构）
 - 每个验收场景必须可测试、无歧义
 - 删除不适用的可选章节（不要留 "N/A"）
+`,
+  "plugins/sdd/skills/execute/SKILL.md": `---
+name: execute
+description: 当规格已确认或技术方案已获批准、要在本会话按验收场景开始实现时使用；实现中断后要判断做到哪也用它。
+user-invocable: false
+---
+
+## 进入条件
+
+规格说明已确认，或技术方案已获批准。还没有规格就先回到 \`sdd:specify\`——本技能不写规格，也不改验收场景。
+
+## 流程
+
+1. **执行方式单选（只在这个入口问一次）**：
+
+   先做一次 AskUserQuestion 单选（「直接实现」与「制定技术方案」两条入口共用、不沿用此前选择，「其他」由工具自动提供），问题文案里给一句推荐及理由（看规格的用户故事条数与各故事「独立测试」的独立程度）：
+   - 普通执行 —— 本会话逐项写完，最后整体评审。
+   - 子代理驱动 —— 每任务一个 general-purpose 子代理实现 + 一个评审；不通过就把阻断项回灌重做一个来回，仍不通过就问用户。
+   - 工作流编排 —— 用 Workflow 按任务清单跑（脚本自己写），后台执行，可用 /workflows 看进度。
+
+2. **任务清单**：直接取自已确认规格里的验收场景（一条验收场景 = 一个任务，1-8 个），它是三档唯一的任务源；选定后一路做到底：不中途问「要不要继续」、不重复问执行方式。
+
+3. **按档执行**：
+   - 普通执行：逐项实现，做完一次整体评审。
+   - 子代理驱动：任务之间互不依赖就并发（每个带 \`isolation: "worktree"\`，改动留在各自工作树，共享文件也不冲突；但隔离工作树看不到彼此的产出，有依赖的任务必须串行）；收口时按序合并各工作树、解决冲突、合并后重跑验证，再逐任务评审各支自己的 diff。
+   - 工作流编排：写阶段串行（工作流的 agent 拿不到工作树隔离），只读阶段可并行；起起来后等完成通知，自己不再动手实现同一批任务。
+
+4. **整体评审 → 收尾提议 code-review（三档都做一次）**：收尾时若工作区有实际改动（纯文档/规格改动除外），用 AskUserQuestion 问一次是否再跑 \`code-review\`（跑 medium / 跑 high / 跳过，默认 medium）；选跑就用 Skill 调它扫整条分支，**不要再另外安排 verify**——它报完 findings 会自己判断要不要接。只问一次，子代理驱动档的逐任务评审处不问。
+
+## 中断续做
+
+会话被压缩或重启后，按规格里的验收场景与 git log 判断做到哪，别重复已完成的任务，也别重复问执行方式。
+
+## 指南
+
+- 执行以规格里的验收场景为准；验收场景本身有问题就回 \`sdd:specify\` 改规格，不在执行里偷改判据。
 `,
   "plugins/sdd/skills/specify/templates/spec-template.md": `---
 name: "[功能名称]"

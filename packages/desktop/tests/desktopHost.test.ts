@@ -124,8 +124,10 @@ const h = vi.hoisted(() => ({
       case "removeWorktree":
         if (h.removeWorktreeError) throw h.removeWorktreeError;
         if (h.removeWorktreeGate)
-          return h.removeWorktreeGate.then(() => ({ removed: true }));
-        return { removed: true };
+          return h.removeWorktreeGate.then(() => ({
+            removed: !h.removeWorktreeSurvived,
+          }));
+        return { removed: !h.removeWorktreeSurvived };
       case "getWorktreeChanges":
         if (h.worktreeChangesError) throw h.worktreeChangesError;
         return h.worktreeChangesResult;
@@ -135,7 +137,7 @@ const h = vi.hoisted(() => ({
       case "artifactGalleryList":
       case "artifactShareView":
       case "artifactShareSave":
-      case "artifactRevoke":
+      case "artifactDelete":
       case "artifactMembersSearch":
         return (
           h.artifactResponses.get(method) ?? {
@@ -232,6 +234,9 @@ const h = vi.hoisted(() => ({
   // without the method, path validation refused) — the host must log why
   // instead of swallowing the worktree cleanup failure.
   removeWorktreeError: null as Error | null,
+  // When true the removeWorktree RPC answers { removed: false } — git deleted
+  // what it could but the directory survived (a held file, permissions).
+  removeWorktreeSurvived: false as boolean,
   // getWorktreeChanges RPC (delete-confirmation loss summary). null = the CLI
   // could not inspect the worktree.
   worktreeChangesResult: null as null | { files: number; commits: number },
@@ -621,11 +626,6 @@ vi.mock("wave-agent-sdk/host", async (importOriginal) => ({
     stopBackgroundTask = vi.fn(async () => true);
     getWorkflowRuns = vi.fn(async () => []);
     getMcpServers = vi.fn(async () => []);
-    // 会话的附加目录（CLI `/add-dir` 那一条）：环境卡上的「+」走这两个方法。
-    // 加目录是**幂等**的（SDK 那边去重），所以重复添加时长度不变 —— 宿主就是
-    // 靠前后长度差判断「这次真加进去了没有」。
-    getAdditionalDirectories = vi.fn(async () => [] as string[]);
-    addAdditionalDirectory = vi.fn(async (directory: string) => [directory]);
     connectMcpServer = vi.fn(async () => true);
     disconnectMcpServer = vi.fn(async () => true);
     // 弹窗那批命令由服务端组装：SDK 那一半 + 本入口（`surface: "desktop"`）的
@@ -750,7 +750,9 @@ vi.mock("../src/main/exportSessionArchive", () => sessionArchiveMock);
 
 // PortForwardManager spawns real `ssh -N -L` processes — stub it entirely and
 // assert the wiring (messages in, forwarded results out, session-scoped teardown).
-vi.mock("../src/main/portForward", () => {
+vi.mock("../src/main/portForward", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../src/main/portForward")>();
   class MockPortForwardManager {
     acquire = vi.fn(async () => ({
       url: "http://127.0.0.1:5173/app",
@@ -759,8 +761,17 @@ vi.mock("../src/main/portForward", () => {
     releaseSession = vi.fn();
     dispose = vi.fn();
     forwardAuthCallback = vi.fn();
+    forwardMcpCallback = vi.fn(async (_host: string, url: string) => ({
+      url,
+      originalUrl: url,
+    }));
   }
-  return { PortForwardManager: MockPortForwardManager };
+  return {
+    // The ssh spawner stays stubbed (real ssh -N -L processes); the URL parser
+    // is pure, so the real one keeps the routing assertions honest.
+    ...actual,
+    PortForwardManager: MockPortForwardManager,
+  };
 });
 
 // HtmlPreviewServer opens real loopback listeners — stub it here; the class
@@ -1119,8 +1130,6 @@ type MockAgent = {
   stopBackgroundTask: ReturnType<typeof vi.fn>;
   getWorkflowRuns: ReturnType<typeof vi.fn>;
   getMcpServers: ReturnType<typeof vi.fn>;
-  getAdditionalDirectories: ReturnType<typeof vi.fn>;
-  addAdditionalDirectory: ReturnType<typeof vi.fn>;
   connectMcpServer: ReturnType<typeof vi.fn>;
   disconnectMcpServer: ReturnType<typeof vi.fn>;
   removeMcpServer: ReturnType<typeof vi.fn>;
@@ -1250,6 +1259,7 @@ beforeEach(() => {
   h.relocateError = null;
   h.removeWorktreeGate = null;
   h.removeWorktreeError = null;
+  h.removeWorktreeSurvived = false;
   h.worktreeChangesResult = null;
   h.worktreeChangesError = null;
   h.machineRecentWorkdirs = null;
@@ -2525,7 +2535,7 @@ describe("agent notifications", () => {
       role: "user",
       blocks: [{ type: "text", content: "后台还在跑" }],
     });
-    await host.handleWebviewMessage({ command: "desktopNewSessionInPane" });
+    await host.newSessionInNewPane();
     const layout = () =>
       sent("desktopPanes").at(-1)!.panes as Array<{ paneId: string }>;
     expect(layout()).toHaveLength(2);
@@ -6603,7 +6613,27 @@ describe("misc commands", () => {
   it("getMcpServers replies with the agent server list", async () => {
     const { host, sent } = await readyHost();
     await host.handleWebviewMessage({ command: "getMcpServers" });
-    expect(sent("mcpServersResponse")[0]).toMatchObject({ servers: [] });
+    // 回包带上归属会话（spec desktop/desktop-session-rail.md 场景 27–29）：连接器
+    // 卡按会话存这份列表，没有这个字段的话，切会话时它就会被当成「最后收到的那一份」
+    // 留在卡里。
+    expect(sent("mcpServersResponse")[0]).toMatchObject({
+      servers: [],
+      sessionId: lastAgent().sessionId,
+    });
+  });
+
+  it("MCP 状态推送带上归属会话（连接器卡按会话存）", async () => {
+    const { sent } = await readyHost();
+    const agent = lastAgent();
+    agent.callbacks.onMcpServersChange([
+      { name: "filesystem", status: "connected" },
+    ]);
+    // 归属取自推这份状态的 agent，不是「当前 pane 那一条」：切会话的瞬间两者可能
+    // 不是同一个，按 pane 现取会把旧 agent 的状态记到新会话头上（场景 27–29）。
+    expect(sent("mcpServersUpdate")[0]).toMatchObject({
+      sessionId: agent.sessionId,
+      servers: [{ name: "filesystem" }],
+    });
   });
 
   it("getSkillMetadata replies with the agent skill list", async () => {
@@ -7451,14 +7481,14 @@ describe("misc commands", () => {
     h.clientRequests.length = 0;
 
     await host.handleWebviewMessage({
-      command: "setPluginScope",
+      command: "uninstallPlugin",
       pluginId: "demo",
       scope: "user",
     });
 
     // …而不是「此刻的当前工程」（/work/b），否则记录会写进另一条对话的工程。
     expect(h.clientRequests).toContainEqual({
-      method: "setPluginScope",
+      method: "uninstallPlugin",
       params: { pluginId: "demo", scope: "user", workdir: "/work/a" },
     });
   });
@@ -7799,16 +7829,6 @@ describe("misc commands", () => {
         restore();
       }
       expect(toastMessages()).toContain("已更新「demo」至 v1.2.0");
-    });
-
-    it("setPluginScope reports the target scope", async () => {
-      const { host } = await readyHost();
-      await host.handleWebviewMessage({
-        command: "setPluginScope",
-        pluginId: "demo@团队市场",
-        scope: "local",
-      });
-      expect(toastMessages()).toContain("已更新「demo」的作用域：local");
     });
 
     it("enable/disable report no result toast, but still emit the pending hint", async () => {
@@ -8297,17 +8317,21 @@ describe("session tree", () => {
     });
     const tree = sent("desktopSessionTree").at(-1);
     // Groups ordered by latest session createdAt desc; sessions within a group desc.
+    // 两个目录都不在 h.existingPaths 里 ⇒ 组级 folderMissing（侧栏标题行尾那颗
+    // 「新建对话」据此不渲染，spec「侧栏分组标题上直接新建对话」场景 5）。
     expect(tree?.groups).toEqual([
       {
         host: "local",
         hostLabel: "本地",
         workdir: "/work/only-index",
+        folderMissing: true,
         sessions: [expect.objectContaining({ sessionId: "s3" })],
       },
       {
         host: "local",
         hostLabel: "本地",
         workdir: "/work/a",
+        folderMissing: true,
         sessions: [
           expect.objectContaining({ sessionId: "s2" }),
           expect.objectContaining({ sessionId: "s1" }),
@@ -10176,7 +10200,7 @@ describe("worktree flow", () => {
     });
   });
 
-  it("new session in a new pane (Cmd/Ctrl+Click) after a worktree session spawns at the repo root", async () => {
+  it("new session in a new pane (并排新对话) after a worktree session spawns at the repo root", async () => {
     const { host, sent } = await readyHost();
     h.worktreeResult = worktree;
     h.existingPaths.add(worktree.path);
@@ -10189,7 +10213,7 @@ describe("worktree flow", () => {
     // root, never at the worktree path.
     fireUserMessage(lastAgent());
 
-    await host.handleWebviewMessage({ command: "desktopNewSessionInPane" });
+    await host.newSessionInNewPane();
 
     expect(lastAgent().initialize).toHaveBeenCalledWith(
       expect.objectContaining({ workdir: "/work/a" }),
@@ -10217,9 +10241,7 @@ describe("worktree flow", () => {
     h.initializeGate = new Promise<void>((r) => {
       resolveInit = r;
     });
-    const spawnPromise = host.handleWebviewMessage({
-      command: "desktopNewSessionInPane",
-    });
+    const spawnPromise = host.newSessionInNewPane();
     // Let handleNewSessionInNewPane progress into the awaiting initialize().
     await vi.waitFor(() => {
       expect(
@@ -10633,6 +10655,156 @@ describe("worktree flow", () => {
       .join("\n");
     expect(logged).toContain(worktree.path);
     expect(logged).toContain("Host unreachable");
+  });
+
+  it("records the removal intent before the cleanup and drops it once the directory goes", async () => {
+    const { host, store } = await readyHost();
+    h.existingPaths.add(worktree.path);
+    let releaseRemoval: () => void = () => {};
+    h.removeWorktreeGate = new Promise<void>((resolve) => {
+      releaseRemoval = () => resolve();
+    });
+    store.upsertSession({
+      sessionId: "sess-wt-ledger",
+      title: "wt",
+      workdir: worktree.repoRoot,
+      cwd: worktree.path,
+      host: "local",
+      createdAt: Date.now(),
+      lastActiveAt: Date.now(),
+      worktree: {
+        path: worktree.path,
+        branch: worktree.branch,
+        baseBranch: "main",
+        repoRoot: worktree.repoRoot,
+      },
+    });
+
+    await host.handleWebviewMessage({
+      command: "desktopDeleteSession",
+      sessionId: "sess-wt-ledger",
+    });
+
+    // 清理请求还在飞（gate 未放开）：账本里已经有一条「清理中」——写入先于
+    // 清理动作，也先于会话索引被移除（spec desktop-sessions.md 场景 1）。
+    expect(store.listPendingWorktreeRemovals()).toEqual([
+      expect.objectContaining({
+        path: worktree.path,
+        branch: worktree.branch,
+        state: "removing",
+      }),
+    ]);
+
+    releaseRemoval();
+    await vi.waitFor(() =>
+      expect(store.listPendingWorktreeRemovals()).toEqual([]),
+    );
+  });
+
+  it("keeps a ledger record when the directory survives the removal", async () => {
+    const { host, store } = await readyHost();
+    h.removeWorktreeSurvived = true;
+    h.existingPaths.add(worktree.path);
+    store.upsertSession({
+      sessionId: "sess-wt-survive",
+      title: "wt",
+      workdir: worktree.repoRoot,
+      cwd: worktree.path,
+      host: "local",
+      createdAt: Date.now(),
+      lastActiveAt: Date.now(),
+      worktree: {
+        path: worktree.path,
+        branch: worktree.branch,
+        baseBranch: "main",
+        repoRoot: worktree.repoRoot,
+      },
+    });
+
+    await host.handleWebviewMessage({
+      command: "desktopDeleteSession",
+      sessionId: "sess-wt-survive",
+    });
+
+    // RPC 正常返回、但目录仍在（removed:false）——过去这条路径连日志都没有。
+    await vi.waitFor(() => {
+      const [record] = store.listPendingWorktreeRemovals();
+      expect(record).toEqual(
+        expect.objectContaining({
+          path: worktree.path,
+          state: "failed",
+          attempts: 1,
+          lastError: "目录仍在磁盘上",
+        }),
+      );
+    });
+    const [record] = store.listPendingWorktreeRemovals();
+    // 退避：下一次重试不是下一轮清扫（场景 6）。
+    expect(record.nextAttemptAt ?? 0).toBeGreaterThan(
+      Date.now() + 60 * 60 * 1000,
+    );
+  });
+
+  it("retries a record left in 清理中 at startup and clears it once the removal succeeds", async () => {
+    const { host, store } = await readyHost();
+    h.existingPaths.add(worktree.path);
+    // 上次清理途中退出：意图已落盘、结果未知（场景 7）。
+    store.beginPendingWorktreeRemoval({
+      host: "local",
+      path: worktree.path,
+      branch: worktree.branch,
+      repoRoot: worktree.repoRoot,
+    });
+
+    host.startWorktreeRecovery();
+
+    await vi.waitFor(() =>
+      expect(store.listPendingWorktreeRemovals()).toEqual([]),
+    );
+    expect(h.clientRequests).toContainEqual({
+      method: "removeWorktree",
+      params: {
+        path: worktree.path,
+        branch: worktree.branch,
+        repoRoot: worktree.repoRoot,
+      },
+    });
+  });
+
+  it("leaves a record for a host that is not connected instead of dialing it", async () => {
+    const { host, store } = await readyHost();
+    h.existingPaths.add(worktree.path);
+    store.beginPendingWorktreeRemoval({
+      host: "local",
+      path: worktree.path,
+      branch: worktree.branch,
+      repoRoot: worktree.repoRoot,
+    });
+    store.beginPendingWorktreeRemoval({
+      host: "devbox",
+      path: "/home/u/repo/.wave/worktrees/wt-b",
+      branch: "worktree-wt-b",
+      repoRoot: "/home/u/repo",
+    });
+
+    host.startWorktreeRecovery();
+
+    // 本地那条被回收，证明这一轮清扫确实跑过。
+    await vi.waitFor(() =>
+      expect(store.listPendingWorktreeRemovals()).toHaveLength(1),
+    );
+    // 远端没连上：记录保留、不累加尝试次数、也不去连它（场景 8：后台清扫
+    // 不得替用户弹出连接进度）。
+    expect(store.listPendingWorktreeRemovals()[0]).toEqual(
+      expect.objectContaining({ host: "devbox", attempts: 0 }),
+    );
+    expect(
+      h.clientRequests.some(
+        (r) =>
+          r.method === "removeWorktree" &&
+          (r.params as { repoRoot?: string }).repoRoot === "/home/u/repo",
+      ),
+    ).toBe(false);
   });
 
   it("desktopDeleteSession refreshes the tree without waiting for worktree removal", async () => {
@@ -12235,7 +12407,7 @@ describe("split-view panes (FR-032~036)", () => {
   it("desktopClosePane destroys a message-less agent on the closed pane", async () => {
     const { host, sent } = await readyHost();
     const agent1 = seedActiveSession("sess-1"); // pane-1 keeps a real conversation
-    await host.handleWebviewMessage({ command: "desktopNewSessionInPane" });
+    await host.newSessionInNewPane();
     const layout = panePushes(sent).at(-1)!;
     expect(layout.panes).toHaveLength(2);
     const spawned = lastAgent(); // the fresh empty agent bound to pane-2
@@ -12251,7 +12423,7 @@ describe("split-view panes (FR-032~036)", () => {
     expect(agent1.destroy).not.toHaveBeenCalled();
   });
 
-  it("desktopNewSessionInPane destroys the spawned agent when its pane is closed mid-spawn", async () => {
+  it("newSessionInNewPane destroys the spawned agent when its pane is closed mid-spawn", async () => {
     const { host, sent } = await readyHost();
     seedActiveSession("sess-1");
     let resolveInit!: () => void;
@@ -12259,9 +12431,7 @@ describe("split-view panes (FR-032~036)", () => {
       resolveInit = r;
     });
 
-    const spawnPromise = host.handleWebviewMessage({
-      command: "desktopNewSessionInPane",
-    });
+    const spawnPromise = host.newSessionInNewPane();
     const newPaneId = await vi.waitFor(() => {
       const layout = panePushes(sent).at(-1)!;
       expect(layout.panes).toHaveLength(2);
@@ -13382,7 +13552,7 @@ describe("pane reflow (窗口变窄时分屏让位)", () => {
   });
 });
 
-describe("desktopNewSessionInPane (new session side-by-side)", () => {
+describe("newSessionInNewPane (new session side-by-side)", () => {
   const seedActiveSession = (sessionId: string) =>
     seedConversation(lastAgent(), sessionId);
 
@@ -13406,7 +13576,7 @@ describe("desktopNewSessionInPane (new session side-by-side)", () => {
     const original = seedActiveSession("sess-1");
     const spawned = h.agentInstances.length;
 
-    await host.handleWebviewMessage({ command: "desktopNewSessionInPane" });
+    await host.newSessionInNewPane();
 
     const layout = panePushes(sent).at(-1)!;
     expect(layout.panes).toHaveLength(2);
@@ -13427,7 +13597,7 @@ describe("desktopNewSessionInPane (new session side-by-side)", () => {
     const spawned = h.agentInstances.length;
     const focusBefore = sent("focusInput").length;
 
-    await host.handleWebviewMessage({ command: "desktopNewSessionInPane" });
+    await host.newSessionInNewPane();
 
     expect(h.agentInstances).toHaveLength(spawned);
     expect(panePushes(sent).at(-1)!.panes).toHaveLength(1);
@@ -13442,7 +13612,7 @@ describe("desktopNewSessionInPane (new session side-by-side)", () => {
     store.removeRecentWorkdir({ host: "local", path: "/work/a" });
     const spawned = h.agentInstances.length;
 
-    await host.handleWebviewMessage({ command: "desktopNewSessionInPane" });
+    await host.newSessionInNewPane();
 
     const layout = panePushes(sent).at(-1)!;
     expect(layout.panes).toHaveLength(2);
@@ -13460,7 +13630,7 @@ describe("desktopNewSessionInPane (new session side-by-side)", () => {
     const spawned = h.agentInstances.length;
     const focusBefore = sent("focusInput").length;
 
-    await host.handleWebviewMessage({ command: "desktopNewSessionInPane" });
+    await host.newSessionInNewPane();
 
     // The empty-pane lookup runs before the empty-recents early return, so the
     // entry still lands on the blank pane instead of silently dead-ending.
@@ -13475,7 +13645,7 @@ describe("desktopNewSessionInPane (new session side-by-side)", () => {
     const { host, sent } = await readyHost();
     seedActiveSession("sess-1");
     // First call: pane-1 is busy, so a fresh empty pane-2 appears (focused).
-    await host.handleWebviewMessage({ command: "desktopNewSessionInPane" });
+    await host.newSessionInNewPane();
     const pane1 = panePushes(sent).at(-1)!.panes[0];
     const pane2 = panePushes(sent).at(-1)!.panes[1];
     await host.handleWebviewMessage({
@@ -13484,7 +13654,7 @@ describe("desktopNewSessionInPane (new session side-by-side)", () => {
     });
     const spawned = h.agentInstances.length;
 
-    await host.handleWebviewMessage({ command: "desktopNewSessionInPane" });
+    await host.newSessionInNewPane();
 
     expect(h.agentInstances).toHaveLength(spawned);
     const layout = panePushes(sent).at(-1)!;
@@ -13500,7 +13670,7 @@ describe("desktopNewSessionInPane (new session side-by-side)", () => {
     const { host, sent } = await readyHost(900, 800);
     seedActiveSession("sess-1");
 
-    await host.handleWebviewMessage({ command: "desktopNewSessionInPane" });
+    await host.newSessionInNewPane();
 
     const layout = panePushes(sent).at(-1)!;
     expect(layout.panes).toHaveLength(2);
@@ -13516,7 +13686,7 @@ describe("desktopNewSessionInPane (new session side-by-side)", () => {
     const spawned = h.agentInstances.length;
     const appends = sent("appendMessage").length;
 
-    await host.handleWebviewMessage({ command: "desktopNewSessionInPane" });
+    await host.newSessionInNewPane();
 
     expect(h.agentInstances).toHaveLength(spawned);
     expect(panePushes(sent).at(-1)!.panes).toHaveLength(1);
@@ -13531,7 +13701,7 @@ describe("desktopNewSessionInPane (new session side-by-side)", () => {
     const agent = seedActiveSession("sess-1");
     agent.isStreaming = true;
 
-    await host.handleWebviewMessage({ command: "desktopNewSessionInPane" });
+    await host.newSessionInNewPane();
 
     const layout = panePushes(sent).at(-1)!;
     expect(layout.panes).toHaveLength(2);
@@ -13995,7 +14165,7 @@ describe("input drafts per session (desktop-sessions.md scenario 11/12)", () => 
     });
 
     // A second pane with its own fresh session and draft.
-    await host.handleWebviewMessage({ command: "desktopNewSessionInPane" });
+    await host.newSessionInNewPane();
     await vi.waitFor(() => {
       expect(panePushes(sent).at(-1)?.panes).toHaveLength(2);
       expect(panePushes(sent).at(-1)?.panes[1].sessionId).toBeDefined();
@@ -14035,9 +14205,7 @@ describe("input drafts per session (desktop-sessions.md scenario 11/12)", () => 
     h.initializeGate = new Promise<void>((r) => {
       resolveInit = r;
     });
-    const openPromise = host.handleWebviewMessage({
-      command: "desktopNewSessionInPane",
-    });
+    const openPromise = host.newSessionInNewPane();
     await vi.waitFor(() => {
       expect(h.agentInstances).toHaveLength(before + 1);
     });
@@ -15558,6 +15726,7 @@ describe("remote preview port forwarding", () => {
       releaseSession: ReturnType<typeof vi.fn>;
       dispose: ReturnType<typeof vi.fn>;
       forwardAuthCallback: ReturnType<typeof vi.fn>;
+      forwardMcpCallback: ReturnType<typeof vi.fn>;
     };
   };
 
@@ -15762,6 +15931,98 @@ describe("remote preview port forwarding", () => {
 
     await vi.waitFor(() => expect(fwd.forwardAuthCallback).toHaveBeenCalled());
     await vi.waitFor(() => expect(shell.openExternal).not.toHaveBeenCalled());
+  });
+
+  // MCP 授权页（spec ecosystem/mcp.md 场景 37）：回调监听在**远端** 127.0.0.1，
+  // 本机浏览器够不到 —— 先把回调端口经 SSH 转出来，再把**原样**的地址交给浏览器
+  // （redirect_uri 就是 DCR 注册的那个串，远端回调服务器还按 Host 头校验它）。
+  const mcpAuthUrl =
+    "https://as.example.com/authorize?client_id=wave&state=abc" +
+    "&redirect_uri=http%3A%2F%2F127.0.0.1%3A41234%2Fcallback";
+
+  async function selectRemoteHostForMcp() {
+    seedSshConfig("Host prod\n  HostName 10.0.0.1\n");
+    const created = createHost();
+    await created.host.handleWebviewMessage({
+      command: "desktopSelectHost",
+      host: "prod",
+    });
+    return created;
+  }
+
+  it("remote MCP authorization forwards the callback port, URL opened unchanged", async () => {
+    const { host } = await selectRemoteHostForMcp();
+    const fwd = (host as unknown as HostWithFwd).portForwardManager;
+
+    await host.handleWebviewMessage({
+      command: "openExternal",
+      kind: "mcp-auth",
+      serverName: "plane",
+      url: mcpAuthUrl,
+    });
+
+    expect(fwd.forwardMcpCallback).toHaveBeenCalledWith("prod", mcpAuthUrl);
+    expect(shell.openExternal).toHaveBeenCalledWith(mcpAuthUrl);
+  });
+
+  it("a callback port that cannot be forwarded is reported to the row, not opened", async () => {
+    const { host, sent } = await selectRemoteHostForMcp();
+    const fwd = (host as unknown as HostWithFwd).portForwardManager;
+    const failure =
+      "本机 41234 端口已被占用，无法把授权回调转发到这里；可在这一行改用粘贴回调完成授权";
+    fwd.forwardMcpCallback.mockRejectedValueOnce(new Error(failure));
+
+    await host.handleWebviewMessage({
+      command: "openExternal",
+      kind: "mcp-auth",
+      serverName: "plane",
+      url: mcpAuthUrl,
+    });
+
+    expect(shell.openExternal).not.toHaveBeenCalled();
+    // 那一行据此立刻展开粘贴框，不用等满 5 分钟（场景 37 / 31）。
+    // `url` 是 webview 侧的过期判据（重新授权换了地址时旧回复要丢掉）：漏发它
+    // 会让每一句失败都被当成过期回复丢掉，而两边测试都还是绿的。
+    expect(sent("mcpAuthForwardFailed")).toEqual([
+      expect.objectContaining({
+        command: "mcpAuthForwardFailed",
+        serverName: "plane",
+        url: mcpAuthUrl,
+        error: failure,
+      }),
+    ]);
+  });
+
+  it("a local session opens an MCP authorization URL without a tunnel", async () => {
+    const { host } = createHost();
+    const fwd = (host as unknown as HostWithFwd).portForwardManager;
+
+    await host.handleWebviewMessage({
+      command: "openExternal",
+      kind: "mcp-auth",
+      serverName: "plane",
+      url: mcpAuthUrl,
+    });
+
+    expect(fwd.forwardMcpCallback).not.toHaveBeenCalled();
+    expect(shell.openExternal).toHaveBeenCalledWith(mcpAuthUrl);
+  });
+
+  it("a remote URL with no loopback callback is opened as-is", async () => {
+    const { host } = await selectRemoteHostForMcp();
+    const fwd = (host as unknown as HostWithFwd).portForwardManager;
+
+    await host.handleWebviewMessage({
+      command: "openExternal",
+      kind: "mcp-auth",
+      serverName: "plane",
+      url: "https://as.example.com/authorize?client_id=wave&state=abc",
+    });
+
+    expect(fwd.forwardMcpCallback).not.toHaveBeenCalled();
+    expect(shell.openExternal).toHaveBeenCalledWith(
+      "https://as.example.com/authorize?client_id=wave&state=abc",
+    );
   });
 });
 
@@ -17730,7 +17991,7 @@ describe("创作集（desktop-artifacts）", () => {
       ok: true,
       data: { members: [{ userId: "u1", email: "x@corp.com" }] },
     });
-    h.artifactResponses.set("artifactRevoke", {
+    h.artifactResponses.set("artifactDelete", {
       ok: false,
       error: "not found",
       notFound: true,
@@ -17748,44 +18009,15 @@ describe("创作集（desktop-artifacts）", () => {
     });
 
     await host.handleWebviewMessage({
-      command: "desktopArtifactRevoke",
+      command: "desktopArtifactDelete",
       requestId: "rv-1",
       slug: "a",
     });
-    expect(sent("desktopArtifactRevoke").at(-1)).toMatchObject({
+    expect(sent("desktopArtifactDelete").at(-1)).toMatchObject({
       requestId: "rv-1",
       slug: "a",
       notFound: true,
     });
-  });
-
-  it("分类存取走本机 userData，读写同一个命名空间", async () => {
-    const { host, sent } = await readyHost();
-
-    await host.handleWebviewMessage({
-      command: "desktopArtifactCategoriesSave",
-      requestId: "cat-1",
-      categories: [{ id: "cat-1", name: "运营" }],
-      assignments: { a: "cat-1" },
-    });
-    expect(sent("desktopArtifactCategoriesSaved").at(-1)).toMatchObject({
-      requestId: "cat-1",
-      ok: true,
-    });
-
-    await host.handleWebviewMessage({
-      command: "desktopArtifactCategoriesGet",
-      requestId: "cat-2",
-    });
-    expect(sent("desktopArtifactCategories").at(-1)).toMatchObject({
-      requestId: "cat-2",
-      categories: [{ id: "cat-1", name: "运营" }],
-      assignments: { a: "cat-1" },
-    });
-    // 分类不产生任何网络/RPC 请求
-    expect(h.clientRequests.some((r) => r.method.startsWith("artifact"))).toBe(
-      false,
-    );
   });
 
   it("模板新建：新开一个对话（目录沿用左侧选中的文件夹）再预填提示词", async () => {
@@ -17893,7 +18125,7 @@ describe("getMessageStats（renderer 内存曲线的消息量）", () => {
     const { host, sent } = await readyHost();
     const first = lastAgent();
     seedConversation(first, "sess-a");
-    await host.handleWebviewMessage({ command: "desktopNewSessionInPane" });
+    await host.newSessionInNewPane();
     const second = lastAgent();
     seedConversation(second, "sess-b");
     second.latestTotalTokens = 40000;
@@ -18358,118 +18590,6 @@ describe("desktopExportSessionTranscript", () => {
 
     expect(dialog.showSaveDialog).not.toHaveBeenCalled();
     expect(sent("showToast").at(-1)?.toast.message).toBe("没有可导出的会话");
-  });
-});
-
-// ---------------------------------------------------------------------------
-// 环境卡上的「+ 添加目录」
-// ---------------------------------------------------------------------------
-
-/**
- * spec desktop/desktop-session-rail.md「环境卡的各行」场景 66–72。
- *
- * 语义照 CLI 的 `/add-dir`：加进来即进本会话的安全区与系统提示词，会话级生效、
- * 不落配置文件。宿主这一侧的职责只有三件 —— 弹系统目录选择器、把路径交给 agent、
- * 把**新的**列表推回界面（行由那份列表画，宿主和前端都不乐观造行）。「这次到底
- * 加进去了没有」也交给 agent（它幂等），宿主只看前后长度。
- */
-describe("环境卡「+ 添加目录」", () => {
-  const PICKED = path.resolve("/work/shared");
-  type OpenResult = Awaited<ReturnType<typeof dialog.showOpenDialog>>;
-
-  /** 让系统目录选择器答一次「用户选了 picked」。 */
-  function pickDirectory(picked: string): void {
-    vi.mocked(dialog.showOpenDialog).mockImplementationOnce(
-      async () =>
-        ({ canceled: false, filePaths: [picked] }) as unknown as OpenResult,
-    );
-  }
-
-  it("选中目录就加进这个会话，并把新列表推回界面", async () => {
-    const { host, sent } = await readyHost();
-    const agent = lastAgent();
-    // 第一次读 = 加之前（一条）；加完之后宿主会再读一次推给界面（两条）。
-    agent.getAdditionalDirectories
-      .mockResolvedValueOnce(["/work/a-shared"])
-      .mockResolvedValue(["/work/a-shared", PICKED]);
-    agent.addAdditionalDirectory.mockResolvedValue(["/work/a-shared", PICKED]);
-    pickDirectory(PICKED);
-
-    await host.handleWebviewMessage({
-      command: "desktopAddAdditionalDirectory",
-    });
-
-    // 弹的是系统目录选择器（只能选目录），选完把绝对路径交给 SDK —— 判定与去重
-    // 都在那边，宿主不另写一套。
-    expect(dialog.showOpenDialog).toHaveBeenCalledTimes(1);
-    // 与 `messageBoxMessage` 同一个坑：electron 的类型只把单参数重载留给
-    // `mock.calls`，第二个实参在类型上不存在。
-    const openCall = vi.mocked(dialog.showOpenDialog).mock
-      .calls[0] as unknown as [unknown, { properties?: string[] }];
-    expect(openCall[1].properties).toEqual(["openDirectory"]);
-    expect(agent.addAdditionalDirectory).toHaveBeenCalledWith(PICKED);
-
-    // 界面那一行只认推过去的列表：加完必须带着新列表再推一次。
-    await vi.waitFor(() => {
-      expect(sent("desktopAdditionalDirectories").at(-1)?.directories).toEqual([
-        "/work/a-shared",
-        PICKED,
-      ]);
-    });
-    expect(sent("showToast").at(-1)?.toast.message).toBe(
-      `已把 ${path.basename(PICKED)} 加进本会话的安全区`,
-    );
-  });
-
-  it("用户取消选择器：什么都不加、不推、不弹提示", async () => {
-    const { host, sent } = await readyHost();
-    const agent = lastAgent();
-    // 开机时压过了几份列表（挂载 / 推会话状态各一次），只比「这次点完有没有新的」。
-    const pushes = sent("desktopAdditionalDirectories").length;
-
-    await host.handleWebviewMessage({
-      command: "desktopAddAdditionalDirectory",
-    });
-
-    // 默认 mock 就是 canceled —— 取消是他自己关掉了弹窗，不需要再解释一遍。
-    expect(agent.addAdditionalDirectory).not.toHaveBeenCalled();
-    expect(sent("desktopAdditionalDirectories")).toHaveLength(pushes);
-    expect(sent("showToast")).toHaveLength(0);
-  });
-
-  it("目录本来就在会话里：照样推列表，提示改成「已经能用」", async () => {
-    const { host, sent } = await readyHost();
-    const agent = lastAgent();
-    // 幂等：加完还是这一份，长度没变。
-    agent.getAdditionalDirectories.mockResolvedValue([PICKED]);
-    agent.addAdditionalDirectory.mockResolvedValue([PICKED]);
-    pickDirectory(PICKED);
-
-    await host.handleWebviewMessage({
-      command: "desktopAddAdditionalDirectory",
-    });
-
-    await vi.waitFor(() => {
-      expect(sent("desktopAdditionalDirectories").at(-1)?.directories).toEqual([
-        PICKED,
-      ]);
-    });
-    expect(sent("showToast").at(-1)?.toast.message).toBe(
-      `这个会话已经能用 ${PICKED} 了`,
-    );
-  });
-
-  it("这个分屏还没有会话：说明先发一条消息，不弹选择器", async () => {
-    const { host, sent } = createHost();
-
-    await host.handleWebviewMessage({
-      command: "desktopAddAdditionalDirectory",
-    });
-
-    expect(dialog.showOpenDialog).not.toHaveBeenCalled();
-    expect(sent("showToast").at(-1)?.toast.message).toBe(
-      "这个分屏还没有会话，先发一条消息再添加目录",
-    );
   });
 });
 

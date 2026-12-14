@@ -4,6 +4,7 @@ import { useTerminalSize } from "../contexts/useTerminalSize.js";
 import { authService } from "wave-agent-sdk";
 import { MessageList } from "./MessageList.js";
 import { projectFocusView } from "../utils/focusProjection.js";
+import { estimateTurnStreamedTokens } from "../utils/streamedTokens.js";
 import { InputBox } from "./InputBox.js";
 import { LoadingIndicator } from "./LoadingIndicator.js";
 import { TaskList } from "./TaskList.js";
@@ -26,6 +27,11 @@ export const ChatInterface: React.FC = () => {
     mcpServers,
     connectMcpServer,
     disconnectMcpServer,
+    reconnectMcpServer,
+    setMcpServerEnabled,
+    reauthorizeMcpServer,
+    completeMcpAuthorization,
+    clearMcpAuthorization,
     isExpanded,
     focusView,
     prefersReducedMotion,
@@ -47,6 +53,34 @@ export const ChatInterface: React.FC = () => {
   } = useChat();
 
   const displayMessages = messages;
+
+  // 进行态那枚 tokens 数的是「这一轮已经流出多少」（spec ui/focus-view.md
+  // 场景 3）—— 不是上下文用量；上下文用量归右下角通知组件的百分比与远控页的
+  // 上下文环。只有在一轮真在跑时才数：斜杠命令执行期间没有模型响应。一轮里
+  // 模型会被请求多次，这个数接着累加、不归零（见 `estimateTurnStreamedTokens`）。
+  // 这一段的起点：被后台任务完成的通知唤醒起来的是**新的一轮**
+  // （spec core/background-task-notification.md 场景 9），只数唤醒之后的输出；
+  // 通知在轮中注入时仍是同一轮（场景 8），数字接着累加。
+  //
+  // 起点由 SDK 打在开启新一段的那条注入行上（`Message.startsTurn`），不是靠消息
+  // 形状或 loading 边沿猜：通知行是 `isMeta`，与记忆 / 技能列表那些注入行同形，
+  // 而轮末注入重启就在同一次循环里、loading 全程为 `true`，根本没有边沿可看。
+  // 倒着找，到这一轮自己的输入行就停：更早的段起点落在这一轮之前，结论与「没有
+  // 段起点」相同（整轮累计，与 `estimateTurnStreamedTokens` 的循环边界一致），不必
+  // 为它扫完整份转录 —— 每个流式帧都会重算这一次。
+  const segmentStartedAt = (() => {
+    for (let index = displayMessages.length - 1; index >= 0; index -= 1) {
+      const message = displayMessages[index];
+      if (message.role === "user" && !message.isMeta) return undefined;
+      if (!message.startsTurn) continue;
+      const startedAt = Date.parse(message.timestamp);
+      return Number.isNaN(startedAt) ? undefined : startedAt;
+    }
+    return undefined;
+  })();
+  const streamedTokens = isLoading
+    ? estimateTurnStreamedTokens(displayMessages, segmentStartedAt)
+    : 0;
 
   // Focus view keeps every assistant text block and folds the process between
   // them into a line each. Ctrl+O ("expand") deliberately falls through to the
@@ -122,7 +156,7 @@ export const ChatInterface: React.FC = () => {
               isLoading={isLoading}
               isCommandRunning={isCommandRunning}
               isCompacting={isCompacting}
-              latestTotalTokens={latestTotalTokens}
+              streamedTokens={streamedTokens}
               compactionStream={compactionStream}
               reducedMotion={prefersReducedMotion}
             />
@@ -141,6 +175,11 @@ export const ChatInterface: React.FC = () => {
             mcpServers={mcpServers}
             connectMcpServer={connectMcpServer}
             disconnectMcpServer={disconnectMcpServer}
+            reconnectMcpServer={reconnectMcpServer}
+            setMcpServerEnabled={setMcpServerEnabled}
+            reauthorizeMcpServer={reauthorizeMcpServer}
+            completeMcpAuthorization={completeMcpAuthorization}
+            clearMcpAuthorization={clearMcpAuthorization}
             slashCommands={slashCommands}
             hasSlashCommand={hasSlashCommand}
             hooks={hooks}

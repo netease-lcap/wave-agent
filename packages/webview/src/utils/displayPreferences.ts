@@ -78,7 +78,7 @@ const SESSION_RAIL_KEY = "wave.chat.sessionRailShown";
 const sessionRailPreference = createBooleanPreference(SESSION_RAIL_KEY, true);
 
 /**
- * 对话信息栏是否显示。默认**显示**（2026-12 用户拍板翻过默认值：八张卡的形态
+ * 对话信息栏是否显示。默认**显示**（2026-12 用户拍板翻过默认值：七张卡的形态
  * 已经跑稳，常驻显示才有意义）；收起后落 `"0"`，跨窗口靠 storage 事件同步。
  */
 export const readSessionRailPreference = (): boolean =>
@@ -88,3 +88,23 @@ export const writeSessionRailPreference = (value: boolean): void =>
 export const subscribeSessionRailPreference = (
   listener: (value: boolean) => void,
 ): (() => void) => sessionRailPreference.subscribe(listener);
+
+const WORKTREE_KEY = "wave.chat.worktreeDefault";
+
+const worktreePreference = createBooleanPreference(WORKTREE_KEY, false);
+
+/**
+ * 桌面端新会话页 worktree 勾选项的**设备级记忆**，默认**不勾选**（2026-12-09
+ * 对齐 CC：CC 的 `cc-landing-worktree-enabled` 默认 null ⇒ false，拨一次就往
+ * `persisted.` 键里记，与仓库无关、不按项目分）。见 spec
+ * desktop/desktop-sessions.md 场景 11–14。
+ *
+ * 与前两颗不同的一点：这颗的入口就在聊天界面（新会话页 / 远控新建对话弹窗），
+ * 所以 `subscribe` 暂时没人用 —— 我们**不**按跨分屏实时翻转别的 pane 正在编辑
+ * 的草稿，只保证下一次新建对话（或重新挂载）时读到最新值。
+ *
+ * 写入只在用户拨动勾选框时发生；程序不得自行改写它（切目录只重置基准分支）。
+ */
+export const readWorktreePreference = (): boolean => worktreePreference.read();
+export const writeWorktreePreference = (value: boolean): void =>
+  worktreePreference.write(value);

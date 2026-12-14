@@ -177,9 +177,9 @@ export interface SkillManagerOptions {
    */
   skillsSources?: SkillSource[];
   /**
-   * `--add-dir` 给出的额外目录。project 档开启时，除 `workdir` 外还会扫每个
-   * 目录下的 `.agents/skills` / `.claude/skills` / `.wave/skills`，加载到的技能
-   * 按项目级归类。
+   * `permissions.additionalDirectories` 给出的额外目录。project 档开启时，除
+   * `workdir` 外还会扫每个目录下的 `.agents/skills` / `.claude/skills` /
+   * `.wave/skills`，加载到的技能按项目级归类。
    */
   additionalDirectories?: string[];
   /**
@@ -217,6 +217,15 @@ export interface SkillParseOptions {
 export interface InvokedSkillRecord {
   skillName: string;
   timestamp: number;
+  /**
+   * The arguments the skill was invoked with (`args` of the `Skill` tool call).
+   * Builtin skills are re-rendered at post-compaction re-injection instead of
+   * replaying the recorded body — their prompt sections carry `process` facts
+   * (this session's own CLI path among them), and a body frozen at invocation
+   * would name a path that a different front no longer has. Re-rendering needs
+   * the same arguments to land on the same sections.
+   */
+  args?: string;
   /**
    * The content the model actually saw when the skill was invoked — directory
    * placeholders already substituted, prefixed with

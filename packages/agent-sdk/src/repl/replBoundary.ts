@@ -60,6 +60,9 @@ export interface ReplBoundaryTimers {
   clearInterval(handle: number): void;
 }
 
+/** The two ceilings the realm's step counter enforces. */
+export type ReplBudgetKind = "steps" | "wallClock";
+
 /** Host functions the realm wrappers delegate to. Arguments arrive as JSON text. */
 export interface ReplBoundaryBridge {
   callTool(name: string, argsText: string): Promise<unknown>;
@@ -79,8 +82,12 @@ export interface ReplBoundaryBridge {
   consoleBuffer(): string;
   consoleDropped(): number;
   running(): unknown;
-  /** Text of the "budget exhausted" error is the host's call. */
-  stepError(): Error;
+  /**
+   * Text of a "budget exhausted" error is the host's call. `kind` says which
+   * ceiling ran out and `limit` is that ceiling as configured here, so the
+   * message can name one instead of hedging between the two.
+   */
+  budgetError(kind: ReplBudgetKind, limit: number): Error;
   /**
    * Marks the error a stop threw (the realm's own value, not the host's), so the
    * host can claim its rejection instead of crashing on it later.
@@ -95,6 +102,15 @@ export interface ReplGlobalsConfig {
   /** Sync-segment wall clock ceiling, refreshed whenever the host hands control back. */
   timeoutMs: number;
   timers: ReplBoundaryTimers;
+  /**
+   * The clock that ceiling is measured with, injected the same way `timers` is.
+   * The realm has a `Date` of its own and the host is the side that knows what
+   * "now" means, so the reading comes from there: production passes the process
+   * clock, a test passes one it can move by hand. There is deliberately no
+   * fallback to the realm's `Date.now` — a boundary built without a clock must
+   * fail loudly instead of quietly measuring real time again.
+   */
+  now: () => number;
 }
 
 export interface ReplBoundaryGlobals {
@@ -159,7 +175,6 @@ export const REPL_BOUNDARY_SOURCE = `(() => {
   const NumberCtor = Number;
   const MathFloor = Math.floor;
   const WeakMapCtor = WeakMap;
-  const DateNow = () => Date.now();
   const SQUOTE = StringCtor.fromCharCode(39);
   const BACKSLASH = StringCtor.fromCharCode(92);
   const realmGlobal = globalThis;
@@ -381,6 +396,10 @@ export const REPL_BOUNDARY_SOURCE = `(() => {
     const budget = typeof config.stepBudget === "number" && config.stepBudget > 0 ? config.stepBudget : DEFAULT_BUDGET;
     const syncWallMs = typeof config.timeoutMs === "number" && config.timeoutMs > 0 ? config.timeoutMs : 30000;
     const timers = config.timers;
+    // The one clock the deadlines below are read from. Injected, never the
+    // realm's own Date.now: that is what lets a test move time without waiting
+    // for it.
+    const DateNow = config.now;
     const toolNames = [];
     const requested = config.toolNames || [];
     for (let i = 0; i < requested.length; i++) {
@@ -409,18 +428,21 @@ export const REPL_BOUNDARY_SOURCE = `(() => {
     // A stop that script code never observes rejects a promise nobody holds, and
     // the host reports it as an unhandled rejection. Marking it here is what lets
     // the host tell its own crash apart from a script that outran its budget.
-    const stepError = () => {
-      const error = toRealmError(bridge.stepError());
+    // The ceiling that fired is named along with it: "reduce the loop count" and
+    // "split the synchronous segment" are different fixes, so a stop that only
+    // says "a budget ran out" sends the model to the wrong one.
+    const stopError = (kind, limit) => {
+      const error = toRealmError(bridge.budgetError(kind, limit));
       bridge.markStopped(error);
       return error;
     };
 
     const step = () => {
       steps = steps + 1;
-      if (steps > budget) throw stepError();
+      if (steps > budget) throw stopError("steps", budget);
       // Checking the clock on every step would dominate the loop it is meant to
       // bound; every 1024 steps still trips within a millisecond of a tight spin.
-      if ((steps & 1023) === 0 && !syncPhase && DateNow() > deadline) throw stepError();
+      if ((steps & 1023) === 0 && !syncPhase && DateNow() > deadline) throw stopError("wallClock", syncWallMs);
     };
 
     const settleHostCall = (pending, onValue) =>

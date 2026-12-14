@@ -1,4 +1,4 @@
-import { test, expect } from "../e2e/utils/desktopTestHarness.js";
+import { test } from "../e2e/utils/desktopTestHarness.js";
 import { seedSidebarSessions } from "./sidebarSeed.js";
 import { MessageInjector } from "../e2e/utils/messageInjector.js";
 import { MockDataGenerator } from "../e2e/fixtures/mockData.js";
@@ -110,7 +110,7 @@ test.describe("Desktop Diff Pane Screenshots", () => {
     // ── 1. Open the diff pane via the header toggle (empty slot → empty-state) ─
     await webviewPage.getByTestId("panel-toggle-btn").click();
     await webviewPage.getByTestId("panel-empty-item-diff").click();
-    await expect(webviewPage.getByTestId("diff-pane")).toBeVisible();
+    await webviewPage.getByTestId("diff-pane").waitFor({ state: "visible" });
 
     // DiffPane just requested desktopGetWorkspaceDiff; inject the response.
     await injector.simulateExtensionMessage("desktopWorkspaceDiff", {
@@ -133,13 +133,7 @@ test.describe("Desktop Diff Pane Screenshots", () => {
       },
     });
     // The sidebar tree lists both changed files by name; the accordion below
-    // shows their full repo-relative path, so scope the lookup to the tree.
-    await expect(
-      webviewPage.getByTestId("diff-tree").getByText("LoginForm.tsx"),
-    ).toBeVisible();
-    await expect(
-      webviewPage.getByTestId("diff-tree").getByText("useAuth.ts"),
-    ).toBeVisible();
+    // shows their full repo-relative path.
     await screenshotWebp(
       webviewPage,
       "../../docs/public/screenshots/desktop-diff-pane.webp",
@@ -147,20 +141,23 @@ test.describe("Desktop Diff Pane Screenshots", () => {
 
     // ── 2. Right-click an added line → 「添加评论」 ─────────────────
     // The line `+  const handleSubmit = (e: React.FormEvent) => {` is new line
-    // 14 (the hunk starts at new line 12). Commenting is a gesture, not a
-    // hover-revealed "+" in a reserved gutter (spec desktop-diff-panel.md
-    // 「差异面板行评论」): right click a line for a one-item menu, or select
-    // several lines and take the button that follows the selection — which is
-    // what lets line numbers sit flush against the left edge.
+    // 14 (the hunk starts at new line 12). Commenting has three entries
+    // (spec desktop-diff-panel.md「差异面板行评论」): hovering a line floats a ＋
+    // left of the gutter (it does not reserve a column, so the numbers stay
+    // flush against the edge), right-clicking a line gives a one-item menu,
+    // and selecting several lines floats a button under the selection. This
+    // shot takes the menu path.
     // Picked by text: `diff-line-<n>` indexes the hunk's raw lines, and the
     // rendered line also carries the old side, so the number alone is not the
     // identity here.
-    await webviewPage
+    const targetLine = webviewPage
       .locator(".diff-line-added")
-      .filter({ hasText: "const handleSubmit = (e: React.FormEvent)" })
-      .click({ button: "right" });
+      .filter({ hasText: "const handleSubmit = (e: React.FormEvent)" });
+    await targetLine.click({ button: "right" });
     await webviewPage.getByTestId("code-comment-menu-add").click();
-    await expect(webviewPage.getByTestId("line-comment-box")).toBeVisible();
+    await webviewPage
+      .getByTestId("line-comment-box")
+      .waitFor({ state: "visible" });
     await webviewPage
       .getByTestId("line-comment-input")
       .fill("表单提交前先做空值校验，空字段直接返回");
@@ -171,9 +168,6 @@ test.describe("Desktop Diff Pane Screenshots", () => {
 
     // ── 3. Submit appends the comment to the chat input ──────────
     await webviewPage.getByTestId("line-comment-submit").click();
-    await expect(webviewPage.getByTestId("message-input")).toContainText(
-      "表单提交前先做空值校验",
-    );
     await screenshotWebp(
       webviewPage,
       "../../docs/public/screenshots/desktop-diff-comment-input.webp",

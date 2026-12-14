@@ -6,6 +6,7 @@
  * panel's jump-to-line math assumes.
  */
 import { javascript } from "@codemirror/lang-javascript";
+import { markdown } from "@codemirror/lang-markdown";
 import { vue } from "@codemirror/lang-vue";
 import { HighlightStyle, StreamLanguage } from "@codemirror/language";
 import type { Extension } from "@codemirror/state";
@@ -61,6 +62,14 @@ export const languageFor = (filePath: string): Extension => {
     // StreamLanguage，没有这层嵌套（.vue 才是真正「三件套」都上色的那一档）。
     case "vue":
       return vue();
+    // markdown 源码视图（文件面板的「查看源码」档）：标题 / 列表 / 强调 / 围栏
+    // 代码块各有节点，与渲染预览的高亮（highlight.js）是两条独立的链。CC 的
+    // markdown 源码同样走 CodeMirror 这门语言包，不是纯文本。
+    case "md":
+    case "mdx":
+    case "markdown":
+    case "mdc":
+      return markdown();
     case "svg":
     case "xml":
       return StreamLanguage.define(xml);

@@ -2,7 +2,7 @@
  * 创作集（`.artifacts-content`）的宽度只该由父级决定，不该由「有没有列表」决定。
  *
  * 线上现象（设计师截图）：空态下整页内容列明显变窄、整体右移居中 ——「创作集」标题
- * 的左边距从 276 变成 375 左右，分类 tab 行、搜索框跟着一起收。根因是内容列靠
+ * 的左边距从 276 变成 375 左右，tab 行、搜索框跟着一起收。根因是内容列靠
  * `margin-inline: auto` 居中，而**交叉轴上的 auto margin 会让这条 flex 子项不再吃
  * 父级的 `align-items: stretch`**（CSS Flexbox §8.1/§9.5），宽度退化成 fit-content：
  * 有列表时被宽表格撑满，表格不渲染（空态 / 加载 / 出错 / 未登录）时就只剩页头那行
@@ -64,19 +64,8 @@ const lastRequestId = (vscode: Vscode, command: string) => {
   return (call?.[0] as { requestId?: string } | undefined)?.requestId;
 };
 
-/** 答掉页面的列表 / 分类两个请求（requestId 取自页面刚发出的那两条）。 */
+/** 答掉页面的列表请求（requestId 取自页面刚发出的那一条）。 */
 function replyList(vscode: Vscode, items: Record<string, unknown>[]) {
-  const categoryRequestId = lastRequestId(
-    vscode,
-    "desktopArtifactCategoriesGet",
-  );
-  if (categoryRequestId) {
-    sendCommand("desktopArtifactCategories", {
-      requestId: categoryRequestId,
-      categories: [],
-      assignments: {},
-    });
-  }
   // 没有新的请求时沿用上一次的 requestId：页面对「同一个 request」的第二次回包
   // 照收（它只判断 requestId 还是不是当前那一个）——这正是空态切到有列表的路。
   sendCommand("desktopArtifactsList", {

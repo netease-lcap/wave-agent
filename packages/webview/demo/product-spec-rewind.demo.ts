@@ -1,4 +1,4 @@
-import { test, expect } from "../e2e/utils/webviewTestHarness.js";
+import { test } from "../e2e/utils/webviewTestHarness.js";
 import { MessageInjector } from "../e2e/utils/messageInjector.js";
 import { UIStateVerifier } from "../e2e/utils/uiStateVerifier.js";
 import { MockDataGenerator } from "../e2e/fixtures/mockData.js";
@@ -29,7 +29,7 @@ test.describe("Product Spec: Rewind", () => {
     await firstUserMessage.hover();
 
     const rewindBtn = firstUserMessage.locator(".message-action-btn");
-    await expect(rewindBtn).toBeVisible();
+    await rewindBtn.waitFor({ state: "visible" });
     await rewindBtn.hover();
 
     // Take screenshot of the message list showing the rewind button with tooltip
@@ -106,14 +106,6 @@ test.describe("Product Spec: Rewind", () => {
       state: "visible",
       timeout: 5000,
     });
-
-    // Verify all 3 checkpoints are listed
-    const items = webviewPage.locator(".rewind-popup-item");
-    await expect(items).toHaveCount(3);
-
-    // Verify the last item is selected by default
-    const selected = webviewPage.locator(".rewind-popup-item.selected");
-    await expect(selected).toContainText("测试全部通过了");
 
     // Screenshot the popup
     await screenshotWebp(

@@ -53,6 +53,19 @@ export * from "./core/plugin.js";
 export * from "./managers/cronManager.js";
 export * from "./managers/messageQueue.js";
 
+// MCP OAuth（远程 MCP 服务器的授权）：宿主（CLI 面板、设置页）也要在 Agent
+// 之外驱动它，所以服务本身单独导出，不藏在 mcpManager 里。
+export { McpOAuthService, mcpOAuthStorePath } from "./utils/mcpOAuth/index.js";
+// `McpManager` 本身只经容器取用；这个纯函数（配置里 `${VAR}` 的展开）却必须
+// 对外可见：凭据按「名字 + 解析后的 URL」归档，宿主与会话若各算一份，同一台
+// 服务器会存出两条互不可见的凭据。
+export { resolveMcpServerConfig } from "./managers/mcpManager.js";
+export type {
+  McpOAuthAuthState,
+  McpOAuthClearResult,
+  McpOAuthLoginResult,
+} from "./utils/mcpOAuth/index.js";
+
 // Export all utilities
 export * from "./utils/bashParser.js";
 export * from "./utils/convertMessagesForAPI.js";
@@ -70,7 +83,19 @@ export * from "./utils/customCommands.js";
 export * from "./utils/errorUtils.js";
 export * from "./utils/hookMatcher.js";
 export * from "./utils/tokenCalculation.js";
+export * from "./utils/tokenEstimate.js";
 export * from "./utils/gitUtils.js";
+// One sentence for "git is not installed": the install step for this platform
+// plus "restart the app". `execFileHidden` applies it at the choke point; hosts
+// that need to branch on the reason (the desktop worktree controls) use the
+// predicate.
+export {
+  createGitMissingError,
+  gitInstallHint,
+  gitMissingMessage,
+  isGitMissingError,
+} from "./utils/gitInstallHint.js";
+export type { GitMissingError } from "./utils/gitInstallHint.js";
 // `child_process` with `windowsHide: true` forced in — the only sanctioned way
 // to run a child process. See the module for why it cannot be left to each call
 // site.

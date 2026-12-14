@@ -62,7 +62,6 @@ import {
   releasePersistFailure,
   reportPersistFailure,
 } from "../telemetry/failureEvents.js";
-import { entrypointOf } from "../telemetry/entrypoint.js";
 
 import { Container } from "../utils/container.js";
 import { toModSessionMessages } from "./modManager.js";
@@ -536,6 +535,23 @@ export class MessageManager {
   }
 
   /**
+   * Record a file the `Read` tool just returned, with the content it handed back.
+   *
+   * The ledger is written where the content is still in hand, in the tool itself
+   * — the same place Claude Code writes its `readFileState` entry
+   * (`0981-6367333B-yU.js:189188`). Scanning finished transcript blocks
+   * (`extractFileReadsFromMessage`) alone is enough only while `Read` is a flat
+   * tool: with core tools pooled behind `REPL` the block is a `REPL` block and
+   * every read a script makes goes unrecorded, which empties post-compact file
+   * restoration (`getRecentFileReads`) and the nested-memory dedup
+   * (`hasFileBeenRead`).
+   */
+  public recordFileRead(filePath: string, content: string): void {
+    this.recentFileReads.set(filePath, { content, timestamp: Date.now() });
+    this.trimRecentFileReads();
+  }
+
+  /**
    * Check if a file has been read in this session.
    * Uses recentFileReads Map populated from Read tool execution.
    */
@@ -788,24 +804,18 @@ export class MessageManager {
         await this.reAppendSessionMetadata();
       }
     } catch (error) {
-      logger?.error("Failed to save session:", error);
-      // A failure the user can feel (messages stop being persisted) that used
-      // to exist only in this machine's log file (spec `enterprise/
-      // opentelemetry.md`「可感知失败的覆盖」).
+      // A failed transcript write surfaces in exactly one place: this machine's
+      // log, at most once per session until a write succeeds again (spec
+      // `enterprise/opentelemetry.md`「可感知的失败里，只有工具执行有遥测出口」).
+      // It has no telemetry event of its own.
       //
-      // The workdir reported is the one this write actually used, not the
+      // The workdir logged is the one this write actually used, not the
       // session's opening directory: when the two disagree, that disagreement
-      // *is* the failure being diagnosed, so recording the stable one would
-      // hide it.
-      void reportPersistFailure({
+      // *is* the failure being diagnosed.
+      reportPersistFailure({
         error,
         sessionId: this.sessionId,
         workdir: this.workdir,
-        context: {
-          sessionId: this.sessionId,
-          workdir: this.workdir,
-          entrypoint: entrypointOf(this.container),
-        },
       });
     }
   }
@@ -2072,6 +2082,11 @@ export class MessageManager {
 
   /**
    * Extract file read contents from tool result blocks in a message.
+   *
+   * Only a restored transcript needs this scan: a live session records every read
+   * in the `Read` tool itself (`recordFileRead`), so a pooled read never lands
+   * here — its block is the `REPL` call. Kept for the one source that is only a
+   * transcript.
    */
   private extractFileReadsFromMessage(message: Message): void {
     for (const block of message.blocks) {
@@ -2190,6 +2205,8 @@ export class MessageManager {
               // 不能重新读文件原文（spec core/message-compact 场景 4）。
               // 正是 `result`（双写；`data.content` 落盘时已剥成空串）。
               content: block.result,
+              // 内置技能重渲染时要用同一份参数（见 `InvokedSkillRecord.args`）。
+              args: typeof params.args === "string" ? params.args : undefined,
             });
           }
         } catch {

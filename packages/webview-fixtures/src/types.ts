@@ -304,7 +304,7 @@ export interface DesktopPaneInfo {
    * 会话起点本身是一个 linked git worktree 时它 fork 出来的主仓（勾 worktree
    * 新建 / 恢复的会话，会话目录就是那个工作树）；否则缺省。环境卡的「文件夹」
    * 行拿它当起点目录，否则会把工作树自己当成起点（spec
-   * `desktop/desktop-session-rail.md` 场景 35）。缺省 = 旧宿主，渲染端回落
+   * `desktop/desktop-session-rail.md` 场景 39）。缺省 = 旧宿主，渲染端回落
    * `sessionCwd`。
    */
   repoRoot?: string;
@@ -379,6 +379,24 @@ export interface DesktopSshConnection {
 export interface GitBranchesResult {
   current?: string;
   branches?: string[];
+  /**
+   * `git-unavailable` = the host answered "the git executable could not be
+   * started", not "this directory is not a repo". The webview keeps the
+   * branch/worktree row in place but disabled and shows the reason next to it
+   * (spec desktop/desktop-sessions.md 场景 4) — a plain non-repo directory is
+   * still reported as `result: null` and hides the row entirely.
+   */
+  reason?: "git-unavailable";
+  /**
+   * The platform of the machine that answered (the answering wave process's
+   * `process.platform`), sent only alongside `reason`.
+   *
+   * The webview must not sniff its own OS for the install steps: a desktop pane
+   * can drive a remote host (SSH / WSL) or a VS Code / JetBrains remote
+   * workspace, where git runs on the other machine. Absent on an older host —
+   * the webview then falls back to sniffing `navigator`.
+   */
+  platform?: string;
   error?: unknown;
 }
 
@@ -721,25 +739,6 @@ export interface UpdateWorkdirMessage extends HostToWebviewMessageBase {
   workdir?: string;
 }
 
-/**
- * 一个分屏会话的附加目录（CLI `/add-dir` 那一条），推给对话信息栏的「环境」卡。
- *
- * 与 `desktopGitBranches` 同构：这是**会话状态**，不是布局，所以不走
- * `desktopPanes`/`setInitialState`，自己一条消息 —— 用户点卡上的「+」加完目录时，
- * 界面要当场多一行，而重发整份会话快照只为这一个字段不合适。
- *
- * `sessionId` 是归属键（必填）：加目录 / 拉列表途中分屏可能换了会话，晚到的旧列表
- * 在渲染期按会话号过滤掉，不会被画到新会话上。
- */
-export interface DesktopAdditionalDirectoriesMessage
-  extends HostToWebviewMessageBase {
-  command: "desktopAdditionalDirectories";
-  /** 这份列表属于哪条会话。 */
-  sessionId: string;
-  /** 本会话此刻生效的附加目录（绝对路径，配置里的与 `/add-dir` 加进来的合并去重）。 */
-  directories: string[];
-}
-
 export interface DesktopGitBranchesMessage extends HostToWebviewMessageBase {
   command: "desktopGitBranches";
   /** The workdir this branch list was queried for — replies are keyed by it
@@ -1049,6 +1048,26 @@ export interface RewindResultMessage extends HostToWebviewMessageBase {
   error?: string;
 }
 
+/**
+ * Fork 的回执（spec `ui/message-actions.md` 故事 3）。两个入口共用这一条：
+ * 操作条上的 Fork 带切点，输入框里的 `/branch` 不带（spec
+ * commands/branch-command.md「在界面里也能整段另开一条」）。
+ *
+ * 只回答「这次 Fork 成没成」：新会话的首屏、会话 id、草稿都走既有的「换了一条
+ * 会话」那套消息（`updateCurrentSession` / `setInitialState`），这里不重复
+ * 携带，免得两处快照互相打架。`messageId` 原样带回，方便失败时定位到哪一条
+ * （`/branch` 没有切点，这个键就缺席）。`title` 只在成功时带：它是页面上那句「已
+ * 复制为「X」」里唯一的变量，页面自己拿不到新会话的标题。
+ */
+export interface ForkResultMessage extends HostToWebviewMessageBase {
+  command: "forkResult";
+  requestId: string;
+  messageId?: string;
+  ok: boolean;
+  title?: string;
+  error?: string;
+}
+
 export interface BtwStreamMessage extends HostToWebviewMessageBase {
   command: "btwStream";
   question: string;
@@ -1305,6 +1324,32 @@ export interface DesktopNotificationSettingsMessage
   sound: NotificationSound;
   /** 「通知时提醒我」：关着就不闪任务栏 / 弹 Dock（故事 3 场景 6）。 */
   drawAttention: boolean;
+}
+
+/** Desktop keep-awake settings broadcast（设置页「桌面端设置」「保持电脑唤醒」三行：
+ *  总开关 + 工作时保持 + 电池上也保持）。**全量快照**：webviewReady 后随其它窗口级
+ *  状态推一次，每次 setKeepAwakeSettings 后再推；未打 paneId（渲染设置页的是 root
+ *  实例）。插件端宿主不发——webview 据缺席不渲染这三行（spec desktop-keep-awake.md
+ *  边界「设置落点是桌面端本地偏好」）。 */
+export interface DesktopKeepAwakeSettingsMessage
+  extends HostToWebviewMessageBase {
+  command: "desktopKeepAwakeSettings";
+  /** 总开关（默认关）：关着时另外两项不生效，设置页把它们置灰。 */
+  enabled: boolean;
+  /** 工作时保持（默认开）。 */
+  whileWorking: boolean;
+  /** 电池供电时也保持（默认开）。 */
+  onBattery: boolean;
+}
+
+/** 长时间保活结束后的提示（spec desktop-keep-awake.md 故事 4）。host 只在保活
+ *  ≥10 分钟且最长无输入 ≥10 分钟、期间没睡过、且没有别的来源仍在占用时才发。 */
+export interface KeepAwakeEndedMessage extends HostToWebviewMessageBase {
+  command: "keepAwakeEnded";
+  /** 这次保持了多少分钟（四舍五入，至少 1）。 */
+  minutes: number;
+  /** 提示挂回哪个会话；缺席 = 那时已对应不上，当前视图显示即可。 */
+  sessionId?: string;
 }
 
 /** Action a toast's button triggers when clicked (host-side semantics). Only
@@ -1752,51 +1797,6 @@ export interface DesktopSessionTreeMessage extends HostToWebviewMessageBase {
   groups: DesktopSessionGroup[];
 }
 
-/**
- * 侧栏内容搜索的一条命中（spec desktop/desktop-sessions.md「侧栏会话内容搜索」）。
- *
- * `snippet` 是截断过的上下文（命中处前后各取一段，换行折成空格），`offset` /
- * `length` 是命中词在 `snippet` 内的位置，渲染端据此加粗——把关键词交给渲染端自己
- * 去匹配会让大小写与正则开关下显示错位。
- */
-export interface SessionContentSnippet {
-  text: string;
-  offset: number;
-  length: number;
-  /** 该会话内的第几个命中（0 起）：点击跳转时用作查找条要落在哪一处。 */
-  hitIndex: number;
-}
-
-/** 一个会话的内容命中汇总：`hitCount` 是全部命中数，`snippets` 只是其中几条。 */
-export interface SessionContentMatch {
-  sessionId: string;
-  hitCount: number;
-  snippets: SessionContentSnippet[];
-}
-
-/**
- * 侧栏内容搜索的回复。请求是 `desktopSearchSessionContents`
- * （`{ query, requestId, sessionIds }`），回复按 `requestId` 比对弃旧——用户连续
- * 输入时会有多笔在途查询。
- *
- * 只覆盖**本地**会话：远端主机的转录在远端 daemon 的盘上，宿主机读不到（见 spec
- * 场景 9）。
- */
-export interface DesktopSessionContentMatchesMessage
-  extends HostToWebviewMessageBase {
-  command: "desktopSessionContentMatches";
-  requestId: string;
-  query: string;
-  matches: SessionContentMatch[];
-  /** 命中数到上限 / 文件过大没读完时为真（界面提示「结果已截断」）。 */
-  truncated?: boolean;
-  /**
-   * 这次搜索**失败了**（读盘整次失败）。必须与「没有命中」区分开：界面要显示
-   * 「搜索暂不可用」并给重试，而不是静默显示成「无结果」（spec 场景 5）。
-   */
-  failed?: boolean;
-}
-
 export interface DesktopWorkdirStateMessage extends HostToWebviewMessageBase {
   command: "desktopWorkdirState";
   workdir?: string;
@@ -1819,6 +1819,15 @@ export interface DesktopWorkdirStateMessage extends HostToWebviewMessageBase {
 export interface McpServersResponseMessage extends HostToWebviewMessageBase {
   command: "mcpServersResponse";
   servers: unknown[];
+  /**
+   * 这份列表属于**哪条会话**（spec desktop/desktop-session-rail.md 场景 27–29）。
+   *
+   * 快照语义、不是「过期即弃」的回复：MCP 集合是会话维度的（项目级 MCP 读
+   * `<会话起点目录>/.mcp.json`，同一台主机上不同项目 / 不同工作树各不相同），
+   * 消费方把它按会话存进快照、渲染期只读当前会话那一格。宿主没绑会话（或插件端
+   * 的老形态）时不带——那批消费方本来也不画对话信息栏这根列。
+   */
+  sessionId?: string;
 }
 
 export interface SubagentConfigurationsResponseMessage
@@ -2091,41 +2100,15 @@ export interface DesktopArtifactMembersMessage
   authRequired?: boolean;
 }
 
-/** 撤销发布结果（`desktopArtifactRevoke`）。 */
-export interface DesktopArtifactRevokeMessage extends HostToWebviewMessageBase {
-  command: "desktopArtifactRevoke";
+/** 永久删除结果（`desktopArtifactDelete`）：服务端整篇硬删除，成功后该行不再存在。 */
+export interface DesktopArtifactDeleteMessage extends HostToWebviewMessageBase {
+  command: "desktopArtifactDelete";
   requestId: string;
   slug: string;
   ok?: boolean;
   error?: string;
   authRequired?: boolean;
   notFound?: boolean;
-}
-
-/** 一个自定义分类（本机存储，按账号隔离）。 */
-export interface ArtifactCategory {
-  id: string;
-  name: string;
-}
-
-/** 分类与本机归属读取结果（`desktopArtifactCategoriesGet`）。 */
-export interface DesktopArtifactCategoriesMessage
-  extends HostToWebviewMessageBase {
-  command: "desktopArtifactCategories";
-  requestId: string;
-  categories: ArtifactCategory[];
-  /** slug → 分类 id（一个文件最多一个分类）。 */
-  assignments: Record<string, string>;
-  error?: string;
-}
-
-/** 分类归属写入结果（`desktopArtifactCategoriesSave`）。 */
-export interface DesktopArtifactCategoriesSavedMessage
-  extends HostToWebviewMessageBase {
-  command: "desktopArtifactCategoriesSaved";
-  requestId: string;
-  ok: boolean;
-  error?: string;
 }
 
 // ---- Contract gaps (commands hosts really send / the webview really
@@ -2155,10 +2138,34 @@ export interface ConfiguredModelsMessage extends HostToWebviewMessageBase {
 /** Full MCP server status push (connect/disconnect refresh). Snapshot
  *  semantics, not reply-to: SettingsMcpView renders every server it is given
  *  and groups by each server's own `scope` field, so no attribution key beyond
- *  paneId. */
+ *  paneId.
+ *
+ *  `sessionId`（2026-12-16 加）：对话信息栏的连接器卡按会话存这份列表
+ *  （spec desktop/desktop-session-rail.md 场景 27–29）—— 推送不带归属时，
+ *  切会话就会把上一个会话的服务器留在卡里。设置页那一路不读它。 */
 export interface McpServersUpdateMessage extends HostToWebviewMessageBase {
   command: "mcpServersUpdate";
   servers: unknown[];
+  /** 这份列表属于哪条会话；宿主没有绑会话时不带。 */
+  sessionId?: string;
+}
+
+/**
+ * 桌面端没把授权页交到浏览器手里：SSH 远程主机的回环回调端口转发不出去
+ * （spec ecosystem/mcp.md 场景 37）。设置页那一行据此**立刻**把粘贴框展开，
+ * 而不是对着「等待授权完成…」等满 5 分钟。
+ *
+ * 这是 `openExternal{ kind: "mcp-auth" }` 的**回复**（webview 请宿主打开，宿主
+ * 回一句「打不开」），归属键 `serverName` 落在 `ReplyAttribution` 里：同一个面板
+ * 里别的服务器不受影响，而 `url` 让消费方丢掉「针对上一条授权地址」的迟到回复。
+ */
+export interface McpAuthForwardFailedMessage extends HostToWebviewMessageBase {
+  command: "mcpAuthForwardFailed";
+  serverName: string;
+  /** 这次没能打开的授权地址（与 status 里的 `auth.url` 比对，过期即弃）。 */
+  url: string;
+  /** 为什么转发不成（已经是可以直接显示给用户的中文）。 */
+  error?: string;
 }
 
 /** Settings tab open push (VS Code): workdir + optional nav key so
@@ -2296,7 +2303,6 @@ export type HostToWebviewMessage =
   | UpdatePermissionModeMessage
   | UpdateWorkdirMessage
   | DesktopGitBranchesMessage
-  | DesktopAdditionalDirectoriesMessage
   | DesktopWorktreeCreatedMessage
   | DesktopForwardPortResultMessage
   | DesktopFileContentMessage
@@ -2321,6 +2327,7 @@ export type HostToWebviewMessage =
   | UpdateCommandRunningMessage
   | RewindCheckpointsMessage
   | RewindResultMessage
+  | ForkResultMessage
   | BtwStreamMessage
   | BtwResponseMessage
   | BtwErrorMessage
@@ -2345,6 +2352,8 @@ export type HostToWebviewMessage =
   | DesktopThemeSourceMessage
   | DesktopUpdateChannelMessage
   | DesktopNotificationSettingsMessage
+  | DesktopKeepAwakeSettingsMessage
+  | KeepAwakeEndedMessage
   | ShowToastMessage
   | PluginChangePendingMessage
   | DesktopTogglePanelMessage
@@ -2373,7 +2382,6 @@ export type HostToWebviewMessage =
   | DesktopFullScreenMessage
   | DesktopPanesMessage
   | DesktopSessionTreeMessage
-  | DesktopSessionContentMatchesMessage
   | DesktopWorkdirStateMessage
   | McpServersResponseMessage
   | SubagentConfigurationsResponseMessage
@@ -2384,6 +2392,7 @@ export type HostToWebviewMessage =
   | HistoryErrorMessage
   | ConfiguredModelsMessage
   | McpServersUpdateMessage
+  | McpAuthForwardFailedMessage
   | SettingsStateMessage
   | AddSelectionToInputMessage
   | PrefillPromptMessage
@@ -2408,9 +2417,7 @@ export type HostToWebviewMessage =
   | DesktopArtifactShareViewMessage
   | DesktopArtifactShareSaveMessage
   | DesktopArtifactMembersMessage
-  | DesktopArtifactRevokeMessage
-  | DesktopArtifactCategoriesMessage
-  | DesktopArtifactCategoriesSavedMessage;
+  | DesktopArtifactDeleteMessage;
 
 /**
  * Reply-to 消息归属键注册表（契约锁，见文件头部「归属契约」）。
@@ -2424,10 +2431,6 @@ export type HostToWebviewMessage =
 type ReplyAttribution = {
   // 作用域查询：作用域字段作归属键（渲染期键控过滤或过期即弃均可）。
   desktopGitBranches: "workdir";
-  // 会话作用域查询：归属键是**会话号**而不是 requestId。取列表 / 加目录途中分屏可以
-  // 换绑，晚到的那份只属于它自己那条会话，落不到新会话上；会话没换时它就是要画的
-  // 那份，所以不需要「过期即弃」。
-  desktopAdditionalDirectories: "sessionId";
   projectSettings: "workdir";
   hooksConfigResponse: "scope";
   mcpConfigResponse: "scope";
@@ -2446,6 +2449,8 @@ type ReplyAttribution = {
   btwError: "question";
   // 一次性查询：请求生成 id，回复原样带回（MessageInput requestIdRef 范例）。
   desktopForwardPortResult: "requestId";
+  // MCP 授权页打不开的回复：按服务器归属，`url` 供消费方判过期。
+  mcpAuthForwardFailed: "serverName";
   // 开发服务器的一次性操作：请求生成 id，回复原样带回（同一服务可反复启停，
   // 晚到的失败横幅必须落在它那一次请求上）。
   desktopDevServerStartResult: "requestId";
@@ -2495,6 +2500,9 @@ type ReplyAttribution = {
   remoteControlResponse: "requestId";
   // 回滚：请求生成 id，回复原样带回（同一会话可反复回滚，晚到的旧回复即弃）。
   rewindResult: "requestId";
+  // Fork：一次点击一笔请求，同一会话可连续从不同消息 Fork —— 晚到的旧回执必须
+  // 按 requestId 丢弃，否则会把刚点下去那颗按钮的「在飞」提前放开。
+  forkResult: "requestId";
   // `/context` 面板：面板可反复开关，且每次打开重新取数 —— 晚到的旧回复必须按
   // requestId 丢弃，否则会替刚打开的面板贴上上一次的构成。
   contextBreakdownResponse: "requestId";
@@ -2511,9 +2519,7 @@ type ReplyAttribution = {
   desktopArtifactShareView: "requestId";
   desktopArtifactShareSave: "requestId";
   desktopArtifactMembersSearch: "requestId";
-  desktopArtifactRevoke: "requestId";
-  desktopArtifactCategories: "requestId";
-  desktopArtifactCategoriesSaved: "requestId";
+  desktopArtifactDelete: "requestId";
   // 远控页「新建会话」的最近目录：弹窗每打开一次问一次，晚到的旧回复不得盖掉
   // 新的一次（列表本身很短，这里只要求归属键在）。
   recentWorkdirsResponse: "requestId";
@@ -2533,9 +2539,6 @@ type ReplyAttribution = {
   // 大纲跳转取页：连点几个刻度会有多笔在途，且它要与上翻取页互不覆盖——晚到的
   // 旧页必须按 requestId 丢弃（否则「点了 A 停在 B」）。
   messagePage: "requestId";
-  // 侧栏内容搜索：输入每变一次发一笔查询，晚到的旧结果必须按 requestId 丢弃，
-  // 否则会把上一轮的命中列表贴在新关键词下面。
-  desktopSessionContentMatches: "requestId";
   // mod 面板的树（spec ecosystem/plugin-mods.md「架构约束」）：归属键是**tab**
   // 而不是 requestId。同一个 pane 可以有多笔在途请求（stale 连着来），回复只描述
   // 它自己那个 pane，晚到的最多被 revision 判旧丢掉，落不到别的 tab 上；用
@@ -2571,7 +2574,6 @@ type ReplyAttributionSatisfied = {
 // 吸收，整体检查恒绿（probe 验证过的坑）。
 export const replyAttributionLocked = {
   desktopGitBranches: true,
-  desktopAdditionalDirectories: true,
   projectSettings: true,
   hooksConfigResponse: true,
   mcpConfigResponse: true,
@@ -2583,6 +2585,7 @@ export const replyAttributionLocked = {
   btwResponse: true,
   btwError: true,
   desktopForwardPortResult: true,
+  mcpAuthForwardFailed: true,
   desktopDevServerStartResult: true,
   desktopDevServerStopResult: true,
   desktopDevServerStopAllResult: true,
@@ -2603,6 +2606,7 @@ export const replyAttributionLocked = {
   desktopSshConnectionResult: true,
   remoteControlResponse: true,
   rewindResult: true,
+  forkResult: true,
   contextBreakdownResponse: true,
   sessionDeleted: true,
   sessionWorktreeChanges: true,
@@ -2610,16 +2614,13 @@ export const replyAttributionLocked = {
   desktopArtifactShareView: true,
   desktopArtifactShareSave: true,
   desktopArtifactMembersSearch: true,
-  desktopArtifactRevoke: true,
-  desktopArtifactCategories: true,
-  desktopArtifactCategoriesSaved: true,
+  desktopArtifactDelete: true,
   recentWorkdirsResponse: true,
   imagePreviewResponse: true,
   workflowAgentActivity: true,
   earlierMessages: true,
   transcriptOutline: true,
   messagePage: true,
-  desktopSessionContentMatches: true,
   desktopModPanelRender: true,
   desktopModPromptHint: true,
   modPromptEditResult: true,

@@ -152,7 +152,13 @@ class MessageHandler(
                     IdeService.showError(project, "插件重载失败: ${e.message}")
                 }
             }
-            "abortMessage" -> session.agent?.abortMessage()
+            // 中断 = 这一轮作废，挂在它身上的待确认也一起作废（spec
+            // ui/confirm-ui.md 边界「中断本轮之后那张卡会残留吗」）：卡片现在是
+            // 消息流里的一行，不撤就是一张「本轮已经结束、卡还在等」的僵尸卡。
+            "abortMessage" -> {
+                PermissionFlow.dropAllPending(session)
+                session.agent?.abortMessage()
+            }
             // /remote-control 弹窗（手机接管本机会话）。问的是**本会话自己的**
             // `wave --stdio` 子进程 —— 会话在哪个进程里，就由哪个进程去连 relay，
             // 宿主只把子进程给的快照转发回弹窗。
@@ -352,6 +358,15 @@ class MessageHandler(
                 handleRewindToMessage(messageId, requestId)
             }
             "listRewindCheckpoints" -> handleListRewindCheckpoints()
+            // ── Fork ───────────────────────────────────────────────────
+            // 与 rewind 同一条收尾路线：切会话 → 首屏重拉 → focusInput + scrollToBottom。
+            "forkSession" -> {
+                // 没有切点是合法输入：输入框里的 `/branch` 从末尾整段复制
+                // （spec commands/branch-command.md「在界面里也能整段另开一条」）。
+                val messageId = msg["messageId"]?.jsonPrimitive?.contentOrNull
+                val requestId = msg["requestId"]?.jsonPrimitive?.contentOrNull
+                handleForkSession(messageId, requestId)
+            }
             "loadEarlierMessages" -> {
                 val before = msg["before"]?.jsonPrimitive?.contentOrNull ?: return
                 val requestId = msg["requestId"]?.jsonPrimitive?.contentOrNull ?: return
@@ -671,10 +686,6 @@ class MessageHandler(
             // VSCE :113/:316
             "updatePlugin" -> handlePluginMutation(command, msg) { id, _ ->
                 session.agent?.updatePlugin(id, currentWorkdir())
-            }
-            // 更换安装作用域（设置页插件市场）：清各作用域启用记录 + 在目标作用域启用
-            "setPluginScope" -> handlePluginMutation(command, msg) { id, scope ->
-                if (scope == null) null else session.agent?.setPluginScope(id, scope, currentWorkdir())
             }
             // 新建市场「本地路径」：IDE 原生目录选择器，选定即把 path 回给 webview
             // （webview 再发 addMarketplace，走统一的新增/报错路径）。
@@ -1191,6 +1202,73 @@ class MessageHandler(
                     IdeService.showError(project, "断开 MCP 服务器失败: ${e.message}")
                 }
             }
+            // 授权交互（spec ecosystem/mcp.md「远程 MCP 服务器的 OAuth 授权」场景
+            // 28）：粘贴回调 / 重新授权 / 清除授权。三条都落在这条会话自己的
+            // agent 上 —— 回调端口属于它。
+            "mcpCompleteAuth" -> {
+                val name = msg["serverName"]?.jsonPrimitive?.content ?: return
+                val value = msg["value"]?.jsonPrimitive?.content ?: return
+                val agent = session.agent
+                if (agent == null) {
+                    IdeService.showError(project, "完成授权失败: 智能体未初始化")
+                    return
+                }
+                try {
+                    val result = agent.completeMcpAuthorization(name, value)
+                    val error = result?.get("error")?.takeIf { it !is JsonNull }?.jsonPrimitive?.content
+                    if (result?.get("ok")?.jsonPrimitive?.booleanOrNull != true && error != null) {
+                        IdeService.showError(project, "授权未完成：$error")
+                    }
+                    val servers = agent.getMcpServers()?.jsonObject?.get("servers") ?: JsonArray(emptyList())
+                    postMessage("mcpServersResponse", buildJsonObject { put("servers", servers) })
+                } catch (e: StdioClientException) {
+                    LOG.warn("mcpCompleteAuth failed: ${e.message}")
+                    IdeService.showError(project, "完成授权失败: ${e.message}")
+                }
+            }
+            "mcpReauthorize" -> {
+                val name = msg["serverName"]?.jsonPrimitive?.content ?: return
+                val agent = session.agent
+                if (agent == null) {
+                    IdeService.showError(project, "重新授权失败: 智能体未初始化")
+                    return
+                }
+                try {
+                    agent.reauthorizeMcpServer(name)
+                    val servers = agent.getMcpServers()?.jsonObject?.get("servers") ?: JsonArray(emptyList())
+                    postMessage("mcpServersResponse", buildJsonObject { put("servers", servers) })
+                } catch (e: StdioClientException) {
+                    LOG.warn("mcpReauthorize failed: ${e.message}")
+                    IdeService.showError(project, "重新授权失败: ${e.message}")
+                }
+            }
+            "mcpClearAuth" -> {
+                val name = msg["serverName"]?.jsonPrimitive?.content ?: return
+                val agent = session.agent
+                if (agent == null) {
+                    IdeService.showError(project, "清除授权失败: 智能体未初始化")
+                    return
+                }
+                try {
+                    val result = agent.clearMcpAuthorization(name)
+                    val ok = result?.get("ok")?.jsonPrimitive?.booleanOrNull == true
+                    val revoked = result?.get("revoked")?.jsonPrimitive?.booleanOrNull == true
+                    val note = result?.get("note")?.takeIf { it !is JsonNull }?.jsonPrimitive?.content
+                    val error = result?.get("error")?.takeIf { it !is JsonNull }?.jsonPrimitive?.content
+                    // 只有授权服务器确认过的撤销才能说「已撤销」。
+                    val message = when {
+                        !ok -> "清除授权失败：${error ?: "未知错误"}"
+                        revoked -> "已清除 MCP 服务器「$name」的授权，并在授权服务器上撤销了它"
+                        else -> note ?: "已清除 MCP 服务器「$name」在本机的授权凭据"
+                    }
+                    if (ok) IdeService.showInfo(project, message) else IdeService.showError(project, message)
+                    val servers = agent.getMcpServers()?.jsonObject?.get("servers") ?: JsonArray(emptyList())
+                    postMessage("mcpServersResponse", buildJsonObject { put("servers", servers) })
+                } catch (e: StdioClientException) {
+                    LOG.warn("mcpClearAuth failed: ${e.message}")
+                    IdeService.showError(project, "清除授权失败: ${e.message}")
+                }
+            }
             "getMcpConfigPaths" -> {
                 val paths = try {
                     session.agent?.getMcpConfigPaths()?.jsonObject
@@ -1466,6 +1544,57 @@ class MessageHandler(
         }
     }
 
+    // ── Fork: 派生一段新对话 ───────────────────────────────────────────
+    //
+    // 切点由界面给（用户点的那条消息），引擎负责把它挪到那一轮末尾再复制转录，
+    // 所以宿主不定位锚点、也不截断（spec ui/message-actions.md 故事 3）。没有切点
+    // 就是输入框里的 `/branch`：从末尾整段复制（spec
+    // commands/branch-command.md「在界面里也能整段另开一条」）。
+    // 换会话后与 rewind 一样由 handleWebviewReady 现取首屏那一页；草稿清空是
+    // `session.inputContent = ""` —— 界面首屏拿到的就是这个字段。插件端不开第二个
+    // 面板：这个工具窗口原地换绑到新会话（拍板口径，见同一故事场景 5）。
+    private suspend fun handleForkSession(messageId: String?, requestId: String?) {
+        var failure: String? = null
+        val created = try {
+            session.agent?.branchSession(messageId)
+        } catch (e: StdioClientException) {
+            LOG.warn("forkSession failed: ${e.message}", e)
+            failure = e.message ?: "unknown"
+            null
+        }
+        if (created == null) {
+            // null 有两种来路：引擎不受理（没有消息），或上面那次异常。「正在
+            // 回复」不再是一种：`branchSession` 带的是 `interrupt` 档，那一轮会先
+            // 被中断（spec ui/message-actions.md 故事 3 场景 8）。
+            val reason = failure ?: "当前对话还没有可复制的消息"
+            if (requestId != null) {
+                postMessage("forkResult", buildJsonObject {
+                    put("requestId", requestId)
+                    if (messageId != null) put("messageId", messageId)
+                    put("ok", false)
+                    put("error", reason)
+                })
+            }
+            IdeService.showError(project, "Fork 失败: $reason")
+            return
+        }
+        session.inputContent = ""
+        if (requestId != null) {
+            postMessage("forkResult", buildJsonObject {
+                put("requestId", requestId)
+                if (messageId != null) put("messageId", messageId)
+                put("ok", true)
+                // 界面用它在提示里点名「已复制为「X」」；`branchSession` 回的
+                // 第二项就是新会话的派生标题。
+                put("title", created.second)
+            })
+        }
+        // 新会话的首屏由它自己现取（此刻 sessionId 已经被 sessionIdChange 换掉）。
+        handleWebviewReady()
+        postMessage("focusInput", JsonObject(emptyMap()))
+        postMessage("scrollToBottom", JsonObject(emptyMap()))
+    }
+
     /**
      * Plugin install/enable/disable/uninstall/update share the same shape (VSCE :101-328):
      * run the mutation, reload the list, then report the result. Install/uninstall/
@@ -1517,7 +1646,6 @@ class MessageHandler(
                 val version = resultObj?.get("version")?.jsonPrimitive?.contentOrNull
                 if (version != null) "已更新「$name」至 v$version" else "已更新「$name」"
             }
-            "setPluginScope" -> "已更新「$name」的作用域：$targetScope"
             else -> null
         }
     }
@@ -1743,10 +1871,10 @@ class MessageHandler(
             // 企业知识库开关（顶层 enableKnowledgeBase，缺省为关，spec
             // core/agent-config.md「企业知识库开关」）。
             prefs["enableKnowledgeBase"]?.let { put("enableKnowledgeBase", it) }
-            // 核心工具收进 REPL（Code Mode）（顶层 enableReplCoreTools，缺省为关，spec
+            // 核心工具收进 REPL（Code Mode）（顶层 enableReplCoreTools，缺省为开，spec
             // core/repl-tool.md 边界说明「设置页只露二级开关」）。
             prefs["enableReplCoreTools"]?.let { put("enableReplCoreTools", it) }
-            // 视图档位（顶层 viewMode，缺省为 default，spec ui/focus-view.md 场景 1）。
+            // 视图档位（顶层 viewMode，缺省为 focus，spec ui/focus-view.md 场景 1）。
             prefs["viewMode"]?.let { put("viewMode", it) }
             prefs["preferenceSources"]?.let { put("preferenceSources", it) }
         }
@@ -1784,7 +1912,7 @@ class MessageHandler(
             data["nextEditEnabled"]?.let { put("nextEditEnabled", it) }
             data["enableKnowledgeBase"]?.let { put("enableKnowledgeBase", it) }
             data["enableReplCoreTools"]?.let { put("enableReplCoreTools", it) }
-            // 视图档位（顶层 viewMode）：设置页那颗开关写 focus / default。
+            // 视图档位（顶层 viewMode）：设置页那颗开关写 focus / verbose。
             data["viewMode"]?.let { put("viewMode", it) }
         }
         val (client, _) = WaveBackendService.getInstance(project).ensureClient()

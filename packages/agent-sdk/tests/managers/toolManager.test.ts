@@ -8,6 +8,17 @@ vi.mock("@/services/artifactAvailability.js", () => ({
   isArtifactEnabled: vi.fn().mockReturnValue(false),
 }));
 
+// 本文件断言的是「权限规则把某个工具从 `tools[]` 里筛掉」。七个核心工具默认进池、
+// 本来就不在 `tools[]`，那是另一条判定，所以这里把二级开关钉成关，让用例仍然
+// 只看权限这一层（池的形态由 toolManager.repl.test.ts 覆盖）。
+vi.mock("@/services/replAvailability.js", () => ({
+  REPL_DEFAULT_ENABLED: true,
+  REPL_CORE_TOOLS_DEFAULT_ENABLED: true,
+  isReplEnabled: () => true,
+  isReplCoreToolsEnabled: () => false,
+  getNonDeferrableBuiltins: () => new Set<string>(),
+}));
+
 import { isArtifactEnabled } from "@/services/artifactAvailability.js";
 
 describe("ToolManager tool filtering", () => {
@@ -28,6 +39,7 @@ describe("ToolManager tool filtering", () => {
     container.register("PermissionManager", {
       isToolDenied: vi.fn().mockReturnValue(false),
       getCurrentEffectiveMode: vi.fn().mockReturnValue("default"),
+      takePermissionDecision: vi.fn().mockReturnValue(undefined),
     });
     container.register("TaskManager", {} as unknown as Record<string, unknown>);
     container.register(
@@ -153,6 +165,7 @@ describe("ToolManager feature-gated tools (Artifact)", () => {
     container.register("PermissionManager", {
       isToolDenied: vi.fn().mockReturnValue(false),
       getCurrentEffectiveMode: vi.fn().mockReturnValue("default"),
+      takePermissionDecision: vi.fn().mockReturnValue(undefined),
     });
     container.register("TaskManager", {} as unknown as Record<string, unknown>);
     container.register(

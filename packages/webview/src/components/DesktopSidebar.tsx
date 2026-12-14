@@ -1,14 +1,14 @@
-import React, { useState, useRef, useEffect, useMemo, RefObject } from "react";
+import React, { useState, useRef, useEffect, RefObject } from "react";
 import { Tooltip } from "./Tooltip";
 import { ChevronIcon } from "./ChevronIcon";
-import { FolderIcon } from "./FolderIcon";
+import { PanelKindIcon } from "./PanelKindIcon";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { SessionRenameDialog } from "./SessionRenameDialog";
-import { SidebarSessionSearch } from "./SidebarSessionSearch";
 import { AccountCard, type AccountCardAccount } from "./AccountCard";
 import { CodewaveLogo } from "./CodewaveLogo";
 import {
   NewSessionIcon,
+  PlusAddIcon,
   CollapseIcon,
   MoreIcon,
   QueueTrashIcon,
@@ -19,24 +19,18 @@ import {
   ArtifactsIcon,
   ClockIcon,
   StatusDotIcon,
+  SearchIcon,
 } from "./HeaderIcons";
 import { useRovingMenu } from "../utils/useRovingMenu";
 import { useClickOutside } from "../utils/useClickOutside";
 import { useAnchoredMenuStyle } from "../utils/anchoredMenu";
 import { resolveCredentialKind } from "../utils/credential";
 import { useHostMessage } from "../utils/useHostMessage";
-import type { SessionContentMatch } from "wave-webview-fixtures";
 import {
   worktreeDeleteWarning,
   WORKTREE_DELETE_CHECKING,
 } from "../utils/worktreeDeleteWarning";
 import { isMacHiddenTitlebar } from "../utils/platform";
-import {
-  EMPTY_SESSION_FILTER,
-  filterSessionTree,
-  isSessionFilterActive,
-  type SessionFilterState,
-} from "../utils/sessionFilter";
 import { useDesktopChrome } from "./DesktopChromeContext";
 import type {
   DesktopSessionGroup,
@@ -60,55 +54,6 @@ export const SESSION_DRAG_MIME = "application/x-wave-session";
  */
 export const WORKTREE_CHANGES_TIMEOUT_MS = 8000;
 
-/**
- * 正文搜索的关键词下限与防抖（spec desktop-sessions.md「侧栏会话内容搜索」场景
- * 1）。单字符几乎命中每一条会话，扫一遍全部转录只为给出一屏无用的结果；300ms
- * 让「边打字边扫盘」变成「停下才扫」。
- */
-export const CONTENT_SEARCH_MIN_CHARS = 2;
-export const CONTENT_SEARCH_DEBOUNCE_MS = 300;
-
-/** 「内容命中」区要渲染的东西（spec 场景 5/6/8），渲染期由回包派生，不单独存。 */
-interface ContentSearchState {
-  matches: SessionContentMatch[];
-  searching: boolean;
-  /** 搜索失败（宿主从没回包 / 读了盘但整次失败）——显示「重试」，不显示「无结果」。 */
-  failed: boolean;
-  /** 触顶（会话数或片段数上限）时提示「结果过多」。 */
-  truncated: boolean;
-}
-
-/**
- * 宿主回过的那一份结果，连同它属于「哪个关键词 + 哪一组会话」。
- *
- * 这份身份就是「搜索中」的判据：这个词在这组会话上还没有回包 ⇒ 正在搜索。用
- * 身份而不是一个布尔标志，effect 里就不必再同步 setState 去「先切到搜索中」。
- */
-interface ContentSearchResult extends Omit<ContentSearchState, "searching"> {
-  query: string;
-  sessionKey: string;
-}
-
-/**
- * 由「最后一次回包」派生这一帧显示的东西。关键词变了或会话集合变了，那份回包即
- * 过期：命中数据只当底片留着（改词时界面本来就是「正在搜索」，看不见它），状态
- * 一律回到 searching，失败态也不带过来。
- */
-function deriveContentSearch(
-  result: ContentSearchResult | null,
-  query: string,
-  sessionKey: string,
-): ContentSearchState {
-  const sameQuery = result !== null && result.query === query;
-  const settled = sameQuery && result.sessionKey === sessionKey;
-  return {
-    matches: sameQuery ? result.matches : [],
-    truncated: sameQuery ? result.truncated : false,
-    searching: !settled,
-    failed: settled ? result.failed : false,
-  };
-}
-
 /** 侧栏会话行状态图标（Figma 13561:39969 icon 集 + 13656:5470 会话行规格）。
  *  状态从标题左侧移到行右端 24 槽：运行中=转圈 loading 环、已完成未读=绿点、
  *  等待确认=琥珀点；hover 时整槽被「⋯」更多按钮覆盖。状态点与远控页会话列表
@@ -124,6 +69,54 @@ function deriveContentSearch(
 const GroupChevron: React.FC<{ expanded: boolean }> = ({ expanded }) => (
   <ChevronIcon expanded={expanded} className="desktop-session-group-chevron" />
 );
+
+/** 放不下就淡出，不画省略号（对齐 CC 的 dframe-fade-label）。
+ *
+ *  CC 侧栏里这类「一行放不下的文字」不走 text-overflow: ellipsis：组头是
+ *  dframe-fade-label（卷 A shared-18-B81GVIH5.js 的 CE，mask 常量 pE =
+ *  linear-gradient(to right, black calc(100% - 24px), transparent 100%)，只在
+ *  [data-overflowing] 时挂），会话标题同样是渐隐而不是「…」。所以这层把
+ *  「量溢出 + 打标记」抽出来，class 由调用方给：
+ *   - 组头：.desktop-session-group-label（目录名 + 主机名整段一起淡出）
+ *   - 会话标题：.desktop-session-title
+ *  溢出与否只能真布局量（scrollWidth > clientWidth），两种变化都要重判：
+ *  容器尺寸（拖动侧栏 / 折叠）走 ResizeObserver，文案换掉时容器尺寸不变，
+ *  所以再挂一个 MutationObserver 看子节点与文本。 */
+const FadeLabel: React.FC<{
+  className: string;
+  children: React.ReactNode;
+  /** 把内部 span 交出去：会话行要在弹气泡前判「标题是否真被省略」（见 Tooltip
+   *  的 truncatedRef）。不传就自己持有。 */
+  labelRef?: RefObject<HTMLSpanElement>;
+}> = ({ className, children, labelRef }) => {
+  const innerRef = useRef<HTMLSpanElement>(null);
+  const ref = labelRef ?? innerRef;
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const sync = () => {
+      el.toggleAttribute("data-overflowing", el.scrollWidth > el.clientWidth);
+    };
+    sync();
+    const resize = new ResizeObserver(sync);
+    resize.observe(el);
+    const mutation = new MutationObserver(sync);
+    mutation.observe(el, {
+      childList: true,
+      characterData: true,
+      subtree: true,
+    });
+    return () => {
+      resize.disconnect();
+      mutation.disconnect();
+    };
+  }, [ref]);
+  return (
+    <span ref={ref} className={className}>
+      {children}
+    </span>
+  );
+};
 
 /** Row menu anchored under a session row's "更多" button (fixed positioning
  *  escapes the sidebar's overflow:hidden). 并排打开 + 重命名 + 删除会话 —
@@ -207,17 +200,11 @@ const SessionItemMenu: React.FC<{
   );
 };
 
-/** 定时任务入口那盏点读出来是什么（进 aria-label；视觉上只有一颗点 / 一个环）。 */
-const SCHEDULED_TASKS_BADGE_LABEL = {
-  running: "有任务在运行",
-  needsInput: "有任务等你处理",
-  failed: "上次运行失败",
-} as const;
-
 export interface DesktopSidebarProps {
   onNewSession: () => void;
-  /** Cmd/Ctrl+Click on the 新对话 button: start the new session in an additional pane. */
-  onNewSessionInPane: () => void;
+  /** 打开搜索面板（spec desktop/desktop-search-palette.md 故事 3 场景 9）：
+      「新对话」下方那颗入口和 ⌘K / Ctrl+K 打的是同一个面板。 */
+  onOpenSearch: () => void;
   isStreaming: boolean;
   /** Desktop host: the more menu (settings/enterprise console/login) lives here. */
   onOpenSettings: () => void;
@@ -244,7 +231,13 @@ export interface DesktopSidebarProps {
   /** Sessions shown in panes — those other than currentSessionId get a weak highlight. */
   visibleSessionIds?: string[];
   onSelectSession: (workdir: string, sessionId: string) => void;
-  /** Cmd/Ctrl+Click: open the session in an additional pane to the right. */
+  /**
+   * 分组标题行尾的「新建对话」（spec desktop-sessions.md「侧栏分组标题上直接
+   * 新建对话」）：以该分组的主机 + 目录在当前分屏开始全新会话，不必先点开该目录
+   * 下的会话，也不必再经目录选择。不传则不渲染这颗按钮。
+   */
+  onNewSessionInWorkdir?: (workdir: string, host: string) => void;
+  /** 行菜单「并排打开」: open the session in an additional pane to the right. */
   onOpenPane: (workdir: string, sessionId: string) => void;
   /** Delete a session from the index (also cleans up worktree if applicable). */
   onDeleteSession: (sessionId: string) => void;
@@ -261,17 +254,6 @@ export interface DesktopSidebarProps {
    * unconfirmable until it arrives.
    */
   onRequestWorktreeChanges: (sessionId: string, requestId: string) => void;
-  /**
-   * 会话**正文**搜索（spec desktop-sessions.md「侧栏会话内容搜索」场景 1）。
-   * 只传当前树上仍在的本机会话 id：远端转录在远端 daemon 上（场景 10），被
-   * 筛/搜掉的会话也不该出现在结果里（场景 7）。回包走 `useHostMessage` 的
-   * `desktopSessionContentMatches`，按 requestId 认领。
-   */
-  onSearchSessionContents: (
-    query: string,
-    requestId: string,
-    sessionIds: string[],
-  ) => void;
   /** 插件市场整页（spec ecosystem/plugin.md「插件市场」场景 1/2）：「新对话」下方
    *  的入口，开关语义同创作集入口——未打开则打开，已打开则关闭。 */
   pluginMarketActive?: boolean;
@@ -289,24 +271,12 @@ export interface DesktopSidebarProps {
   onToggleScheduledTasks?: () => void;
 }
 
-/**
- * 命中片段的高亮：`offset`/`length` 是关键词在**片段文本里**的位置（宿主折叠空白
- * 之后重新定位过，见 `sessionContentSearch.ts`）。`length` 为 0 表示关键词跨了换行
- * 折不出来——这时只丢高亮，不丢这一条命中。
- */
-const highlightSnippet = (snippet: SessionContentMatch["snippets"][number]) => {
-  const { text, offset, length } = snippet;
-  if (length <= 0 || offset < 0 || offset + length > text.length) return text;
-  return (
-    <>
-      {text.slice(0, offset)}
-      <mark className="desktop-content-hit-mark">
-        {text.slice(offset, offset + length)}
-      </mark>
-      {text.slice(offset + length)}
-    </>
-  );
-};
+/** 定时任务入口那盏点读出来是什么（进 aria-label；视觉上只有一颗点 / 一个环）。 */
+const SCHEDULED_TASKS_BADGE_LABEL = {
+  running: "有任务在运行",
+  needsInput: "有任务等你处理",
+  failed: "上次运行失败",
+} as const;
 
 /** 分组标题只显示目录名（不是完整路径）。两种分隔符都要认：本机直接打开的
  *  目录是系统原生拼写（Windows 反斜杠），而 worktree 会话的 workdir 是
@@ -333,7 +303,8 @@ const isMacPlatform = (): boolean =>
  */
 export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
   onNewSession,
-  onNewSessionInPane,
+  onNewSessionInWorkdir,
+  onOpenSearch,
   isStreaming,
   onOpenSettings,
   onOpenEnterpriseConsole,
@@ -352,7 +323,6 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
   onDeleteSession,
   onRenameSession,
   onRequestWorktreeChanges,
-  onSearchSessionContents,
   pluginMarketActive = false,
   onTogglePluginMarket,
   artifactsActive = false,
@@ -381,7 +351,6 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
     fullScreen,
     sidebarGroupCollapsed,
     setSidebarGroupCollapsed,
-    openSessionFindHit,
   } = useDesktopChrome();
   // Session awaiting delete confirmation; non-null shows the ConfirmDialog.
   // `checking` = worktree session whose loss summary the host is still counting:
@@ -430,122 +399,6 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
     title: string;
   } | null>(null);
 
-  // 侧栏会话搜索与筛选（spec desktop-sessions.md「侧栏会话搜索与筛选」）：
-  // 关键词即时过滤，筛选条件点「确定」后落到 filter 上；两者取交集。
-  const [searchQuery, setSearchQuery] = useState("");
-  const [sessionFilter, setSessionFilter] =
-    useState<SessionFilterState>(EMPTY_SESSION_FILTER);
-  const visibleSessionTree = useMemo(
-    () => filterSessionTree(sessionTree, searchQuery, sessionFilter),
-    [sessionTree, searchQuery, sessionFilter],
-  );
-  // 只在「搜/筛过」时才提示无命中：不做任何过滤时树里本来就没有会话，那不是
-  // 「没找到匹配」。
-  const sessionListFiltered =
-    searchQuery.trim() !== "" || isSessionFilterActive(sessionFilter);
-
-  // ---- 会话正文搜索（spec desktop-sessions.md「侧栏会话内容搜索」）----------
-  // 标题过滤是即时的、本地算；正文搜索要读磁盘上的转录，必须防抖 + 走宿主。
-  const contentQuery = searchQuery.trim();
-  const contentSearchEnabled = contentQuery.length >= CONTENT_SEARCH_MIN_CHARS;
-  // 参与正文搜索的会话：标题/筛选取交集之后仍在树上的本机会话。远端会话的转录
-  // 在远端 daemon 上，宿主读不到，因此不参与也不报错（场景 7/10）。
-  const contentSessionIds = useMemo(() => {
-    const ids: string[] = [];
-    for (const group of visibleSessionTree) {
-      if (group.host !== "local") continue;
-      for (const session of group.sessions) ids.push(session.sessionId);
-    }
-    return ids;
-  }, [visibleSessionTree]);
-  // 目录/会话集合变了要重搜，但用 join 出来的字符串当依赖，避免每渲染都换数组
-  // 引用导致 effect 空转；请求本身从 ref 取当前值（effect 闭包不重建）。
-  const contentSessionKey = contentSessionIds.join("\u0000");
-  const contentSessionIdsRef = useRef<string[]>(contentSessionIds);
-  contentSessionIdsRef.current = contentSessionIds;
-
-  // **只存回包**：宿主的应答（连同它属于哪个词、哪一组会话）。「正在搜索」不是
-  // 一个布尔标志，而是「这个词在这组会话上还没有回包」——渲染期直接派生。于是
-  // 关键词一变、防抖那 300ms 里界面就已经是「正在搜索」，不会把上一次关键词的
-  // 结果挂在屏幕上（场景 5），也不必在 effect 里 setState。
-  const [contentSearchResult, setContentSearchResult] =
-    useState<ContentSearchResult | null>(null);
-  // 词不够长（或已清空）时结果区整体消失（场景 8）：只是不显示，不必清成 null。
-  const contentSearch = contentSearchEnabled
-    ? deriveContentSearch(contentSearchResult, contentQuery, contentSessionKey)
-    : null;
-  // 在途请求的 requestId。清空关键词 / 改词都让旧的作废：迟到的回包不得回填
-  // （场景 8）。序号自己发、自己比，不复用别的请求命名空间。
-  const contentRequestSeqRef = useRef(0);
-  const contentRequestIdRef = useRef<string | null>(null);
-  // 这一笔请求是在哪一组会话上发的：回包只有 requestId/query，没有会话集合，
-  // 认领时补上，渲染期才能判断结果有没有因为会话增减而过期。
-  const contentRequestSessionKeyRef = useRef("");
-
-  // 关键词清到不足下限时，把上一份回包也丢掉：之后再输入同一个词是一次**新的**
-  // 搜索，界面照旧从「正在搜索」开始（与改动前一致 —— 那时每进一次搜索都会把
-  // 状态改成 searching）。这是用户按键那一刻，写在事件处理器里，不需要也不许在
-  // effect 里 setState。
-  const handleSearchQueryChange = (value: string) => {
-    setSearchQuery(value);
-    if (value.trim().length < CONTENT_SEARCH_MIN_CHARS) {
-      setContentSearchResult(null);
-    }
-  };
-
-  useEffect(() => {
-    // 词不够长或已清空：在途请求一并作废（结果区本身由上面的派生值收掉，场景 8）。
-    if (!contentSearchEnabled) {
-      contentRequestIdRef.current = null;
-      return;
-    }
-    const requestId = String(++contentRequestSeqRef.current);
-    contentRequestIdRef.current = requestId;
-    contentRequestSessionKeyRef.current = contentSessionKey;
-    const timer = setTimeout(() => {
-      onSearchSessionContents(
-        contentQuery,
-        requestId,
-        contentSessionIdsRef.current,
-      );
-    }, CONTENT_SEARCH_DEBOUNCE_MS);
-    return () => clearTimeout(timer);
-  }, [
-    contentSearchEnabled,
-    contentQuery,
-    contentSessionKey,
-    onSearchSessionContents,
-  ]);
-
-  // 回包按 requestId 认领：被作废的请求（改词/清空后迟到的那一次）必须丢掉。
-  useHostMessage((message) => {
-    if (message.command !== "desktopSessionContentMatches") return;
-    if (String(message.requestId) !== contentRequestIdRef.current) return;
-    setContentSearchResult({
-      query: message.query,
-      sessionKey: contentRequestSessionKeyRef.current,
-      matches: message.matches ?? [],
-      truncated: message.truncated === true,
-      // 宿主整次失败时给的是「暂不可用 + 重试」，不能显示成「无内容命中」。
-      failed: message.failed === true,
-    });
-  });
-
-  const retryContentSearch = () => {
-    if (!contentSearchEnabled) return;
-    const requestId = String(++contentRequestSeqRef.current);
-    contentRequestIdRef.current = requestId;
-    contentRequestSessionKeyRef.current = contentSessionKey;
-    // 丢掉上一份回包，结果区立刻回到「正在搜索」（点击是事件处理器，不受那条
-    // 规则约束）；新回包到了再由它决定显示什么。
-    setContentSearchResult(null);
-    onSearchSessionContents(
-      contentQuery,
-      requestId,
-      contentSessionIdsRef.current,
-    );
-  };
-
   const beginRename = (sessionId: string) => {
     const session = sessionTree
       .flatMap((g) => g.sessions)
@@ -584,10 +437,6 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
       window.removeEventListener("resize", sync);
     };
   }, []);
-  // Modifier key label for the side-by-side hints, same platform branch as the
-  // click handlers below (Cmd on macOS / Ctrl elsewhere).
-  const modKeyLabel = isMacPlatform() ? "Cmd" : "Ctrl";
-
   // Loss summary for the open delete dialog. Routing is by requestId (request
   // correlation, DesktopWorkdirSelector precedent): a reply for a superseded or
   // cancelled dialog is dropped instead of describing the wrong session.
@@ -616,10 +465,10 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
     );
   });
 
-  // Tooltip anchors live on the hover-highlight containers themselves (li for
-  // session rows, the button for 新对话), so both hints start at the row's
-  // visual right edge. Per-session ref objects are created lazily and reused
-  // across renders — a fresh object per render would re-attach the refs.
+  // Session-row tooltips anchor on the hover-highlight containers themselves
+  // (the li), so the hint starts at the row's visual right edge. Per-session
+  // ref objects are created lazily and reused across renders — a fresh object
+  // per render would re-attach the refs.
   const sessionAnchorsRef = useRef(new Map<string, RefObject<HTMLLIElement>>());
   const getAnchorRef = (sessionId: string) => {
     let anchor = sessionAnchorsRef.current.get(sessionId);
@@ -629,7 +478,19 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
     }
     return anchor;
   };
-  const newChatAnchorRef = useRef<HTMLButtonElement | null>(null);
+  // Per-row 标题节点的 refs（同款 lazy map）：气泡只在标题真被省略时才弹，
+  // 判据要量这个 span 的 scrollWidth / clientWidth。
+  const sessionTitleRefs = useRef(
+    new Map<string, RefObject<HTMLSpanElement>>(),
+  );
+  const getTitleRef = (sessionId: string) => {
+    let titleRef = sessionTitleRefs.current.get(sessionId);
+    if (!titleRef) {
+      titleRef = { current: null };
+      sessionTitleRefs.current.set(sessionId, titleRef);
+    }
+    return titleRef;
+  };
   // Per-row 更多 trigger refs (same lazy-map pattern as the tooltip anchors).
   const moreBtnAnchorsRef = useRef(
     new Map<string, RefObject<HTMLButtonElement>>(),
@@ -728,23 +589,6 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
     }
   };
 
-  // 「内容命中」行需要会话标题与所属目录，而回包只带 sessionId：从**完整**树上
-  // 取，不能用 `visibleSessionTree`——正文命中的会话往往标题不含关键词，按标题
-  // 过滤后它本来就不在过滤结果里，拿过滤结果查不到自己就没法渲染这一行。
-  // 取不到的（会话刚被删）就不渲染行：点进去也没有会话可进。
-  const contentSessionMeta = useMemo(() => {
-    const map = new Map<string, { title: string; workdir: string }>();
-    for (const group of sessionTree) {
-      for (const session of group.sessions) {
-        map.set(session.sessionId, {
-          title: session.title || "新对话",
-          workdir: group.workdir,
-        });
-      }
-    }
-    return map;
-  }, [sessionTree]);
-
   const renderSession = (
     group: DesktopSessionGroup,
     session: DesktopSessionEntry,
@@ -815,29 +659,32 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
           so the hint starts at the row's right edge (position="right", offset
           8px). The wrapper span only carries the row content + hover events.
           The delete button stays a sibling so hovering it shows its own
-          "删除会话" title instead of the drag hint.
+          "删除会话" title instead of the session name.
+          The hint carries the session name (spec desktop-sessions.md scenario
+          24) — the row fades a long title out, so hovering is how you read it
+          whole. Dragging the row into the chat area still opens it side by
+          side; that just no longer advertises itself here.
+          Only a title that is actually faded out gets a hint (scenario 24):
+          `truncatedRef` measures the title span, so hovering a short row
+          shows nothing at all — same as CC desktop, where the tooltip
+          content is undefined unless the label overflows.
         */}
         <Tooltip
-          text={`可拖拽或 ${modKeyLabel}+点击 并排打开`}
+          text={session.title || "新对话"}
           position="right"
+          // 行本身会把长标题淡出，气泡是读全名的唯一去处 ⇒ 折行显示，
+          // 否则气泡自己也被省略号截断，等于什么都没补（Tooltip 默认单行 nowrap）。
+          multiline
           className="desktop-session-item-tooltip"
           anchorRef={getAnchorRef(session.sessionId)}
+          truncatedRef={getTitleRef(session.sessionId)}
         >
           <button
             type="button"
             className="desktop-session-item-main"
             aria-current={isCurrent || undefined}
             data-session-main=""
-            onClick={(e) => {
-              // Cmd on macOS / Ctrl elsewhere opens the session in a new pane
-              // to the right; a plain click keeps the replace-focused-pane
-              // behavior.
-              if (isMacPlatform() ? e.metaKey : e.ctrlKey) {
-                onOpenPane(group.workdir, session.sessionId);
-              } else {
-                onSelectSession(group.workdir, session.sessionId);
-              }
-            }}
+            onClick={() => onSelectSession(group.workdir, session.sessionId)}
             data-testid={`desktop-session-main-${session.sessionId}`}
           >
             {/*
@@ -845,9 +692,12 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
               to the row's right-end 24px slot (Figma 13656:5470), rendered as a
               sibling after this button.
             */}
-            <span className="desktop-session-title">
+            <FadeLabel
+              className="desktop-session-title"
+              labelRef={getTitleRef(session.sessionId)}
+            >
               {session.title || "新对话"}
-            </span>
+            </FadeLabel>
             {/*
               目录缺失缀标（spec desktop-sessions.md「会话目录缺失后的恢复（换文件夹
               继续）」场景 1）：标题后面的行内缀标，**不是**行右端那个 24px 状态槽——
@@ -992,18 +842,17 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
   // 「收起侧边栏」按钮：有窗口行（macOS 真机 + 原型预览）时随红绿灯坐进窗口行；
   // Windows/Linux 真机仍放品牌行右侧图标组。真机窗口行整行为 drag 区，按钮需
   // 单独 -webkit-app-region: no-drag 才能点击（见 DesktopApp.css）。
+  // 图标按钮不套悬浮气泡（spec desktop-sessions.md 场景 25）：含义交给 aria-label。
   const collapseButton = (
-    <Tooltip text="收起侧边栏" position="bottom">
-      <button
-        type="button"
-        className="desktop-sidebar-more-btn"
-        onClick={() => setSidebarCollapsed(true)}
-        data-testid="desktop-sidebar-collapse"
-        aria-label="收起侧边栏"
-      >
-        <CollapseIcon />
-      </button>
-    </Tooltip>
+    <button
+      type="button"
+      className="desktop-sidebar-more-btn"
+      onClick={() => setSidebarCollapsed(true)}
+      data-testid="desktop-sidebar-collapse"
+      aria-label="收起侧边栏"
+    >
+      <CollapseIcon />
+    </button>
   );
 
   return (
@@ -1045,113 +894,116 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
           {!renderWindowRow && collapseButton}
         </div>
       </div>
-      <SidebarSessionSearch
-        query={searchQuery}
-        onQueryChange={handleSearchQueryChange}
-        filter={sessionFilter}
-        onApplyFilter={setSessionFilter}
-      />
-      <Tooltip
-        text={
-          isMacPlatform()
-            ? "新对话（Cmd+Click 并排打开）"
-            : "新对话（Ctrl+Click 并排打开）"
-        }
-        position="right"
-        className="desktop-sidebar-new-chat-tooltip"
-        anchorRef={newChatAnchorRef}
-      >
+      {/* 导航入口组：这四颗（新对话 / 搜索 / 插件市场 / 创作集）是同一组行，
+          行距由容器的 gap 一处定义（见 host-desktop.css 的 .desktop-sidebar-nav），
+          每颗自己不带纵向 margin —— 不再靠「谁紧挨着谁」的相邻选择器拼间距。 */}
+      <div className="desktop-sidebar-nav">
         <button
-          ref={newChatAnchorRef}
           className="desktop-sidebar-new-chat"
-          onClick={(e) => {
-            // Cmd on macOS / Ctrl elsewhere opens the new session side-by-side
-            // in a fresh pane; a plain click keeps the replace-focused-pane
-            // behavior (same branching as session items above).
-            if (isMacPlatform() ? e.metaKey : e.ctrlKey) {
-              onNewSessionInPane();
-            } else {
-              onNewSession();
-            }
-          }}
+          onClick={onNewSession}
           // 新对话在会话运行（streaming）期间也可用 — 多会话并行，旧会话在后台继续生成（FR-031）。
           // 初始态（尚无已激活 workdir/会话）同样可用：目录由宿主按「最近打开」或空白态自行决定（spec 场景 20）。
+          // 键位的可访问来源挂在这里：行内 kbd 只是视觉（aria-hidden），读屏靠
+          // 这条拿到绑定（对齐 CC 桌面端 —— 它的行内快捷键同样 aria-hidden、
+          // 绑定放在行上）。值按 WAI-ARIA 规范写名字，CC 那边塞的是字形 ⌘N。
+          aria-keyshortcuts={isMacPlatform() ? "Meta+N" : "Control+N"}
           data-testid="desktop-new-session"
         >
           <NewSessionIcon className="" />
           <span>新对话</span>
+          {/* 快捷键照 CC 桌面端的行形态（spec desktop-sessions.md 场景 25）：行内
+              三段、纯文字不带键帽边框、常态透明由行 hover 淡入；不再用悬浮气泡。 */}
+          {/* 视觉层：读屏不听这段（绑定在按钮的 aria-keyshortcuts 上）。 */}
+          <kbd className="desktop-sidebar-shortcut" aria-hidden="true">
+            {isMacPlatform() ? "⌘N" : "Ctrl+N"}
+          </kbd>
         </button>
-      </Tooltip>
-      {onTogglePluginMarket && (
-        // 不套 Tooltip：入口自带可见文字「插件市场」，悬浮气泡只是重复同一句话。
+        {/* 搜索入口（spec desktop/desktop-search-palette.md 故事 3 场景 9）：与
+            「新对话」同一形态 —— 悬停时行右端才浮出快捷键。 */}
         <button
-          className={`desktop-sidebar-new-chat${pluginMarketActive ? " is-active" : ""}`}
-          onClick={onTogglePluginMarket}
-          data-testid="desktop-plugin-market"
-          aria-label="插件市场"
-          aria-pressed={pluginMarketActive}
+          className="desktop-sidebar-new-chat"
+          onClick={onOpenSearch}
+          // 键位的可访问来源挂在这里：行内 kbd 只是视觉（aria-hidden），读屏靠
+          // 这条拿到绑定（对齐 CC 桌面端 —— 它的行内快捷键同样 aria-hidden、
+          // 绑定放在行上）。值按 WAI-ARIA 规范写名字，CC 那边塞的是字形 ⌘N。
+          aria-keyshortcuts={isMacPlatform() ? "Meta+K" : "Control+K"}
+          data-testid="desktop-sidebar-search"
         >
-          <SettingsPluginsIcon className="" />
-          <span>插件市场</span>
+          <SearchIcon className="" />
+          <span>搜索</span>
+          {/* 视觉层：读屏不听这段（绑定在按钮的 aria-keyshortcuts 上）。 */}
+          <kbd className="desktop-sidebar-shortcut" aria-hidden="true">
+            {isMacPlatform() ? "⌘K" : "Ctrl+K"}
+          </kbd>
         </button>
-      )}
-      {onToggleScheduledTasks && (
-        <button
-          className={
-            "desktop-sidebar-new-chat" +
-            (scheduledTasksActive ? " is-active" : "")
-          }
-          onClick={onToggleScheduledTasks}
-          data-testid="desktop-scheduled-tasks"
-          aria-label={
-            scheduledTasksBadge
-              ? "定时任务（" +
-                SCHEDULED_TASKS_BADGE_LABEL[scheduledTasksBadge] +
-                "）"
-              : "定时任务"
-          }
-          aria-pressed={scheduledTasksActive}
-        >
-          <ClockIcon className="" />
-          <span>定时任务</span>
-          {scheduledTasksBadge ? (
-            <span
-              className={
-                "desktop-scheduled-tasks-badge is-" + scheduledTasksBadge
-              }
-              aria-hidden="true"
-              data-testid={
-                "desktop-scheduled-tasks-badge-" + scheduledTasksBadge
-              }
-            >
-              {scheduledTasksBadge === "running" ? (
-                <LoadingRingIcon />
-              ) : (
-                <StatusDotIcon
-                  color={
-                    scheduledTasksBadge === "needsInput"
-                      ? "#E6A23C"
-                      : "var(--vscode-errorForeground, #c83c3c)"
-                  }
-                  label=""
-                />
-              )}
-            </span>
-          ) : null}
-        </button>
-      )}
-      {onToggleArtifacts && artifactsEntryVisible && (
-        <button
-          className={`desktop-sidebar-new-chat${artifactsActive ? " is-active" : ""}`}
-          onClick={onToggleArtifacts}
-          data-testid="desktop-artifacts"
-          aria-label="创作集"
-          aria-pressed={artifactsActive}
-        >
-          <ArtifactsIcon className="" />
-          <span>创作集</span>
-        </button>
-      )}
+        {onTogglePluginMarket && (
+          // 不套 Tooltip：入口自带可见文字「插件市场」，悬浮气泡只是重复同一句话。
+          <button
+            className={`desktop-sidebar-new-chat${pluginMarketActive ? " is-active" : ""}`}
+            onClick={onTogglePluginMarket}
+            data-testid="desktop-plugin-market"
+            aria-label="插件市场"
+            aria-pressed={pluginMarketActive}
+          >
+            <SettingsPluginsIcon className="" />
+            <span>插件市场</span>
+          </button>
+        )}
+        {onToggleScheduledTasks && (
+          <button
+            className={`desktop-sidebar-new-chat${scheduledTasksActive ? " is-active" : ""}`}
+            onClick={onToggleScheduledTasks}
+            data-testid="desktop-scheduled-tasks"
+            aria-label={
+              scheduledTasksBadge
+                ? "定时任务（" +
+                  SCHEDULED_TASKS_BADGE_LABEL[scheduledTasksBadge] +
+                  "）"
+                : "定时任务"
+            }
+            aria-pressed={scheduledTasksActive}
+          >
+            <ClockIcon className="" />
+            <span>定时任务</span>
+            {scheduledTasksBadge ? (
+              <span
+                className={
+                  "desktop-scheduled-tasks-badge is-" + scheduledTasksBadge
+                }
+                aria-hidden="true"
+                data-testid={
+                  "desktop-scheduled-tasks-badge-" + scheduledTasksBadge
+                }
+              >
+                {scheduledTasksBadge === "running" ? (
+                  <LoadingRingIcon />
+                ) : (
+                  <StatusDotIcon
+                    color={
+                      scheduledTasksBadge === "needsInput"
+                        ? "#E6A23C"
+                        : "var(--vscode-errorForeground, #c83c3c)"
+                    }
+                    label=""
+                  />
+                )}
+              </span>
+            ) : null}
+          </button>
+        )}
+        {onToggleArtifacts && artifactsEntryVisible && (
+          <button
+            className={`desktop-sidebar-new-chat${artifactsActive ? " is-active" : ""}`}
+            onClick={onToggleArtifacts}
+            data-testid="desktop-artifacts"
+            aria-label="创作集"
+            aria-pressed={artifactsActive}
+          >
+            <ArtifactsIcon className="" />
+            <span>创作集</span>
+          </button>
+        )}
+      </div>
       {/* 1111 评论：会话列表真能滚时，在模块顶边画一条通栏分割线（判据见上面
           sessionListScrollable 的注释）。线放在滚动容器之外，滚动内容被容器裁在
           它下方，所以线不会被滚动的行盖住；通栏靠 margin 抵消侧栏的左右内衬。 */}
@@ -1164,57 +1016,96 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
         className={`desktop-session-tree${sessionListScrollable ? " is-scrollable" : ""}`}
         data-testid="desktop-session-tree"
       >
-        {/* 标题段为空且正文也确认没有命中时才说「未找到」：正文命中的会话不在
-            树里（它们是平铺在下方「内容命中」区），此时给这句就是自相矛盾
-            （spec desktop-sessions.md「侧栏会话内容搜索」场景 3）。 */}
-        {visibleSessionTree.length === 0 &&
-          sessionListFiltered &&
-          (contentSearch?.matches.length ?? 0) === 0 && (
-            <div
-              className="desktop-session-no-match"
-              data-testid="desktop-session-no-match"
-            >
-              未找到匹配的对话
-            </div>
-          )}
-        {visibleSessionTree.map((group) => {
+        {sessionTree.map((group) => {
           const expanded = isExpanded(group);
+          // 分组目录已被宿主判定「目录缺失」⇒ 行尾那颗新建按钮点下去只会失败
+          // （spec 场景 5）。取宿主下发的组级字段：它按 group.workdir 判，且不受
+          // 侧栏搜索/筛选影响（此前按「过滤后组内会话」推断，搜到一条目录缺失的
+          // 会话就会把入口整颗隐藏）。
+          const groupFolderMissing = group.folderMissing === true;
           return (
             <div
               key={groupKey(group)}
               className="desktop-session-group"
               data-testid={`desktop-session-group-${groupKey(group)}`}
             >
-              <button
-                type="button"
-                className="desktop-session-group-header"
-                onClick={() => toggleGroup(group)}
-                aria-expanded={expanded}
-                aria-label={`${expanded ? "收起分组" : "展开分组"} ${dirName(group.workdir)}`}
-                title={group.workdir}
+              {/* 组头是一行两件控件（折叠标题 + 行尾「新建对话」）。HTML 不允许
+                  button 套 button，所以外层 titlebar 只承担行盒几何与 hover
+                  底色，里层仍是原来那颗折叠按钮——aria-expanded 留在它身上，
+                  host-desktop.css 的分组间距判据也读它。 */}
+              <div
+                className="desktop-session-group-titlebar"
+                onClick={(event) => {
+                  // 行的左右内衬与两件控件之间那 4px gap 属于 titlebar 自己：
+                  // 旧实现里它们都在折叠按钮的内部，点哪都能折叠。这里只接住
+                  // 「直接落在容器上」的点击（落在两颗按钮上的由按钮自己处理，
+                  // 冒泡上来时 target 不是 currentTarget）。
+                  if (event.target === event.currentTarget) toggleGroup(group);
+                }}
               >
-                {/* 1029 评论：「在项目名称前面添加个文件夹图标，展开收起跟随变化，
-                    后面的三角仅仅鼠标 hover 时显示，下方对话标题也做相应的缩进」。
-                    图标用设计源矢量 FolderIcon（与工作目录下拉同一颗）；展开/收起
-                    靠文件夹开合表达，chevron 交给 CSS 只在 hover / 键盘聚焦时淡入，
-                    状态仍由本按钮的 aria-expanded 暴露给读屏。 */}
-                <FolderIcon
-                  expanded={expanded}
-                  className="desktop-session-group-folder"
-                />
-                <span className="desktop-session-group-name">
-                  {dirName(group.workdir)}
-                </span>
-                <GroupChevron expanded={expanded} />
-                {group.host !== "local" && (
-                  <span
-                    className="desktop-session-group-host"
-                    title={group.hostLabel ?? group.host}
+                <button
+                  type="button"
+                  className="desktop-session-group-header"
+                  onClick={() => toggleGroup(group)}
+                  aria-expanded={expanded}
+                  aria-label={`${expanded ? "收起分组" : "展开分组"} ${dirName(group.workdir)}`}
+                  title={group.workdir}
+                >
+                  {/* 2026-12-14 按用户「对齐 CC」的要求去掉了项目名前的文件夹图标：
+                      CC 的组头只有一段文字（hover 才出 caret），没有类别图标。展开/
+                      收起改由本按钮的 aria-expanded 暴露给读屏，视觉上靠 hover / 键盘
+                      聚焦时淡入的 chevron（1029 评论原话里的「加个文件夹图标」随本轮
+                      移除，「展开收起跟随变化」由 chevron 的朝向接住）。 */}
+                  {/* 「目录名 · 主机名」同属一段文字：放不下时整段在末尾淡出，
+                      不画省略号（对齐 CC 组头，见 GroupFadeLabel）。终端图标与
+                      chevron 是图形、不参与淡出，留在这一段之外。 */}
+                  <FadeLabel className="desktop-session-group-label">
+                    <span className="desktop-session-group-name">
+                      {dirName(group.workdir)}
+                    </span>
+                    {group.host !== "local" && (
+                      <span
+                        className="desktop-session-group-host"
+                        title={group.hostLabel ?? group.host}
+                      >
+                        {/* 分隔符跟着名字走（对齐 CC 的 "SSH · {host}"：整段文字里
+                            一个中点、两侧各一个空格），不占 flex gap：点与主机名同属
+                            一段文字，一起收缩。前导的空格必须用 \u00a0 —— 普通空格
+                            在 flex item 行首会被折叠掉，右侧就只剩一半间距。 */}
+                        {"\u00a0· "}
+                        {group.hostLabel ?? group.host}
+                      </span>
+                    )}
+                  </FadeLabel>
+                  {group.host !== "local" && (
+                    <PanelKindIcon
+                      kind="terminal"
+                      size={14}
+                      className="desktop-session-group-host-icon"
+                    />
+                  )}
+                  <GroupChevron expanded={expanded} />
+                </button>
+                {/* 行尾「新建对话」（spec desktop-sessions.md「侧栏分组标题上直接
+                    新建对话」场景 1/2）：以本分组的主机 + 目录在当前分屏开新会话，
+                    不必先点开该目录下的会话。悬停前不可见但占住位置（零回流）；
+                    这颗按钮留在 Tab 序列里——它没有别的键盘通路（会话行的删除
+                    按钮才只在方向键内到达）。分组已被宿主判定「目录缺失」时不
+                    渲染：点下去只会在建会话时失败（场景 5）。 */}
+                {onNewSessionInWorkdir && !groupFolderMissing && (
+                  <button
+                    type="button"
+                    className="desktop-sidebar-more-btn desktop-session-group-new"
+                    onClick={() =>
+                      onNewSessionInWorkdir(group.workdir, group.host)
+                    }
+                    aria-label={`在 ${dirName(group.workdir)} 新建对话`}
+                    data-testid={`desktop-session-group-new-${groupKey(group)}`}
                   >
-                    {group.hostLabel ?? group.host}
-                  </span>
+                    <PlusAddIcon className="" />
+                  </button>
                 )}
-              </button>
+              </div>
               {expanded &&
                 (group.sessions.length === 0 ? (
                   <div className="desktop-session-empty">无会话</div>
@@ -1228,99 +1119,6 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
             </div>
           );
         })}
-        {contentSearch && (
-          <div
-            className="desktop-content-hits"
-            data-testid="desktop-content-hits"
-          >
-            <div className="desktop-content-hits-title">内容命中</div>
-            {contentSearch.searching ? (
-              <div
-                className="desktop-content-hits-status"
-                data-testid="desktop-content-hits-searching"
-              >
-                正在搜索会话内容…
-              </div>
-            ) : contentSearch.failed ? (
-              <div
-                className="desktop-content-hits-status"
-                data-testid="desktop-content-hits-error"
-              >
-                <span>内容搜索暂不可用</span>
-                <button
-                  type="button"
-                  className="desktop-content-hits-retry"
-                  data-testid="desktop-content-hits-retry"
-                  onClick={retryContentSearch}
-                >
-                  重试
-                </button>
-              </div>
-            ) : contentSearch.matches.length === 0 ? (
-              <div
-                className="desktop-content-hits-status"
-                data-testid="desktop-content-hits-empty"
-              >
-                无内容命中
-              </div>
-            ) : (
-              <>
-                <ul className="desktop-content-hits-list">
-                  {contentSearch.matches.map((match) => {
-                    const meta = contentSessionMeta.get(match.sessionId);
-                    if (!meta) return null;
-                    return (
-                      <li
-                        key={match.sessionId}
-                        className="desktop-content-hit"
-                        data-testid={`desktop-content-hit-${match.sessionId}`}
-                      >
-                        <div className="desktop-content-hit-head">
-                          <span className="desktop-content-hit-name">
-                            {meta.title}
-                          </span>
-                          <span className="desktop-content-hit-dir">
-                            {dirName(meta.workdir)}
-                          </span>
-                        </div>
-                        <ul className="desktop-content-hit-snippets">
-                          {match.snippets.map((snippet) => (
-                            <li key={snippet.hitIndex}>
-                              <button
-                                type="button"
-                                className="desktop-content-hit-snippet"
-                                data-testid={`desktop-content-hit-${match.sessionId}-${snippet.hitIndex}`}
-                                title="跳到这条消息"
-                                onClick={() =>
-                                  openSessionFindHit(
-                                    meta.workdir,
-                                    match.sessionId,
-                                    contentQuery,
-                                    snippet.hitIndex,
-                                  )
-                                }
-                              >
-                                {highlightSnippet(snippet)}
-                              </button>
-                            </li>
-                          ))}
-                        </ul>
-                      </li>
-                    );
-                  })}
-                </ul>
-                {contentSearch.truncated && (
-                  <div
-                    className="desktop-content-hits-status"
-                    data-testid="desktop-content-hits-truncated"
-                  >
-                    结果过多，仅显示前 {contentSearch.matches.length} 条会话
-                  </div>
-                )}
-              </>
-            )}
-          </div>
-        )}
       </div>
       {account !== undefined && account !== null && (
         <AccountCard

@@ -3,7 +3,7 @@ import { environmentCardPaths } from "../../src/utils/sessionRailData";
 
 /**
  * 环境卡「文件夹」/「工作树」两行的取目录口径（spec
- * desktop/desktop-session-rail.md 场景 35/36）。
+ * desktop/desktop-session-rail.md 场景 39/40）。
  *
  * 关键是「起点目录」不只是会话目录：勾 worktree 新建 / 恢复的会话，CLI 起手就在
  * 工作树里（会话目录 == 工作根），主仓只有宿主随 pane 下发的 `repoRoot` 认得出。

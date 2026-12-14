@@ -584,13 +584,23 @@ describe("ensureRemoteCliUpToDate", () => {
 });
 
 describe("killRemoteDaemon", () => {
-  it("pkills the daemon by its socket with the anti-self-match bracket trick", async () => {
+  it("pkills the desktop's own daemon by its socket, with the anti-self-match bracket trick", async () => {
     stubExec([LOGIN_SHELL, { stdout: "" }]);
-    await killRemoteDaemon("prod", "/home/user/.wave/daemon.sock");
+    await killRemoteDaemon("prod", "/home/user/.wave/daemon-desktop.sock");
     const args = h.execFile.mock.calls[1][1] as string[];
     expect(args[args.length - 1]).toBe(
-      `/bin/bash -lic ${shellQuote("pkill -f '[w]ave.*--daemon.*/home/user/.wave/daemon.sock' || true")}`,
+      `/bin/bash -lic ${shellQuote("pkill -f '[w]ave.*--daemon.*/home/user/.wave/daemon-desktop.sock' || true")}`,
     );
+  });
+
+  it("never widens the pattern to the CLI's default socket or to bare wave processes", async () => {
+    stubExec([LOGIN_SHELL, { stdout: "" }]);
+    await killRemoteDaemon("prod", "/home/user/.wave/daemon-desktop.sock");
+    const command = (h.execFile.mock.calls[1][1] as string[]).at(-1) as string;
+    // An npm-installed CLI (or a user-run `wave daemon`) owns that address; the
+    // desktop's restart must not reach it (spec「远端 daemon 与 CLI 默认 socket 隔离」).
+    expect(command).not.toContain(".wave/daemon.sock");
+    expect(command).toContain("--daemon");
   });
 });
 
@@ -612,7 +622,7 @@ describe("ensureRemoteDaemon", () => {
       { stdout: "" }, // daemon socket probe — alive
     ]);
     await expect(ensureRemoteDaemon("prod", SOURCE)).resolves.toBe(
-      "/home/user/.wave/daemon.sock",
+      "/home/user/.wave/daemon-desktop.sock",
     );
     expect(h.spawn).not.toHaveBeenCalled();
     const commands = h.execFile.mock.calls.map(
@@ -635,7 +645,7 @@ describe("ensureRemoteDaemon", () => {
       { stdout: "" }, // start poll — alive
     ]);
     await expect(ensureRemoteDaemon("prod", SOURCE)).resolves.toBe(
-      "/home/user/.wave/daemon.sock",
+      "/home/user/.wave/daemon-desktop.sock",
     );
     expect(h.spawn).toHaveBeenCalledTimes(1); // the CLI push
     const commands = h.execFile.mock.calls.map(
@@ -662,7 +672,7 @@ describe("ensureRemoteDaemon", () => {
       { stdout: "" }, // start poll — alive
     ]);
     await expect(ensureRemoteDaemon("prod", SOURCE)).resolves.toBe(
-      "/home/user/.wave/daemon.sock",
+      "/home/user/.wave/daemon-desktop.sock",
     );
     expect(h.spawn).toHaveBeenCalledTimes(1);
     const cmd = pushCommand();
@@ -685,7 +695,7 @@ describe("ensureRemoteDaemon", () => {
       { stdout: "" }, // start poll — alive
     ]);
     await expect(ensureRemoteDaemon("prod", SOURCE)).resolves.toBe(
-      "/home/user/.wave/daemon.sock",
+      "/home/user/.wave/daemon-desktop.sock",
     );
     // Two pushes: the runtime tarball, then the CLI bundle.
     expect(h.spawn).toHaveBeenCalledTimes(2);
@@ -703,7 +713,7 @@ describe("ensureRemoteDaemon", () => {
       { stdout: "" }, // old daemon still alive → reuse
     ]);
     await expect(ensureRemoteDaemon("prod", SOURCE, notice)).resolves.toBe(
-      "/home/user/.wave/daemon.sock",
+      "/home/user/.wave/daemon-desktop.sock",
     );
     expect(h.spawn).toHaveBeenCalledTimes(1);
     expect(notice).toHaveBeenCalledWith(expect.stringContaining("同步失败"));

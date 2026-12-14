@@ -47,6 +47,7 @@ async function injectFailedAndOkTools(page: Page) {
     isStreaming: false,
     sessions: [],
     permissionMode: "default",
+    viewMode: "verbose",
   });
 
   const failedTool = {

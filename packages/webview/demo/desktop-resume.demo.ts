@@ -1,4 +1,4 @@
-import { test, expect } from "../e2e/utils/desktopTestHarness.js";
+import { test } from "../e2e/utils/desktopTestHarness.js";
 import { seedSidebarSessions } from "./sidebarSeed.js";
 import { MessageInjector } from "../e2e/utils/messageInjector.js";
 import { MockDataGenerator } from "../e2e/fixtures/mockData.js";
@@ -122,9 +122,6 @@ test.describe("Desktop /resume screenshots", () => {
     await webviewPage.waitForSelector('[data-testid="resume-session-popup"]');
     // Rows keep the host's own project path, so same-titled sessions from
     // different projects stay distinguishable.
-    await expect(
-      webviewPage.getByTestId("session-list-item-s-rs-3"),
-    ).toContainText(DIR_B);
     await screenshotWebp(
       webviewPage,
       "../../docs/public/screenshots/desktop-resume-sessions.webp",

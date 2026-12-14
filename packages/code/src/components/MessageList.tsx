@@ -7,6 +7,7 @@ import { MessageBlockItem } from "./MessageBlockItem.js";
 import { GlimmerText } from "./GlimmerText.js";
 import { Markdown } from "./Markdown.js";
 import type { FocusProjection, FocusRow } from "../utils/focusProjection.js";
+import { useMinDwellText } from "../hooks/useMinDwellText.js";
 
 const MAX_MESSAGES_COLLAPSED = 30;
 const MAX_MESSAGES_EXPANDED = 10;
@@ -43,8 +44,8 @@ export interface MessageListProps {
  * The thinking fallback is a noun ("Thought process", the webview's
  * 「思考过程」), not the participle "Thinking": this line is printed when the
  * segment has *settled*, so present tense reads as if the model were still
- * reasoning. The participle belongs to the live line only (the focus view's
- * `Running Bash…` / `Thinking` row below).
+ * reasoning. The call name belongs to the live line only (the focus view's
+ * `Bash` / `Thinking` row below).
  */
 const foldLabel = (row: FocusRow & { kind: "fold" }): string => {
   const base =
@@ -110,6 +111,13 @@ export const MessageList = React.memo(
     // re-layout at the wider width — leaving a block of blank rows between
     // the last message and the input box on session restore.
     const { columns } = useTerminalSize();
+    // 回落到兜底那句要挂满最低时长：这一段刚打印完，用户不该看到这条文案闪一下
+    // （spec ui/focus-view.md 场景 5）。判据用 projection 的结构（这一段里有没有
+    // 已经开始执行的工具），不比渲染出来的字符串。
+    const liveActivity = useMinDwellText(
+      focusProjection?.live.activity,
+      focusProjection?.live.lastTool === undefined,
+    );
 
     const welcomeMessage = (
       <Box flexDirection="column" paddingTop={1}>
@@ -348,12 +356,13 @@ export const MessageList = React.memo(
           )
         )}
 
-        {/* Focus view's whole dynamic zone: the one line saying what this round
-            is doing (`Running Bash…` / `Thinking`). It changes with every tool
-            call, so it must stay out of `<Static>` — printing it as history
-            would freeze the first label on screen forever. No `✻` here: that
-            belongs to `LoadingIndicator`'s row below, which keeps the token
-            count and the abort hint still.
+        {/* Focus view's whole dynamic zone: the one line saying what this
+            segment is about (`Bash` / `Thinking` — the last call that started
+            executing in it, kept after the call is done). It changes with every
+            tool call, so it must stay out of `<Static>` — printing it as
+            history would freeze the first label on screen forever. No `✻`
+            here: that belongs to `LoadingIndicator`'s row below, which keeps
+            the token count and the abort hint still.
             The `● ` lead is the settled row's own marker (`● 1 tool call`, see
             the "fold" case above) and the tool blocks' own mark: same glyph,
             same two columns, so the line does not jump sideways when it settles.
@@ -365,14 +374,14 @@ export const MessageList = React.memo(
             live line animates — the settled summary row is history and cannot
             be repainted, and the webview's folded card header follows the same
             rule (its sweep renders only while `.focus-fold.is-live`). */}
-        {focusProjection?.live.activity && (
+        {liveActivity && (
           <Box paddingTop={1}>
             <Text color="gray">{"● "}</Text>
             {/* 扫光只挂在这条进行态文案上（spec ui/focus-view.md 场景 11）：行首
                 那个 `● ` 不参与，结算后的摘要行根本不渲染这个组件 —— 它已经进
                 历史（`<Static>`），历史不能就地重绘。 */}
             <GlimmerText
-              text={focusProjection.live.activity}
+              text={liveActivity}
               reducedMotion={prefersReducedMotion}
             />
           </Box>

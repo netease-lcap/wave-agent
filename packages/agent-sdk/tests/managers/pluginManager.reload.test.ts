@@ -225,7 +225,7 @@ describe("PluginManager in-place reload", () => {
 
       expect(
         mockPermissionManager.removeInstanceAllowedRule,
-      ).toHaveBeenCalledWith("Bash(node *spec-count.js*)");
+      ).toHaveBeenCalledWith("Bash(node *spec-count.mjs*)");
     });
 
     it("is a no-op for a plugin that is not loaded", async () => {

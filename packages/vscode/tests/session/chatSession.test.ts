@@ -151,6 +151,46 @@ describe("ChatSession · 配置不经 CLI 参数覆盖层下发", () => {
 });
 
 /**
+ * 插件端只有一条会话槽位（换会话 = 同一个 agent 换绑 sessionId），所以生成期间点
+ * Fork 时只能走 `"interrupt"` 档：先中断当前这一轮再派生（spec
+ * ui/message-actions.md 故事 3 场景 8）。桌面端 / daemon 能同时持有两条会话，
+ * 那边走的是 `"detach"`，不由这条路径。
+ */
+describe("ChatSession · Fork 在单槽位宿主上先中断再切", () => {
+  it("branchSession 把切点与 interrupt 档一起发给 CLI", async () => {
+    const client = fakeClient();
+    client.request.mockImplementation(async (method: string) => {
+      if (method === "initialize") {
+        return {
+          sessionId: "sess-1",
+          currentWorkdir: "/test-workspace",
+          permissionMode: "default",
+          latestTotalTokens: 0,
+        };
+      }
+      if (method === "branchSession") {
+        return { sessionId: "forked-9", title: "Forked" };
+      }
+      return {};
+    });
+    const session = new ChatSession("sidebar", undefined, callbacks());
+
+    await session.initialize(
+      undefined,
+      client as unknown as StdioClient,
+      fakeRouter() as unknown as NotificationRouter,
+    );
+    const created = await session.branchSession("a2");
+
+    expect(created).toEqual({ sessionId: "forked-9", title: "Forked" });
+    expect(paramsFor(client.request, "branchSession")).toEqual({
+      upToMessageId: "a2",
+      mode: "interrupt",
+    });
+  });
+});
+
+/**
  * 用户上报：新对话里把权限档位切成「跳过权限确认」，发第一条消息仍然按「修改前
  * 询问」执行。新对话的会话是异步建起来的（`initialize` 要等 `wave --stdio` 起来
  * 和版本检查），这期间输入框已经能用 —— `setPermissionMode` 那时没有会话可写，

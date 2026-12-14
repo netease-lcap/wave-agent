@@ -1,4 +1,5 @@
 import type { ContextBreakdown, ContextCategory } from "wave-agent-sdk";
+import { formatTokens } from "./formatTokens.js";
 
 /**
  * 把 `/context` 的数据渲染成一条落进对话流的纯文本报告（spec
@@ -24,11 +25,6 @@ const GRID_CHARS = {
  */
 const GRID_WIDTH = 10;
 const GRID_ROWS = 10;
-
-/** 千分位，不引依赖（报告里到处都是 token 数）。 */
-function formatTokens(tokens: number): string {
-  return tokens.toLocaleString("en-US");
-}
 
 function percentOfWindow(tokens: number, window: number): string {
   if (window <= 0) return "—";

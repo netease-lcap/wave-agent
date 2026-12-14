@@ -1,11 +1,20 @@
 import type { ToolPlugin, ToolResult, ToolContext } from "./types.js";
-import { EXPLORE_SUBAGENT_TYPE } from "../constants/subagents.js";
+import {
+  EXPLORE_SUBAGENT_TYPE,
+  FORK_SUBAGENT_TYPE,
+} from "../constants/subagents.js";
+import {
+  createForkSubagentConfiguration,
+  forkWorktreeNotice,
+  FORK_SUBTASK_MAX_TURNS,
+} from "../builtin/forkSubagent.js";
 import {
   AGENT_TOOL_NAME,
   BASH_TOOL_NAME,
   READ_TOOL_NAME,
 } from "../constants/tools.js";
 import type { SubagentInstance } from "../managers/subagentManager.js";
+import type { SubagentConfiguration } from "../utils/subagentParser.js";
 import {
   renderAgentCompletedText,
   renderAgentResultData,
@@ -109,7 +118,7 @@ export const agentTool: ToolPlugin = {
           run_in_background: {
             type: "boolean",
             description:
-              "Set to true to run this command in the background. Use Read to read the output later.",
+              "Agents run in the background by default and you are notified when one completes. Set to false only when your very next action depends on this agent's result and nothing else could usefully happen while it runs.",
           },
           isolation: {
             type: "string",
@@ -132,7 +141,7 @@ You must specify a subagent_type from that list, choosing the one whose descript
 
 - For broad codebase exploration that is not a needle query for a specific file, class, or function, use the ${AGENT_TOOL_NAME} tool with subagent_type=${EXPLORE_SUBAGENT_TYPE} instead of running search commands directly.
 - Prefer this tool over direct search commands for open-ended exploration that would fill your context with raw output.
-- Use \`run_in_background\` for work you can do in parallel; you are notified when it completes — do not sleep, poll, or guess at what it found.
+- Agents run in the background by default; you are notified when one completes — do not sleep, poll, or guess at what it found. Pass \`run_in_background: false\` only when your very next action depends on the result.
 - Use \`isolation: "worktree"\` when several agents will edit files in parallel: each agent then runs in its own temporary git worktree and reports that worktree's path, branch and change counts instead of touching the parent working directory.
 - Avoid duplicating work a subagent is already doing.`;
   },
@@ -148,9 +157,9 @@ When using the Agent tool, you must specify a subagent_type parameter to select 
 - When doing file search, prefer to use the ${AGENT_TOOL_NAME} tool in order to reduce context usage.
 - You should proactively use the ${AGENT_TOOL_NAME} tool with specialized agents when the task at hand matches the agent's description.
 - VERY IMPORTANT: When exploring the codebase to gather context or to answer a question that is not a needle query for a specific file/class/function, it is CRITICAL that you use the ${AGENT_TOOL_NAME} tool with subagent_type=${EXPLORE_SUBAGENT_TYPE} instead of running search commands directly.
-- You can optionally run agents in the background using the run_in_background parameter. When an agent runs in the background, you will be automatically notified when it completes — do NOT sleep, poll, or proactively check on its progress. Continue with other work or respond to the user instead.
+- Agents run in the background by default. When an agent runs in the background, you will be automatically notified when it completes — do NOT sleep, poll, or proactively check on its progress. Continue with other work or respond to the user instead.
 - **Parallel edits**: pass \`isolation: "worktree"\` to run an agent in its own temporary git worktree. Use it when several agents will edit files in parallel (or when an agent's build/edit work must not touch the current checkout). A worktree with changes is kept after the agent finishes and its path, branch and change counts are reported in the result — nothing is applied to the parent working directory automatically.
-- **Foreground vs background**: Use foreground (default) when you need the agent's results before you can proceed — e.g., research agents whose findings inform your next steps. Use background when you have genuinely independent work to do in parallel.
+- **Foreground vs background**: Pass \`run_in_background: false\` only when your very next action depends on the agent's result and nothing else could usefully happen while it runs — e.g., a research agent whose finding gates the edit you are about to make. Otherwise let it run in the background (the default) — this includes fire-and-forget work, independent investigations, and anything where the user might hand you something else in the meantime. Wanting the result "next" is not enough on its own.
 - **Don't peek.** The tool result includes an output file path — do not Read or tail it unless the user explicitly asks for a progress check. You get a completion notification; trust it. Reading the transcript mid-flight pulls the agent's tool noise into your context, which defeats the point of backgrounding.
 - **Don't race.** After launching, you know nothing about what the agent found. Never fabricate or predict agent results in any format — not as prose, summary, or structured output. The notification arrives as a user-role message in a later turn; it is never something you write yourself. If the user asks a follow-up before the notification lands, tell them the agent is still running — give status, not a guess.`;
   },
@@ -173,7 +182,12 @@ When using the Agent tool, you must specify a subagent_type parameter to select 
     const description = args.description as string;
     const prompt = args.prompt as string;
     const subagent_type = args.subagent_type as string;
-    const run_in_background = args.run_in_background as boolean;
+    // 默认后台（spec multi-agent/subagent「子代理前后台默认值」）：只有显式传
+    // false 才在前台同步跑。子代理（context.agentId 有值）派下层时一律同步——
+    // 后台完成通知要回到它的父会话，而父会话可能在通知到达前就结束了。
+    const run_in_background: boolean = context.agentId
+      ? false
+      : args.run_in_background !== false;
     const isolationArg = args.isolation;
 
     if (!description || typeof description !== "string") {
@@ -212,6 +226,44 @@ When using the Agent tool, you must specify a subagent_type parameter to select 
       };
     }
 
+    // 一个 fork 就是「本会话的延续」（spec multi-agent/fork-subagent-tool）。
+    // 它继承的是父会话的上下文，所以必须真的有一轮对话可继承：只有 notice、
+    // 或刚开的新会话都算没有。与 /subtask 同一条判据（subtask-command.md 场景 6）。
+    const isFork = subagent_type === FORK_SUBAGENT_TYPE;
+    if (isFork) {
+      const hasConversation =
+        context.messageManager
+          ?.getMessages()
+          .some(
+            (message) =>
+              message.isMeta !== true &&
+              message.blocks.some((block) => block.type !== "notice"),
+          ) ?? false;
+      if (!hasConversation) {
+        return {
+          success: false,
+          content: "",
+          error:
+            "Cannot start a fork before the first conversation turn: a fork inherits this conversation, and there is nothing to inherit yet.",
+          shortResult: "Fork needs a conversation",
+        };
+      }
+    }
+
+    // fork 里不许再要 fork（`ForkChild` 那个容器槽就是身份）：递归的代价是
+    // 指数级的上下文拷贝，所以拒绝发生在调用时，而不是把 Agent 工具从清单里
+    // 拿掉。只挡 fork —— 派具名子代理不在禁止范围内，CC 同样只在这一支拒绝
+    // （`subagent_recursive_fork`），嵌套深度那条闸门照常约束。
+    if (isFork && context.forkChild) {
+      return {
+        success: false,
+        content: "",
+        error:
+          "Fork is not available inside a forked worker. Complete your task directly using your tools.",
+        shortResult: "Fork cannot fork",
+      };
+    }
+
     // 「mod 派的子代理不再派（深度 1），防递归」（spec「派子代理」）：插件自己
     // 起了个子代理，那个子代理就不能再往下起，否则一个 mod 能指数级地开进程。
     if ((context.modAgentDepth ?? 0) > 0) {
@@ -225,13 +277,25 @@ When using the Agent tool, you must specify a subagent_type parameter to select 
     }
 
     try {
-      // Subagent selection logic with explicit name matching only
-      const configuration = await subagentManager.findSubagent(subagent_type);
+      // Subagent selection logic with explicit name matching only. `fork` is the
+      // one reserved name: it is not a definition anything can resolve — the
+      // tool synthesizes it here, ahead of every lookup, so a same-named file on
+      // disk can never take its meaning (spec multi-agent/fork-subagent-tool).
+      const configuration: SubagentConfiguration | null = isFork
+        ? createForkSubagentConfiguration()
+        : await subagentManager.findSubagent(subagent_type);
 
       if (!configuration) {
         // Error handling for nonexistent subagents with available subagents listing
         const allConfigs = subagentManager.getConfigurations();
-        const availableNames = allConfigs.map((c) => c.name).join(", ");
+        // `fork` is dispatchable without being a configuration anything can
+        // list, so name it here: every available value has to be in this line,
+        // or the model's two sources of truth disagree. Inside a fork it is not
+        // available, and there it is deliberately absent.
+        const availableNames = [
+          ...(context.forkChild ? [] : [FORK_SUBAGENT_TYPE]),
+          ...allConfigs.map((c) => c.name),
+        ].join(", ");
 
         return {
           success: false,
@@ -253,7 +317,7 @@ When using the Agent tool, you must specify a subagent_type parameter to select 
       // at both moments. A plugin's `{ isOffered: false }` refuses here without
       // waiting for `agent.spawn`, which then decides this one call.
       const modManager = context.modManager;
-      if (modManager) {
+      if (modManager && !isFork) {
         const isOffered = await modManager.dispatchAgentOffer(
           {
             agent: configuration.name,
@@ -310,8 +374,12 @@ When using the Agent tool, you must specify a subagent_type parameter to select 
               typeof rewritten.description === "string"
                 ? rewritten.description
                 : description;
-            const finalModel =
-              typeof rewritten.model === "string" && rewritten.model
+            // A fork runs on the session's own model: a model override is
+            // ignored for forks (Claude Code's wording), so neither the
+            // definition nor a plugin-rewritten event may switch it.
+            const finalModel = isFork
+              ? undefined
+              : typeof rewritten.model === "string" && rewritten.model
                 ? rewritten.model
                 : configuration.model;
 
@@ -324,6 +392,23 @@ When using the Agent tool, you must specify a subagent_type parameter to select 
                 subagent_type,
                 worktreeIsolation,
                 ...(finalModel ? { model: finalModel } : {}),
+                // The fork's whole difference: the child starts from a copy of
+                // this conversation instead of from nothing (spec
+                // multi-agent/fork-subagent-tool), and the inherited messages
+                // do not count against the turns it may run.
+                ...(isFork
+                  ? {
+                      inheritParentContext: true,
+                      // Whose conversation to copy: the one this call is being
+                      // made from — the session for a top-level call, or the
+                      // subagent's own history when a named agent forks. The
+                      // manager's container only knows the main session.
+                      ...(context.messageManager
+                        ? { inheritFrom: context.messageManager }
+                        : {}),
+                      maxTurns: FORK_SUBTASK_MAX_TURNS,
+                    }
+                  : {}),
                 // 谁派的：子代理派孙子时要把父记成它自己（spec
                 // multi-agent/subagent「子代理嵌套委派」的父归属）。深度同理——
                 // SubagentManager 是主容器单例，从它自己的 container 读不到父深度。
@@ -393,6 +478,20 @@ When using the Agent tool, you must specify a subagent_type parameter to select 
                 context.onShortResultUpdate?.(shortResult);
               },
             );
+
+            // A fork that was put in a worktree runs somewhere else than the
+            // conversation it inherited (spec multi-agent/fork-subagent-tool
+            // 「fork 跑在 worktree 里」): the notice lands before the directive,
+            // once the worktree path exists.
+            const forkWorktreePath = isFork
+              ? instance.worktree?.session.worktreePath
+              : undefined;
+            if (forkWorktreePath) {
+              instance.messageManager.addUserMessage({
+                content: forkWorktreeNotice(context.workdir, forkWorktreePath),
+                isMeta: true,
+              });
+            }
 
             // Register for backgrounding if not already in background
             if (!run_in_background && context.foregroundTaskManager) {

@@ -227,7 +227,7 @@ describe("collectConversationFiles", () => {
 
     expect(files).toHaveLength(1);
     // Write 报的是整份文件的增量：覆盖掉此前两次编辑的累计，之后继续累加
-    // （与对话流改动条同一条判据，spec 场景 63）。
+    // （与工具块 diff 同一条判据）。
     expect(files[0]).toMatchObject({
       written: true,
       lines: { additions: 11, deletions: 7 },

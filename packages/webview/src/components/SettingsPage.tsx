@@ -4,7 +4,7 @@
  * Editable views (2026-09-01 用户拍板：语言/上下文长度/自动记忆恢复可编辑，
  * 经 updateConfiguration 写回，与旧设置弹窗一致；设置页只针对当前项目，
  * 删除项目切换按钮与 4 个管理视图的项目分组卡片；2026-09-04 拍板：
- * 「个性化」AGENTS.md 一并恢复可编辑 + 独立保存，写回对应文件):
+ * 「记忆」AGENTS.md 一并恢复可编辑 + 独立保存，写回对应文件):
  * - 全局设置 (global): 「基础设置」= AI 回复语言下拉 + 上下文长度输入
  *   + 补全两行 + 企业知识库开关（**改一下就写一次**，没有「保存」按钮——2026-11-04
  *   拍板，见 spec agent-config「设置页控件的保存时机」：开关/下拉选中即写，数字与
@@ -12,7 +12,7 @@
  *   更新（仅桌面端渲染，host 直连 configStore 通道即时生效，无保存按钮；
  *   2026-09-08 拍板从「基础设置」拆出）
  * - 项目设置 (project): SDD 内置插件开关（唯一交互控件，即时启停插件）
- * - 个性化 (personalization): AGENTS.md 可编辑（用户级/项目级/个人级三档 tab +
+ * - 记忆 (personalization): AGENTS.md 可编辑（用户级/项目级/个人级三档 tab +
  *   独立保存，经 setAgentsContent RPC 写回对应文件——整文件写入，故保留显式保存按钮）
  *   + 自动记忆开关/轮次输入（同样即时提交）
  * - 钩子 (hooks): 用户级/项目级双 tab，按来源平铺展示已配置命令
@@ -32,6 +32,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ConfigurationData,
+  DesktopKeepAwakeSettings,
   NotificationChannel,
   NotificationLevel,
   NotificationLevels,
@@ -93,6 +94,13 @@ export interface SettingsPageProps {
   updateChannel?: UpdateChannel;
   /** 用户切换更新通道（"stable" | "beta"），host 持久化并立即按新 feed 重查。 */
   onUpdateChannelChange?: (channel: UpdateChannel) => void;
+  /** 桌面端保活三开关（仅桌面端传入；未传入 = 插件端，不渲染这三行）。值是
+   *  host `desktopKeepAwakeSettings` 广播的全量快照 + 本实例的乐观改动；
+   *  初值 null = 尚未收到快照，此时不渲染（spec desktop-keep-awake.md）。
+   *  总开关关着时两个细化项置灰（取值仍可见），改一下即生效、无保存按钮。 */
+  keepAwakeSettings?: DesktopKeepAwakeSettings | null;
+  /** 用户改某一个保活开关，载荷只带**本次改动的键**（host 侧合并）。 */
+  onKeepAwakeChange?: (patch: Partial<DesktopKeepAwakeSettings>) => void;
   /** 系统通知三类的等级（仅桌面端传入；未传入 = 插件端或尚未收到 host 推送，
    *  不渲染「桌面端设置」区块的「系统通知」分组，spec desktop-notifications.md
    *  故事 3 场景 9）。值是 host `desktopNotificationSettings` 广播的全量快照 +
@@ -151,7 +159,7 @@ export interface SettingsPageProps {
   /** AGENTS.md 保存进行中（host 回包前为 true，用于禁用文本区与保存按钮；
    *  保存结果反馈由宿主全局 toast 提示，本组件不渲染页面内自建提示） */
   agentsSaving?: boolean;
-  /** 当前工作目录路径（用于个性化项目列表展示项目名），可空。**同时是项目级 /
+  /** 当前工作目录路径（用于记忆项目列表展示项目名），可空。**同时是项目级 /
    *  个人级两档 AGENTS.md 的归属键**：它变了说明手上的内容属于上一个项目。 */
   workdir?: string;
   /** 当前项目变了（`workdir` 变化）：请宿主把**项目级 / 个人级**的 AGENTS.md 缓存
@@ -166,6 +174,18 @@ export interface SettingsPageProps {
   onResetProjectAgentsContent?: () => void;
   /** 初始选中的导航项（/agents → subagents、/skills → skills 斜杠命令唤起时由外层传入） */
   initialNav?: NavKey;
+  /**
+   * 带到「MCP 服务」视图的服务器上下文 —— 从「某台服务器」的入口进来才有值
+   * （会话侧栏连接器卡那一行，spec ecosystem/mcp.md 场景 36）。`scope` 缺失按
+   * `project` 判，与列表分组同一条回退。缺省 = 老落点（用户级 Tab 顶部）。
+   */
+  mcpFocus?: McpSettingsFocus;
+  /**
+   * 上面那份落点已经用掉了：请宿主清掉它。不清的话，用户从「MCP 服务」切到别的
+   * 一节再切回来，视图会按**上一台服务器**重放 Tab 与描边 —— 那已经不是「带着某台
+   * 服务器进来」，而是页内导航（spec ecosystem/mcp.md 场景 36 第二句）。
+   */
+  onMcpFocusConsumed?: () => void;
   /** Host 消息桥，供「子代理」「技能」选项卡请求数据 */
   vscode?: { postMessage: (msg: unknown) => void };
   /** 项目级设置（.wave/settings.json 合并后的 enabledPlugins），「项目设置」视图使用 */
@@ -194,6 +214,8 @@ export interface SettingsPageProps {
   onLoadConfiguredModels?: () => void;
 }
 
+import type { McpSettingsFocus } from "../types";
+
 export type NavKey =
   | "global"
   | "personalization"
@@ -206,7 +228,7 @@ export type NavKey =
   | "mcp";
 
 /**
- * 「个性化 → 记忆」AGENTS.md 编辑器的三档作用域（spec memory-management
+ * 「记忆 → 记忆」AGENTS.md 编辑器的三档作用域（spec memory-management
  * 「设置页三档记忆编辑器」场景 1）：用户级 `~/.wave/AGENTS.md`、项目级
  * `<workdir>/AGENTS.md`、个人级 `<workdir>/AGENTS.local.md`。
  */
@@ -266,6 +288,13 @@ export const UNSET_OPTION_LABEL = "未设置（默认：中文）";
  * 场景 1），保证「未设置时显示 ≡ 生效」。
  */
 export const COMPLETION_MODEL_UNSET_LABEL = "未设置（跟随快速模型）";
+/**
+ * 视图档位下拉的未设置态（settings.json 顶层没有 `viewMode`）：与「AI 回复语言」
+ * 同一口径 —— 下拉没有 placeholder 语义，未设置就用显式项表达，文案点明缺省档
+ * （`DEFAULT_VIEW_MODE` = 聚焦视图），保证「未设置时显示 ≡ 生效」。一旦文件里写过
+ * 该键就不再显示此项。
+ */
+export const VIEW_MODE_UNSET_LABEL = "未设置（默认：聚焦视图）";
 /** 补全模型当前值不在已配置模型列表里时的行内提示（spec 故事 4 场景 4）。 */
 export const COMPLETION_MODEL_STALE_HINT =
   "当前值不在已配置的模型列表中，补全会按该模型名请求并可能静默失败";
@@ -274,6 +303,13 @@ const THEME_OPTIONS = [
   { value: "system", label: "跟随系统" },
   { value: "light", label: "浅色" },
   { value: "dark", label: "深色" },
+];
+/** 视图档位下拉的选项（spec ui/focus-view.md 场景 1）：值与 settings.json 的
+ *  `viewMode` 同串，缺省 `"focus"`（不写这个键就是聚焦视图）。控件用下拉而不是
+ *  开关，是为将来加档位（2026-12-10 拍板）。 */
+const VIEW_MODE_OPTIONS = [
+  { value: "focus", label: "聚焦视图" },
+  { value: "verbose", label: "完整转录" },
 ];
 /** 系统通知等级下拉的选项（值与 host 侧 configStore 的 NotificationLevel 同串，
  *  spec desktop-notifications.md 故事 3 场景 1）。「仅标记」只写「不弹窗」——
@@ -313,7 +349,7 @@ const NOTIFICATION_ROWS: Array<{
     description: "一轮对话结束、窗口不在前台时",
   },
 ];
-export const CONTEXT_LENGTH_PLACEHOLDER = "跟随模型配置（默认 200K）";
+export const CONTEXT_LENGTH_PLACEHOLDER = "跟随模型配置（默认 200k）";
 export const AUTO_MEMORY_FREQUENCY_PLACEHOLDER = "默认 1 轮";
 /** 生效值来自机器环境变量时的行内说明（可编辑，保存后写入用户级 settings.json）。 */
 export const ENV_SOURCE_HINT = "当前值来自系统环境变量；保存后以本页设置为准";
@@ -326,13 +362,13 @@ function changedNumber(current: string, initial?: number): number | undefined {
   return value === initial ? undefined : value;
 }
 
-interface NavItem {
+export interface NavItem {
   key: NavKey;
   label: string;
   icon: React.ComponentType<{ className?: string }>;
 }
 
-interface NavGroup {
+export interface NavGroup {
   label: string;
   items: NavItem[];
 }
@@ -340,14 +376,18 @@ interface NavGroup {
 /** 导航：8 项分 3 组（对齐原型 settings-navigation.ts；直连设置随私有化部署移除
     2026-09；插件市场 2026-09 由「新对话」下方入口迁入设置页）。
     图标 = Figma 导出 SVG（codechat-ui settings-*.svg 同源），非 codicon 字体。 */
-const NAV_GROUPS: NavGroup[] = [
+export const NAV_GROUPS: NavGroup[] = [
   {
     label: "通用",
     items: [
       { key: "global", label: "全局设置", icon: SettingsGlobalIcon },
       {
+        // 2026-12-09 拍板：这一项的用户可见名字由「记忆」改为「记忆」——该视图
+        // 的全部内容都是记忆（三档 AGENTS.md + 自动记忆规则），且与 CC 桌面设置页
+        // （Customize → Memory，官方中文译作「记忆」）对齐。导航 key 保持
+        // `personalization` 不动（宿主下发 nav 时用的就是它）。
         key: "personalization",
-        label: "个性化",
+        label: "记忆",
         icon: SettingsPersonalizationIcon,
       },
       // 远程控制（2026-10-17 从独立弹层搬进来）：与 MCP 服务同理，它是这台机器
@@ -398,6 +438,8 @@ const SettingsPage: React.FC<SettingsPageProps> = ({
   onThemeChange,
   updateChannel,
   onUpdateChannelChange,
+  keepAwakeSettings,
+  onKeepAwakeChange,
   notificationLevels,
   notificationSound,
   notificationDrawAttention,
@@ -419,6 +461,8 @@ const SettingsPage: React.FC<SettingsPageProps> = ({
   workdir,
   onResetProjectAgentsContent,
   initialNav,
+  mcpFocus,
+  onMcpFocusConsumed,
   vscode,
   projectSettings,
   projectSettingsWorkdir,
@@ -445,6 +489,19 @@ const SettingsPage: React.FC<SettingsPageProps> = ({
     if (initialNav) setActiveNav(initialNav);
   }
 
+  // 「带某台服务器进来」的落点是一次性的上下文，但它得**活到那一行到达**：这一节
+  // 的列表是挂载后才 getMcpServers 拿回来的，首帧一条行都没有，而场景 36 要求
+  // 把那一行滚进视口并描边（spec ecosystem/mcp.md）。所以消费它的时机是「用户
+  // 离开这一节」——再挂着它，页内切回来就会按上一台服务器重放 Tab 与描边，那已经
+  // 不是「带着某台服务器进来」了。
+  const consumedMcpFocus = useRef(false);
+  useEffect(() => {
+    if (!mcpFocus || consumedMcpFocus.current) return;
+    if (activeNav === "mcp") return;
+    consumedMcpFocus.current = true;
+    onMcpFocusConsumed?.();
+  }, [activeNav, mcpFocus, onMcpFocusConsumed]);
+
   // 用户偏好草稿（configurationData 回填后同步）。`""` = 未设置（settings.json
   // 里没有该键）——此时控件显示系统默认（占位符 /「未设置（默认：中文）」项），
   // 提交时不写该键（见文件顶部 UNSET 说明与 spec agent-config 场景 7–8）。
@@ -463,16 +520,17 @@ const SettingsPage: React.FC<SettingsPageProps> = ({
   // 企业知识库开关：缺省**关**（开启后企业文档会进入每次对话的上下文），不做
   // 未设置占位态——真实默认就是关（spec core/agent-config.md「企业知识库开关」）。
   const [enableKnowledgeBase, setEnableKnowledgeBase] = useState(false);
-  // 核心工具收进 REPL（Code Mode）（`enableReplCoreTools`）：缺省**关**（把最高频的调用
-  // 从「一次工具调用」变成「一层脚本包裹」，值不值得取决于工作形态）。总开关
-  // `enableRepl` 不进设置页，因此这一行不因它为 false 置灰（spec
-  // core/repl-tool.md 边界说明「设置页只露二级开关」）。
-  const [enableReplCoreTools, setEnableReplCoreTools] = useState(false);
-  // 聚焦视图（spec ui/focus-view.md 场景 1）：settings.json 顶层键 `viewMode`，
-  // 值是三档字符串而这一行只是开关，所以草稿按布尔存（`"focus"` = 开），提交时
-  // 折回字符串——`"verbose"` 只为兼容 CC 的配置文件而接受，读成「非聚焦」。
+  // 核心工具收进 REPL（Code Mode）（`enableReplCoreTools`）：缺省**开**（与 Claude Code 的
+  // code mode 同形态：七个热工具只在脚本里可达，`tools[]` 因此缩到载体本身；读起来更
+  // 该平铺的工作形态用 `enableReplCoreTools: false` 退回）。总开关 `enableRepl` 不进设置页，
+  // 因此这一行不因它为 false 置灰（spec core/repl-tool.md 边界说明「设置页只露二级开关」）。
+  const [enableReplCoreTools, setEnableReplCoreTools] = useState(true);
+  // 视图档位（spec ui/focus-view.md 场景 1）：settings.json 顶层键 `viewMode`，
+  // 草稿直接存档位字符串（`"focus"` 收起过程块 / `"verbose"` 完整转录），`""` 表示
+  // 文件里没有这个键（未设置态，生效值即缺省档聚焦视图）。控件是下拉而非开关：
+  // 将来加档位只需要往 VIEW_MODE_OPTIONS 里加一项。
   // 这里改的是**持久默认**；`/focus on|off` 是会话级覆盖、不落盘，两边互不写。
-  const [focusViewEnabled, setFocusViewEnabled] = useState(false);
+  const [viewMode, setViewMode] = useState<string>("");
   // 补全两行只在**提供补全的宿主**渲染（VS Code / JetBrains）：桌面端与远端网页
   // 没有代码编辑器、补全从不触发，在那里摆一个开关等于承诺一个不会发生的功能
   // （spec ui/code-completion.md 边界情况「补全设置行的宿主范围」）。本组件为四端
@@ -667,9 +725,13 @@ const SettingsPage: React.FC<SettingsPageProps> = ({
         setEnableKnowledgeBase(data.enableKnowledgeBase ?? false);
       }
       if (canWrite("enableReplCoreTools")) {
-        setEnableReplCoreTools(data.enableReplCoreTools ?? false);
+        setEnableReplCoreTools(data.enableReplCoreTools ?? true);
       }
-      if (canWrite("viewMode")) setFocusViewEnabled(data.viewMode === "focus");
+      if (canWrite("viewMode")) {
+        // 只认这两个档位；别的写法（含退役的 `"default"`）按未设置处理。
+        const mode = data.viewMode;
+        setViewMode(mode === "focus" || mode === "verbose" ? mode : "");
+      }
     },
     [],
   );
@@ -1111,7 +1173,7 @@ const SettingsPage: React.FC<SettingsPageProps> = ({
                     <div className="settings-number-control">
                       {/* 未设置态：文件里没有 env.WAVE_CONTEXT_WINDOW 时留空 +
                           placeholder 显示系统默认（跟随模型配置；SDK 兜底
-                          200000 = 200K），保存时不写该键——系统环境里已设的
+                          200000 = 200k），保存时不写该键——系统环境里已设的
                           WAVE_CONTEXT_WINDOW 因而不被「随手保存」钉住。
                           被组织配置覆盖时显示的是**生效值**并置灰（不可编辑）。 */}
                       <input
@@ -1286,7 +1348,7 @@ const SettingsPage: React.FC<SettingsPageProps> = ({
                     </div>
                   </div>
                   {/* 核心工具收进 REPL（Code Mode）（spec core/repl-tool.md「设置页里的核心
-                      工具收进 REPL（Code Mode）」）：键 enableReplCoreTools，默认关、不做未设置
+                      工具收进 REPL（Code Mode）」）：键 enableReplCoreTools，默认开、不做未设置
                       占位态。总开关 enableRepl 不进设置页，因此这一行不因它为 false
                       置灰——那会给出一个本页解除不了的禁用态。 */}
                   <div className="settings-row">
@@ -1313,7 +1375,7 @@ const SettingsPage: React.FC<SettingsPageProps> = ({
                             commitToggle(
                               "enableReplCoreTools",
                               next,
-                              configurationData?.enableReplCoreTools ?? false,
+                              configurationData?.enableReplCoreTools ?? true,
                             );
                           }}
                         />
@@ -1337,33 +1399,36 @@ const SettingsPage: React.FC<SettingsPageProps> = ({
                 <div className="settings-card">
                   <div className="settings-row">
                     <div className="settings-row-copy">
-                      <h3>聚焦视图</h3>
-                      <p>把夹在回答之间的工具调用收成卡片，点开卡头看细节</p>
+                      <h3>视图档位</h3>
+                      <p>收起过程块，或看完整转录</p>
                       {orgManaged("viewMode") && (
                         <p className="settings-row-hint">由组织配置管理</p>
                       )}
                     </div>
                     <div className="settings-control">
-                      <label className="settings-switch">
-                        <input
-                          type="checkbox"
-                          aria-label="聚焦视图"
-                          checked={focusViewEnabled}
-                          disabled={
-                            !configurationData || orgManaged("viewMode")
-                          }
-                          onChange={(e) => {
-                            const next = e.target.checked;
-                            setFocusViewEnabled(next);
-                            commitSelect(
-                              "viewMode",
-                              next ? "focus" : "default",
-                              configurationData?.viewMode ?? "default",
-                            );
-                          }}
-                        />
-                        <span className="settings-switch-slider" />
-                      </label>
+                      {/* 未设置态与「AI 回复语言」同一口径：文件里没有 viewMode 时
+                          用显式项表达，选中它 = 保持未设置、不写该键；一旦写过该键就
+                          不再显示此项。 */}
+                      <SettingsSelect
+                        testId="settings-select-view-mode"
+                        label="视图档位"
+                        value={viewMode}
+                        disabled={!configurationData || orgManaged("viewMode")}
+                        options={[
+                          ...(viewMode === ""
+                            ? [{ value: "", label: VIEW_MODE_UNSET_LABEL }]
+                            : []),
+                          ...VIEW_MODE_OPTIONS,
+                        ]}
+                        onChange={(next) => {
+                          setViewMode(next);
+                          commitSelect(
+                            "viewMode",
+                            next,
+                            configurationData?.viewMode ?? "",
+                          );
+                        }}
+                      />
                     </div>
                   </div>
                 </div>
@@ -1379,6 +1444,7 @@ const SettingsPage: React.FC<SettingsPageProps> = ({
                   收不到 desktopNotificationSettings 广播，不渲染。 */}
               {(themeSource !== undefined ||
                 updateChannel !== undefined ||
+                keepAwakeSettings !== undefined ||
                 notificationLevels !== undefined) && (
                 <section className="settings-section">
                   <div className="settings-section-heading">
@@ -1524,6 +1590,88 @@ const SettingsPage: React.FC<SettingsPageProps> = ({
                         </div>
                       </>
                     )}
+                    {/* 保活三开关（spec desktop-keep-awake.md 故事 1）：总开关
+                        只放行不产生占用。关着时两个细化项**不渲染**（场景 3），
+                        「电池供电时也保持」还挂在「工作时保持电脑唤醒」下面
+                        （缩进子项，故事 3 场景 6）—— 取值照旧记在本地偏好里，
+                        重新打开按原选择生效。初值 null = 快照还没到，整组不渲染。 */}
+                    {keepAwakeSettings != null && (
+                      <>
+                        <div className="settings-row-group-title">保持唤醒</div>
+                        <div className="settings-row">
+                          <div className="settings-row-copy">
+                            <h3>保持电脑唤醒</h3>
+                            <p>
+                              会话工作时阻止电脑进入空闲休眠；不会阻止屏幕关闭，也不会阻止合盖休眠
+                            </p>
+                          </div>
+                          <label className="settings-switch">
+                            <input
+                              type="checkbox"
+                              aria-label="保持电脑唤醒"
+                              data-testid="settings-switch-keep-awake-enabled"
+                              checked={keepAwakeSettings.enabled}
+                              onChange={(e) =>
+                                onKeepAwakeChange?.({
+                                  enabled: e.target.checked,
+                                })
+                              }
+                            />
+                            <span className="settings-switch-slider"></span>
+                          </label>
+                        </div>
+                        {keepAwakeSettings.enabled && (
+                          <>
+                            <div className="settings-row settings-row-nested">
+                              <div className="settings-row-copy">
+                                <h3>工作时保持电脑唤醒</h3>
+                                <p>
+                                  会话有正在进行的模型调用、工具执行或后台任务时保持唤醒
+                                </p>
+                              </div>
+                              <label className="settings-switch">
+                                <input
+                                  type="checkbox"
+                                  aria-label="工作时保持电脑唤醒"
+                                  data-testid="settings-switch-keep-awake-working"
+                                  checked={keepAwakeSettings.whileWorking}
+                                  onChange={(e) =>
+                                    onKeepAwakeChange?.({
+                                      whileWorking: e.target.checked,
+                                    })
+                                  }
+                                />
+                                <span className="settings-switch-slider"></span>
+                              </label>
+                            </div>
+                            {keepAwakeSettings.whileWorking && (
+                              <div className="settings-row settings-row-nested-deep">
+                                <div className="settings-row-copy">
+                                  <h3>电池供电时也保持</h3>
+                                  <p>
+                                    用电池供电时也保持唤醒；关掉后拔掉电源立即允许休眠
+                                  </p>
+                                </div>
+                                <label className="settings-switch">
+                                  <input
+                                    type="checkbox"
+                                    aria-label="电池供电时也保持"
+                                    data-testid="settings-switch-keep-awake-on-battery"
+                                    checked={keepAwakeSettings.onBattery}
+                                    onChange={(e) =>
+                                      onKeepAwakeChange?.({
+                                        onBattery: e.target.checked,
+                                      })
+                                    }
+                                  />
+                                  <span className="settings-switch-slider"></span>
+                                </label>
+                              </div>
+                            )}
+                          </>
+                        )}
+                      </>
+                    )}
                   </div>
                 </section>
               )}
@@ -1565,7 +1713,7 @@ const SettingsPage: React.FC<SettingsPageProps> = ({
           {activeNav === "personalization" && (
             <div className="settings-view">
               <header className="settings-page-header">
-                <h1>个性化</h1>
+                <h1>记忆</h1>
                 <p>配置用户级、项目级和个人级 AGENTS.md，以及自动记忆规则。</p>
               </header>
               <section className="settings-section">
@@ -1775,6 +1923,10 @@ const SettingsPage: React.FC<SettingsPageProps> = ({
               vscode={vscode}
               workdir={workdir}
               onPrefillPrompt={onPrefillPrompt}
+              initialScope={
+                mcpFocus ? (mcpFocus.scope ?? "project") : undefined
+              }
+              focusServer={mcpFocus?.name}
             />
           )}
         </main>

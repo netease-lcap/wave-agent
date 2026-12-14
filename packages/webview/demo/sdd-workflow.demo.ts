@@ -1,4 +1,4 @@
-import { test, expect } from "../e2e/utils/webviewTestHarness.js";
+import { test } from "../e2e/utils/webviewTestHarness.js";
 import { MessageInjector } from "../e2e/utils/messageInjector.js";
 import {
   ASK_USER_QUESTION_TOOL_NAME,
@@ -86,7 +86,9 @@ order: 1
       ],
     };
     await injector.updateMessages([userMessage, specReply, writeSpecMsg]);
-    await expect(webviewPage.locator(".write-preview-box")).toBeVisible();
+    await webviewPage
+      .locator(".write-preview-box")
+      .waitFor({ state: "visible" });
 
     await screenshotWebp(
       webviewPage,
@@ -161,7 +163,9 @@ order: 1
       specDialog,
       "../../docs/public/screenshots/spec-sdd-confirm-spec.webp",
     );
-    await webviewPage.keyboard.press("Escape");
+    // 关闭确认卡走真实用户动作：卡片在消息流里、不再独占焦点（spec ui/confirm-ui.md），
+    // Esc 只在焦点落在卡内时才生效，从别处按是没有反应的。
+    await webviewPage.locator('[data-testid="confirmation-dismiss"]').click();
     await specDialog.waitFor({ state: "detached" });
 
     // ---- Stage 3: plan approval (ExitPlanMode) ----
@@ -247,7 +251,9 @@ order: 1
       planApproveDialog,
       "../../docs/public/screenshots/spec-sdd-plan-approve.webp",
     );
-    await webviewPage.keyboard.press("Escape");
+    // 关闭确认卡走真实用户动作：卡片在消息流里、不再独占焦点（spec ui/confirm-ui.md），
+    // Esc 只在焦点落在卡内时才生效，从别处按是没有反应的。
+    await webviewPage.locator('[data-testid="confirmation-dismiss"]').click();
     await planApproveDialog.waitFor({ state: "detached" });
   });
 });

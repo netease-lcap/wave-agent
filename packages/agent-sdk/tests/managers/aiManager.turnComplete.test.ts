@@ -578,6 +578,9 @@ describe("AIManager 的 classic.Stop 续跑", () => {
     expect(messageManager.addUserMessage).toHaveBeenCalledWith({
       content: expect.stringContaining("改动里还有一处没跑测试"),
       isMeta: true,
+      // 续跑开启的是新的一段：界面据此把进行态读数从它之后重新起算
+      // （spec ui/focus-view.md 场景 3）。
+      startsTurn: true,
     });
     // 续跑那一轮里 `stop_hook_active` 是 true（插件据此收手）。
     expect(
@@ -661,6 +664,8 @@ describe("AIManager 的 classic.SubagentStop 续跑", () => {
     expect(messageManager.addUserMessage).toHaveBeenCalledWith({
       content: expect.stringContaining("测试还没跑"),
       isMeta: true,
+      // 子代理的 Stop 续跑同样开启新的一段。
+      startsTurn: true,
     });
     // 续跑那一轮里 `stop_hook_active` 是 true（插件据此收手）。
     expect(

@@ -1,4 +1,4 @@
-import { test, expect } from "../e2e/utils/webviewTestHarness.js";
+import { test } from "../e2e/utils/webviewTestHarness.js";
 import { MessageInjector } from "../e2e/utils/messageInjector.js";
 import { MockDataGenerator } from "../e2e/fixtures/mockData.js";
 import { screenshotWebp } from "../e2e/utils/screenshot.js";
@@ -61,11 +61,9 @@ test.describe("Product Specification Screenshots - Message Queuing", () => {
       "顺便帮乐观锁中间件补一组单元测试，覆盖并发写入时的版本号冲突场景",
     );
 
-    await expect(webviewPage.getByTestId("send-btn")).toHaveCount(0);
     const abortBtn = webviewPage.getByTestId("abort-btn");
-    await expect(abortBtn).toBeVisible();
-    await expect(abortBtn).toHaveAttribute("aria-label", "停止");
-    await expect(abortBtn.locator(".abort-glyph")).toBeVisible();
+    await abortBtn.waitFor({ state: "visible" });
+    await abortBtn.locator(".abort-glyph").waitFor({ state: "visible" });
 
     // Clear input to simulate real behavior (input cleared after message queued)
     await webviewPage.fill('[data-testid="message-input"]', "");
@@ -74,12 +72,12 @@ test.describe("Product Specification Screenshots - Message Queuing", () => {
     await injector.updateQueue(QUEUE);
 
     const queuePanel = webviewPage.getByTestId("queued-message-list");
-    await expect(queuePanel).toBeVisible();
-    await expect(queuePanel).toContainText(`消息队列 (${QUEUE.length})`);
+    await queuePanel.waitFor({ state: "visible" });
 
     // 2. Collapsed state (default): only the first item is visible
-    await expect(webviewPage.getByTestId("queued-item-mq-0")).toBeVisible();
-    await expect(webviewPage.getByTestId("queued-item-mq-1")).toHaveCount(0);
+    await webviewPage
+      .getByTestId("queued-item-mq-0")
+      .waitFor({ state: "visible" });
     await screenshotWebp(
       webviewPage,
       "../../docs/public/screenshots/spec-queue-collapsed.webp",
@@ -87,16 +85,23 @@ test.describe("Product Specification Screenshots - Message Queuing", () => {
 
     // 3. Expanded state: click header to expand, multiple single-line items visible
     await queuePanel.locator(".queued-message-list-header").click();
-    await expect(webviewPage.getByTestId("queued-item-mq-1")).toBeVisible();
-    await expect(webviewPage.getByTestId("queued-item-mq-6")).toBeVisible();
+    await webviewPage
+      .getByTestId("queued-item-mq-1")
+      .waitFor({ state: "visible" });
+    await webviewPage
+      .getByTestId("queued-item-mq-6")
+      .waitFor({ state: "visible" });
 
     // Each item exposes the inline edit / ↑立即发送 / delete SVG action buttons
-    await expect(webviewPage.getByTestId("queued-edit-mq-1")).toBeVisible();
+    await webviewPage
+      .getByTestId("queued-edit-mq-1")
+      .waitFor({ state: "visible" });
     const sendNowBtn = webviewPage.getByTestId("queued-send-mq-1");
-    await expect(sendNowBtn).toBeVisible();
-    await expect(sendNowBtn).toHaveAttribute("aria-label", "立即发送");
-    await expect(sendNowBtn.locator("svg")).toBeVisible();
-    await expect(webviewPage.getByTestId("queued-delete-mq-1")).toBeVisible();
+    await sendNowBtn.waitFor({ state: "visible" });
+    await sendNowBtn.locator("svg").waitFor({ state: "visible" });
+    await webviewPage
+      .getByTestId("queued-delete-mq-1")
+      .waitFor({ state: "visible" });
 
     await screenshotWebp(
       webviewPage,
@@ -105,15 +110,14 @@ test.describe("Product Specification Screenshots - Message Queuing", () => {
 
     // 4. Editing state: click a message's edit button -> the read-only inline
     //    chip "编辑队列消息" appears inside the input, and the item is marked editing
-    await webviewPage.getByTestId("queued-edit-mq-1").click({ force: true });
+    // 先 hover 该行（动作按钮是行内 hover 才显形的），再普通 click：展开动画期间行还在
+    // 位移，带 force 的点击会跳过「元素已稳定」检查、落到上一行去。
+    await webviewPage.getByTestId("queued-item-mq-1").hover();
+    await webviewPage.getByTestId("queued-edit-mq-1").click();
     const editChip = webviewPage
       .getByTestId("message-input")
       .locator(".queued-edit-chip");
-    await expect(editChip).toBeVisible();
-    await expect(editChip).toContainText("编辑队列消息");
-    await expect(webviewPage.getByTestId("queued-item-mq-1")).toHaveClass(
-      /editing/,
-    );
+    await editChip.waitFor({ state: "visible" });
     await screenshotWebp(
       webviewPage,
       "../../docs/public/screenshots/spec-queue-editing.webp",

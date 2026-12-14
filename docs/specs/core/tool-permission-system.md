@@ -81,7 +81,7 @@ order: 130
 3. **假设** `permissions.deny` 与 `permissions.ask` 都命中同一工具，**当** agent 调用它时，**则** 直接拒绝、不问（deny 优先）。
 4. **假设** `permissions.ask` 写的是带模式的形式（如 `Bash(git push *)`），**当** 某次调用的参数命中该模式时，**则** 弹确认；未命中时按其余规则与模式判定，不因写了 `ask` 就一律询问。
 5. **假设** `permissions.ask` 只写了整工具级规则（如 `["Bash"]`），且 `sandbox.autoAllowBashIfSandboxed` 已开启、该命令会被沙箱执行，**当** 调用时，**则** 不弹确认（对齐 Claude Code：整工具级的 ask 让位于沙箱兜底）；内容级规则（`ask` 里写 `Bash(git push *)`）不享有这个例外——沙箱内的命令命中它仍然要问。
-6. **假设** `permissions.ask` 命中了某次调用，**当** 确认卡片弹出时，**则** 卡片不提供「总是允许 / 不再询问」这一档（对齐 Claude Code 的 `suppressAlwaysAllowRule`）：ask 规则的含义就是每次都要问，不能被一次点击变成常驻放行。
+6. **假设** `permissions.ask` 命中了某次调用，**当** 确认卡片弹出时，**则** 卡片不提供「总是允许 / 不再询问」这一档（对齐 Claude Code）：ask 规则的含义就是每次都要问，不能被一次点击变成常驻放行。
 7. **假设** `permissions.ask` 里的规则拼错或工具名不存在，**当** 加载配置时，**则** 与 `allow`/`deny` 同口径处理——不报错、不因无法匹配而拦截。
 
 ### 用户故事：删除自身工作目录的内建硬闸（优先级：P1）
@@ -95,7 +95,7 @@ order: 130
 - **保护根** = 会话工作目录 ∪ 附加目录（会话、实例、系统三档来源，去重后取绝对路径）。
 - **危险** = 某次删除的目标**等于**其中一个保护根，或**包含**其中一个保护根（即该目标是某个保护根的祖先）。
 - 用 realpath 解析后比较，不读 `.git`、不判断「是不是仓库」：没有 `.git` 的项目目录、`.wave/worktrees/` 下的工作树、`/tmp` 里的临时工作区一视同仁。
-- **只认 `rm` / `rmdir` 本身**：包装器与内联 shell 的识别集合、以及命令名归一化都以 Claude Code 为准——超出它的写法只会多出一张不可豁免的卡片，而这条闸的语义是「后果是整个工作区」，不是「这条命令长得可疑」。CC 自己对两类名字用两套口径，本实现照抄：**包装器 / 内联 shell 的名字**剥路径 + 小写 + `.exe` 后缀（它的 `UM`，所以 `sudo.exe`、`bash.exe` 就是 `sudo`、`bash`），**删除命令自己的名字**只剥路径 + 小写（它的 `bPe`），`rm.exe` 因此不是 `rm`。
+- **只认 `rm` / `rmdir` 本身**：包装器与内联 shell 的识别集合、以及命令名归一化都以 Claude Code 为准——超出它的写法只会多出一张不可豁免的卡片，而这条闸的语义是「后果是整个工作区」，不是「这条命令长得可疑」。CC 自己对两类名字用两套口径，本实现照抄：**包装器 / 内联 shell 的名字**剥路径 + 小写 + `.exe` 后缀（所以 `sudo.exe`、`bash.exe` 就是 `sudo`、`bash`），**删除命令自己的名字**只剥路径 + 小写，`rm.exe` 因此不是 `rm`。
 - **判的是 `rm` 真正拿到的那个词**：目标先按 bash 的读法还原——单引号原样；双引号内只把 `$`、反引号、`"`、`\` 前面的反斜杠当转义（`"\$DIR/"` 是字面美元号）；无引号的反斜杠则一律吃掉下一个字符。只有**无引号**时才把「写下来的拼写」再单独判一次（`E:\code\myrepo` 到 `rm` 手里是盘符相对的 `E:codemyrepo`，两种读法都可能落进不可豁免的那一档）。有引号时两种读法本来就是同一个词，再判一次写下来的形态只会判到一个谁也不删的路径：`rm -rf "\$DIR/"` 删的是当前目录下的 `$DIR`，按拼写读却成了盘符一级的 `\$DIR`，卡片于是说「删的是系统目录」。被转义成字面的美元号（写下来是 `\$`，`rm` 拿到的是 `$`）与加不加引号无关，同样按字面字符判：`rm -rf \$DIR/` 删的是当前目录下的 `$DIR`，只判这一个词；但词里还留着真变量时（`\$X$Y`）两种读法都留，因为落点仍由那个展开说了算。
 
 **验收场景**：
@@ -118,15 +118,15 @@ order: 130
 10. **假设** 命中之后进入决策，**当** 权限模式为 `default` / `acceptEdits` / `plan` / `bypassPermissions`（含创建时已获 bypass 授权的 plan 会话），**则** 一律必须弹确认，且卡片不提供「总是允许 / 不再询问」；`allow` 规则、沙箱自动放行、`acceptEdits`、以及 bypass 模式本身都不得批准它。bypass 在这里同样弹卡，与 CC 一致：CC 给这条判定标的是 `bypassImmune`，撑住询问的是它；`waivableInBypass` 指的是「另有一个显式逃生开关可以豁免」，而那个开关默认不存在（本实现不提供），所以 bypass 下没有豁免路径。判定排在 `allow` 规则与 `acceptEdits` 之前（`packages/agent-sdk/src/managers/permissionManager.ts:1203`、`:1484`）。
 11. **假设** 权限模式为 `dontAsk`，**当** 命中时，**则** 直接拒绝并给出原因；**假设** 没有任何审批通道（`-p`、未提供 `canUseTool` 的宿主），**当** 命中时，**则** 同样拒绝，且拒绝消息里带上这条原因，而不是一句泛泛的「需要审批」（`packages/agent-sdk/src/managers/permissionManager.ts:987-1003`）。
 12. **假设** 换成 PowerShell 通道（`Remove-Item -Recurse -Force <目标>`），**当** 目标等于/包含工作目录或附加目录，**则** 落在**硬拒绝**档（不询问、规则不可覆盖），与根/主目录/系统目录同档（`packages/agent-sdk/src/tools/powershellTool/pathValidation.ts:78`、`packages/agent-sdk/src/tools/powershellTool/permissions.ts:253-268`）。
-13. **假设** 删除形态不在判据内（`find -delete`、`find -exec rm`、`mv`、脚本内的 `shutil.rmtree`），**当** 判定时，**则** 本条不命中，仍按既有规则处理；解析不了的整体（heredoc 等）继续按 fail-closed 回落确认。**包装器名单同样不是越宽越好**：`setsid rm -rf ..`、`pkexec rm -rf ..`、`runuser -u root -- rm -rf ..`、`busybox rm -rf ..`、`xargs rm -rf ..`、`eval 'rm -rf ..'`、`trap 'rm -rf ..' EXIT`、`coproc rm -rf ..` 这八种写法本条都不命中——CC 那边也只是普通确认，因为它的主闸只剥九个名字（`time`/`nohup`/`timeout`/`nice`/`stdbuf`/`env`/`command` + `builtin`/`noglob`，它的 `S1`），认得上面这些名字的是它**另一条 reparse 路径**（`LPe` 的 `SPe` 十七个 + `kPe` 控制词），而那条路的入口就写着 `if (!e.includes("$") || !/\brm(?:dir)?\b/i.test(e)) return null` ——只有命令里出现 `$` 时才会走到。把它们加进来，等于给一个 CC 只会普通确认的写法发一张不可豁免的卡片。
+13. **假设** 删除形态不在判据内（`find -delete`、`find -exec rm`、`mv`、脚本内的 `shutil.rmtree`），**当** 判定时，**则** 本条不命中，仍按既有规则处理；解析不了的整体（heredoc 等）继续按 fail-closed 回落确认。**包装器名单同样不是越宽越好**：`setsid rm -rf ..`、`pkexec rm -rf ..`、`runuser -u root -- rm -rf ..`、`busybox rm -rf ..`、`xargs rm -rf ..`、`eval 'rm -rf ..'`、`trap 'rm -rf ..' EXIT`、`coproc rm -rf ..` 这八种写法本条都不命中——CC 那边也只是普通确认，因为它的主闸只剥九个名字（`time`/`nohup`/`timeout`/`nice`/`stdbuf`/`env`/`command` + `builtin`/`noglob`），认得上面这些名字的是它**另一条 reparse 路径**（十七个包装器名字 + 一组控制词），而那条路的入口条件是「命令里出现 `$` 且含 `rm` / `rmdir`」——只有命令里出现 `$` 时才会走到。把它们加进来，等于给一个 CC 只会普通确认的写法发一张不可豁免的卡片。
 14. **假设** Windows 上目标是纯反斜杠（`rm -rf \`），**当** 判定时，**则** 命中：Git Bash 把它读成当前盘符的根，这是拼写与后果差得最远的一种目标（`packages/agent-sdk/src/utils/shell/dangerousRemoval.ts:759`）。
 15. **假设** Windows 上目标的写法让 Git Bash 读成别处——裸反斜杠被吃掉（`rm -rf E:\code\myrepo` 到 `rm` 手里是 `E:codemyrepo`，盘符相对路径），或盘符路径的余部没规范化（`rm -rf D:/proj/x-tb\` 的尾部分隔符、`D:/a/../b`）——**当** 判定时，**则** 一律命中并要求显式批准，卡片说明「这条落点未知」（`packages/agent-sdk/src/utils/shell/dangerousRemoval.ts:689`）。行尾那一个反斜杠不属于这一类：bash 把它当字面反斜杠交给命令（`ls C:\` 就是列出 `C:\`），读不了它的是本侧的解析器，所以只把那格补齐再解析同一行——`rm -rf \` 仍命中盘符根，`ls C:\`、`mkdir C:\temp\` 不是删除，不命中（`packages/agent-sdk/src/utils/shell/dangerousRemoval.ts:254`）。
 16. **假设** 目标用了 MSYS 或共享拼法（`/d/x`、`/cygdrive/d/x`、`//localhost/D$/x`、`\\?\D:\x`），**当** 判定时，**则** 先还原成 `D:\x` 再比较（`packages/agent-sdk/src/utils/path.ts:133`）。用正向映射（`toWindowsPath`）比较等于「判的路径不是删的路径」：它把 `/usr` 判成本盘的 `\usr`，把 `D:/x` 判成盘符问句认不出的形态。
 
-17. **假设** 命令是 `builtin rm -rf ..`（`builtin` 后面跟的确实是 shell 内建 `rm`），**当** 判定时，**则** 命中：CC 在 AST 路径里就把 `builtin` 剥掉再问「这是不是 rm」（它的 `S1`），`builtin` 也出现在它其余几套包装器表里，所以这里不存在「我方更严」的余地——把它从包装器表里拿掉，等于给这道不可豁免的闸留一个一字前缀的绕过；同一份名单里的 `noglob`（zsh 的前置修饰词，`noglob rm -rf ..`）同理（`packages/agent-sdk/src/utils/shell/dangerousRemoval.ts:108`）。
+17. **假设** 命令是 `builtin rm -rf ..`（`builtin` 后面跟的确实是 shell 内建 `rm`），**当** 判定时，**则** 命中：CC 在 AST 路径里就把 `builtin` 剥掉再问「这是不是 rm」，`builtin` 也出现在它其余几套包装器表里，所以这里不存在「我方更严」的余地——把它从包装器表里拿掉，等于给这道不可豁免的闸留一个一字前缀的绕过；同一份名单里的 `noglob`（zsh 的前置修饰词，`noglob rm -rf ..`）同理（`packages/agent-sdk/src/utils/shell/dangerousRemoval.ts:108`）。
 18. **假设** 命令只靠我方自加的读法才会被认成删除——包装器 `chronic`（`chronic rm -rf ..`），或删除命令写成 Windows 可执行后缀（`rm.exe`、`rm.bat`），**当** 判定时，**则** 本条不命中，交给既有权限规则处理（普通确认，可被 allow 规则或「不再询问」覆盖）：这两种写法 CC 都不拦（`chronic` 不在它任何一套这个问题的包装器表里；判 rm 身份时它不比后缀），双方对同一条命令给出「不可豁免的卡片 / 可点不再询问的普通卡片」的分歧，是用户能直接感知到的打扰。包装器与内联 shell 一侧仍剥 `.exe`（`sudo.exe rm -rf ..`、`bash.exe -c 'rm -rf ..'` 照常命中，见「只认 rm/rmdir 本身」那条）（`packages/agent-sdk/src/utils/shell/dangerousRemoval.ts:379`、`:390`）。
-19. **假设** 删除命令藏在 `timeout` 后面（`timeout 5 rm -rf ..`、`timeout 2.5m rm -rf ..`、`timeout -s KILL 5 rm -rf ..`、`timeout --signal=TERM 5 rm …`、`timeout --kill-after=1 5 rm …`、`sudo timeout 5 rm …`），**当** 判定时，**则** 照常命中：`timeout` 的命令在它自己的选项**和**一个时长词之后，按 CC 的语法读（它的 `crt`）——选项逐个吞值（`-s`/`-k`/`--signal`/`--kill-after` 取一个信号名或数值，`-v`/`--foreground`/`--preserve-status`/`--verbose` 独立，`--` 结束），再校验时长词 `\d+(\.\d+)?[smhd]?`。形状不合这个语法时（`timeout rm -rf ..` 缺时长、`timeout --nonsense 5 rm …` 未知选项）**不**剥，交给既有权限规则（普通确认）——CC 在那里也停在同一处，剥了反而比它严（`packages/agent-sdk/src/utils/shell/dangerousRemoval.ts:405`）。
-20. **假设** 内联 shell 的写法不是教科书形态（`bash -ce 'rm -rf ..'`、`sh -ec '…'`、`bash -c -- '…'`、`hush -c '…'`、`rbash -c '…'`），**当** 判定时，**则** 同样按内联脚本递归判定：`c` 只要出现在短选项簇里就算（CC 的 `fEr` 是 `-[A-Za-z]*c[A-Za-z]*`，所以 `-ce`/`-lc` 都算），簇后可跟一个 `--`，shell 名单取 CC 的九个（含 BusyBox 的 `hush` 与受限 shell `rbash`——它们拒掉部分命令，但照样把拿到的脚本跑起来）。`busybox` / `toybox` 本身是多路复用器而不是 shell——只有后面点名了一个 shell（`busybox sh -c '…'`、`toybox sh -c '…'`）才算内联脚本，`busybox -c '…'` 一个命令都不跑、也不算（CC 的 `nCr` 同样只在后面跟着真 shell 时才剥掉多路复用器）（`packages/agent-sdk/src/utils/shell/dangerousRemoval.ts:148`、`:167`、`:171`、`:502`）。
+19. **假设** 删除命令藏在 `timeout` 后面（`timeout 5 rm -rf ..`、`timeout 2.5m rm -rf ..`、`timeout -s KILL 5 rm -rf ..`、`timeout --signal=TERM 5 rm …`、`timeout --kill-after=1 5 rm …`、`sudo timeout 5 rm …`），**当** 判定时，**则** 照常命中：`timeout` 的命令在它自己的选项**和**一个时长词之后，按 CC 的语法读——选项逐个吞值（`-s`/`-k`/`--signal`/`--kill-after` 取一个信号名或数值，`-v`/`--foreground`/`--preserve-status`/`--verbose` 独立，`--` 结束），再校验时长词 `\d+(\.\d+)?[smhd]?`。形状不合这个语法时（`timeout rm -rf ..` 缺时长、`timeout --nonsense 5 rm …` 未知选项）**不**剥，交给既有权限规则（普通确认）——CC 在那里也停在同一处，剥了反而比它严（`packages/agent-sdk/src/utils/shell/dangerousRemoval.ts:405`）。
+20. **假设** 内联 shell 的写法不是教科书形态（`bash -ce 'rm -rf ..'`、`sh -ec '…'`、`bash -c -- '…'`、`hush -c '…'`、`rbash -c '…'`），**当** 判定时，**则** 同样按内联脚本递归判定：`c` 只要出现在短选项簇里就算（CC 的判据是短选项簇里含 `c`，所以 `-ce`/`-lc` 都算），簇后可跟一个 `--`，shell 名单取 CC 的九个（含 BusyBox 的 `hush` 与受限 shell `rbash`——它们拒掉部分命令，但照样把拿到的脚本跑起来）。`busybox` / `toybox` 本身是多路复用器而不是 shell——只有后面点名了一个 shell（`busybox sh -c '…'`、`toybox sh -c '…'`）才算内联脚本，`busybox -c '…'` 一个命令都不跑、也不算（CC 同样只在后面跟着真 shell 时才剥掉多路复用器）（`packages/agent-sdk/src/utils/shell/dangerousRemoval.ts:148`、`:167`、`:171`、`:502`）。
 21. **假设** 相对 glob 挂在一条本检查跟不下去的 `cd` 之后（`cd $DIR && rm -rf build/*`、`cd - && rm -rf build/*`，`bash -c` 内联脚本里的同一形态也算），**当** 判定时，**则** 按 `relative_glob_after_cd` 要求显式批准：`cd` 的目标静态算不出来，`build/*` 落在哪个目录上就不知道，而它很可能正是工作区自己。两处**故意比 CC 窄**：`cd` 的目标能静态算出来时（`cd /elsewhere && rm -rf build/*`、`cd $DIR && cd /elsewhere && rm -rf build/*`）按算出的目录精确判定，不再一律拦——CC 只要这一行里出现过 `cd` 就拦；非 glob 的相对目标是「某个目录的名字」，它不随 `cd` 漂移，仍按启动时的目录判（`cd $DIR && rm -rf build` 不命中，`cd $DIR && rm -rf ../..` 命中祖先）（`packages/agent-sdk/src/utils/shell/dangerousRemoval.ts:754`、`:730`）。
 
 **为什么是「询问」而不是「拒绝」**（Bash 侧）：主人应该保有这个权力——「删掉我克隆的这个目录」是合法意图，只是不能由 agent 自己拍。CC 在同一处也是问。PowerShell 侧的这类目标本来就在硬拒绝档，本次只是把「工作目录及其祖先」补进那一档，与既有语义保持一致。CC 只覆盖 `rm`/`rmdir`，本实现同样只覆盖这两个命令；`find -delete`、`mv`、脚本内删除等形态明确不覆盖。`bypassPermissions` 在这里也不例外：这条判定问的不是「规则许不许」，而是「后果是不是整个工作区」，所以它与根/主目录同档，只能由人在卡片上作答；`dontAsk` 与没有审批通道的宿主直接拒绝，因为它们的处境是「问不出去」，而不是「批准我」。
@@ -288,18 +288,13 @@ order: 130
 1. **假设** `settings.json` 的 `permissions.additionalDirectories` 包含 `/data/exports`，**当** agent 启动时，**则** `/data/exports` 属于安全区域，且主 agent 系统提示词的 `# Environment` 段包含 `Additional working directories:` 及其下的目录列表。
 2. **假设** 主 agent 系统提示词已列出附加目录，**当** agent 处于 `acceptEdits` 模式并尝试 `Edit`、`Delete` 或 `Write` 附加目录内的文件时，**则** 操作立即执行，无需权限提示。
 3. **假设** 目录不在安全区域内，**当** agent 尝试修改该目录内的文件时，**则** 即使处于 `acceptEdits` 模式仍显示确认提示（与"越界安全确认"一致）。
-4. **假设** 用户以 `wave --add-dir /data/exports` 启动 CLI，**当** agent 运行时，**则** `/data/exports` 仅在当前会话内属于安全区域并在提示词中列出，会话结束后不写入任何配置文件。
-5. **假设** CLI 会话进行中，**当** 用户输入 `/add-dir /data/exports` 时，**则** `/data/exports` 在当前会话立即加入安全区域，系统提示词在下一次构建时包含该目录。
-6. **假设** 用户输入 `/add-dir --remember /data/exports`，**当** 命令执行后，**则** `/data/exports` 除当前会话生效外，还被追加到 `.wave/settings.local.json` 的 `permissions.additionalDirectories`，后续会话自动加载。
-7. **假设** 用户输入无参数的 `/add-dir`，**当** 命令执行时，**则** 显示用法说明及当前会话的附加目录列表。
-8. **假设** agent 派生子 agent，**当** 子 agent 的系统提示词构建时，**则** `<env>` 中包含单行 `Additional working directories: /data/exports`（附加目录并集），且子 agent 的权限检查同样将附加目录视为安全区域。
-9. **假设** `permissions.additionalDirectories` 的某项路径以 `~` 或 `~/` 开头（如 `~/github`），**当** 该路径被解析进安全区域时，**则** 按当前用户主目录展开为绝对路径（`~/github` → `<主目录>/github`，对齐 Claude Code），安全区域判定与系统提示词均使用展开后的路径；配置文件中保留 `~` 写法，不暴露本机用户名。
-10. **假设** agent 处于确认流程且 `Write`/`Edit` 的目标文件位于安全区域之外，**当** 确认弹窗展示时（三端 GUI 或交互式 CLI），**则** 弹窗在"批准并继续"之外额外提供"允许本会话编辑 `<目录名>/`"选项（`<目录名>` 为目标文件所在目录的末级目录名）——GUI 文案为"是，且允许本会话编辑 `<目录名>/`"，CLI 文案为 `Yes, and allow all edits in <目录名>/ this session`；该选项仅在目标文件越界时出现。
-11. **假设** 用户在越界确认弹窗中选择"是，且允许本会话编辑 `<目录名>/`"，**当** 操作执行后，**则** 目标文件所在目录立即加入当前会话的安全区域（仅内存，不写入任何配置文件），本会话内该目录下的后续 `Edit`/`Write` 不再触发确认，且主 agent 系统提示词在下一次构建时列出该目录。
-12. **假设** 用户在越界确认弹窗中选择"批准并继续"，**当** 操作执行后，**则** 仅本次操作放行，该目录不加入安全区域，后续对该目录内文件的编辑仍显示确认弹窗。
-13. **假设** `Write`/`Edit` 的目标文件位于安全区域内（例如 `default` 模式下安全区内文件的首次写入），**当** 确认弹窗展示时，**则** 不出现"是，且允许本会话编辑"选项。
-14. **假设** 用户输入 `/add-dir /data/missing`（路径不存在，或指向一个文件而非目录），**当** 命令执行时，**则** 该目录不加入安全区域、不写任何配置文件，并给出对应提示——不存在回 `Path <路径> was not found.`，不是目录则点名它并建议其父目录（`<路径> is not a directory. Did you mean to add the parent directory <父目录>?`）。
-15. **假设** 用户输入的目录已在安全区域内（工作目录本身，或某个已加入的附加目录之下），**当** 命令执行时，**则** 不重复加入、不写配置文件，并提示它已包含在哪个工作目录内（`<路径> is already accessible within the working directory <工作目录>.`）。
+4. **假设** 会话进行中用户往 `settings.json` 的 `permissions.additionalDirectories` 加一条 `/data/exports`，**当** 配置热重载完成，**则** `/data/exports` 当场属于安全区域、系统提示词在下一次构建时列出它，且该目录下的 `.wave` / `.claude` / `.agents` 技能目录在同一会话里就作为项目级技能可用——三者都不需要重启；从配置里删掉这一条则三者同步收回。
+5. **假设** agent 派生子 agent，**当** 子 agent 的系统提示词构建时，**则** `<env>` 中包含单行 `Additional working directories: /data/exports`（附加目录并集），且子 agent 的权限检查同样将附加目录视为安全区域。
+6. **假设** `permissions.additionalDirectories` 的某项路径以 `~` 或 `~/` 开头（如 `~/github`），**当** 该路径被解析进安全区域时，**则** 按当前用户主目录展开为绝对路径（`~/github` → `<主目录>/github`，对齐 Claude Code），安全区域判定与系统提示词均使用展开后的路径；配置文件中保留 `~` 写法，不暴露本机用户名。
+7. **假设** agent 处于确认流程且 `Write`/`Edit` 的目标文件位于安全区域之外，**当** 确认弹窗展示时（三端 GUI 或交互式 CLI），**则** 弹窗在"批准并继续"之外额外提供"允许本会话编辑 `<目录名>/`"选项（`<目录名>` 为目标文件所在目录的末级目录名）——GUI 文案为"是，且允许本会话编辑 `<目录名>/`"，CLI 文案为 `Yes, and allow all edits in <目录名>/ this session`；该选项仅在目标文件越界时出现。
+8. **假设** 用户在越界确认弹窗中选择"是，且允许本会话编辑 `<目录名>/`"，**当** 操作执行后，**则** 目标文件所在目录立即加入当前会话的安全区域（仅内存，不写入任何配置文件），本会话内该目录下的后续 `Edit`/`Write` 不再触发确认，且主 agent 系统提示词在下一次构建时列出该目录。
+9. **假设** 用户在越界确认弹窗中选择"批准并继续"，**当** 操作执行后，**则** 仅本次操作放行，该目录不加入安全区域，后续对该目录内文件的编辑仍显示确认弹窗。
+10. **假设** `Write`/`Edit` 的目标文件位于安全区域内（例如 `default` 模式下安全区内文件的首次写入），**当** 确认弹窗展示时，**则** 不出现"是，且允许本会话编辑"选项。
 
 ### 用户故事：CLI 模式切换（优先级：P2）
 
@@ -357,7 +352,7 @@ _已移除。基于 Heredoc 的 bash 命令不再被自动拒绝。用户应依�
 - **两档危险命令集合（shell 工具共用同一套语义）**：`NO_PREFIX_SUGGEST` 只抑制通配**前缀**（建议值退化为这条精确命令，「不再询问」仍可点）；`BLOCK_PERSIST` 是其子集，额外抑制**整个「不再询问」选项**（判据是破坏性且不可逆）。两套集合都做别名展开。Bash 侧由 `DANGEROUS_COMMANDS` 等黑名单承担同一角色，PowerShell 侧见 `packages/agent-sdk/src/utils/powershellStructure/dangerousCmdlets.ts:257-261`、`:278-279`。
 - **PermissionDecision**：权限检查的结果，扩展为包含可选的 `newPermissionMode`、`newPermissionRule` 与 `newAdditionalDirectory`（会话级地把指定目录加入安全区域）以通知系统更新其状态。`newAdditionalDirectory` 同时登记该目录下 `Edit`/`Write` 的会话级允许规则，使"允许本会话编辑"的承诺对后续编辑同样成立（`default` 模式本就对每次 `Edit`/`Write` 要求确认，仅加入安全区域不足以免除后续确认）。
 - **安全区域**：允许 agent 执行文件操作而无需每次操作都经用户明确确认的文件系统路径集合。
-- **附加目录**：用户可配置的路径列表，将安全区域扩展到默认工作目录之外。可通过 `settings.json` 的 `permissions.additionalDirectories`、CLI 的 `--add-dir` 启动选项、`/add-dir` 斜杠命令（会话级）或越界确认弹窗的"允许本会话编辑 `<目录名>/`"选项（会话级）加入；其中 `--add-dir` 与 `/add-dir` 为 CLI 专属入口，弹窗选项为三端 GUI 与交互式 CLI 共有（两者都不写配置文件）。路径支持相对路径（相对工作目录解析）与 `~`/`~/` 前缀（按用户主目录展开）。
+- **附加目录**：用户可配置的路径列表，将安全区域扩展到默认工作目录之外。持久入口只有一个：`settings.json` 的 `permissions.additionalDirectories`（各端共用，热重载生效；该目录下的技能目录同会话即可用）。会话级入口是越界确认弹窗的"允许本会话编辑 `<目录名>/`"选项（三端 GUI 与交互式 CLI 共有，只写内存、不写配置文件）。路径支持相对路径（相对工作目录解析）与 `~`/`~/` 前缀（按用户主目录展开）。
 - **删除自身工作区域的硬闸**：作用于 shell 工具（Bash 的 `rm`/`rmdir`、PowerShell 的破坏性 cmdlet）。保护根 = 会话工作目录 ∪ 附加目录；目标是保护根本身或它的祖先即命中。判据是纯路径算术 + realpath，不识别「仓库」；变量/命令替换等无法静态确定的目标按命中处理。Bash 侧落在 `permissions.ask` 同一档，且排在 `allow` 规则与 `acceptEdits` 之前（`packages/agent-sdk/src/managers/permissionManager.ts:1203`）；`bypassPermissions`（及 `plan` 下持有绕过授权的会话）也豁免不了它——CC 靠 `bypassImmune` 在这里保留询问，`waivableInBypass` 指的是一个默认不存在的显式逃生开关，本实现不提供。PowerShell 侧落在硬拒绝档。
 - **绕过授权（会话级）**：会话创建时的有效权限模式为 `bypassPermissions` 时获得，用于在 `plan` 模式下替代绕过判定（见 `plan-mode.md`「计划模式继承会话的绕过授权」）。会话中途切换到 `bypassPermissions` 不会获得该授权；仅按用户配置自动放行的场景不受影响，常驻的 `default`/`acceptEdits`/`dontAsk` 会话行为不变。
 
@@ -366,7 +361,7 @@ _已移除。基于 Heredoc 的 bash 命令不再被自动拒绝。用户应依�
 - **嵌套操作符**：如 `cmd1 && (cmd2 | cmd3)` 的管道必须递归分解。
 - **结构感知解析失败**：shell 控制结构或命令替换无法被结构感知解析（语法不支持、解析超时、变量值无法静态确定等）时不得自动放行，一律回落至确认（fail-closed），防止以复杂语法绕过只读判定。
 - **优先级**：拒绝规则 > 询问规则 > 允许规则；询问规则命中时，绕过模式与允许规则都不豁免它（唯一例外是整工具级 `ask` 与 `sandbox.autoAllowBashIfSandboxed` 同时成立时会被沙箱执行的命令）。
-- **ask 规则先于工具内建的自动放宽**：工具自己的「这个会话已经确认过，不再问」这类放宽（如 Artifact 的同会话重复发布）排在规则判定之后——deny / ask 命中时按规则走，且 `ask` 命中时确认卡片不提供「不再询问」（对齐 Claude Code 的 `suppressAlwaysAllowRule`）。
+- **ask 规则先于工具内建的自动放宽**：工具自己的「这个会话已经确认过，不再问」这类放宽（如 Artifact 的同会话重复发布）排在规则判定之后——deny / ask 命中时按规则走，且 `ask` 命中时确认卡片不提供「不再询问」（对齐 Claude Code）。
 - **绕过授权不豁免的检查**：穿透权限检查的判定（`bypassPermissions` 模式，或 `plan` 模式下持有绕过授权的会话）不豁免四类拦截：实例与配置的 deny 规则、`permissions.ask` 命中的工具、worktree 内对主仓库的越界写保护、以及需要用户交互的工具（`AskUserQuestion`、`ExitPlanMode`——后者即计划批准，离开计划模式始终是用户决定）。删除自身工作目录的硬闸**也在此列**：bypass 与 plan 持授权下同样弹卡（见「删除自身工作区域的硬闸」）。
 - **敏感命令**：如 `rm` 等命令被列入智能通配符建议的黑名单，以防止意外的广泛权限。
 - **PowerShell 的「解析失败」不是放行**：bash 用结构感知解析器，PowerShell 用自己的 AST 解析器（需 spawn 一次 `pwsh`/`powershell`，超时 5 秒、超时重试一次、结果进 256 项 LRU）；解析失败或没有 PowerShell 可用时一律回落到询问并隐藏「不再询问」，绝不自动放行（`packages/agent-sdk/src/tools/powershellTool/permissions.ts:205-224`、`packages/agent-sdk/src/utils/powershellStructure/psParser.ts:35-50`）。
@@ -378,5 +373,5 @@ _已移除。基于 Heredoc 的 bash 命令不再被自动拒绝。用户应依�
 - **受限与不受限工具**：不受限工具（不在 `RESTRICTED_TOOLS` 中的工具）仍应被自动允许，即使在 `dontAsk` 模式下。
 - **符号链接**：系统应该解析真实路径并对照安全区域检查，以防止通过符号链接绕过。
 - **嵌套目录**：列出目录或其子目录内的任何文件都应被视为安全。
-- **重复附加目录**：同一目录通过配置、`--add-dir`、`/add-dir` 与越界确认弹窗选项等多个入口重复加入时，系统提示词列表与 `--remember` 持久化均应去重，不产生重复项。
+- **重复附加目录**：同一目录既写在配置里、又被越界确认弹窗的选项加进本会话时，系统提示词列表应去重，不产生重复项。
 - **`REPL` 嵌套调用与规则匹配**：权限规则按**叶子 MCP 工具全名**（`mcp__server__tool`）匹配，不按外层 `REPL` 匹配；拒绝 `REPL` 只影响 `REPL` 自身是否声明与可调用，不得连带拒绝其池中的 MCP 工具（此时它们退回扁平声明，安全语义不变）。

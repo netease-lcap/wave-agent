@@ -1,4 +1,5 @@
-import { test, expect } from "../e2e/utils/desktopTestHarness.js";
+import { test } from "../e2e/utils/desktopTestHarness.js";
+import { seedDesktopBranches } from "./desktopBranchesSeed.js";
 import { MessageInjector } from "../e2e/utils/messageInjector.js";
 import { screenshotWebp } from "../e2e/utils/screenshot.js";
 
@@ -36,17 +37,19 @@ test.describe("Desktop workdir selector screenshots", () => {
     await injector.waitForChatAppReady();
     await injector.simulateExtensionMessage("setInitialState", initialState);
 
-    await expect(webviewPage.getByTestId("desktop-workdir")).toBeVisible();
+    await webviewPage
+      .getByTestId("desktop-workdir")
+      .waitFor({ state: "visible" });
     await webviewPage.getByTestId("desktop-workdir").click();
-    await expect(webviewPage.getByTestId("desktop-workdir-menu")).toBeVisible();
-    await expect(webviewPage.getByText("最近打开")).toBeVisible();
-    await expect(
-      webviewPage.getByTestId("desktop-workdir-recent-item"),
-    ).toHaveCount(3);
-    await expect(
-      webviewPage.getByTestId("desktop-workdir-browse"),
-    ).toBeVisible();
+    await webviewPage
+      .getByTestId("desktop-workdir-menu")
+      .waitFor({ state: "visible" });
+    await webviewPage
+      .getByTestId("desktop-workdir-browse")
+      .waitFor({ state: "visible" });
 
+    // 先答掉分支查询，别让「分支加载中…」占位行进图（见 seedDesktopBranches）。
+    await seedDesktopBranches(webviewPage, injector);
     await screenshotWebp(
       webviewPage,
       "../../docs/public/screenshots/desktop-workdir-dropdown.webp",

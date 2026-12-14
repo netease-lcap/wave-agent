@@ -240,6 +240,10 @@ vi.mock("wave-agent-sdk", async (importOriginal) => {
     // The message a caller prints when `removeWorktree` returned false: it has
     // to be the shipped diagnosis, not a copy of it.
     describeWorktreeRemovalOutcome: actual.describeWorktreeRemovalOutcome,
+    // Real value: worktree.ts branches on this marker to let the shared
+    // "git is not installed" sentence through unwrapped (spec
+    // multi-agent/worktree.md 场景 1).
+    isGitMissingError: actual.isGitMissingError,
   };
 });
 

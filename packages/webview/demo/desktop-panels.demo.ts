@@ -1,4 +1,4 @@
-import { test, expect } from "../e2e/utils/desktopTestHarness.js";
+import { test } from "../e2e/utils/desktopTestHarness.js";
 import { seedSidebarSessions } from "./sidebarSeed.js";
 import { MessageInjector } from "../e2e/utils/messageInjector.js";
 import { MockDataGenerator } from "../e2e/fixtures/mockData.js";
@@ -61,13 +61,15 @@ test.describe("Desktop conversation-level panels", () => {
     await webviewPage.getByTestId("panel-toggle-btn").click();
     await webviewPage.getByTestId("panel-empty-item-terminal").click();
     await webviewPage.getByTestId("panel-tabs-add").click();
-    await expect(webviewPage.getByTestId("panel-toggle-menu")).toBeVisible();
-    await expect(
-      webviewPage.getByTestId("panel-toggle-item-preview"),
-    ).toBeVisible();
-    await expect(
-      webviewPage.getByTestId("panel-toggle-item-diff"),
-    ).toBeVisible();
+    await webviewPage
+      .getByTestId("panel-toggle-menu")
+      .waitFor({ state: "visible" });
+    await webviewPage
+      .getByTestId("panel-toggle-item-preview")
+      .waitFor({ state: "visible" });
+    await webviewPage
+      .getByTestId("panel-toggle-item-diff")
+      .waitFor({ state: "visible" });
     await screenshotWebp(
       webviewPage,
       "../../docs/public/screenshots/desktop-panel-toggle.webp",
@@ -151,11 +153,19 @@ test.describe("Desktop conversation-level panels", () => {
       },
     });
 
-    await expect(webviewPage.getByTestId("diff-pane")).toBeVisible();
-    await expect(webviewPage.getByTestId("diff-file-modified")).toBeVisible();
-    await expect(webviewPage.getByTestId("diff-file-added")).toBeVisible();
-    await expect(webviewPage.getByTestId("diff-file-deleted")).toBeVisible();
-    await expect(webviewPage.getByTestId("diff-file-untracked")).toBeVisible();
+    await webviewPage.getByTestId("diff-pane").waitFor({ state: "visible" });
+    await webviewPage
+      .getByTestId("diff-file-modified")
+      .waitFor({ state: "visible" });
+    await webviewPage
+      .getByTestId("diff-file-added")
+      .waitFor({ state: "visible" });
+    await webviewPage
+      .getByTestId("diff-file-deleted")
+      .waitFor({ state: "visible" });
+    await webviewPage
+      .getByTestId("diff-file-untracked")
+      .waitFor({ state: "visible" });
     await screenshotWebp(
       webviewPage,
       "../../docs/public/screenshots/desktop-diff-pane.webp",
@@ -168,14 +178,11 @@ test.describe("Desktop conversation-level panels", () => {
       .locator('[data-path="src/components/Login.tsx"]')
       .click();
     await webviewPage.getByTestId("diff-view-split").click();
-    await expect(webviewPage.locator(".diff-split-row").first()).toBeVisible();
-    // Two line-number gutters per row: the old side and the new side.
-    await expect(
-      webviewPage
-        .locator(".diff-split-row")
-        .first()
-        .locator(".diff-line-number"),
-    ).toHaveCount(2);
+    await webviewPage
+      .locator(".diff-split-row")
+      .first()
+      .waitFor({ state: "visible" });
+
     await screenshotWebp(
       webviewPage,
       "../../docs/public/screenshots/desktop-diff-split.webp",
@@ -205,8 +212,12 @@ test.describe("Desktop conversation-level panels", () => {
       data: "user@host:~/wave-agent$ ls -la\r\n",
     });
 
-    await expect(webviewPage.getByTestId("terminal-pane")).toBeVisible();
-    await expect(webviewPage.getByTestId("terminal-restart")).toBeVisible();
+    await webviewPage
+      .getByTestId("terminal-pane")
+      .waitFor({ state: "visible" });
+    await webviewPage
+      .getByTestId("terminal-restart")
+      .waitFor({ state: "visible" });
     await screenshotWebp(
       webviewPage,
       "../../docs/public/screenshots/desktop-terminal-pane.webp",

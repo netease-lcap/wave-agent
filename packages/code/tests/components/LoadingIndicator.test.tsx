@@ -1,7 +1,10 @@
 import React from "react";
 import { render } from "../helpers/inkHarness.js";
 import { describe, it, expect, afterEach, vi } from "vitest";
-import { LoadingIndicator } from "../../src/components/LoadingIndicator.js";
+import {
+  LoadingIndicator,
+  STREAMED_TOKENS_FRAME_MS,
+} from "../../src/components/LoadingIndicator.js";
 import {
   REDUCED_MOTION_DOT,
   SPINNER_FRAMES,
@@ -25,7 +28,7 @@ describe("LoadingIndicator", () => {
     const { lastFrame } = render(<LoadingIndicator isLoading />);
     const frame = lastFrame() ?? "";
     // A constant label, never the activity word: what the turn is doing is the
-    // message list's own row (`Running Bash…` / `Thinking`), and a label that
+    // message list's own row (`Bash` / `Thinking`), and a label that
     // changed with it shoved the count and the hint around.
     expect(frame).toMatch(/^\S Working \| Esc to abort$/u);
     expect(frame).not.toContain("Thinking");
@@ -103,11 +106,53 @@ describe("LoadingIndicator", () => {
 
   it("labels the row, then reports tokens and the abort hint", () => {
     const { lastFrame } = render(
-      <LoadingIndicator isLoading latestTotalTokens={1234} />,
+      <LoadingIndicator isLoading streamedTokens={1234} />,
     );
     const frame = lastFrame() ?? "";
-    expect(frame).toMatch(/^\S Working \| 1,234 tokens \| Esc to abort$/u);
+    expect(frame).toMatch(/^\S Working \| 1.2k tokens \| Esc to abort$/u);
     expect(frame).not.toContain("Thinking");
+  });
+
+  it("counts this response up a frame at a time instead of jumping", () => {
+    vi.useFakeTimers();
+    const { lastFrame, rerender } = render(
+      <LoadingIndicator isLoading streamedTokens={100} />,
+    );
+    expect(lastFrame()).toContain("100 tokens");
+
+    // 内容一次追上来（目标 500）：显示值先只走一小步，下一帧再走一步。
+    rerender(<LoadingIndicator isLoading streamedTokens={500} />);
+    expect(lastFrame()).toContain("100 tokens");
+
+    vi.advanceTimersByTime(STREAMED_TOKENS_FRAME_MS);
+    rerender(<LoadingIndicator isLoading streamedTokens={500} />);
+    // gap 400 ≥ 200 ⇒ 这一帧追 30。
+    expect(lastFrame()).toContain("130 tokens");
+
+    vi.advanceTimersByTime(STREAMED_TOKENS_FRAME_MS);
+    rerender(<LoadingIndicator isLoading streamedTokens={500} />);
+    expect(lastFrame()).toContain("160 tokens");
+  });
+
+  it("drops straight to a new response's count instead of rolling backwards", () => {
+    const { lastFrame, rerender } = render(
+      <LoadingIndicator isLoading streamedTokens={900} />,
+    );
+    expect(lastFrame()).toContain("900 tokens");
+
+    // 下一次响应从零数起：这不是「增长」，不做倒退动画。
+    rerender(<LoadingIndicator isLoading streamedTokens={12} />);
+    expect(lastFrame()).toContain("12 tokens");
+  });
+
+  it("shows the streamed count as-is when motion is reduced", () => {
+    const { lastFrame, rerender } = render(
+      <LoadingIndicator isLoading reducedMotion streamedTokens={40} />,
+    );
+    expect(lastFrame()).toContain("40 tokens");
+
+    rerender(<LoadingIndicator isLoading reducedMotion streamedTokens={500} />);
+    expect(lastFrame()).toContain("500 tokens");
   });
 
   it("hands the row over to Compacting during an automatic compaction", () => {
@@ -115,7 +160,7 @@ describe("LoadingIndicator", () => {
       <LoadingIndicator
         isLoading
         isCompacting
-        latestTotalTokens={1234}
+        streamedTokens={1234}
         compactionStream="summarizing"
       />,
     );
@@ -126,7 +171,7 @@ describe("LoadingIndicator", () => {
     expect(frame).toMatch(/^\S Compacting summarizing$/u);
     expect(frame).not.toContain("Thinking");
     expect(frame).not.toContain("Working");
-    expect(frame).not.toContain("1,234");
+    expect(frame).not.toContain("1.2k");
     expect(frame).not.toContain("to abort");
     expect(SPINNER_FRAMES).toContain(firstGlyph(frame));
   });

@@ -2329,12 +2329,14 @@ describe("inputReducer", () => {
       });
     });
 
-    it("should execute add-dir as CLI-internal command with arguments", () => {
-      // /add-dir is an internal CLI command — should be EXECUTE_COMMAND with args
+    it("should execute rename as CLI-internal command with arguments", () => {
+      // /rename is an internal CLI command — should be EXECUTE_COMMAND with args
+      const title = "refactor auth flow";
+      const inputText = `/rename ${title}`;
       const state: InputState = {
         ...initialState,
-        inputText: "/add-dir ./config --remember",
-        cursorPosition: 25,
+        inputText,
+        cursorPosition: inputText.length,
       };
 
       const result = inputReducer(state, {
@@ -2349,8 +2351,8 @@ describe("inputReducer", () => {
       expect(result.inputText).toBe("");
       expect(result.pendingEffect).toEqual({
         type: "EXECUTE_COMMAND",
-        command: "add-dir",
-        args: "./config --remember",
+        command: "rename",
+        args: title,
       });
     });
 

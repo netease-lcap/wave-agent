@@ -159,7 +159,10 @@
     --vscode-button-secondaryForeground,
     var(--vscode-foreground, var(--ccp-hc-fg))
   );
-  --ccp-secondary-border: var(--vscode-button-secondaryBorder, var(--ccp-hc-border));
+  --ccp-secondary-border: var(
+    --vscode-button-secondaryBorder,
+    var(--ccp-hc-border)
+  );
   --ccp-secondary-hover-bg: var(
     --vscode-button-secondaryHoverBackground,
     var(--ccp-fill-hover)
@@ -178,10 +181,7 @@
     --vscode-inputValidation-errorBackground,
     transparent
   );
-  --ccp-danger-soft-hover-text: var(
-    --vscode-errorForeground,
-    var(--ccp-hc-fg)
-  );
+  --ccp-danger-soft-hover-text: var(--vscode-errorForeground, var(--ccp-hc-fg));
   --ccp-danger-soft-active-bg: var(
     --vscode-inputValidation-errorBackground,
     transparent
@@ -197,8 +197,7 @@
   --ccp-disabled-border: var(--ccp-hc-border);
 }
 
-:root[data-host="editor"]:not([data-remote-page])
-  body.vscode-high-contrast {
+:root[data-host="editor"]:not([data-remote-page]) body.vscode-high-contrast {
   --ccp-hc-fg: #ffffff;
   --ccp-hc-bg: #000000;
 }
@@ -226,9 +225,7 @@
 :root[data-host="editor"]:not([data-remote-page])
   body:is(.vscode-high-contrast, .vscode-high-contrast-light)
   .confirmation-btn-auto,
-:root[data-host="editor"]:not([data-remote-page])
-  body:is(.vscode-high-contrast, .vscode-high-contrast-light)
-  .confirmation-btn-reject,
+.confirmation-btn-reject,
 :root[data-host="editor"]:not([data-remote-page])
   body:is(.vscode-high-contrast, .vscode-high-contrast-light)
   .confirmation-btn-secondary,
@@ -269,7 +266,8 @@
  * keyboard users only. `:focus:not(:focus-visible)` must stay one class more
  * specific than this file's own `:focus-visible` ring, otherwise it clears the
  * keyboard ring too (same specificity, later rule wins). */
-[data-host="editor"]:not([data-remote-page]) .confirmation-btn:focus:not(:focus-visible) {
+[data-host="editor"]:not([data-remote-page])
+  .confirmation-btn:focus:not(:focus-visible) {
   outline: none;
 }
 
@@ -399,8 +397,7 @@
 
 [data-host="editor"]:not([data-remote-page])
   .confirmation-btn-auto:hover:not(:disabled),
-[data-host="editor"]:not([data-remote-page])
-  .confirmation-btn-reject:hover:not(:disabled),
+.confirmation-btn-reject:hover:not(:disabled),
 [data-host="editor"]:not([data-remote-page])
   .confirmation-btn-secondary:hover:not(:disabled),
 [data-host="editor"]:not([data-remote-page])
@@ -412,8 +409,7 @@
 
 [data-host="editor"]:not([data-remote-page])
   .confirmation-btn-auto:active:not(:disabled),
-[data-host="editor"]:not([data-remote-page])
-  .confirmation-btn-reject:active:not(:disabled),
+.confirmation-btn-reject:active:not(:disabled),
 [data-host="editor"]:not([data-remote-page])
   .confirmation-btn-secondary:active:not(:disabled),
 [data-host="editor"]:not([data-remote-page])
@@ -421,6 +417,27 @@
 [data-host="editor"]:not([data-remote-page])
   .confirm-dialog-btn-cancel:active:not(:disabled) {
   background: var(--ccp-secondary-active-bg);
+}
+
+/* ── Text buttons: settings back ───────────────────────────────────── */
+[data-host="editor"]:not([data-remote-page]) .settings-back {
+  height: auto;
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: var(--ccp-text);
+  background: transparent;
+}
+
+[data-host="editor"]:not([data-remote-page])
+  .settings-back:hover:not(:disabled) {
+  background: var(--ccp-fill-hover);
+}
+
+[data-host="editor"]:not([data-remote-page])
+  .settings-back:active:not(:disabled) {
+  background: var(--ccp-fill-pressed);
 }
 
 /* ── Text buttons: settings back / confirmation feedback ─────────────────── */
@@ -432,7 +449,6 @@
   border: 1px solid transparent;
   border-radius: 8px;
   color: var(--ccp-text);
-  background: transparent;
 }
 
 [data-host="editor"]:not([data-remote-page])
@@ -486,6 +502,29 @@
   background: var(--ccp-disabled-bg);
   border-color: var(--ccp-disabled-border);
   cursor: not-allowed;
+}
+
+/* ── Plugin row: secondary / danger follow the scope-dialog tiers ─────────── */
+/* 「取消」那一档（Secondary outlined）本文件不用另写：SettingsPage.css 的
+   .settings-plugin-act.is-secondary 直接读 --ccp-secondary-* 这组令牌，宿适配
+   已经在这里定义好了。只有危险档需要宿适配 —— 插件宿主把 .settings-row-btn-danger
+   画成 soft danger 面（见上方 Danger 段），行内的「卸载」与弹窗里那颗必须同口径。 */
+[data-host="editor"]:not([data-remote-page]) .settings-plugin-act.is-danger {
+  border-color: var(--ccp-danger-soft-border);
+  color: var(--ccp-danger-soft-text);
+  background: var(--ccp-danger-soft-bg);
+}
+
+[data-host="editor"]:not([data-remote-page])
+  .settings-plugin-act.is-danger:hover:not(:disabled) {
+  color: var(--ccp-danger-soft-hover-text);
+  background: var(--ccp-danger-soft-hover-bg);
+}
+
+[data-host="editor"]:not([data-remote-page])
+  .settings-plugin-act.is-danger:active:not(:disabled) {
+  color: var(--ccp-danger-soft-active-text);
+  background: var(--ccp-danger-soft-active-bg);
 }
 
 /* ── Icon buttons: 28 layout slot / 22 visual / 16 glyph ─────────────────── */

@@ -822,6 +822,38 @@ export class ChatSession {
     // 回滚到一个很早的消息时，整份列表正是首屏不该再构造一遍的那份东西。
   }
 
+  /**
+   * Fork 新会话：转录截断与复制全在 SDK 里（`branchSessionTranscript`），
+   * 宿主只拿到一个新的 sessionId —— 列表不在这里取，切会话后
+   * `onSessionIdChange` 会让 webview 重推首屏（与 `restoreSession` 同一口径）。
+   *
+   * `upToMessageId` 缺省 = 从末尾整段复制（输入框里的 `/branch`，spec
+   * commands/branch-command.md「在界面里也能整段另开一条」）；给了就是操作条上那颗
+   * Fork。两条入口在 SDK 里是同一次调用。
+   *
+   * 草稿不带过去：新会话是新的一段上下文，上一段没发出去的草稿跟它无关
+   * （spec ui/message-actions.md 故事 3「Fork 之后输入框里的草稿清空」）。
+   */
+  public async branchSession(
+    upToMessageId?: string,
+  ): Promise<{ sessionId: string; title: string }> {
+    if (!this.agent) {
+      throw new Error("智能体未初始化");
+    }
+
+    // 插件端只有一条会话槽位：换会话就是同一个 agent 换绑 sessionId，所以正在
+    // 跑一轮时只能先把它中断（spec ui/message-actions.md 故事 3 场景 8）。
+    const created = await this.agent.branchSession(upToMessageId, "interrupt");
+    if (!created) {
+      // `"interrupt"` 档下「正在回复」不再是失败（spec ui/message-actions.md
+      // 故事 3 场景 8）：剩下这一种是空对话。
+      throw new Error("这条会话还没有可复制的消息");
+    }
+    this.inputContent = "";
+    await this.clearQueue();
+    return created;
+  }
+
   public async askBtw(
     question: string,
     options?: BtwAskOptions,
@@ -1066,6 +1098,39 @@ export class ChatSession {
       return false;
     }
     return this.agent.removeMcpServer(scope, serverName);
+  }
+
+  /** Finish an MCP authorization with a pasted callback URL / code. */
+  public async completeMcpAuthorization(
+    serverName: string,
+    value: string,
+  ): Promise<{ ok: boolean; error?: string }> {
+    if (!this.agent) {
+      return { ok: false, error: "智能体未初始化" };
+    }
+    return this.agent.completeMcpAuthorization(serverName, value);
+  }
+
+  /** Re-authenticate an MCP server: drop the refused token, then dial again. */
+  public async reauthorizeMcpServer(serverName: string): Promise<boolean> {
+    if (!this.agent) {
+      return false;
+    }
+    return this.agent.reauthorizeMcpServer(serverName);
+  }
+
+  /** Clear this machine's authentication for one MCP server. */
+  public async clearMcpAuthorization(serverName: string): Promise<{
+    ok: boolean;
+    revoked: boolean;
+    kept: number;
+    note?: string;
+    error?: string;
+  }> {
+    if (!this.agent) {
+      return { ok: false, revoked: false, kept: 0, error: "智能体未初始化" };
+    }
+    return this.agent.clearMcpAuthorization(serverName);
   }
 
   public async getUserMcpConfigPath(): Promise<string | null> {

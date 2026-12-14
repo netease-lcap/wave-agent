@@ -21,6 +21,7 @@ import {
   renderChatApp,
   sendCommand,
   sendHostMessage,
+  pinVerboseTranscript,
 } from "./test-utils";
 import { fixtures } from "wave-webview-fixtures";
 
@@ -66,6 +67,7 @@ function renderDesktop() {
     fixtures.desktopWorkdirState({ workdir: "/work/a", recentWorkdirs: [] }),
   );
   sendHostMessage(fixtures.authStatusResponse());
+  pinVerboseTranscript();
   return { vscode, unmount: view.unmount };
 }
 

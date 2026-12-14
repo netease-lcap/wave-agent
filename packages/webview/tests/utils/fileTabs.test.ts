@@ -1,5 +1,11 @@
 import { describe, it, expect } from "vitest";
-import { fileTabLabels, type FileTabLabel } from "../../src/utils/fileTabs";
+import {
+  appendFileTab,
+  fileTabLabels,
+  PANEL_MAX_FILE_TABS,
+  type FileTabLabel,
+} from "../../src/utils/fileTabs";
+import type { PanelTab } from "../../src/types";
 
 /**
  * 标签文案（spec desktop-file-panel.md 场景 4）：正文永远是裸文件名，同名文件才
@@ -104,5 +110,96 @@ describe("fileTabLabels", () => {
     expect(label(labels, "/repo/src/index.ts").relativePath).toBe(
       "/repo/src/index.ts",
     );
+  });
+});
+
+/**
+ * 文件 tab 这一档的上限与淘汰（spec desktop-right-panel.md「一级 Tab 栏与实例
+ * 语义」场景 15）：满 `PANEL_MAX_FILE_TABS` 个后追加新文件时，淘汰**打开时序最
+ * 久**的那个；刚追加的、当前激活的、带未保存草稿的都不淘汰；非文件 tab 不占这
+ * 一档的名额。
+ */
+const fileTab = (name: string, draft?: string): PanelTab => ({
+  id: `file-${name}`,
+  kind: "file",
+  file: {
+    path: `/repo/${name}`,
+    fileView: {
+      path: `/repo/${name}`,
+      host: "local",
+      content: "a",
+      ...(draft === undefined ? {} : { draft }),
+    },
+  },
+});
+
+const fileNames = (tabs: PanelTab[]): string[] =>
+  tabs.flatMap((tab) =>
+    tab.file ? [tab.file.path.slice("/repo/".length)] : [],
+  );
+
+const fullTier = (): PanelTab[] =>
+  Array.from({ length: PANEL_MAX_FILE_TABS }, (_, i) => fileTab(`f${i}.ts`));
+
+describe("appendFileTab", () => {
+  it("未满额时原样追加到末尾", () => {
+    const next = appendFileTab([fileTab("a.ts")], fileTab("b.ts"), "file-a.ts");
+    expect(fileNames(next)).toEqual(["a.ts", "b.ts"]);
+  });
+
+  it("满额后追加淘汰打开时序最久的那个", () => {
+    const tabs = fullTier();
+    const next = appendFileTab(tabs, fileTab("new.ts"), "file-f7.ts");
+    expect(next).toHaveLength(PANEL_MAX_FILE_TABS);
+    expect(fileNames(next)).toEqual([
+      "f1.ts",
+      "f2.ts",
+      "f3.ts",
+      "f4.ts",
+      "f5.ts",
+      "f6.ts",
+      "f7.ts",
+      "new.ts",
+    ]);
+  });
+
+  it("当前激活的那个不淘汰（它是用户正在看的）", () => {
+    const next = appendFileTab(fullTier(), fileTab("new.ts"), "file-f0.ts");
+    expect(fileNames(next)[0]).toBe("f0.ts");
+    expect(fileNames(next)).not.toContain("f1.ts");
+    expect(fileNames(next)).toContain("new.ts");
+  });
+
+  it("带未保存草稿的不淘汰（不静默丢用户输入），留着超额一个", () => {
+    const tabs = fullTier();
+    tabs[0] = fileTab("f0.ts", "b");
+    tabs[1] = fileTab("f1.ts", "b");
+    const next = appendFileTab(tabs, fileTab("new.ts"), "file-f7.ts");
+    // 前两个都是脏的 → 淘汰 f2，仍然是 8 个（够数就没必要超额）。
+    expect(fileNames(next)).not.toContain("f2.ts");
+    expect(fileNames(next)).toContain("f0.ts");
+    expect(fileNames(next)).toContain("f1.ts");
+    expect(next).toHaveLength(PANEL_MAX_FILE_TABS);
+  });
+
+  it("全档都带草稿时宁可超额也不丢草稿", () => {
+    const tabs = fullTier().map((tab) =>
+      fileTab(tab.file!.path.slice("/repo/".length), "b"),
+    );
+    const next = appendFileTab(tabs, fileTab("new.ts"), "file-f7.ts");
+    expect(next).toHaveLength(PANEL_MAX_FILE_TABS + 1);
+  });
+
+  it("非文件 tab 不占这一档名额，也不参与淘汰", () => {
+    const tabs = [
+      ...fullTier(),
+      { id: "preview-1", kind: "preview" } as PanelTab,
+    ];
+    const next = appendFileTab(tabs, fileTab("new.ts"), "preview-1");
+    // 8 个文件 tab（淘汰 f0 后仍是 8）+ 1 个 preview。
+    expect(next).toHaveLength(PANEL_MAX_FILE_TABS + 1);
+    expect(fileNames(next)).toHaveLength(PANEL_MAX_FILE_TABS);
+    expect(next.some((tab) => tab.id === "preview-1")).toBe(true);
+    expect(fileNames(next)).not.toContain("f0.ts");
   });
 });

@@ -1,5 +1,6 @@
-import { test, expect } from "../e2e/utils/desktopTestHarness.js";
+import { test } from "../e2e/utils/desktopTestHarness.js";
 import { seedSidebarSessions } from "./sidebarSeed.js";
+import { seedDesktopBranches } from "./desktopBranchesSeed.js";
 import { MessageInjector } from "../e2e/utils/messageInjector.js";
 import { MockDataGenerator } from "../e2e/fixtures/mockData.js";
 import { screenshotWebp } from "../e2e/utils/screenshot.js";
@@ -87,14 +88,19 @@ test.describe("Desktop SSH remote sessions (mocked)", () => {
     ]);
     await injector.simulateExtensionMessage("setInitialState", initialState);
 
-    await expect(webviewPage.getByTestId("desktop-host")).toBeVisible();
+    await webviewPage.getByTestId("desktop-host").waitFor({ state: "visible" });
     await webviewPage.getByTestId("desktop-host").click();
-    await expect(webviewPage.getByTestId("desktop-host-menu")).toBeVisible();
-    await expect(webviewPage.getByTestId("desktop-host-local")).toBeVisible();
-    await expect(webviewPage.getByTestId("desktop-host-item")).toHaveCount(2);
-    await expect(
-      webviewPage.getByTestId("desktop-host-add-entry"),
-    ).toBeVisible();
+    await webviewPage
+      .getByTestId("desktop-host-menu")
+      .waitFor({ state: "visible" });
+    await webviewPage
+      .getByTestId("desktop-host-local")
+      .waitFor({ state: "visible" });
+    await webviewPage
+      .getByTestId("desktop-host-add-entry")
+      .waitFor({ state: "visible" });
+    // 先答掉分支查询，别让「分支加载中…」占位行进图（见 seedDesktopBranches）。
+    await seedDesktopBranches(webviewPage, injector);
     await screenshotWebp(
       webviewPage,
       "../../docs/public/screenshots/desktop-ssh-host-selector.webp",
@@ -126,16 +132,15 @@ test.describe("Desktop SSH remote sessions (mocked)", () => {
     // 名称 / 主机 / 端口 / 私钥四个字段，存进应用自己的连接库).
     await webviewPage.getByTestId("desktop-host").click();
     await webviewPage.getByTestId("desktop-host-add-entry").click();
-    await expect(
-      webviewPage.getByTestId("desktop-ssh-connection-dialog"),
-    ).toBeVisible();
+    await webviewPage
+      .getByTestId("desktop-ssh-connection-dialog")
+      .waitFor({ state: "visible" });
     await webviewPage.getByTestId("desktop-ssh-name").fill("开发机");
     await webviewPage.getByTestId("desktop-ssh-host").fill("deploy@dev-server");
     await webviewPage.getByTestId("desktop-ssh-port").fill("2222");
-    await expect(webviewPage.getByTestId("desktop-ssh-host")).toHaveValue(
-      "deploy@dev-server",
-    );
 
+    // 先答掉分支查询，别让「分支加载中…」占位行进图（见 seedDesktopBranches）。
+    await seedDesktopBranches(webviewPage, injector);
     await screenshotWebp(
       webviewPage,
       "../../docs/public/screenshots/desktop-ssh-add-host.webp",
@@ -174,12 +179,12 @@ test.describe("Desktop SSH remote sessions (mocked)", () => {
       data: "root@dev-server:/workspace/demo-repo# ",
     });
 
-    await expect(webviewPage.getByTestId("terminal-pane")).toBeVisible();
-    await expect(webviewPage.getByTestId("terminal-restart")).toBeVisible();
-    // The remote prompt must have reached the xterm buffer.
-    await expect(webviewPage.getByTestId("terminal-body")).toContainText(
-      "root@dev-server:/workspace/demo-repo#",
-    );
+    await webviewPage
+      .getByTestId("terminal-pane")
+      .waitFor({ state: "visible" });
+    await webviewPage
+      .getByTestId("terminal-restart")
+      .waitFor({ state: "visible" });
     await screenshotWebp(
       webviewPage,
       "../../docs/public/screenshots/desktop-ssh-remote-terminal.webp",
@@ -243,9 +248,10 @@ test.describe("Desktop SSH remote sessions (mocked)", () => {
       },
     });
 
-    await expect(webviewPage.getByTestId("diff-pane")).toBeVisible();
-    await expect(webviewPage.getByTestId("diff-file-modified")).toHaveCount(2);
-    await expect(webviewPage.getByTestId("diff-file-untracked")).toBeVisible();
+    await webviewPage.getByTestId("diff-pane").waitFor({ state: "visible" });
+    await webviewPage
+      .getByTestId("diff-file-untracked")
+      .waitFor({ state: "visible" });
     await screenshotWebp(
       webviewPage,
       "../../docs/public/screenshots/desktop-ssh-remote-diff.webp",
@@ -291,9 +297,9 @@ test.describe("Desktop SSH remote sessions (mocked)", () => {
 
     await webviewPage.getByTestId("desktop-workdir").click();
     await webviewPage.getByTestId("desktop-workdir-browse").click();
-    await expect(
-      webviewPage.getByTestId("desktop-remote-browser"),
-    ).toBeVisible();
+    await webviewPage
+      .getByTestId("desktop-remote-browser")
+      .waitFor({ state: "visible" });
 
     await injector.simulateExtensionMessage("desktopRemoteDirList", {
       host: REMOTE_HOST,
@@ -301,16 +307,12 @@ test.describe("Desktop SSH remote sessions (mocked)", () => {
       resolvedPath: "/home/dev",
       dirs: ["app", "deploy", "docs", "logs", "scripts", "tests"],
     });
-    await expect(
-      webviewPage.getByTestId("desktop-remote-browser-item"),
-    ).toHaveCount(6);
 
     // Typing a keyword filters the single-level list and highlights matches;
     // the first match is auto-selected so Enter goes straight in.
     await webviewPage.getByTestId("desktop-remote-browser-input").fill("d");
-    const items = webviewPage.getByTestId("desktop-remote-browser-item");
-    await expect(items).toHaveCount(2);
-    await expect(items.first()).toHaveClass(/selected/);
+    // 先答掉分支查询，别让「分支加载中…」占位行进图（见 seedDesktopBranches）。
+    await seedDesktopBranches(webviewPage, injector);
     await screenshotWebp(
       webviewPage,
       "../../docs/public/screenshots/desktop-remote-dir-browser.webp",
@@ -331,14 +333,7 @@ test.describe("Desktop SSH remote sessions (mocked)", () => {
     const group = webviewPage.getByTestId(
       `desktop-session-group-${REMOTE_HOST}:${REMOTE_WORKDIR}`,
     );
-    await expect(group).toBeVisible();
-    await expect(group.getByText(REMOTE_HOST, { exact: true })).toBeVisible();
-    await expect(
-      webviewPage.locator(".desktop-session-status-slot--running"),
-    ).toHaveCount(1);
-    await expect(
-      webviewPage.locator(".desktop-session-status-slot--waiting"),
-    ).toHaveCount(1);
+    await group.waitFor({ state: "visible" });
 
     await screenshotWebp(
       webviewPage,

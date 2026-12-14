@@ -38,10 +38,6 @@ import { MOD_LIMITS } from "./types/mods.js";
 import { HookManager } from "./managers/hookManager.js";
 import { ReversionManager } from "./managers/reversionManager.js";
 import { PermissionManager } from "./managers/permissionManager.js";
-import {
-  validateAdditionalDirectory,
-  type AddDirectoryResult,
-} from "./utils/additionalDirectoryValidation.js";
 import { PlanManager } from "./managers/planManager.js";
 import {
   SlashCommand,
@@ -104,14 +100,20 @@ import {
   type InteractionContext,
 } from "./services/interactionService.js";
 import { ConfigurationService } from "./services/configurationService.js";
-import { setSessionCustomTitle } from "./services/session.js";
+import {
+  branchSessionTranscript,
+  deriveBranchTitle,
+  generateSessionId,
+  getFirstMessageContent,
+  listSessions,
+  setSessionCustomTitle,
+} from "./services/session.js";
 import { Container } from "./utils/container.js";
 import { setupAgentContainer } from "./utils/containerSetup.js";
 import {
   initializeTelemetry,
   flushTelemetry,
 } from "./telemetry/instrumentation.js";
-import { logOTelEvent } from "./telemetry/events.js";
 import {
   recordCompletionOutcome,
   recordNextEditOutcome,
@@ -1580,7 +1582,8 @@ export class Agent {
         next.content,
         ...this.messageQueue.drainNotifications(),
       ];
-      await this.aiManager.injectTaskNotifications(allNotifications);
+      // 空闲期被唤醒：这一批通知开启的是新的一段（见 `Message.startsTurn`）。
+      await this.aiManager.injectTaskNotifications(allNotifications, true);
       await this.aiManager.sendAIMessage({ recursionDepth: 0 });
     } else {
       await this.sendMessage(next.content, next.images);
@@ -1840,23 +1843,14 @@ export class Agent {
       this.logger?.warn("Telemetry initialization failed:", error);
     }
 
-    // Log session_start event
+    // The session count is a metric, not an event: Claude Code's customer leg
+    // has no `session_start` either. The two fields that event carried go with
+    // it — `model` is on every `api_error` / `tool_result` record already, and
+    // the workdir is a host path, which is the one thing telemetry never gets.
     try {
-      const modelConfig = this.getModelConfig();
-      const sessionContext = this.telemetryContext;
-      if (modelConfig.model) {
-        await logOTelEvent(
-          "session_start",
-          {
-            model: modelConfig.model,
-            workdir: this.workdir,
-          },
-          sessionContext,
-        ).catch(() => {}); // Non-blocking
-      }
-      recordSession(sessionContext);
+      recordSession(this.telemetryContext);
     } catch {
-      // Model not configured yet - will be available after SSO login
+      // Telemetry not initialized for this host — nothing to record.
     }
 
     // Plugin MODS: compile and instantiate now that InitializationService has
@@ -1942,6 +1936,117 @@ export class Agent {
     if (applied) {
       this.messageManager.setCustomTitle(applied);
     }
+  }
+
+  /**
+   * 派生当前对话：复制成一条新会话并切过去（`/branch`，spec
+   * `commands/branch-command.md`）。
+   *
+   * 复制从**转录文件**取，不从内存里的上下文取：内存里只剩最后一个压缩边界之后
+   * 的消息，而派生会话要能 `/rewind` 回压缩之前。原会话文件逐字节不变，派生出来
+   * 的就是一条普通会话——其余每个命令在它上面的行为与普通会话一致。
+   *
+   * @param name - 新会话的标题。不给时是 `<原标题> (Branch)`，被占用就递增成
+   *        `(Branch 2)`、`(Branch 3)`…
+   * @param options.upToMessageId - 「从这条消息 Fork」的切点（spec
+   *        `ui/message-actions.md`）：只复制到这条消息**所在那一轮结束**为止。
+   *        不给就从末尾派生，即 CLI 的 `/branch`。
+   * @param options.workdir - 派生会话落在哪个目录。缺省是本会话的会话起点；宿主
+   *        为它另建了一棵 worktree 时由宿主指定（spec `commands/branch-command.md`
+   *        「派生不继承源会话的 worktree 归属」）——派生会话的转录头与随后的
+   *        restore 都按它走，于是归属记在新树上，源会话那棵一字不动。
+   * @param options.mode - 派生之后当前这条会话怎么办（spec `ui/message-actions.md`
+   *        故事 3 场景 8）。`"switch"`（默认）：复制完切过去，本会话正在跑一轮时
+   *        放弃并返回 null（`/clear`、`/rewind` 同一口径，也是 `/branch` 的既有
+   *        行为）。`"interrupt"`：同样是切过去，但正在跑一轮时先把这一轮中断——
+   *        只有一条会话槽位的宿主（VS Code、JetBrains、前台 CLI 的远控页）只能
+   *        这么办。`"detach"`：只复制转录、把新 id 交回去，当前会话一个字都不动
+   *        （桌面端、daemon 这类能同时持有两条会话的宿主自己另开一路承载，原对话
+   *        那一轮照常跑完）。
+   * @returns 新会话的 id 与标题；空对话、或 `"switch"` 档正在跑一轮时返回 null。
+   */
+  public async branchSession(
+    name?: string,
+    options?: {
+      upToMessageId?: string;
+      mode?: "switch" | "interrupt" | "detach";
+      workdir?: string;
+    },
+  ): Promise<{ sessionId: string; title: string } | null> {
+    const mode = options?.mode ?? "switch";
+    if (this.messageManager.getMessages().length === 0) {
+      return null;
+    }
+    if (mode !== "detach" && this.aiManager.isLoading) {
+      // `"switch"`：与 `/clear`、`/rewind` 同一口径，不在回复中途把会话换走。
+      if (mode === "switch") {
+        return null;
+      }
+      // `"interrupt"`：宿主只有一条会话槽位，Fork 只能先把这一轮收掉。待发队列
+      // 一并清掉、不续跑——那些消息属于原对话，不该被带进派生会话。
+      this.abortMessage({ clearQueue: true, resumeQueue: false });
+      // 让中断信号先走完它的收尾（流式块 finalize、会话保存）再复制、再换会话，
+      // 否则那些收尾会落到刚恢复出来的新会话上。与回合内让路同一个写法。
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+
+    // 复制之前，到目前为止产生的一切都得在盘上。
+    await this.messageManager.saveSession();
+
+    const sourceSessionId = this.sessionId;
+    // 会话起点（SessionWorkdir），不是「会动的」那个目录：派生会话要落在同一条
+    // 会话所属的项目里，而不是 agent 最后一次 `cd` 到的地方。宿主另建了工作树时
+    // 以它为准（见 `options.workdir`）。
+    const workdir = options?.workdir ?? this.sessionWorkdir;
+
+    const requestedName = (name ?? "").trim();
+    const title =
+      requestedName ||
+      deriveBranchTitle(
+        this.messageManager.getCustomTitle() ??
+          (await getFirstMessageContent(sourceSessionId, workdir)),
+        (await listSessions(workdir)).map(
+          (session) => session.customTitle ?? session.firstMessage ?? "",
+        ),
+      );
+
+    const newSessionId = generateSessionId();
+    await branchSessionTranscript(
+      sourceSessionId,
+      newSessionId,
+      workdir,
+      title,
+      // 会话可能从别的项目目录恢复进来：抄它真正所在的那个文件。
+      this.messageManager.getTranscriptPath(),
+      options?.upToMessageId,
+    );
+
+    // `"detach"`：只交出新 id，当前 agent 不换绑——承载新会话是宿主的事（桌面端
+    // 再 spawn 一个、daemon 在注册表里另开一条），原对话照旧跑它的那一轮。
+    if (mode === "detach") {
+      return { sessionId: newSessionId, title };
+    }
+
+    // 走 restore 才让新会话是一等公民：SessionStart（source: resume）照常触发，
+    // 各个 manager 也从这里起跟着新 id 走。
+    await this.restoreSession(newSessionId, { workdir });
+    return { sessionId: newSessionId, title };
+  }
+
+  /**
+   * 往本会话的上下文里追加一条**用户看不见**的提醒（模型下一轮能看到）。
+   *
+   * 与 SessionStart 的 `additionalContext` 走同一条通道（`addMetaMessageIfAbsent`
+   * + `wrapInSystemReminder`）：同一段文本只出现一次，所以宿主重复下发也安全。
+   * 用作派生会话的现场说明（spec `commands/branch-command.md`「派生会话知道自己在
+   * 哪棵工作树上」）——这些话属于事实注入，不是给人看的提示。
+   *
+   * @returns 是否真的追加了一条（同一段文本已在上下文里时为 false）。
+   */
+  public addSystemReminder(text: string): boolean {
+    return this.messageManager.addMetaMessageIfAbsent(
+      wrapInSystemReminder(text),
+    );
   }
 
   /** Shared wiring for the InteractionService entry points. */
@@ -2250,20 +2355,13 @@ export class Agent {
     // when it ends" rule rests on.
     this.aiManager.releaseReplContext();
 
-    // Log session_end event and flush telemetry. Only a flush: the providers are
-    // process-scoped, and tearing them down here would silence the other agents
-    // sharing this process (the daemon hosts every session at once).
-    await logOTelEvent(
-      "session_end",
-      {
-        duration: String(
-          Math.round((Date.now() - this.sessionStartTime) / 1000),
-        ),
-        totalTokens: String(this.messageManager.getLatestTotalTokens()),
-        exitReason: "destroy",
-      },
-      this.telemetryContext,
-    ).catch(() => {});
+    // Flush telemetry, and only flush it: the providers are process-scoped, and
+    // tearing them down here would silence the other agents sharing this process
+    // (the daemon hosts every session at once).
+    //
+    // There is no `session_end` event to go with it. Claude Code's customer leg
+    // has none — a session's length and its token total are metrics there, and
+    // the exit reason is a question only a local log can answer.
 
     // Record whatever active time is still open for this session before its
     // metrics are flushed, and drop its activity state so a resident daemon
@@ -2516,59 +2614,6 @@ export class Agent {
   // ========== Additional Directories ==========
 
   /**
-   * Add an additional directory to the Safe Zone for this session.
-   *
-   * The directory immediately becomes part of the Safe Zone (permission
-   * checks and the system prompt) and brings its own project skills in (the
-   * skill manager rescans, so they are usable this turn). With
-   * `remember: true` it is also persisted to `.wave/settings.local.json`
-   * `permissions.additionalDirectories` so future sessions pick it up
-   * automatically.
-   *
-   * Nothing joins the Safe Zone unless it is a readable directory that the
-   * session cannot already reach: the verdict comes back so the caller can
-   * say why.
-   *
-   * @param directory Path of the directory to add (relative paths resolve against the workdir).
-   * @param options.remember Whether to persist the directory across sessions.
-   */
-  public async addAdditionalDirectory(
-    directory: string,
-    options?: { remember?: boolean },
-  ): Promise<AddDirectoryResult> {
-    const validated = await validateAdditionalDirectory(directory, {
-      workdir: this.workdir,
-      workingDirectories:
-        this.permissionManager.getEffectiveAdditionalDirectories(),
-    });
-    if (validated.resultType !== "success") {
-      return validated;
-    }
-
-    this.permissionManager.addInstanceAdditionalDirectory(
-      validated.absolutePath,
-    );
-    if (options?.remember) {
-      await this.configurationService.addAdditionalDirectory(
-        this.workdir,
-        validated.absolutePath,
-      );
-    }
-
-    // A scan failure must not undo the permission grant: the directory is
-    // already in the Safe Zone, so this is logged rather than thrown.
-    await this.skillManager
-      .setAdditionalDirectories(
-        this.permissionManager.getEffectiveAdditionalDirectories(),
-      )
-      .catch((error) => {
-        this.logger?.error("Failed to rescan skills after add-dir:", error);
-      });
-
-    return validated;
-  }
-
-  /**
    * Get the effective additional directories for this session (config +
    * session-level union), matching what is listed in the system prompt.
    */
@@ -2596,6 +2641,81 @@ export class Agent {
   /** Disconnect MCP server */
   public async disconnectMcpServer(serverName: string): Promise<boolean> {
     return await this.mcpManager.disconnectServer(serverName);
+  }
+
+  /**
+   * Stop an MCP server and dial it again — the panel's `Reconnect`.
+   *
+   * Not the same as `connectMcpServer` on a live server: that one answers `true`
+   * without doing anything, because "already connected" is a success. Here the
+   * old connection (and the process tree it spawned) is closed first, which is
+   * the whole point of the action.
+   */
+  public async reconnectMcpServer(serverName: string): Promise<boolean> {
+    return (await this.mcpManager.reconnectServer(serverName)).ok;
+  }
+
+  /**
+   * Switch an MCP server on or off for good (spec ecosystem/mcp.md
+   * 「MCP 服务器的启用与禁用」).
+   *
+   * Writes `disabled` into the config file the server came from, so the answer
+   * outlives this session: a disabled server is not dialed by anything, which
+   * is what makes it usable as a per-project switch rather than a temporary
+   * disconnect. Switching one back on dials it immediately.
+   */
+  public async setMcpServerEnabled(
+    serverName: string,
+    enabled: boolean,
+  ): Promise<{ ok: boolean; error?: string }> {
+    return await this.mcpManager.setServerEnabled(serverName, enabled);
+  }
+
+  /**
+   * Finish an MCP authorization with the value the user pasted (the whole
+   * redirect URL from the browser's address bar, or just the code).
+   *
+   * Exposed to every host because the panel is where the authorization was
+   * started: a browser that cannot reach this machine's loopback port is not an
+   * exotic case (remote session, browser on another computer, a proxy that drops
+   * the redirect), and without this the 「去授权」 button is a dead end for exactly
+   * those users.
+   */
+  public async completeMcpAuthorization(
+    serverName: string,
+    value: string,
+  ): Promise<{ ok: boolean; error?: string }> {
+    return await this.mcpManager.completeAuthorization(serverName, value);
+  }
+
+  /**
+   * Re-authenticate an MCP server: drop the stored token the server is refusing,
+   * then dial so a fresh authorization URL comes out.
+   *
+   * Distinct from `connectMcpServer` on purpose: a redial alone keeps the token
+   * on disk, the SDK refreshes it and answers "authorized" without a browser, and
+   * the user is back at the same 401 with no URL to open.
+   */
+  public async reauthorizeMcpServer(serverName: string): Promise<boolean> {
+    return await this.mcpManager.reauthorizeServer(serverName);
+  }
+
+  /**
+   * Clear this machine's authentication for one MCP server.
+   *
+   * Revokes on the authorization server when it advertises a revocation endpoint
+   * (RFC 7009) and deletes the local credentials either way. `revoked` is what
+   * lets the caller phrase the outcome honestly: only `true` may be reported as
+   * 「已撤销」.
+   */
+  public async clearMcpAuthorization(serverName: string): Promise<{
+    ok: boolean;
+    revoked: boolean;
+    kept: number;
+    note?: string;
+    error?: string;
+  }> {
+    return await this.mcpManager.clearAuthorization(serverName);
   }
 
   /**

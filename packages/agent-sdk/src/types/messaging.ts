@@ -14,6 +14,17 @@ export interface Message {
   additionalFields?: Record<string, unknown>; // Additional metadata from AI responses
   isMeta?: boolean; // Whether the message is a meta message (hidden from UI)
   /**
+   * 这一行**开启新的一段**：界面把进行态的计时与计量从它之后重新起算
+   * （spec ui/focus-view.md 场景 3）。
+   *
+   * 只打在「本来就要新起一轮」的注入行上 —— 后台任务 / 子代理完成的通知在轮末
+   * 被 drain、这一轮已经收尾后在空闲期唤醒（agent 的队列出口）、以及 Stop 钩子
+   * 要求续跑时注入的上下文。轮中 drain 的通知（模型这一轮还会继续请求）不打：
+   * 那一轮从头到尾是一段。段起点是运行时给的事实、随消息流一起保存，所以宿主
+   * 不需要靠 isStreaming 的边沿去猜，刷新 / 重挂载后也不会退化成整轮口径。
+   */
+  startsTurn?: boolean;
+  /**
    * Opaque `redacted_thinking` payloads of this turn, in order.
    *
    * Kept off `blocks` on purpose: a redacted block carries no text, so as a

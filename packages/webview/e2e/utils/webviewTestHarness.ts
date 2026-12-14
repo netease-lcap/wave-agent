@@ -51,7 +51,14 @@ type WebviewTestOptions = {
  */
 export const test = base.extend<WebviewTestContext & WebviewTestOptions>({
   remotePage: [false, { option: true }],
-  webviewPage: async ({ page, remotePage }, use) => {
+  webviewPage: async ({ page, remotePage }, use, testInfo) => {
+    // demo 项目截的是「完整转录」：推理块、工具容器、写文件预览、AskUserQuestion
+    // 结果、文件面板这些都只在 verbose 档渲染。产品缺省是聚焦视图（spec
+    // ui/focus-view.md 场景 1），那一档里它们被收进一轮结束后的折叠卡 ⇒ 截图
+    // 全是空屏、断言等不到元素。这里只在「快照根本没带档位」时补一个 verbose
+    // （用下面 withDefaultViewMode 注入），显式写了（含 "focus"）就照旧；
+    // e2e 项目不受影响，仍是产品缺省。
+    const defaultViewMode = testInfo.project.name === "demo" ? "verbose" : null;
     // Enable error tracking
     page.on("pageerror", (error) => {
       console.error("Page error:", error);
@@ -184,7 +191,7 @@ export const test = base.extend<WebviewTestContext & WebviewTestOptions>({
     <div id="root"></div>
     <script>
         ${remotePage ? "window.waveRemotePage = true;" : ""}
-        ${mockVscodeApiJs}
+        ${mockVscodeApiJs(defaultViewMode)}
     </script>
     <script src="vscode-webview://mock-extension-id/chat.js"></script>
 </body>
@@ -206,7 +213,7 @@ export const test = base.extend<WebviewTestContext & WebviewTestOptions>({
 /**
  * Mock VS Code API for testing
  */
-const mockVscodeApiJs = `
+const mockVscodeApiJs = (defaultViewMode: string | null) => `
     // Mock Node.js globals that React bundle expects
     window.process = {
         env: {
@@ -235,10 +242,23 @@ const mockVscodeApiJs = `
         }
     });
 
+    // demo 项目：这一份快照没带视图档位时补一个 verbose（口径见 fixture 里的
+    // 注释）。只在 setInitialState 上补；已经写过 viewMode 的（插件端的
+    // configurationData.viewMode、远控页快照顶层 viewMode）一律不覆盖。
+    const DEFAULT_VIEW_MODE = ${JSON.stringify(defaultViewMode)};
+    const withDefaultViewMode = (message) => {
+        if (!DEFAULT_VIEW_MODE || !message || message.command !== 'setInitialState') return message;
+        const configured = message.configurationData || {};
+        if (configured.viewMode !== undefined || message.viewMode !== undefined) return message;
+        return Object.assign({}, message, {
+            configurationData: Object.assign({}, configured, { viewMode: DEFAULT_VIEW_MODE })
+        });
+    };
+
     // Helper to simulate messages from extension
     window.simulateExtensionMessage = (message) => {
         window.dispatchEvent(new MessageEvent('message', {
-            data: message
+            data: withDefaultViewMode(message)
         }));
     };
 

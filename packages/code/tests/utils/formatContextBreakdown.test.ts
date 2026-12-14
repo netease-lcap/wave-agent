@@ -64,24 +64,22 @@ describe("formatContextBreakdown", () => {
     const rows = lines(report);
 
     expect(rows[0]).toBe("## Context Usage");
-    expect(report).toContain("**wave-pro** · 60,000 / 200,000 tokens (30.0%)");
+    expect(report).toContain("**wave-pro** · 60k / 200k tokens (30.0%)");
     // 用量环的分母是压缩阈值，报告的分母是窗口 —— 这一行是二者的换算依据。
-    expect(report).toContain(
-      "Auto-compact at 179,000 tokens (89.5% of window)",
-    );
+    expect(report).toContain("Auto-compact at 179k tokens (89.5% of window)");
     expect(report).toContain("### Estimated usage by category");
-    expect(report).toContain("⛁ MCP tools: 20,000 tokens (10.0%)");
+    expect(report).toContain("⛁ MCP tools: 20k tokens (10.0%)");
     // free / buffer 用各自的符号，不与「已占」混在一起。
-    expect(report).toContain("⛝ Autocompact buffer: 21,000 tokens (10.5%)");
-    expect(report).toContain("⛶ Free space: 119,000 tokens (59.5%)");
+    expect(report).toContain("⛝ Autocompact buffer: 21k tokens (10.5%)");
+    expect(report).toContain("⛶ Free space: 119k tokens (59.5%)");
 
     // 明细分组跟在分类之后，MCP 行带服务名。
     expect(report).toContain("### MCP tools · /mcp");
-    expect(report).toContain("- github · mcp__github__search: 20,000 tokens");
+    expect(report).toContain("- github · mcp__github__search: 20k tokens");
     expect(report).toContain("### System tools");
     expect(report).toContain("- Bash: 900 tokens");
     expect(report).toContain("### Memory files · /memory");
-    expect(report).toContain("- project · /repo/AGENTS.md: 5,000 tokens");
+    expect(report).toContain("- project · /repo/AGENTS.md: 5k tokens");
   });
 
   test("网格是 10 行 × 10 个方块，共 100 格", () => {
@@ -159,7 +157,7 @@ describe("formatContextBreakdown", () => {
     expect(report).toContain("### Unavailable sources");
     expect(report).toContain("- Failed to read memory files: EACCES");
     // 失败没有把报告拦腰截断：分类行还在。
-    expect(report).toContain("⛁ Messages: 15,000 tokens");
+    expect(report).toContain("⛁ Messages: 15k tokens");
   });
 
   test("窗口未知时不出现 NaN / Infinity 百分比", () => {

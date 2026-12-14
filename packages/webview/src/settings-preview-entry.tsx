@@ -66,7 +66,7 @@ function SettingsPreview() {
   const [localAgentsContent, setLocalAgentsContent] = useState<string | null>(
     null,
   );
-  // AGENTS.md 保存进行中（「个性化」视图独立保存）：agentsSaving 在点击保存到
+  // AGENTS.md 保存进行中（「记忆」视图独立保存）：agentsSaving 在点击保存到
   // host 回发 agentsContentSaved 之间为 true（禁用文本区与保存按钮）；保存结果
   // toast 由宿主发出，本页不渲染页面内提示。
   const [agentsSaving, setAgentsSaving] = useState(false);

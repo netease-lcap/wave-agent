@@ -17,11 +17,15 @@ import type { ILspManager } from "@/types/index.js";
 
 // These tests are about the deferral shape (which tools stay flat, which ones
 // reach the sandbox), so they pin REPL on rather than depend on the code default.
+// The seven core tools are pooled by default now, and the cases below assert the
+// flat shape (tool filtering, permission modes), so the second switch is pinned
+// off here — the pooled shape is covered by toolManager.repl.test.ts.
 vi.mock("../../src/services/replAvailability.js", async (importOriginal) => ({
   ...(await importOriginal<
     typeof import("../../src/services/replAvailability.js")
   >()),
   isReplEnabled: () => true,
+  isReplCoreToolsEnabled: () => false,
 }));
 
 // Same reason: the four task-list tools are off by default now, and these tests

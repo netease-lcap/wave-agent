@@ -109,7 +109,8 @@ describe("desktop pane 布局斜杠命令打开设置页", () => {
     await waitFor(() => {
       expect(onOpenSettingsFromPane).toHaveBeenCalledTimes(1);
     });
-    expect(onOpenSettingsFromPane).toHaveBeenCalledWith(undefined);
+    // 第二个实参是「带着哪台 MCP 服务器进来」（可从连接器卡那一行带过来）。
+    expect(onOpenSettingsFromPane).toHaveBeenCalledWith(undefined, undefined);
     // 本实例不渲染设置视图（由根实例 DesktopShell 渲染），也不走 IDE 的 openSettings
     expect(
       screen.queryByText("管理 CodeWave IDE 的界面、模型和基础行为。"),
@@ -123,6 +124,8 @@ describe("desktop pane 布局斜杠命令打开设置页", () => {
     ["/agents", "subagents"],
     ["/skills", "skills"],
     ["/mcp", "mcp"],
+    // 记忆的编辑面就是设置页「记忆」视图（导航 key 仍是 personalization）。
+    ["/memory", "personalization"],
   ])("%s 委托根实例并携带 nav=%s", async (command, nav) => {
     const onOpenSettingsFromPane = vi.fn();
     render(
@@ -140,7 +143,7 @@ describe("desktop pane 布局斜杠命令打开设置页", () => {
     });
 
     await waitFor(() => {
-      expect(onOpenSettingsFromPane).toHaveBeenCalledWith(nav);
+      expect(onOpenSettingsFromPane).toHaveBeenCalledWith(nav, undefined);
     });
   });
 

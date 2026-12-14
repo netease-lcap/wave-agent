@@ -21,11 +21,13 @@ import { STRUCTURAL_NON_DEFERRABLE } from "../repl/deferral.js";
 export const REPL_DEFAULT_ENABLED = true;
 
 /**
- * Code default for pooling the core tools. Off, because it turns every hot call
- * into a script wrapper; worth turning on only for a workflow that already thinks
- * in scripts (Claude Code ships it as the default, we do not).
+ * Code default for pooling the core tools. On, so the default shape matches
+ * Claude Code's code mode: the seven hot tools are reachable only through a
+ * script, which is what lets `tools[]` shrink to the carrier. The cost (every hot
+ * call gains a script wrapper) is bought back by the shorter declaration, and a
+ * workflow that reads better flat can say so with `enableReplCoreTools: false`.
  */
-export const REPL_CORE_TOOLS_DEFAULT_ENABLED = false;
+export const REPL_CORE_TOOLS_DEFAULT_ENABLED = true;
 
 /**
  * The settings keys this module reads.
@@ -96,7 +98,7 @@ export function isReplEnabled(workdir?: string): boolean {
  * `Write` / `Edit`) are pooled into the REPL instead of declared flat.
  *
  * Resolution order: remote `enableReplCoreTools` → local merged
- * `enableReplCoreTools` → code default (`false`).
+ * `enableReplCoreTools` → code default (`true`).
  *
  * The master switch wins over everything: with `enableRepl: false` there is no
  * sandbox to pool anything into, so this reports `false` whatever the layer says

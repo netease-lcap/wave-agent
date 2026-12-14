@@ -362,10 +362,10 @@ describe("Desktop file panel", () => {
     expect(scope.__copied).toBe(code);
   });
 
-  // spec desktop-file-panel.md「文件面板评论」场景 8：块评论按钮长在块左缘之外的
-  // 空隙里，鼠标从块走到按钮要跨过一段「底下没有任何块」的 padding。那段路必须
-  // 保住锚点，否则按钮在指针到达前就卸载了——真实鼠标永远点不到它。
-  it("markdown block comment button survives the pointer moving onto it", async () => {
+  // spec desktop-file-panel.md「文件面板 markdown 预览与源码切换」：渲染预览里既
+  // 没有行号也没有行评论入口；切到源码就是普通代码视图 —— 行首悬停浮出 ＋，点它
+  // 直接开评论框，引用带的是真实行号（spec「文件面板评论」场景 10）。
+  it("switches markdown to source and comments a line from the hover ＋", async () => {
     await page.viewport(1280, 720);
     const mdPath = `${DIR_A}/README.md`;
     bootWithReadMessage(mdPath);
@@ -374,35 +374,40 @@ describe("Desktop file panel", () => {
       content: "# 标题\n\n正文段落，用来放一条评论。\n",
     });
 
-    const paragraph = await waitForSelector(".file-pane-markdown p");
-    await userEvent.hover(paragraph);
-    await expect
-      .poll(() => isVisible('[data-testid="md-block-comment-add"]'))
-      .toBe(true);
+    const preview = await waitForSelector(".file-pane-markdown");
+    expect(preview.textContent).toContain("正文段落，用来放一条评论。");
+    // 预览态没有行号列，也就没有行首 ＋。
+    expect(
+      document.querySelector('[data-testid="file-pane-line-add"]'),
+    ).toBeNull();
 
-    // 真实鼠标路径：指针从正文块移到按钮上。两者之间是一段「底下没有任何块」的
-    // padding —— 按钮必须在那段路上活下来，否则这一跳会落在已经卸载的节点上
-    // （错误是 element detached），真实鼠标永远点不到它。
-    await userEvent.hover(
-      await waitForSelector('[data-testid="md-block-comment-add"]'),
+    await userEvent.click(
+      await waitForSelector('[data-testid="file-pane-markdown-view"]'),
     );
-    expect(isVisible('[data-testid="md-block-comment-add"]')).toBe(true);
+    await expect
+      .poll(() => document.querySelector(".file-pane-markdown"))
+      .toBeNull();
+    const bodyLine = await waitForSelector('[data-testid="file-pane-line-3"]');
 
-    await userEvent.click(screen.getByTestId("md-block-comment-add"));
+    // 真实鼠标路径：悬停一行，行首浮出 ＋，再点它（＋ 不占列宽，行号不位移）。
+    await userEvent.hover(bodyLine);
+    await userEvent.click(
+      await waitForSelector('[data-testid="file-pane-line-add"]'),
+    );
     await expect
       .poll(() => isVisible('[data-testid="line-comment-box"]'))
       .toBe(true);
     const input = await waitForSelector('[data-testid="line-comment-input"]');
     await userEvent.fill(input as HTMLInputElement, "这段补一句为什么");
     await userEvent.click(screen.getByTestId("line-comment-submit"));
-    // The quote is the hovered block's rendered text, no line number.
+    // 源码视图按行评论：引用是那一行，带行号。
     await expect
       .poll(
         () =>
           document.querySelector('[data-testid="message-input"]')
             ?.textContent ?? "",
       )
-      .toContain("正文段落，用来放一条评论");
+      .toContain("第 3 行");
   });
 
   // spec desktop-file-panel.md「文件面板工作区目录树 / 按名字查找」（场景 1、2、6

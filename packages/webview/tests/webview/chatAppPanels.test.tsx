@@ -4,6 +4,7 @@ import React from "react";
 import { DesktopApp } from "../../src/components/DesktopApp";
 import {
   ChatApp,
+  PANEL_MAX_FILE_TABS,
   PANEL_MAX_TABS,
   prunePanelGroupCache,
 } from "../../src/components/ChatApp";
@@ -20,6 +21,7 @@ import {
   fireInput,
   setInputText,
   activePanel,
+  pinVerboseTranscript,
 } from "./test-utils";
 import { fixtures } from "wave-webview-fixtures";
 import type { DesktopPaneInfo } from "wave-webview-fixtures";
@@ -54,6 +56,7 @@ function renderDesktop(options?: { workdir?: string }) {
     }),
   );
   sendHostMessage(fixtures.authStatusResponse());
+  pinVerboseTranscript();
   return { vscode, unmount: view.unmount };
 }
 
@@ -575,7 +578,7 @@ describe("ChatApp desktop panel framework", () => {
     }
   });
 
-  it("caps the slot at 9 tabs and refuses the 10th with a hint (spec 场景 15)", () => {
+  it("caps the non-file tier at 9 tabs and refuses the 10th with a hint (spec 场景 16)", () => {
     window.waveHostType = "desktop";
     const { vscode } = renderDesktop({ workdir: "/work/a" });
     const tabCount = () => document.querySelectorAll("[data-panel-tab]").length;
@@ -600,9 +603,109 @@ describe("ChatApp desktop panel framework", () => {
     expect(vscode.postMessage).toHaveBeenCalledWith(
       expect.objectContaining({
         command: "desktopShowHint",
-        text: expect.stringContaining(`${PANEL_MAX_TABS} 个面板标签`),
+        text: expect.stringContaining(`已达上限（${PANEL_MAX_TABS} 个）`),
       }),
     );
+  });
+
+  it("caps the file tier at 8 tabs and evicts the oldest one silently (spec 场景 15)", () => {
+    window.waveHostType = "desktop";
+    const rectSpy = vi
+      .spyOn(Element.prototype, "getBoundingClientRect")
+      .mockReturnValue({ width: 1000, right: 1000 } as DOMRect);
+    try {
+      const { vscode } = renderDesktop({ workdir: "/work/a" });
+      const readMessage = (path: string) =>
+        MockDataGenerator.createAssistantMessageWithTool(
+          "Reading a file.",
+          READ_TOOL_NAME,
+          JSON.stringify({ file_path: path }),
+          "done",
+        );
+      const paths = Array.from(
+        { length: PANEL_MAX_FILE_TABS + 1 },
+        (_, i) => `/work/a/src/file${i}.ts`,
+      );
+      sendCommand("updateMessages", {
+        messages: paths.map((path) => readMessage(path)),
+      });
+      expect(document.querySelectorAll(".write-tool-path")).toHaveLength(
+        paths.length,
+      );
+      for (let i = 0; i < paths.length; i++) {
+        fireEvent.click(
+          document.querySelectorAll(".write-tool-path")[i] as HTMLElement,
+        );
+      }
+
+      // 文件这一档上限 8：第 9 个打开时最早的 file0 被淘汰，其余按打开时序留原位。
+      expect(fileTabs()).toHaveLength(PANEL_MAX_FILE_TABS);
+      expect(fileTabs().map((tab) => tab.getAttribute("title"))).toEqual(
+        Array.from(
+          { length: PANEL_MAX_FILE_TABS },
+          (_, i) => `src/file${i + 1}.ts`,
+        ),
+      );
+      expect(activeFileTab()).toHaveAttribute("title", "src/file8.ts");
+      // 淘汰是静默的：不像非文件档那样给「请先关闭一个」的提示。
+      expect(vscode.postMessage).not.toHaveBeenCalledWith(
+        expect.objectContaining({ command: "desktopShowHint" }),
+      );
+    } finally {
+      rectSpy.mockRestore();
+    }
+  });
+
+  it("never evicts the active file tab when the tier is full (spec 场景 15)", () => {
+    window.waveHostType = "desktop";
+    const rectSpy = vi
+      .spyOn(Element.prototype, "getBoundingClientRect")
+      .mockReturnValue({ width: 1000, right: 1000 } as DOMRect);
+    try {
+      renderDesktop({ workdir: "/work/a" });
+      const readMessage = (path: string) =>
+        MockDataGenerator.createAssistantMessageWithTool(
+          "Reading a file.",
+          READ_TOOL_NAME,
+          JSON.stringify({ file_path: path }),
+          "done",
+        );
+      const paths = Array.from(
+        { length: PANEL_MAX_FILE_TABS + 1 },
+        (_, i) => `/work/a/src/keep${i}.ts`,
+      );
+      sendCommand("updateMessages", {
+        messages: paths.map((path) => readMessage(path)),
+      });
+      for (let i = 0; i < PANEL_MAX_FILE_TABS; i++) {
+        fireEvent.click(
+          document.querySelectorAll(".write-tool-path")[i] as HTMLElement,
+        );
+      }
+      // 点回第一个文件（激活已有的 tab，不新增），它就成了最老的**激活** tab。
+      fireEvent.click(
+        document.querySelectorAll(".write-tool-path")[0] as HTMLElement,
+      );
+      // 再打开第 9 个：最老但受保护的不淘汰，淘汰次老的 keep1。
+      fireEvent.click(
+        document.querySelectorAll(".write-tool-path")[
+          PANEL_MAX_FILE_TABS
+        ] as HTMLElement,
+      );
+
+      expect(fileTabs()).toHaveLength(PANEL_MAX_FILE_TABS);
+      expect(fileTabs().map((tab) => tab.getAttribute("title"))).toEqual([
+        "src/keep0.ts",
+        ...Array.from(
+          { length: PANEL_MAX_FILE_TABS - 2 },
+          (_, i) => `src/keep${i + 2}.ts`,
+        ),
+        "src/keep8.ts",
+      ]);
+      expect(activeFileTab()).toHaveAttribute("title", "src/keep8.ts");
+    } finally {
+      rectSpy.mockRestore();
+    }
   });
 
   it("two panels fit as tabs in one slot with a shared width (no eviction)", () => {
@@ -992,7 +1095,10 @@ describe("session-level panel groups", () => {
     // The pane-scoped ChatApp mounts on desktopPanes; initialize it so the
     // input area renders (pane-scoped instances only accept paneId-tagged
     // messages).
-    sendCommand("setInitialState", { messages: [], paneId: "pane-1" });
+    sendCommand("setInitialState", {
+      messages: [MockDataGenerator.createUserMessage("出个方案", "seed-user")],
+      paneId: "pane-1",
+    });
   };
   const pushTree = (ids: string[]) =>
     sendHostMessage(
@@ -1183,6 +1289,102 @@ describe("session-level panel groups", () => {
       "true",
     );
     expect(lastDiffPayload()).toMatchObject({ commit: "d".repeat(40) });
+  });
+
+  it("opens a changed file from the diff file header into a file tab", () => {
+    window.waveHostType = "desktop";
+    const { vscode } = renderDesktop({ workdir: "/work/a" });
+    pushTree(["s1"]);
+    pushPanes("s1");
+    openPanel("diff");
+    sendCommand("desktopWorkspaceDiff", {
+      paneId: "pane-1",
+      result: {
+        kind: "ok",
+        root: "/work/a",
+        base: {
+          label: "main",
+          sha: "b".repeat(40),
+          kind: "default-branch",
+          ref: "refs/remotes/origin/main",
+        },
+        commits: [],
+        files: [
+          {
+            path: "src/a.ts",
+            status: "modified",
+            additions: 1,
+            deletions: 0,
+            hunks: "@@ -1 +1 @@\n-a\n+b",
+            truncated: false,
+            binary: false,
+          },
+        ],
+      },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /^打开文件/ }));
+
+    // 文件落在同一个一级 tab 栏上，差异 tab 留在原位（spec「从差异面板打开
+    // 文件」场景 1）。
+    expect(lastPanelState(vscode)).toEqual(["diff", "file"]);
+    // 交给宿主的是按会话工作目录解析过的绝对路径：桌面端 openFile 是按宿主进程
+    // cwd stat 文件的，把相对仓库根的 diff 路径原样交过去只会 stat 空。
+    // 期望值用字面量而非 path.join —— toAbsoluteFilePath 归一成 posix。
+    const openFilePosts = vscode.postMessage.mock.calls
+      .map(([msg]) => msg)
+      .filter((msg) => msg.command === "openFile");
+    expect(openFilePosts[openFilePosts.length - 1]).toMatchObject({
+      command: "openFile",
+      path: "/work/a/src/a.ts",
+    });
+  });
+
+  it("opens the changed file by the repository root, not by the drifted cwd", () => {
+    window.waveHostType = "desktop";
+    const { vscode } = renderDesktop({ workdir: "/work/a" });
+    pushTree(["s1"]);
+    pushPanes("s1", { sessionCwd: "/work/a", workspaceRoot: "/work/a" });
+    openPanel("diff");
+    // agent 在 Bash 里 `cd` 到子目录：宿主推 updateWorkdir，会动的那个 workdir
+    // 变了，仓库根没变（既有用例 :1749 记的就是这条分工）。
+    act(() => {
+      sendCommand("updateWorkdir", {
+        workdir: "/work/a/packages/core",
+        paneId: "pane-1",
+      });
+    });
+    sendCommand("desktopWorkspaceDiff", {
+      paneId: "pane-1",
+      result: {
+        kind: "ok",
+        root: "/work/a",
+        commits: [],
+        files: [
+          {
+            path: "packages/core/src/a.ts",
+            status: "modified",
+            additions: 1,
+            deletions: 0,
+            hunks: "@@ -1 +1 @@\n-a\n+b",
+            truncated: false,
+            binary: false,
+          },
+        ],
+      },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /^打开文件/ }));
+
+    // 按仓库根解析：拿 cd 之后的 cwd 去拼会得到
+    // /work/a/packages/core/packages/core/src/a.ts，文件面板只会回「文件不存在」。
+    const openFilePosts = vscode.postMessage.mock.calls
+      .map(([msg]) => msg)
+      .filter((msg) => msg.command === "openFile");
+    expect(openFilePosts[openFilePosts.length - 1]).toMatchObject({
+      command: "openFile",
+      path: "/work/a/packages/core/src/a.ts",
+    });
   });
 
   it("the new-session bucket migrates to the session id bound by the first message", async () => {
@@ -2463,7 +2665,10 @@ describe("desktop plan panel", () => {
         focusedPaneId: "pane-1",
       }),
     );
-    sendCommand("setInitialState", { messages: [], paneId: "pane-1" });
+    sendCommand("setInitialState", {
+      messages: [MockDataGenerator.createUserMessage("出个方案", "seed-user")],
+      paneId: "pane-1",
+    });
     sendCommand("setInitialState", {
       messages: [],
       paneId: "pane-1",
@@ -2493,6 +2698,10 @@ describe("desktop plan panel", () => {
   it("keeps the plan after approval until the user closes the panel", () => {
     window.waveHostType = "desktop";
     renderDesktop({ workdir: "/work/a" });
+    // 卡住在消息流尾部：空转录只有欢迎页，没有列表可挂。
+    sendCommand("updateMessages", {
+      messages: [MockDataGenerator.createUserMessage("出个方案", "seed-user")],
+    });
 
     sendCommand("showConfirmation", {
       confirmationId: "conf_plan_1",
@@ -2571,7 +2780,10 @@ describe("desktop plan panel", () => {
     // The pane-scoped ChatApp mounts on desktopPanes; initialize it (pane-
     // tagged snapshot) so the input area — and the confirmation dialogs that
     // render inside it — appear instead of the sweep loading animation.
-    sendCommand("setInitialState", { messages: [], paneId: "pane-1" });
+    sendCommand("setInitialState", {
+      messages: [MockDataGenerator.createUserMessage("出个方案", "seed-user")],
+      paneId: "pane-1",
+    });
 
     const ask = (
       toolName: string,
@@ -2656,7 +2868,12 @@ describe("desktop plan panel", () => {
           focusedPaneId: "pane-1",
         }),
       );
-      sendCommand("setInitialState", { messages: [], paneId: "pane-1" });
+      sendCommand("setInitialState", {
+        messages: [
+          MockDataGenerator.createUserMessage("出个方案", "seed-user"),
+        ],
+        paneId: "pane-1",
+      });
     };
     // pane-1 shows s1, then the user switches it to s2 — s1 keeps streaming in
     // the background and exits plan mode there (host stores the confirmation,
@@ -2744,7 +2961,12 @@ describe("desktop plan panel", () => {
           focusedPaneId: "pane-1",
         }),
       );
-      sendCommand("setInitialState", { messages: [], paneId: "pane-1" });
+      sendCommand("setInitialState", {
+        messages: [
+          MockDataGenerator.createUserMessage("出个方案", "seed-user"),
+        ],
+        paneId: "pane-1",
+      });
     };
     bind("s1");
     // Foreground s2 exits plan mode: its group gets a plan tab (cached), so at

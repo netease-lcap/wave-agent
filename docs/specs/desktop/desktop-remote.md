@@ -128,9 +128,28 @@ order: 22
 2. **假设** 远端 daemon 因 CLI 升级被重启（终止旧 daemon 并启动新 daemon，见 desktop-distribution.md「内置 CLI 一致保障」）或远端机器重启，**当** 重新连接该主机，**则** daemon 以新进程启动，历史会话从远端转录恢复，断线前正在进行的任务终止（与 daemon 退出的既有语义一致），不得出现幽灵「运行中」状态或脏数据。
 3. **假设** 远端 daemon 启动后从未创建会话（无任何会话）且无客户端连接，**当** 该状态持续，**则** daemon 同样保持运行不自动退出（不因「无会话」退出）；无用的 daemon 由用户按既有方式回收（删除会话后 kill 进程或重启主机）。
 
+### 用户故事：远端 daemon 与 CLI 默认 socket 隔离（优先级：P2）
+
+作为在同一台远端主机上既用桌面端、也用 npm 安装的 wave CLI（`wave daemon` 子命令、TUI 的 daemon 模式、内置 wave-daemon 技能）的用户，我希望桌面端在远端只服务自己的 daemon，以便升级桌面端内置 CLI 时不会杀掉或接管 CLI 那边的 daemon 与后台会话，两边各跑各的、互不打扰。
+
+**为什么是这个优先级**：桌面端把内置 CLI 推到 `~/.wave/cli/desktop/` 并在远端拉起 daemon，用的却是 CLI 的**默认 socket** `~/.wave/daemon.sock`——正是 npm 安装的 `wave` CLI 在同一台机器上用的同一个地址。于是两件事同时发生：① 两边谁先起谁占坑，后来的那一侧直接复用对方的 daemon，桌面端以为自己跑的是内置 CLI，实际可能在跑 npm 那份（「内置 CLI 一致保障」失效）；② 桌面端升级后靠 pkill 按「`--daemon` + 默认 socket」重启 daemon，把 npm CLI 那边的 daemon 连同它托管的会话一起杀掉。而这两拨进程本来不需要共享对话：桌面端要的是「随应用发布的内置 CLI 托管的远端后台会话」，CLI 要的是「用户自己那台机器上的 daemon」，各自一个 socket、各持一个进程最省事。
+
+**独立测试**：在一台远端主机上先用 npm 安装的 `wave` CLI 拉起 daemon 并用 `wave daemon create` 建一条会话，再从桌面端连这台主机：验证桌面端另起自己的 daemon（默认 socket 上的 CLI daemon 仍在、`wave daemon list` 仍能看到那条会话），桌面端既看不到也不会动 CLI 的会话；升级桌面端内置 CLI 触发重启后，验证只换了桌面端自己的 daemon，CLI 那个进程 PID 不变、会话继续可用；反过来在桌面端会话运行中从 SSH 终端执行 `wave daemon stop`，验证桌面端会话不受影响。
+
+**验收场景**：
+
+1. **假设** 远端主机上已有 npm 安装的 `wave` CLI 拉起的 daemon（默认 socket `~/.wave/daemon.sock`），**当** 桌面端连接该主机，**则** 桌面端必须在**自己的 socket**（`~/.wave/daemon-desktop.sock`，与默认 socket 同目录、名字带端标识）上启动/复用 daemon，不得连接、复用或占用默认 socket；两侧 daemon 可同时运行、互不报占用。
+2. **假设** 桌面端内置 CLI 推送（升级）成功而它自己的旧 daemon 仍在运行（旧 daemon 跑的是升级前代码），**当** 需要让新代码生效，**则** 只终止并重启桌面端 socket 上的那个 daemon；终止判据必须同时匹配 `--daemon` 与**桌面端自己的 socket 路径**，不得用更宽的模式（如按 `wave` 进程名、或 CLI 默认 socket）——npm CLI 的 daemon、用户在远端手工起的其它 wave 进程必须原样存活。
+3. **假设** 桌面端远端会话与 CLI daemon 的会话同时在跑，**当** 任一侧客户端查看会话列表，**则** 各自只看到自己进程里托管的会话（内存态不共享），一侧退出/重启不影响另一侧；磁盘转录仍按既有项目级语义落盘，历史会话可各自恢复。
+4. **假设** 桌面端 socket 上存在陈旧 socket 文件（daemon 被 kill / 机器重启后），**当** 桌面端连接该主机，**则** 必须按既有探活-清理语义重新拉起 daemon，不得把陈旧的 `~/.wave/daemon-desktop.sock` 当作「已有 daemon」而失败；`wave daemon` 子命令仍只认默认 socket，不需要、也不得为此新增 `--socket` 参数。
+
+---
+
 ## 边界情况
 
 - **远端不探测 Node.js**：连接远程主机时既不跑 `node -v`、也不读登录 shell 的 PATH——远端未装 Node、版本低于 22、由 nvm 管理、或装了却不可执行，一律不影响连接：应用总是推送匹配远端平台的托管运行时并用它启动 daemon（见 [desktop-distribution.md](./desktop-distribution.md)「远端主机无需预装 Node」）。仅当桌面端取不到该运行时（无网 / 镜像无该平台包 / 校验不通过）时，才向用户显示可操作的错误（含失败原因、实际请求的 URL 与 `WAVE_NODE_MIRROR` 指引），而**不得**回退到远端已有的系统 Node——那会把「我们验证过的运行时」换成「版本未知、能否执行未知」的一份。首次连接（含下载并推送运行时、同步 CLI）期间的进度文案属跨客户端口径，见 [stdio-transport.md](../ui/stdio-transport.md)「首次启动的进度文案」；它在桌面端显示于恢复动画下方（[desktop-sessions.md](./desktop-sessions.md) 场景 9）。
+
+- **远端 daemon 的 socket 是桌面端专用的**：桌面端推送内置 CLI 后在远端拉起的 daemon 监听 `~/.wave/daemon-desktop.sock`（与 CLI 默认 socket `~/.wave/daemon.sock` 同目录、名字带端标识），两侧各持一个进程、互不复用、互不共享内存中的会话——桌面端升级重启只动自己那一个，npm 安装的 `wave` CLI 的 daemon 与用户手工起的 `wave daemon` 完全不受影响，反之亦然；判据见「远端 daemon 与 CLI 默认 socket 隔离」。
 
 - **远端 rg 自取失败只降级、不阻断**：rg/sharp 由远端 CLI 在启动期自己从 npmmirror 取（既有机制），远端无出网或 registry 不可达时 daemon 照常启动——Grep 报「ripgrep is not available」、超限图片走降级路径，网络恢复后下次启动自动补齐；不得为此弹初始化错误、不得把连接判死、不得无限重试。这与运行时走 ssh 推送是两条独立的出网侧（见 [desktop-distribution.md](./desktop-distribution.md)「运行时的出网侧与 rg 不同」）。
 

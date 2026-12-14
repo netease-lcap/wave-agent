@@ -40,6 +40,8 @@ import {
   formatAgentsWithinBudget,
   resolveAgentListingCharBudget,
 } from "../utils/agentListing.js";
+import { createForkSubagentConfiguration } from "../builtin/forkSubagent.js";
+import { FORK_SUBAGENT_TYPE } from "../constants/subagents.js";
 import {
   buildAgentMentionReminder,
   parseAgentMentions,
@@ -68,6 +70,7 @@ import { readFile } from "node:fs/promises";
 import * as path from "node:path";
 import {
   EDIT_TOOL_NAME,
+  REPL_TOOL_NAME,
   TASK_UPDATE_TOOL_NAME,
   WRITE_TOOL_NAME,
 } from "../constants/tools.js";
@@ -84,7 +87,11 @@ import {
   parseTokenBudgetTarget,
 } from "./turnBudgetLedger.js";
 import type { ToolManager } from "./toolManager.js";
-import type { ToolContext, ReadFileState } from "../tools/types.js";
+import type {
+  ToolCallGate,
+  ToolContext,
+  ReadFileState,
+} from "../tools/types.js";
 import type { MessageManager } from "./messageManager.js";
 import type { BackgroundTaskManager } from "./backgroundTaskManager.js";
 import {
@@ -1265,6 +1272,7 @@ export class AIManager {
     // ecosystem/plugin-mods.md「轮次内外的事件」).
     const tokensBefore = estimateContextTokens(messagesToCompact);
     const trigger = options.trigger ?? "manual";
+    const compactionStartedAt = Date.now();
 
     // Circuit breaker: skip if already compacting
     if (this.isCompacting) {
@@ -1323,6 +1331,11 @@ export class AIManager {
           supportsVision: supportsVision(modelConfig.capabilities),
           reasoningSignatures:
             resolveApiType(modelConfig.capabilities) === "messages",
+          // The summary needs the conversation, not its pictures: sending them
+          // would put the compaction request right back over the body ceiling
+          // the conversation was trimmed for (Claude Code's
+          // `stripImagesFromMessages`).
+          stripImages: true,
         },
       );
       const compactPrompt = getCompactPrompt(mergedInstructions);
@@ -1461,12 +1474,21 @@ export class AIManager {
       resetContentEventState();
 
       // 10. Log OTEL event
+      // Claude Code's compaction record, field for field. The two counts come
+      // from the same estimator the auto-compaction threshold uses, so a
+      // dashboard and the client agree on what "before" means — the previous
+      // pair reported the message *count* under a name that says tokens, and a
+      // hard-coded "1" for the count afterwards.
       logOTelEvent(
         "compaction",
         {
-          beforeTokens: String(messagesToCompact.length),
-          afterTokens: "1",
-          model: compactModel,
+          trigger,
+          success: "true",
+          duration_ms: String(Date.now() - compactionStartedAt),
+          pre_tokens: String(tokensBefore),
+          post_tokens: String(
+            estimateContextTokens(this.messageManager.getMessages()),
+          ),
         },
         {
           sessionId: sessionIdAtStart,
@@ -1853,6 +1875,13 @@ export class AIManager {
       configs = configs.filter((_, index) => offered[index]);
     }
 
+    // The fork is synthetic (spec multi-agent/fork-subagent-tool): the model has
+    // to be able to select it, but it is not a definition on disk, so it enters
+    // the listing here rather than through `getConfigurations()` — `/agents`
+    // lists editable definitions, and a fork has no file to edit. Appended after
+    // `agent.offer` on purpose: a plugin cannot hide or replace it.
+    configs = [...configs, createForkSubagentConfiguration()];
+
     const charBudget = resolveAgentListingCharBudget(this.getContextWindow());
 
     const text = buildAgentListingAnnouncement(
@@ -1921,9 +1950,20 @@ export class AIManager {
   ): Promise<void> {
     let availableNames: string[] = [];
     try {
-      availableNames = (this.subagentManager?.getConfigurations() ?? []).map(
-        (configuration) => configuration.name,
-      );
+      availableNames = [
+        ...(this.container.get<boolean>("ForkChild") === true
+          ? []
+          : [
+              // `fork` is dispatchable without being a listed definition: a
+              // user who names it should get the "invoke it" nudge, not "no
+              // subagent by that name is loaded". Inside a fork it really is
+              // unavailable, so there the name stays out.
+              FORK_SUBAGENT_TYPE,
+            ]),
+        ...(this.subagentManager?.getConfigurations() ?? []).map(
+          (configuration) => configuration.name,
+        ),
+      ];
     } catch {
       availableNames = [];
     }
@@ -2063,6 +2103,21 @@ export class AIManager {
     // this loop appends itself.
     const forkApiType = resolveApiType(modelConfig.capabilities);
 
+    // One gate for the whole fork: the loop judges each top-level call with it,
+    // and `executeForkTool` hands it to the calls a script makes, so the rule a
+    // fork runs under does not depend on how deep the call sits.
+    const gate: ToolCallGate | undefined = options.canUseTool
+      ? (name, args) =>
+          options.canUseTool!(name, args)
+            ? { allow: true }
+            : {
+                allow: false,
+                message:
+                  options.deniedToolMessage ??
+                  "Tool use is not allowed in this context",
+              }
+      : undefined;
+
     let totalUsage: ForkLoopResult["usage"];
     let content: string | undefined;
 
@@ -2141,7 +2196,7 @@ export class AIManager {
           const name = toolCall.function?.name || "";
           const args = this.parseForkToolArgs(toolCall.function?.arguments);
           let toolContent: string;
-          if (options.canUseTool && options.canUseTool(name, args)) {
+          if (gate && gate(name, args).allow) {
             toolContent = await this.executeForkTool(
               name,
               args,
@@ -2149,6 +2204,7 @@ export class AIManager {
               sessionId,
               abortSignal,
               forkReadFileState,
+              gate,
             );
           } else {
             toolContent =
@@ -2276,6 +2332,11 @@ export class AIManager {
    * conditional-rule triggering), no messageId (no file-history snapshots),
    * and no background task manager (commands run in the foreground). Only
    * gate-approved tool names reach this path.
+   *
+   * `gate` rides along so the calls a script makes from here are judged one by
+   * one: approving `REPL` approves a script, and the script can reach the whole
+   * pool (`ToolManager.executeTool` runs the gate for every call it re-enters
+   * on).
    */
   private async executeForkTool(
     name: string,
@@ -2284,6 +2345,7 @@ export class AIManager {
     sessionId: string | undefined,
     abortSignal: AbortSignal | undefined,
     readFileState: ToolContext["readFileState"],
+    gate?: ToolCallGate,
   ): Promise<string> {
     const plugin = this.toolManager.getTools().find((t) => t.name === name);
     if (!plugin) {
@@ -2298,6 +2360,7 @@ export class AIManager {
       readFileState,
       onShortResultUpdate: () => {},
       onCwdChange: () => {},
+      ...(gate ? { toolCallGate: gate } : {}),
     };
     try {
       const result = await plugin.execute(args, context);
@@ -2606,7 +2669,24 @@ ${question}`;
           // (spec core/message-compact 场景 4). A re-rendered body goes through
           // `skill.prompt` again so the model sees the same text it saw the
           // first time; the recorded body already did.
-          let skillContent = invoked.content?.trim();
+          //
+          // 内置技能是例外：它的覆盖段带**本进程**的事实（这一会话自己的 CLI
+          // 绝对路径、运行时、是不是 Electron）。冻结的那份会把调用时的路径原样
+          // 回灌——换端 `--resume` 之后（例如卸载了桌面端，改用 npm 的 CLI 恢复
+          // 该会话）模型拿到的是一条跑不通的命令。所以内置技能按当前进程重渲染，
+          // 参数用调用时记录的那份，正文与段落与调用时同形。重渲染不跑
+          // `executeBashInSkillContent`——内置技能正文里目前没有 `!`cmd`` 注入；
+          // 往内置技能正文里加注入要改这里，否则回灌的是命令原文而不是它的输出。
+          let skillContent =
+            skill?.type === "builtin"
+              ? await this.skillManager.applySkillPrompt(
+                  skill,
+                  this.skillManager.renderSkillContent(
+                    skill,
+                    invoked.args ?? "",
+                  ),
+                )
+              : invoked.content?.trim();
           if (!skillContent && skill) {
             skillContent = await this.skillManager.applySkillPrompt(
               skill,
@@ -2899,6 +2979,10 @@ ${question}`;
           "user_prompt",
           {
             prompt_length: String(userPromptText.length),
+            // Sent either way: when `OTEL_LOG_USER_PROMPTS` is off the gate in
+            // `events.ts` replaces the text with `<REDACTED>`, which is how a
+            // consumer tells "withheld" from "this event has no prompt".
+            prompt: userPromptText,
           },
           this.telemetryContext,
         ).catch(() => {}); // Non-blocking
@@ -3302,17 +3386,17 @@ ${question}`;
             };
           }
 
-          // Content-level events (opt-in): the system prompt and tool schemas,
-          // deduped by hash inside — a no-op unless OTEL_LOG_TOOL_CONTENT is on.
+          // Content-level event (opt-in): the system prompt, deduped by hash
+          // inside — a no-op unless OTEL_LOG_TOOL_CONTENT is on. The tool
+          // schemas are no longer reported: `tool_schema` is not one of Claude
+          // Code's event names, and the schemas themselves travel in the
+          // request a collector can already see.
           logRequestContentEvents(
             {
               systemPrompt:
                 typeof callAgentOptions.systemPrompt === "string"
                   ? callAgentOptions.systemPrompt
                   : undefined,
-              toolsSchema: callAgentOptions.tools
-                ? JSON.stringify(callAgentOptions.tools)
-                : undefined,
             },
             this.telemetryContext,
           ).catch(() => {}); // Non-blocking
@@ -3672,22 +3756,37 @@ ${question}`;
           if (!turnAborted) {
             // 中断不算故障，也不进影子事件：用户按 Esc 收尾的一轮发
             // `classic.Stop`（`turn.complete` 带 `isAborted`），不发 StopFailure。
+            const kind = classifyError(error);
             turnError = {
-              kind: classifyError(error),
+              kind,
               message: error instanceof Error ? error.message : String(error),
             };
-            logOTelEvent(
-              "error",
-              {
-                error_type:
-                  error instanceof Error ? error.constructor.name : "Unknown",
-                // 闭集类别：客户端自抛的错误 error_type 恒为 "Error"，只有类别能
-                // 当监控侧的维度用。
-                "error.category": classifyError(error),
-                message: error instanceof Error ? error.message : String(error),
-              },
-              this.telemetryContext,
-            ).catch(() => {}); // Non-blocking
+            // 配置类失败（未选模型、拿不到凭据）在 CC 那边没走出客户端就结束了，
+            // 所以没有 `api_error`；我方同样不发（spec 同上「配置类失败不上报」）。
+            //
+            // 其余失败：事件名与字段面逐字对齐 Claude Code 的 api_error（spec:
+            // `enterprise/opentelemetry.md`「事件级别与上游 API 失败的可监控性」）：
+            // 事件名不叫 error，也没有自创的闭集分类；分类交给上游给的
+            // status_code 与错误文本。拿不到的 attempt / speed / duration_ms
+            // 一律不带 —— 宁缺，不造恒值。
+            if (kind !== "config") {
+              const failure = error as { status?: unknown } | undefined;
+              logOTelEvent(
+                "api_error",
+                {
+                  model: this.getModelConfig().model ?? "unknown",
+                  error:
+                    error instanceof Error
+                      ? `${error.name}: ${error.message}`
+                      : String(error),
+                  status_code:
+                    typeof failure?.status === "number"
+                      ? String(failure.status)
+                      : undefined,
+                },
+                this.telemetryContext,
+              ).catch(() => {}); // Non-blocking
+            }
           }
 
           // Finalize any streaming text/reasoning blocks so the UI stops ticking
@@ -3799,7 +3898,12 @@ ${question}`;
           messageQueue.hasNotifications() &&
           !isCurrentlyAborted
         ) {
-          await this.injectTaskNotifications(messageQueue.drainNotifications());
+          // 这一批通知开启的是**新的一段**：界面据此把进行态的秒数与 tokens 从
+          // 它之后重新起算（spec ui/focus-view.md 场景 3）。轮中那次 drain 不标。
+          await this.injectTaskNotifications(
+            messageQueue.drainNotifications(),
+            true,
+          );
           // Re-assert loading state before restarting: if this turn was
           // aborted, abortAIMessage already reset loading to false, and the
           // restart below continues the conversation — the UI must show
@@ -4070,6 +4174,11 @@ ${question}`;
    */
   public async injectTaskNotifications(
     xmls: readonly string[],
+    /**
+     * 这批通知开启新的一段（轮末 drain / 空闲唤醒）。轮中 drain 不传：那一轮
+     * 从头到尾是一段，见 `Message.startsTurn`。
+     */
+    startsTurn = false,
   ): Promise<number> {
     let injected = 0;
     for (const xml of xmls) {
@@ -4085,6 +4194,7 @@ ${question}`;
         outputFile: block.outputFile,
         result: block.result,
         usage: block.usage,
+        ...(startsTurn && { startsTurn }),
       });
       injected++;
     }
@@ -4104,7 +4214,12 @@ ${question}`;
       "插件在这一轮收尾时提醒（不是用户说的话，也不是错误）：",
       ...contexts.map((text) => `- ${text}`),
     ].join("\n");
-    this.messageManager.addUserMessage({ content, isMeta: true });
+    // 这条注入同样开启新的一段：界面把它之后的内容当成新的计时/计量单位。
+    this.messageManager.addUserMessage({
+      content,
+      isMeta: true,
+      startsTurn: true,
+    });
   }
 
   /**
@@ -4464,7 +4579,12 @@ ${question}`;
       // Plan panel refresh (spec: 计划文件更新后刷新计划面板): a successful
       // Write/Edit of the plan file broadcasts the new content so hosts can
       // update an already-open plan panel without waiting for ExitPlanMode.
-      await this.notifyPlanFileUpdate(toolName, toolArgs, toolResult.success);
+      await this.notifyPlanFileUpdate(
+        toolName,
+        toolArgs,
+        toolResult.success,
+        toolResult.data,
+      );
       return {
         ok: toolResult.success,
         toolInput: toolArgs,
@@ -4512,23 +4632,29 @@ ${question}`;
    * "the write that was allowed" and "the write that refreshes the panel" stay
    * the same set. The path is only set while plan mode is active, so post-exit
    * writes can't reach the panels.
+   *
+   * The write may arrive as a top-level `Write`/`Edit` or, with core tools pooled
+   * behind `REPL`, as a `REPL` call whose script wrote the plan file — see
+   * `planFileWriteTargets`.
    */
   private async notifyPlanFileUpdate(
     toolName: string,
     toolArgs: Record<string, unknown>,
     success: boolean,
+    data?: unknown,
   ): Promise<void> {
     if (!success) return;
-    if (toolName !== WRITE_TOOL_NAME && toolName !== EDIT_TOOL_NAME) return;
-
-    const targetPath = toolArgs.file_path;
-    if (typeof targetPath !== "string" || targetPath.trim() === "") return;
 
     const planFilePath = this.container
       .get<PermissionManager>("PermissionManager")
       ?.getPlanFilePath();
     if (!planFilePath) return;
-    if (path.resolve(targetPath) !== path.resolve(planFilePath)) return;
+
+    const resolvedPlanPath = path.resolve(planFilePath);
+    const wrotePlanFile = planFileWriteTargets(toolName, toolArgs, data).some(
+      (target) => path.resolve(target) === resolvedPlanPath,
+    );
+    if (!wrotePlanFile) return;
 
     try {
       const content = await readFile(planFilePath, "utf8");
@@ -4540,4 +4666,46 @@ ${question}`;
       );
     }
   }
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * The file paths a finished tool call wrote through.
+ *
+ * A top-level `Write`/`Edit` reports its target on the parameters. With core
+ * tools pooled behind `REPL` (`enableReplCoreTools`) the same write runs inside a
+ * script, so the top-level name is `REPL` and the paths live in its structured
+ * result — the `fileOps` the transcript, the file panel and the produced-files
+ * card read (`tools/resultData/repl.ts`).
+ *
+ * Claude Code needs no such branch in its plan-file check: its code mode keeps
+ * `Write`/`Edit` as flat tools and lists both among the REPL primitives
+ * (`0511-10642B-yWa.js:416-417`: `Read`, `Glob`, `Grep`, `Bash`,
+ * `PowerShell`, `NotebookEdit` + `Write`, `Edit`), so a plan write always
+ * arrives under its own name. Ours is pooled, hence this adapter.
+ */
+function planFileWriteTargets(
+  toolName: string,
+  toolArgs: Record<string, unknown>,
+  data: unknown,
+): string[] {
+  if (toolName === WRITE_TOOL_NAME || toolName === EDIT_TOOL_NAME) {
+    const targetPath = toolArgs.file_path;
+    return typeof targetPath === "string" && targetPath.trim() !== ""
+      ? [targetPath]
+      : [];
+  }
+  if (toolName !== REPL_TOOL_NAME) return [];
+  const fileOps = isRecord(data) ? data.fileOps : undefined;
+  if (!Array.isArray(fileOps)) return [];
+  const targets: string[] = [];
+  for (const op of fileOps) {
+    if (!isRecord(op) || op.kind !== "write") continue;
+    const opPath = op.path;
+    if (typeof opPath === "string" && opPath.trim() !== "")
+      targets.push(opPath);
+  }
+  return targets;
 }
