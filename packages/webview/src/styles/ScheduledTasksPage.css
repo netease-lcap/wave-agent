@@ -1,0 +1,586 @@
+/* 定时任务整页（desktop 独有，spec automation/scheduled-tasks.md）。
+ *
+ * 与插件市场 / 创作集同族：占的正是 .chat-container 的位置，所以根面与内容区用
+ * 同一档底色（--vscode-panel-background），顶栏直接复用 .desktop-page-* 壳类。
+ * 颜色一律走既有 token，不写死浅色值。 */
+
+.scheduled-tasks-page {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  height: 100%;
+  min-height: 0;
+  padding: 0 16px 16px;
+  box-sizing: border-box;
+  overflow: hidden;
+  background: var(--vscode-panel-background, #ffffff);
+  color: var(--vscode-foreground, #1f2329);
+}
+
+.scheduled-tasks-title {
+  font-size: 13px;
+  font-weight: 600;
+  margin-left: 4px;
+}
+
+.scheduled-tasks-toolbar-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.scheduled-tasks-primary {
+  border: none;
+  border-radius: 6px;
+  padding: 6px 12px;
+  font-size: 12px;
+  cursor: pointer;
+  background: var(--vscode-button-background, #1c6ef0);
+  color: var(--vscode-button-foreground, #ffffff);
+}
+
+.scheduled-tasks-primary:hover {
+  background: var(--vscode-button-hoverBackground, #155ecb);
+}
+
+/* 左列列表 + 右列详情：与「列表页 + 详情」的信息结构同形，窄了就叠成一列。 */
+.scheduled-tasks-body {
+  display: flex;
+  gap: 16px;
+  flex: 1;
+  min-height: 0;
+  margin-top: 8px;
+}
+
+.scheduled-tasks-column {
+  display: flex;
+  flex-direction: column;
+  width: 340px;
+  min-width: 260px;
+  min-height: 0;
+}
+
+.scheduled-tasks-filters {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.scheduled-tasks-filter {
+  border: 1px solid var(--vscode-panel-border, rgba(0, 0, 0, 0.12));
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 12px;
+  cursor: pointer;
+  background: transparent;
+  color: inherit;
+}
+
+.scheduled-tasks-filter.is-active {
+  background: var(
+    --vscode-list-activeSelectionBackground,
+    rgba(28, 110, 240, 0.14)
+  );
+  border-color: transparent;
+  font-weight: 600;
+}
+
+.scheduled-tasks-empty,
+.scheduled-tasks-detail-empty,
+.scheduled-tasks-history-empty {
+  color: var(--vscode-descriptionForeground, #6b7280);
+  font-size: 12px;
+  line-height: 1.6;
+  padding: 12px 4px;
+}
+
+/* 「任务文件读不出来」：与「还没有任务」那种灰字不同，这条要能看见是个问题。 */
+.scheduled-tasks-unavailable {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(200, 60, 60, 0.4);
+  background: rgba(200, 60, 60, 0.06);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.scheduled-tasks-unavailable-title {
+  margin: 0;
+  font-weight: 600;
+  color: var(--vscode-errorForeground, #c83c3c);
+}
+
+.scheduled-tasks-unavailable-path {
+  margin: 0;
+  font-family: var(--vscode-editor-font-family, monospace);
+  font-size: 11px;
+  word-break: break-all;
+}
+
+.scheduled-tasks-unavailable-hint {
+  margin: 0;
+  color: var(--vscode-descriptionForeground, #6b7280);
+}
+
+.scheduled-tasks-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.scheduled-task-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  border: none;
+  border-radius: 6px;
+  padding: 8px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.scheduled-task-row:hover {
+  background: var(--vscode-list-hoverBackground, rgba(0, 0, 0, 0.05));
+}
+
+.scheduled-task-row.is-selected {
+  background: var(
+    --vscode-list-activeSelectionBackground,
+    rgba(28, 110, 240, 0.14)
+  );
+}
+
+.scheduled-task-row-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.scheduled-task-name {
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.scheduled-task-meta {
+  font-size: 11px;
+  color: var(--vscode-descriptionForeground, #6b7280);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 下次运行：与状态徽标同一行，数字用等宽数字免得每次推送都跳一下。 */
+.scheduled-task-next {
+  font-size: 11px;
+  white-space: nowrap;
+  color: var(--vscode-descriptionForeground, #6b7280);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 状态徽标六档：运行中 / 等你处理要能一眼挑出来，其余三档是同族的灰。 */
+.scheduled-task-status {
+  font-size: 11px;
+  border-radius: 999px;
+  padding: 2px 8px;
+  white-space: nowrap;
+  border: 1px solid var(--vscode-panel-border, rgba(0, 0, 0, 0.12));
+  color: var(--vscode-descriptionForeground, #6b7280);
+}
+
+.scheduled-task-status.is-running {
+  border-color: rgba(28, 110, 240, 0.4);
+  color: var(--vscode-textLink-foreground, #1c6ef0);
+}
+
+.scheduled-task-status.is-needsInput {
+  border-color: rgba(214, 138, 0, 0.5);
+  color: var(--vscode-editorWarning-foreground, #b26a00);
+}
+
+.scheduled-task-status.is-didNotRun {
+  border-color: rgba(200, 60, 60, 0.4);
+  color: var(--vscode-errorForeground, #c83c3c);
+}
+
+/* 工作位置不能用了（规格边界情况「工作位置被移除」）：条目与历史都保留，到点
+   记一条跳过。与「未运行」分开——那不是一次运行的结论，是这条任务现在跑不了；
+   用虚线边框提示「改绑之后就能恢复」，不跟失败抢红色。 */
+.scheduled-task-status.is-hostMissing {
+  border-style: dashed;
+  color: var(--vscode-descriptionForeground, #6b7280);
+}
+
+/* 详情页里「这个位置用不了」的一条横幅：原因一段 + 一个动作。中性色 —— 这只
+   是需要用户改一下绑定，不是错误（Claude Code 桌面端对这类等待也用 neutral）。 */
+.scheduled-tasks-wait {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0 0 14px;
+  padding: 8px 10px;
+  border: 1px solid var(--vscode-panel-border, rgba(0, 0, 0, 0.12));
+  border-radius: 6px;
+  background: var(--vscode-list-hoverBackground, rgba(0, 0, 0, 0.03));
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.scheduled-tasks-wait-text {
+  flex: 1;
+  min-width: 0;
+}
+
+/* 第一行是原因 + 路径（用户要认的是哪个位置），第二行才是要去做什么。 */
+.scheduled-tasks-wait-reason {
+  display: block;
+  word-break: break-word;
+}
+
+.scheduled-tasks-wait-detail {
+  display: block;
+  color: var(--vscode-descriptionForeground, #6b7280);
+}
+
+.scheduled-tasks-hint {
+  margin: 8px 4px 0;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--vscode-descriptionForeground, #6b7280);
+}
+
+.scheduled-tasks-detail {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  border-left: 1px solid var(--vscode-panel-border, rgba(0, 0, 0, 0.12));
+  padding-left: 16px;
+}
+
+.scheduled-tasks-detail-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.scheduled-tasks-detail-title {
+  font-size: 15px;
+  font-weight: 600;
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+  word-break: break-word;
+}
+
+.scheduled-tasks-detail-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.scheduled-tasks-action {
+  border: 1px solid var(--vscode-panel-border, rgba(0, 0, 0, 0.12));
+  border-radius: 6px;
+  padding: 4px 10px;
+  font-size: 12px;
+  cursor: pointer;
+  background: transparent;
+  color: inherit;
+}
+
+.scheduled-tasks-action:hover {
+  background: var(--vscode-list-hoverBackground, rgba(0, 0, 0, 0.05));
+}
+
+.scheduled-tasks-action.is-danger {
+  color: var(--vscode-errorForeground, #c83c3c);
+}
+
+.scheduled-tasks-facts {
+  display: grid;
+  grid-template-columns: 76px 1fr;
+  gap: 6px 12px;
+  margin: 0 0 16px;
+  font-size: 12px;
+}
+
+.scheduled-tasks-facts dt {
+  color: var(--vscode-descriptionForeground, #6b7280);
+}
+
+.scheduled-tasks-facts dd {
+  margin: 0;
+  word-break: break-word;
+}
+
+.scheduled-tasks-next {
+  color: var(--vscode-descriptionForeground, #6b7280);
+}
+
+.scheduled-tasks-prompt {
+  white-space: pre-wrap;
+}
+
+.scheduled-tasks-history-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0 0 8px;
+}
+
+.scheduled-tasks-history-title {
+  font-size: 13px;
+  font-weight: 600;
+  margin: 0;
+}
+
+/* 「旧的会被清掉并说明」里的那半句说明（规格「列表与历史的杂项」）。 */
+.scheduled-tasks-history-hint {
+  font-size: 11px;
+  color: var(--vscode-descriptionForeground, #6b7280);
+}
+
+.scheduled-tasks-history {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.scheduled-run-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.scheduled-run-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  border: none;
+  border-radius: 6px;
+  padding: 6px 8px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.scheduled-run-main:hover:not(:disabled) {
+  background: var(--vscode-list-hoverBackground, rgba(0, 0, 0, 0.05));
+}
+
+.scheduled-run-main:disabled {
+  cursor: default;
+  opacity: 0.7;
+}
+
+.scheduled-run-status {
+  border-radius: 999px;
+  padding: 1px 8px;
+  font-size: 11px;
+  border: 1px solid var(--vscode-panel-border, rgba(0, 0, 0, 0.12));
+}
+
+.scheduled-run-status.is-failed {
+  color: var(--vscode-errorForeground, #c83c3c);
+  border-color: rgba(200, 60, 60, 0.4);
+}
+
+.scheduled-run-status.is-running {
+  color: var(--vscode-textLink-foreground, #1c6ef0);
+  border-color: rgba(28, 110, 240, 0.4);
+}
+
+.scheduled-run-time {
+  color: var(--vscode-descriptionForeground, #6b7280);
+  font-variant-numeric: tabular-nums;
+}
+
+.scheduled-run-trigger {
+  color: var(--vscode-descriptionForeground, #6b7280);
+}
+
+.scheduled-run-note {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 没跑成的那种：原因全文（换行，不省略）+ 重试。 */
+.scheduled-run-detail {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 0 6px 10px;
+}
+
+.scheduled-run-error {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--vscode-errorForeground, #c83c3c);
+}
+
+.scheduled-run-alert {
+  margin: 0 0 4px 10px;
+  font-size: 11px;
+  color: var(--vscode-editorWarning-foreground, #b26a00);
+}
+
+/* 表单：居中浮层，字段竖排；与设置页的字段密度对齐。 */
+.scheduled-tasks-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.32);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 40;
+}
+
+.scheduled-tasks-modal {
+  width: min(560px, calc(100vw - 48px));
+  max-height: calc(100vh - 96px);
+  overflow: auto;
+  border-radius: 10px;
+  padding: 16px 18px 14px;
+  background: var(--vscode-editorWidget-background, #ffffff);
+  color: var(--vscode-editorWidget-foreground, #1f2329);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.scheduled-tasks-modal-title {
+  margin: 0 0 2px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.scheduled-tasks-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  flex: 1;
+  min-width: 0;
+}
+
+.scheduled-tasks-field > span {
+  color: var(--vscode-descriptionForeground, #6b7280);
+}
+
+.scheduled-tasks-field input,
+.scheduled-tasks-field textarea,
+.scheduled-tasks-field select {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid
+    var(--vscode-input-border, var(--vscode-panel-border, rgba(0, 0, 0, 0.16)));
+  border-radius: 6px;
+  padding: 5px 8px;
+  font-size: 12px;
+  font-family: inherit;
+  background: var(--vscode-input-background, #ffffff);
+  color: var(--vscode-input-foreground, inherit);
+}
+
+.scheduled-tasks-field textarea {
+  resize: vertical;
+}
+
+.scheduled-tasks-field-row {
+  display: flex;
+  gap: 10px;
+}
+
+.scheduled-tasks-presets {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.scheduled-tasks-preset {
+  border: 1px solid var(--vscode-panel-border, rgba(0, 0, 0, 0.12));
+  border-radius: 999px;
+  padding: 2px 10px;
+  font-size: 11px;
+  cursor: pointer;
+  background: transparent;
+  color: inherit;
+}
+
+.scheduled-tasks-preset.is-active {
+  background: var(
+    --vscode-list-activeSelectionBackground,
+    rgba(28, 110, 240, 0.14)
+  );
+  border-color: transparent;
+  font-weight: 600;
+}
+
+/* 表单里替换 worktree 那一行的那句说明。 */
+.scheduled-tasks-form-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--vscode-descriptionForeground, #6b7280);
+}
+
+.scheduled-tasks-primary:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.scheduled-tasks-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+/* 表单里当场报的错：紧贴按钮上方，与失败徽标同一个红。 */
+.scheduled-tasks-form-error {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--vscode-errorForeground, #c83c3c);
+}
+
+.scheduled-tasks-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}

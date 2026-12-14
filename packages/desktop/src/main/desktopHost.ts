@@ -180,6 +180,17 @@ import {
   type CloneDeepLink,
 } from "./deepLink";
 import { TerminalManager } from "./terminal";
+import { ScheduledTasksStore } from "./scheduledTasks/store";
+import {
+  MAX_RUNS_PER_TASK,
+  RUN_FAILURE_REASON_MAX,
+} from "./scheduledTasks/types";
+import {
+  ScheduledTaskScheduler,
+  type RunRequest,
+  type RunResult,
+  type ScheduledTaskInput,
+} from "./scheduledTasks/scheduler";
 import {
   PortForwardManager,
   mcpAuthorizationCallbackPort,
@@ -474,6 +485,17 @@ interface PluginListRow {
  *   pane 里报过（`新建对话失败: …`），调用方只需别接着往下做。
  */
 type NewSessionOutcome = "ok" | "no-workdir" | "failed";
+
+/**
+ * 定时任务快照里的工作位置表（与 webview 的 ScheduledTaskHostOption 同形）。
+ * 两个包各留一份：宿主不该为了一个类型去 import webview 的组件模块。
+ */
+interface ScheduledHostOption {
+  id: string;
+  label: string;
+  /** 任务还引用着、但这台机器上已经没有的位置。 */
+  missing?: "connection" | "distro";
+}
 
 export class DesktopHost {
   /**
@@ -1160,6 +1182,22 @@ export class DesktopHost {
       effective: this.getCurrentEffectiveTheme(),
     });
   };
+
+  /**
+   * 定时任务（spec automation/scheduled-tasks.md）：调度器自己持有任务表、计时器
+   * 与「同一时刻只跑一个」的锁，宿主只给它两条腿 —— 起会话、把变化推给界面。
+   *
+   * 为什么不复用会话里的 /loop：那个排在 CLI 会话里，会话一关就没了；定时任务
+   * 要跨会话、跨工作位置活着。反过来，这也正是规格说的「应用没在运行的那段时间
+   * 不会触发」—— 计时器在桌面主进程里，进程没了就没有 tick。
+   */
+  private scheduledTasks: ScheduledTaskScheduler | null = null;
+  /**
+   * 定时任务起的会话 → 那次运行记录。那个会话要权限 / 要答问时靠它把「等你处理」
+   * 写回任务列表（规格故事「到点执行」场景 11）：会话没被打开时确认框不弹，
+   * 列表是唯一说得清「它卡住了」的地方。
+   */
+  private readonly scheduledRunBySession = new Map<string, string>();
 
   constructor(private readonly configStore: ConfigStore) {
     // Apply the persisted appearance preference (system/light/dark) before
@@ -2070,6 +2108,10 @@ export class DesktopHost {
       this.pushedRecentWorkdirs.get(host) ??
         this.configStore.getRecentWorkdirsForHost(host),
     );
+    // 定时任务快照里的主机表也来自这里（本机 + WSL + SSH）：探测完成、连接被
+    // 删/改之后必须整份重推，否则界面还拿着旧表去判「这条任务的位置还能不能用」。
+    // 任务还没启动时它自己会 return。
+    this.postScheduledTasks();
   }
 
   /**
@@ -4812,6 +4854,14 @@ export class DesktopHost {
     });
     this.refreshSessionTree();
 
+    // 定时任务起的会话在等人点头：任务列表的状态从「运行中」变「等你处理」
+    // （规格故事「到点执行」场景 11）。确认框只在会话被打开时弹，所以这一笔必须
+    // 由状态回传兜住，否则无人值守的任务看起来一直在跑。
+    const waitingRunId = agent.sessionId
+      ? this.scheduledRunBySession.get(agent.sessionId)
+      : undefined;
+    if (waitingRunId) this.scheduledTasks?.noteNeedsInput(waitingRunId);
+
     const paneId = this.paneIdForAgent(agent);
     // Toast the request only when the session isn't shown in any pane — the
     // sidebar amber waiting dot alone is easy to miss (spec「后台会话确认提醒」
@@ -6274,8 +6324,15 @@ export class DesktopHost {
   private async handleListGitBranches(
     workdir: string,
     paneId?: string,
+    /**
+     * 指定主机：定时任务表单要按**任务**绑的那台主机问（任务可能跑在 WSL / SSH
+     * 上，跟当前 pane 无关），回执也带回这个字段 —— 分屏的分支缓存按 workdir
+     * 键控，表单的探测不能被它吃掉，同一路径在另一台主机上的结论也不该互相污染。
+     */
+    host?: string,
   ): Promise<void> {
-    const h = this.hostForPane(paneId);
+    const h = host ?? this.hostForPane(paneId);
+    const scope = host ? { host } : {};
     try {
       // A fresh launch's first query (webview mount) can land before
       // webviewReady has spawned the stdio client. Await the client instead of
@@ -6290,6 +6347,7 @@ export class DesktopHost {
         command: "desktopGitBranches",
         workdir,
         paneId,
+        ...scope,
         result,
       });
     } catch {
@@ -6297,6 +6355,7 @@ export class DesktopHost {
         command: "desktopGitBranches",
         workdir,
         paneId,
+        ...scope,
         result: null,
       });
     } finally {
@@ -6590,6 +6649,209 @@ export class DesktopHost {
   }
 
   // ------------------------------------------------------------------
+  // 定时任务（spec automation/scheduled-tasks.md）
+  // ------------------------------------------------------------------
+
+  /** 第一次用到时建调度器：任务表在构造期读盘，文件缺失按空表起步。 */
+  private ensureScheduledTasks(): ScheduledTaskScheduler {
+    if (!this.scheduledTasks) {
+      this.scheduledTasks = new ScheduledTaskScheduler({
+        store: new ScheduledTasksStore(),
+        run: (request) => this.runScheduledTask(request),
+        // 任务 / 运行记录一变就整份推给界面：列表、状态、下一次时间都由这一份
+        // 推导，界面不另存状态。
+        onChange: () => this.postScheduledTasks(),
+      });
+    }
+    return this.scheduledTasks;
+  }
+
+  private startScheduledTasks(): void {
+    this.ensureScheduledTasks().start();
+    this.postScheduledTasks();
+  }
+
+  private postScheduledTasks(): void {
+    const snapshot = this.scheduledTasks?.list();
+    if (!snapshot) return;
+    this.postMessage({
+      command: "desktopScheduledTasks",
+      ...snapshot,
+      // 主机名随快照下发：webview 拿到的 host id 是 `local` / `wsl:<distro>` /
+      // SSH 连接 id，后者是 uuid，界面不能自己拼出人话（也不能按 id 反查）。
+      hosts: this.scheduledHostOptions(snapshot.tasks),
+      // 运行历史的保留上限：裁剪在调度器里，页面只负责把这件事说出来（规格
+      // 「列表与历史的杂项」）。两边读同一个常量，别让页面自己写死一个 50。
+      maxRunsPerTask: MAX_RUNS_PER_TASK,
+    });
+  }
+
+  /**
+   * 工作位置表：本机 + WSL distro + SSH 连接，**再加上任务里引用、但已经不在
+   * 这台机器上的主机**（SSH 连接被删 / distro 不认识）。
+   *
+   * 后者不能省：界面要说明「这条任务原来的位置为什么不能用了」，而它手上只有
+   * 一个 host id（SSH 连接 id 是 uuid，前端不能反查）。理由与显示名都在宿主侧
+   * 算好（Claude Code 桌面端同样把等待原因算在宿主侧），界面只按 missing 渲染。
+   */
+  private scheduledHostOptions(
+    tasks: readonly { host: string }[],
+  ): ScheduledHostOption[] {
+    const options: ScheduledHostOption[] = [{ id: LOCAL_HOST, label: "本机" }];
+    for (const distro of this.wslDistros) {
+      const id = wslHostId(distro.name);
+      options.push({ id, label: hostDisplayLabel(id) });
+    }
+    for (const connection of getSshConnections()) {
+      options.push({
+        id: connection.id,
+        label: connection.name || connection.host || connection.id,
+      });
+    }
+    const known = new Set(options.map((option) => option.id));
+    for (const task of tasks) {
+      const host = task.host || LOCAL_HOST;
+      if (known.has(host)) continue;
+      known.add(host);
+      options.push({
+        id: host,
+        label: this.displayLabelForHost(host),
+        missing: isWslHost(host) ? "distro" : "connection",
+      });
+    }
+    return options;
+  }
+
+  /**
+   * 真正跑一次：在一个**新会话**里把任务指令发出去。与用户手动开新对话走同一
+   * 条 spawnAgent 路径（模型、权限模式、worktree 元数据都取自任务字段），区别
+   * 只有两点：这个会话不绑 pane（它是后台会话，靠运行历史回去看），以及
+   * sendMessage 的 promise 就是「这一轮结束了」—— SDK 一直在整轮（含工具循环）
+   * 之后才 resolve，正好当运行完成的判据。
+   */
+  private async runScheduledTask(request: RunRequest): Promise<RunResult> {
+    const { task, runId } = request;
+    const host = task.host || LOCAL_HOST;
+
+    // 工作位置被移除（SSH 连接删了 / distro 不认识了）：条目保留、这次不跑，
+    // 改绑之后下一个时间点照常（规格「工作位置被移除」）。
+    if (
+      host !== LOCAL_HOST &&
+      !parseWslHostId(host) &&
+      !findSshConnection(host)
+    ) {
+      return { skipReason: "host_unavailable" };
+    }
+
+    try {
+      await this.ensureClientFor(host);
+    } catch (error) {
+      // 连不上这台主机的这一次是「未运行」而不是「失败」：任务本身没问题，下一次
+      // 时间点照常尝试（规格故事「任务跑在 WSL / SSH 主机上」场景 2、边界情况
+      // 「没跑的那一次」）。具体原因照实写进运行记录。
+      return {
+        skipReason: "host_unavailable",
+        error: `连不上这台主机：${oneLine(errorMessage(error), RUN_FAILURE_REASON_MAX)}`,
+      };
+    }
+
+    let workdir = task.workdir;
+    let worktreeName: string | undefined;
+    let isNewWorktree: boolean | undefined;
+    let worktreeInfo: WorktreeInfo | undefined;
+    if (task.useWorktree) {
+      try {
+        const created = (await this.utilityClientFor(host).request(
+          "createWorktree",
+          { workdir: task.workdir, baseBranch: task.sourceBranch },
+        )) as {
+          name: string;
+          path: string;
+          branch: string;
+          baseBranch: string;
+          repoRoot: string;
+          isNew: boolean;
+          hookBased: boolean;
+        };
+        workdir = created.path;
+        worktreeName = created.name;
+        // 只有真正新建出来的那棵树会跑 WorktreeCreate hook（与 wave -w 同一口径）。
+        isNewWorktree = created.isNew;
+        worktreeInfo = {
+          path: created.path,
+          branch: created.branch,
+          baseBranch: created.baseBranch,
+          repoRoot: created.repoRoot,
+          hookBased: created.hookBased,
+        };
+      } catch (error) {
+        // 建不出来就**不跑**：退回主工作副本会把本该隔离的改动落到用户的目录里
+        // （规格故事「让每次运行在自己的 worktree 里」场景 2）。原因单独记一档
+        // `worktree_failed`：它和「指令跑错了」不是一回事，用户改完基线分支就能
+        // 直接重试（详情页那颗「立即运行」）。
+        return {
+          skipReason: "worktree_failed",
+          error: `新建 worktree 失败：${oneLine(errorMessage(error), RUN_FAILURE_REASON_MAX)}`,
+        };
+      }
+    }
+
+    let agent: StdioAgent;
+    try {
+      agent = await this.spawnAgent({
+        host,
+        workdir,
+        worktreeName,
+        isNewWorktree,
+        worktreeInfo,
+      });
+    } catch (error) {
+      // 起会话失败（CLI 起不来、远端 daemon 拒连）同样记「跳过」——「启动失败」
+      // 是规格边界情况里的一条原因，不是任务跑错了（那才是「失败」）。
+      return {
+        skipReason: "start_failed",
+        error: `起会话失败：${oneLine(errorMessage(error), RUN_FAILURE_REASON_MAX)}`,
+      };
+    }
+
+    const sessionId = agent.sessionId;
+    if (sessionId) this.scheduledRunBySession.set(sessionId, runId);
+    try {
+      // 任务的模型与权限模式在会话起来之后再设：远端 daemon 上的设置文件可能不认
+      // 这个模型名，设不上只记日志，别让它挡住整轮运行（规格「权限模式」）。
+      if (task.permissionMode) {
+        await agent
+          .setPermissionMode(task.permissionMode as PermissionMode)
+          .catch((error: unknown) =>
+            console.warn("[DesktopHost] 定时任务设置权限模式失败:", error),
+          );
+      }
+      if (task.model) {
+        await agent
+          .setModel(task.model)
+          .catch((error: unknown) =>
+            console.warn("[DesktopHost] 定时任务设置模型失败:", error),
+          );
+      }
+      await agent.sendMessage(task.prompt, undefined, false);
+    } catch (error) {
+      return {
+        sessionId,
+        error: oneLine(errorMessage(error), RUN_FAILURE_REASON_MAX),
+      };
+    } finally {
+      // 跑完就把映射撤掉：会话之后可能被用户接着用，那已经不是「这次运行」了。
+      if (sessionId) this.scheduledRunBySession.delete(sessionId);
+    }
+
+    return {
+      sessionId,
+      worktreePath: worktreeInfo?.path,
+      branch: worktreeInfo?.branch,
+    };
+  }
+
+  // ------------------------------------------------------------------
   // Webview message handling
   // ------------------------------------------------------------------
 
@@ -6598,6 +6860,69 @@ export class DesktopHost {
     // Pane the webview command targets (defaults to the focused pane).
     const pid = (msg.paneId as string) || this.focusedPaneId;
     switch (msg.command as string) {
+      // -- 定时任务（spec automation/scheduled-tasks.md）------------------
+      // 读是**推**的：任务表一变宿主就发一条 desktopScheduledTasks 快照，界面
+      // 不轮询、也不另存一份状态；List 只用于页面刚打开时补一份。
+      //
+      // 写失败（重名、空指令、已经在跑）只弹一条 toast：这些判定只在提交这一刻
+      // 成立，为传一句话再占一个 reply 契约位不值得 —— 界面看的是随后的快照。
+      case "desktopScheduledTasksList":
+        this.startScheduledTasks();
+        break;
+
+      case "desktopScheduledTasksCreate":
+      case "desktopScheduledTasksUpdate": {
+        const scheduler = this.ensureScheduledTasks();
+        const input = msg.input as ScheduledTaskInput;
+        const result =
+          msg.command === "desktopScheduledTasksCreate"
+            ? scheduler.create(input)
+            : scheduler.update(msg.id as string, input);
+        if (!result.ok)
+          this.showToast({ message: result.error, type: "error" });
+        break;
+      }
+
+      // 任务文件读不出来之后的重试：用户改好 / 移走文件再点「重新读取」，
+      // 读到什么就推什么（读不出来还是那一条报错，不会把空表当成没任务）。
+      case "desktopScheduledTasksReload":
+        this.ensureScheduledTasks().reload();
+        break;
+
+      case "desktopScheduledTasksDelete":
+        if (!this.ensureScheduledTasks().remove(msg.id as string)) {
+          this.showToast({
+            message: "这条定时任务已经不存在了。",
+            type: "error",
+          });
+        }
+        break;
+
+      case "desktopScheduledTasksSetEnabled":
+        this.ensureScheduledTasks().setEnabled(
+          msg.id as string,
+          msg.enabled === true,
+        );
+        break;
+
+      case "desktopScheduledTasksRunNow": {
+        const result = await this.ensureScheduledTasks().runNow(
+          msg.id as string,
+        );
+        if (!result.ok && result.error) {
+          this.showToast({ message: result.error, type: "error" });
+        }
+        break;
+      }
+
+      // 运行历史里点一行 = 打开那次运行的会话（规格故事「到点执行」场景 1）。
+      // 与 toast 的「查看」同一条定位链路，所以远端主机上的会话也能切过去。
+      case "desktopScheduledTasksOpenRun":
+        await this.focusSessionFromToast(
+          (msg.host as string) || LOCAL_HOST,
+          msg.sessionId as string,
+        );
+        break;
       // -- dev servers (spec desktop/desktop-dev-servers.md) -------------
       // 全部 `desktop*` 前缀：契约审计判为桌面专属，插件端两套 switch 不必登记。
       // webview 每次带上自己的**会话工作根**（不是会随 `cd` 漂的 workdir），宿主
@@ -7040,6 +7365,7 @@ export class DesktopHost {
         await this.handleListGitBranches(
           msg.workdir as string,
           msg.paneId as string | undefined,
+          msg.host as string | undefined,
         );
         break;
 
@@ -8463,6 +8789,10 @@ export class DesktopHost {
       }
       await this.pushInitialState();
       this.refreshSessionTree();
+      // 定时任务（spec automation/scheduled-tasks.md）：界面起来、任务表能显示了
+      // 之后再开闸。start() 里那一次 tick 就是「应用关着时错过了」的补跑，提前开
+      // 的话用户看不到它的「运行中」。
+      this.startScheduledTasks();
       // WSL distros (spec docs/specs/desktop/desktop-wsl.md 场景 1): fire and
       // forget — the picker must not wait on a `wsl.exe` spawn. The list is
       // re-pushed through sendWorkdirState once it lands.

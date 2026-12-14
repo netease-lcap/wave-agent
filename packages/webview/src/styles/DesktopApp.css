@@ -261,6 +261,23 @@
   cursor: not-allowed;
 }
 
+/* 定时任务入口的状态点：贴着行尾，不挤文字。运行中 = 加载环，等你处理 = 琥珀点，
+   上次失败 = 红点（同一条规格「侧栏导航项要能带出这三档」）。.desktop-sidebar-new-chat
+   下的 svg 统一 16px，环与点同尺寸。 */
+.desktop-scheduled-tasks-badge {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+html[data-theme="dark"] .desktop-scheduled-tasks-badge {
+  /* 运行中那枚 loading 环的深色值：`.desktop-session-status-slot` 上的覆盖只管
+     会话行内的环，这枚长在入口上，得自己声明一次（同一组色值）。 */
+  --loading-ring-track: rgba(255, 255, 255, 0.16);
+  --loading-ring-head: #d4d7de;
+}
+
 /* 插件市场入口（spec ecosystem/plugin.md「插件市场」场景 1「入口呈高亮态」）：
    几何与新对话同行制（共用 .desktop-sidebar-new-chat）。
    设计师 0921 评论（点该入口）：「选中状态和对话的选中状态保持一致（图标不变色，

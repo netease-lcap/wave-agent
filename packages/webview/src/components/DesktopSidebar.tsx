@@ -17,6 +17,7 @@ import {
   LoadingRingIcon,
   SettingsPluginsIcon,
   ArtifactsIcon,
+  ClockIcon,
   StatusDotIcon,
   SearchIcon,
 } from "./HeaderIcons";
@@ -261,7 +262,21 @@ export interface DesktopSidebarProps {
    *  开关语义同前两者——未打开则打开，已打开则关闭。 */
   artifactsActive?: boolean;
   onToggleArtifacts?: () => void;
+  /** 定时任务整页（spec automation/scheduled-tasks.md）：「创作集」下方的入口，
+   *  开关语义同前几者 —— 未打开则打开，已打开则关闭。 */
+  scheduledTasksActive?: boolean;
+  /** 入口上的状态点：有任务在跑 / 等你处理 / 上次失败（spec 边界情况「两种状态
+   *  别混」——不打开页面也得能看出来）。null = 不显示。 */
+  scheduledTasksBadge?: "running" | "needsInput" | "failed" | null;
+  onToggleScheduledTasks?: () => void;
 }
+
+/** 定时任务入口那盏点读出来是什么（进 aria-label；视觉上只有一颗点 / 一个环）。 */
+const SCHEDULED_TASKS_BADGE_LABEL = {
+  running: "有任务在运行",
+  needsInput: "有任务等你处理",
+  failed: "上次运行失败",
+} as const;
 
 /** 分组标题只显示目录名（不是完整路径）。两种分隔符都要认：本机直接打开的
  *  目录是系统原生拼写（Windows 反斜杠），而 worktree 会话的 workdir 是
@@ -312,6 +327,9 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
   onTogglePluginMarket,
   artifactsActive = false,
   onToggleArtifacts,
+  scheduledTasksActive = false,
+  scheduledTasksBadge = null,
+  onToggleScheduledTasks,
 }) => {
   // 「创作集」入口的可见性（spec desktop/desktop-artifacts.md 场景 14）：创作集
   // 是账号级整页，未登录企业账号时入口不出现 —— 判据与账户卡片上的「登录 /
@@ -929,6 +947,48 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
           >
             <SettingsPluginsIcon className="" />
             <span>插件市场</span>
+          </button>
+        )}
+        {onToggleScheduledTasks && (
+          <button
+            className={`desktop-sidebar-new-chat${scheduledTasksActive ? " is-active" : ""}`}
+            onClick={onToggleScheduledTasks}
+            data-testid="desktop-scheduled-tasks"
+            aria-label={
+              scheduledTasksBadge
+                ? "定时任务（" +
+                  SCHEDULED_TASKS_BADGE_LABEL[scheduledTasksBadge] +
+                  "）"
+                : "定时任务"
+            }
+            aria-pressed={scheduledTasksActive}
+          >
+            <ClockIcon className="" />
+            <span>定时任务</span>
+            {scheduledTasksBadge ? (
+              <span
+                className={
+                  "desktop-scheduled-tasks-badge is-" + scheduledTasksBadge
+                }
+                aria-hidden="true"
+                data-testid={
+                  "desktop-scheduled-tasks-badge-" + scheduledTasksBadge
+                }
+              >
+                {scheduledTasksBadge === "running" ? (
+                  <LoadingRingIcon />
+                ) : (
+                  <StatusDotIcon
+                    color={
+                      scheduledTasksBadge === "needsInput"
+                        ? "#E6A23C"
+                        : "var(--vscode-errorForeground, #c83c3c)"
+                    }
+                    label=""
+                  />
+                )}
+              </span>
+            ) : null}
           </button>
         )}
         {onToggleArtifacts && artifactsEntryVisible && (

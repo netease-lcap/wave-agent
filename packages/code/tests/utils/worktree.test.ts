@@ -428,6 +428,55 @@ describe("worktree utils", () => {
       );
     });
 
+    it("建树失败要把这次新建出来的目录收掉（非 git 目录不留空树）", async () => {
+      // `getGitMainRepoRoot` 在非 git 目录上会退回 cwd：worktrees 目录会被
+      // 递归建出来，随后 `git worktree add` 必然失败。失败路径要连带把这次建
+      // 出来的那几级收掉，否则用户目录里留下一棵空的 `.wave/worktrees/`。
+      const repo = path.resolve("/not-a-repo");
+      const worktrees = path.join(repo, ".wave", "worktrees");
+      const waveDir = path.join(repo, ".wave");
+      const worktreePath = path.join(worktrees, "my-feat");
+      vi.mocked(getGitMainRepoRoot).mockReturnValue(repo);
+      vi.mocked(getDefaultRemoteBranch).mockReturnValue("origin/main");
+      // 这两级和这棵树都不存在（真实盘上 `/not-a-repo` 本身是有的）。
+      vi.mocked(fs.existsSync).mockImplementation(
+        (target) =>
+          String(target) !== worktrees &&
+          String(target) !== waveDir &&
+          String(target) !== worktreePath,
+      );
+      git.handler = () => {
+        throw gitError("Command failed", "fatal: not a git repository");
+      };
+
+      await expect(createWorktree("my-feat", repo)).rejects.toThrow();
+
+      // 收掉的是「这次新建的最高一级」，不是整棵向上找到根。
+      expect(fs.rmSync).toHaveBeenCalledWith(waveDir, {
+        recursive: true,
+        force: true,
+      });
+    });
+
+    it("目录本来就存在时不建也不删（只清本次新建的）", async () => {
+      const repo = path.resolve("/repo/root");
+      const worktreePath = path.join(repo, ".wave", "worktrees", "my-feat");
+      vi.mocked(getGitMainRepoRoot).mockReturnValue(repo);
+      vi.mocked(getDefaultRemoteBranch).mockReturnValue("origin/main");
+      // worktrees 目录在、这棵树不在（要新建，但父目录是别人建的）。
+      vi.mocked(fs.existsSync).mockImplementation(
+        (target) => String(target) !== worktreePath,
+      );
+      git.handler = () => {
+        throw gitError("Command failed", "fatal: boom");
+      };
+
+      await expect(createWorktree("my-feat", repo)).rejects.toThrow();
+
+      expect(fs.mkdirSync).not.toHaveBeenCalled();
+      expect(fs.rmSync).not.toHaveBeenCalled();
+    });
+
     it("should throw error if adding existing branch fails", async () => {
       vi.mocked(getGitMainRepoRoot).mockReturnValue("/repo/root");
       vi.mocked(fs.existsSync).mockReturnValue(false);
