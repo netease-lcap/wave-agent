@@ -13,7 +13,7 @@ import {
   type SeededTreeEntry,
 } from "../e2e/utils/fileTreeSeed.js";
 
-// Desktop SDD workflow (tutorials.md 三、SDD开发案例): the full
+// Desktop SDD workflow (tutorials.md 二、SDD开发案例): the full
 // spec → plan → coding flow captured inside the desktop layout, using the
 // desktop panel capabilities — spec file previewed in the file panel, the
 // plan shown in the plan panel, and spec edits reviewed in the diff panel.
@@ -460,6 +460,271 @@ test.describe("Desktop SDD workflow screenshots", () => {
     await screenshotWebp(
       webviewPage,
       "../../docs/public/screenshots/desktop-sdd-iterate-update.webp",
+    );
+  });
+
+  test("4. 技能接力：Skill 依次加载 sdd:specify → sdd:execute → code-review", async ({
+    webviewPage,
+  }) => {
+    const injector = new MessageInjector(webviewPage);
+    await webviewPage.setViewportSize({ width: 1280, height: 720 });
+    const messages: Message[] = [
+      {
+        id: "msg_relay_user_1",
+        role: "user",
+        timestamp: "2025-07-10T09:00:00.000Z",
+        blocks: [
+          {
+            type: "text",
+            content: "做个客户管理系统（CRM），按规格优先的流程推进。",
+          },
+        ],
+      },
+      {
+        id: "msg_relay_specify",
+        role: "assistant",
+        timestamp: "2025-07-10T09:00:02.000Z",
+        blocks: [
+          {
+            type: "text",
+            content: "需求涉及新功能，先加载 `sdd:specify` 技能写规格说明。",
+          },
+          {
+            type: "tool",
+            name: "Skill",
+            stage: "end",
+            compactParams: "sdd:specify",
+            parameters: JSON.stringify({ skill_name: "sdd:specify" }),
+            result:
+              "收到新需求后，我先写规格说明并校验，再请你确认要不要进入技术方案或直接实现。",
+            shortResult: "Invoked skill: sdd:specify",
+          },
+        ],
+      },
+      {
+        id: "msg_relay_user_2",
+        role: "user",
+        timestamp: "2025-07-10T09:05:00.000Z",
+        blocks: [
+          {
+            type: "text",
+            content: "规格确认了，直接实现吧。",
+          },
+        ],
+      },
+      {
+        id: "msg_relay_execute",
+        role: "assistant",
+        timestamp: "2025-07-10T09:05:02.000Z",
+        blocks: [
+          {
+            type: "text",
+            content: "规格已定稿，交给 `sdd:execute` 技能按验收场景逐项实现。",
+          },
+          {
+            type: "tool",
+            name: "Skill",
+            stage: "end",
+            compactParams: "sdd:execute",
+            parameters: JSON.stringify({ skill_name: "sdd:execute" }),
+            result:
+              "选了子代理驱动：每个验收场景一个子代理实现 + 一个评审，6 个验收场景全部通过，整体评审无阻断项。",
+            shortResult: "Invoked skill: sdd:execute",
+          },
+        ],
+      },
+      {
+        id: "msg_relay_user_3",
+        role: "user",
+        timestamp: "2025-07-10T09:40:00.000Z",
+        blocks: [
+          {
+            type: "text",
+            content: "跑 medium。",
+          },
+        ],
+      },
+      {
+        id: "msg_relay_code_review",
+        role: "assistant",
+        timestamp: "2025-07-10T09:40:02.000Z",
+        blocks: [
+          {
+            type: "text",
+            content: "好的，用 medium 档扫描本次分支的改动。",
+          },
+          {
+            type: "tool",
+            name: "Skill",
+            stage: "end",
+            compactParams: "code-review medium",
+            parameters: JSON.stringify({
+              skill_name: "code-review",
+              args: "medium",
+            }),
+            result:
+              "Reviewed the current diff for correctness bugs and reuse/simplification/efficiency cleanups (medium effort).",
+            shortResult: "Invoked skill: code-review",
+          },
+        ],
+      },
+    ];
+    await setup(webviewPage, injector, messages);
+    await webviewPage.waitForSelector(".tool-container");
+
+    await screenshotWebp(
+      webviewPage,
+      "../../docs/public/screenshots/desktop-sdd-skill-relay.webp",
+    );
+  });
+
+  test("5. 执行阶段：执行方式单选", async ({ webviewPage }) => {
+    const injector = new MessageInjector(webviewPage);
+    await webviewPage.setViewportSize({ width: 1280, height: 720 });
+    const messages: Message[] = [
+      {
+        id: "msg_sdd_execute_user",
+        role: "user",
+        timestamp: "2025-07-10T09:10:00.000Z",
+        blocks: [
+          {
+            type: "text",
+            content: "规格确认了，直接实现吧。",
+          },
+        ],
+      },
+      {
+        id: "msg_sdd_execute_skill",
+        role: "assistant",
+        timestamp: "2025-07-10T09:10:02.000Z",
+        blocks: [
+          {
+            type: "text",
+            content:
+              "规格已定稿，接下来交给执行技能 `sdd:execute` 接手：按规格里的验收场景逐项实现，先选一次执行方式。",
+          },
+        ],
+      },
+    ];
+    await setup(webviewPage, injector, messages);
+
+    await injector.simulateExtensionMessage("showConfirmation", {
+      confirmationId: "sdd-execute-mode",
+      toolName: ASK_USER_QUESTION_TOOL_NAME,
+      confirmationType: "问题待回答",
+      toolInput: {
+        questions: [
+          {
+            header: "执行方式",
+            question:
+              "规格《客户管理系统》已定稿（4 个用户故事、6 个验收场景），请选择执行方式：",
+            options: [
+              {
+                label: "普通执行",
+                description: "本会话逐项写完，最后整体评审",
+              },
+              {
+                label: "子代理驱动",
+                description:
+                  "每个任务一个子代理实现 + 一个评审，不通过则回灌重做",
+              },
+              {
+                label: "工作流编排",
+                description:
+                  "用 Workflow 按任务清单跑，后台执行，可用 /workflows 看进度",
+              },
+            ],
+          },
+        ],
+      },
+    });
+    const executeDialog = webviewPage.locator(".confirmation-dialog");
+    await executeDialog.waitFor({ state: "visible" });
+    await executeDialog.evaluate((el) =>
+      Promise.all(
+        el
+          .getAnimations({ subtree: true })
+          .map((a) => a.finished.catch(() => {})),
+      ),
+    );
+
+    await screenshotWebp(
+      webviewPage,
+      "../../docs/public/screenshots/desktop-sdd-execute.webp",
+    );
+  });
+
+  test("6. 收尾：提议接力内置 code-review", async ({ webviewPage }) => {
+    const injector = new MessageInjector(webviewPage);
+    await webviewPage.setViewportSize({ width: 1280, height: 720 });
+    const messages: Message[] = [
+      {
+        id: "msg_sdd_review_user",
+        role: "user",
+        timestamp: "2025-07-10T09:40:00.000Z",
+        blocks: [
+          {
+            type: "text",
+            content: "执行方式选子代理驱动，按验收场景逐项实现并评审。",
+          },
+        ],
+      },
+      {
+        id: "msg_sdd_review_done",
+        role: "assistant",
+        timestamp: "2025-07-10T09:55:00.000Z",
+        blocks: [
+          {
+            type: "text",
+            content:
+              "6 个验收场景已全部实现，每个任务的子代理评审均通过，整体评审也无阻断项；工作区共 12 个文件有改动。\n\n收尾前确认一下：要不要再跑一次内置的 `/code-review` 做独立审查？",
+          },
+        ],
+      },
+    ];
+    await setup(webviewPage, injector, messages);
+
+    await injector.simulateExtensionMessage("showConfirmation", {
+      confirmationId: "sdd-review-offer",
+      toolName: ASK_USER_QUESTION_TOOL_NAME,
+      confirmationType: "问题待回答",
+      toolInput: {
+        questions: [
+          {
+            header: "收尾评审",
+            question:
+              "执行完成，工作区有实际改动。是否再跑一次 /code-review 独立审查这些改动？",
+            options: [
+              {
+                label: "跑 medium",
+                description: "默认档，扫整条分支的改动",
+              },
+              {
+                label: "跑 high",
+                description: "更严格，覆盖更全、耗时更长",
+              },
+              {
+                label: "跳过",
+                description: "不跑了，直接结束本次流程",
+              },
+            ],
+          },
+        ],
+      },
+    });
+    const reviewDialog = webviewPage.locator(".confirmation-dialog");
+    await reviewDialog.waitFor({ state: "visible" });
+    await reviewDialog.evaluate((el) =>
+      Promise.all(
+        el
+          .getAnimations({ subtree: true })
+          .map((a) => a.finished.catch(() => {})),
+      ),
+    );
+
+    await screenshotWebp(
+      webviewPage,
+      "../../docs/public/screenshots/desktop-sdd-code-review-offer.webp",
     );
   });
 });
