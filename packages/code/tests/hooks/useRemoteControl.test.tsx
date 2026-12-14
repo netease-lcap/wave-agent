@@ -81,11 +81,17 @@ const baseOptions: Omit<UseRemoteControlOptions, "messages"> = {
 function Harness({
   messages,
   onApi,
+  pending,
 }: {
   messages: Message[];
   onApi: (api: RemoteControlApi) => void;
+  pending?: UseRemoteControlOptions["pending"];
 }) {
-  const api = useRemoteControl({ ...baseOptions, messages });
+  const api = useRemoteControl({
+    ...baseOptions,
+    messages,
+    pending: pending ?? baseOptions.pending,
+  });
   useEffect(() => {
     onApi(api);
   }, [api, onApi]);
@@ -96,12 +102,40 @@ function signals() {
   return h.notifications.filter((n) => n.method === "messagesChange");
 }
 
+function approvals(method: "permissionRequest" | "permissionResolved") {
+  return h.notifications.filter((n) => n.method === method);
+}
+
 describe("useRemoteControl outbound shape", () => {
   let api: RemoteControlApi | undefined;
 
   beforeEach(() => {
     h.notifications.length = 0;
     api = undefined;
+  });
+
+  it("announces an approval's resolution when it leaves the pending list", () => {
+    const request = {
+      requestId: "req-1",
+      context: { toolName: "Bash" },
+    } as unknown as UseRemoteControlOptions["pending"][number];
+    const { rerender } = render(
+      <Harness messages={[]} pending={[request]} onApi={(a) => (api = a)} />,
+    );
+    expect(approvals("permissionRequest")).toHaveLength(1);
+    expect(approvals("permissionResolved")).toHaveLength(0);
+
+    // 答完了（终端里按的、或手机上按的）：请求从 pending 消失 ⇒ 广播解除，远控页
+    // 据此撤掉会话列表上的「待确认」标记（spec remote/remote-web.md 场景 1）。
+    // 前台 TUI 宿主没有别的通路发它，而这一行现在也标当前会话。
+    rerender(<Harness messages={[]} pending={[]} onApi={(a) => (api = a)} />);
+    expect(approvals("permissionResolved")).toEqual([
+      {
+        method: "permissionResolved",
+        params: { requestId: "req-1" },
+        sessionId: "s1",
+      },
+    ]);
   });
 
   it("should announce the list once per structural change, not per content change", () => {

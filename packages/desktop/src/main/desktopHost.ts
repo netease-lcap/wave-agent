@@ -596,6 +596,17 @@ export class DesktopHost {
   /** Side table: agent → host (local or an ssh config host name). */
   private agentHosts = new Map<StdioAgent, string>();
   /**
+   * 侧栏「有后台任务在跑」蓝点（spec desktop-sessions.md 场景 26）的账本：这些
+   * agent 名下此刻还有 running 的后台任务（后台化的 shell / 子代理 / 工作流）。
+   * 只有 `onBackgroundTasksChange` 维护它——它推的正是「这个会话当前的任务清单」，
+   * 而且与 agent 同生命周期（任务活不过它所属的进程）。
+   *
+   * 与 SDK `Agent.hasRunningBackgroundWork` 的差别：那边还把「活跃子代理实例」
+   * 算进来，这里只有进了后台任务清单的那些。侧栏要回答的是「前台空下来了、还有
+   * 活在跑」，清单口径足够，也省掉每会话一次 RPC。
+   */
+  private backgroundWorkAgents = new Set<StdioAgent>();
+  /**
    * Agents that have delivered at least one message event (user / assistant /
    * compact summary block / background-task notification).
    *
@@ -697,6 +708,8 @@ export class DesktopHost {
       lastActiveAt: number;
       hasWorktree: boolean;
       running: boolean;
+      /** 前台回合结束、后台任务还在跑（侧栏蓝点）。只按需带 true，见 tree 构建处。 */
+      runningBackgroundWork?: boolean;
       waitingConfirmation: boolean;
       newCompleted: boolean;
       /** 探测结果（只有本地会话才下结论）：目录已不存在，行上标「目录缺失」。 */
@@ -2736,11 +2749,24 @@ export class DesktopHost {
         // （spec desktop-keep-awake 故事 2 场景 3/5）。与有没有 pane 无关，但
         // 只算本机的会话（远端执行不算，故事 2 场景 9），且按会话记来源——
         // 这份列表只含这个会话的任务。
+        const hasRunningBackgroundWork = tasks.some(
+          (task) => task.status === "running",
+        );
         if (this.isLocalWorkAgent(agentRef)) {
           this.keepAwake.setBackgroundWork(
             this.keepAwakeKeyFor(agentRef),
-            tasks.some((task) => task.status === "running"),
+            hasRunningBackgroundWork,
           );
+        }
+        // 侧栏蓝点（spec desktop-sessions.md 场景 26）：**只在翻转时**重推会话树。
+        // 这份回调在任务每次产出输出时都会来，无条件刷新会让整棵树跟着 stdout 抖。
+        // 放在 pane 判断之前：没有 pane 的会话正是蓝点最该出现的那些。
+        if (
+          this.backgroundWorkAgents.has(agentRef) !== hasRunningBackgroundWork
+        ) {
+          if (hasRunningBackgroundWork) this.backgroundWorkAgents.add(agentRef);
+          else this.backgroundWorkAgents.delete(agentRef);
+          this.refreshSessionTree();
         }
         const paneId = paneIdOf();
         if (!paneId) return;
@@ -4149,6 +4175,10 @@ export class DesktopHost {
     agent: StdioAgent,
     context: string,
   ): Promise<void> {
+    // 销毁是每一条 agent 退场的必经之路，蓝点账本就收在这里：它是**强引用**
+    // （同族那些台账用的是 WeakSet），漏一处就有一份 StdioAgent 活到进程退出。
+    // 销毁后那个 agent 的 onBackgroundTasksChange 也不会再来，没人能替它删。
+    this.backgroundWorkAgents.delete(agent);
     const keepAwakeKey = this.keepAwakeKeys.get(agent);
     if (keepAwakeKey !== undefined) {
       // 会话被销毁 = 它不再工作，且这次是用户主动关掉的：先摘掉来源（spec
@@ -4296,6 +4326,8 @@ export class DesktopHost {
       }
       this.agentHosts.delete(agent);
       this.agentWorktreeInfo.delete(agent);
+      // 宿主断连：本机再也收不到它的任务状态，蓝点跟 running/waiting 一起消失。
+      this.backgroundWorkAgents.delete(agent);
       this.confirmationToastAgents.delete(agent);
       for (const [confirmationId, p] of this.pendingConfirmations) {
         if (p.agent === agent) this.pendingConfirmations.delete(confirmationId);
@@ -5480,6 +5512,11 @@ export class DesktopHost {
           createdAt: s.createdAt,
           hasWorktree: !!s.worktree,
           running: agent?.isStreaming ?? false,
+          // 侧栏蓝点（spec desktop-sessions.md 场景 26）。只置 true —— `false`
+          // 与「没有 agent」在渲染端同义，与 folderMissing 同一个取舍。
+          ...(agent && this.backgroundWorkAgents.has(agent)
+            ? { runningBackgroundWork: true }
+            : {}),
           waitingConfirmation: agent
             ? agentsWithPendingConfirmation.has(agent)
             : false,

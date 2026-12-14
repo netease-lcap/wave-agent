@@ -322,6 +322,11 @@ export interface DesktopSessionEntry {
   hasWorktree: boolean;
   /** True while this session is generating — drives the per-session running dot (FR-031). */
   running?: boolean;
+  /** True when the front turn is over but the session still has background work
+   *  running (backgrounded shell / subagent / workflow) — drives the blue dot
+   *  (spec desktop-sessions.md 场景 26). Same kind of state fact as `running`:
+   *  rendered for every session, including the one open in a pane. */
+  runningBackgroundWork?: boolean;
   /** True while a confirmation request (tool/plan/question) awaits the user — drives the waiting dot. */
   waitingConfirmation?: boolean;
   /** True when the session finished with new output the user has not viewed yet —
@@ -530,10 +535,10 @@ export interface UpdateSessionStatusMessage
   command: "updateSessionStatus";
 }
 
-/** 会话列表的两类标记（远控 Web 页专用）。两个集合都**含当前会话**：是否把当前
- *  那条也标出来由列表自己定（「待确认」不标当前那条——它本来就弹着卡；「运行中」
- *  含当前那条——「我正在看的这条还在不在跑」正是列表要回答的问题）。
- *  同一对值既有广播（`updateSessionStatus`）也随快照下发（`setInitialState` 的
+/** 会话列表的状态标记（远控 Web 页专用）。每个集合都**含当前会话**，列表侧对
+ *  每一条都渲染——待确认 / 运行中 / 有后台任务在跑都是「这条此刻是什么状态」的
+ *  事实，不是未读提醒（2026-12-16 拍板；只有桌面端的绿点是未读语义，远控页不做）。
+ *  同一组值既有广播（`updateSessionStatus`）也随快照下发（`setInitialState` 的
  *  `sessionStatus`）：快照重建列表时搭车、不重建时靠广播。 */
 export interface SessionListStatus {
   /** 有待确认请求的会话 id。 */

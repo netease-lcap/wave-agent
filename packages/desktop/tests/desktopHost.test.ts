@@ -2632,6 +2632,60 @@ describe("agent notifications", () => {
     });
   });
 
+  it("runningBackgroundWork rides the session tree and refreshes it only on the flip", async () => {
+    const { sent } = await readyHost();
+    const agent = seedConversation(lastAgent(), "sess-1");
+    const runningTask = { task_id: "t1", status: "running" } as const;
+
+    const bgFlag = () => {
+      const groups =
+        (sent("desktopSessionTree").at(-1)?.groups as Array<{
+          sessions: Array<{
+            sessionId: string;
+            runningBackgroundWork?: boolean;
+          }>;
+        }>) ?? [];
+      return groups
+        .flatMap((g) => g.sessions)
+        .find((s) => s.sessionId === "sess-1")?.runningBackgroundWork;
+    };
+
+    // 前台回合结束、后台任务还在跑 ⇒ 侧栏蓝点的数据来源（spec 场景 26）。
+    agent.callbacks.onBackgroundTasksChange([runningTask]);
+    await vi.waitFor(() => expect(bgFlag()).toBe(true));
+
+    // 后台任务持续输出会反复推任务快照，但没有翻转 ⇒ 不重推整棵树。
+    const treesBefore = sent("desktopSessionTree").length;
+    agent.callbacks.onBackgroundTasksChange([runningTask]);
+    expect(sent("desktopSessionTree").length).toBe(treesBefore);
+
+    // 任务收尾 ⇒ 蓝点该消失，翻转那一次把树重推出去。
+    agent.callbacks.onBackgroundTasksChange([
+      { ...runningTask, status: "completed" },
+    ]);
+    await vi.waitFor(() => expect(bgFlag()).toBeUndefined());
+  });
+
+  it("a deleted session leaves the blue-dot ledger", async () => {
+    const { host } = await readyHost();
+    const agent = seedConversation(lastAgent(), "sess-1");
+    // 账本是 Set<StdioAgent>（强引用，与同族的 WeakSet 不同）：销毁的 agent
+    // 必须离开它，否则那份 agent 连同闭包里的宿主活到进程退出。
+    const ledger = (host as unknown as { backgroundWorkAgents: Set<unknown> })
+      .backgroundWorkAgents;
+
+    agent.callbacks.onBackgroundTasksChange([
+      { task_id: "t1", status: "running" },
+    ]);
+    await vi.waitFor(() => expect(ledger.has(agent)).toBe(true));
+
+    await host.handleWebviewMessage({
+      command: "desktopDeleteSession",
+      sessionId: "sess-1",
+    });
+    await vi.waitFor(() => expect(ledger.has(agent)).toBe(false));
+  });
+
   it("authUrl global notification opens the browser (FR-008)", async () => {
     await readyHost();
     h.authUrlHandler?.({ url: "https://sso.example.com/login" });

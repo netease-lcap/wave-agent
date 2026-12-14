@@ -141,10 +141,16 @@ const exactTextEl = (text: string) =>
     .filter((el) => (el.textContent ?? "").trim() === text)
     .pop() ?? null;
 
-const statusIcon = (sessionId: string, slot: "running" | "waiting") =>
+const STATUS_LABEL = {
+  running: "正在运行",
+  waiting: "等待确认",
+  background: "有后台任务在跑",
+} as const;
+
+const statusIcon = (sessionId: string, slot: keyof typeof STATUS_LABEL) =>
   document.querySelector(
     `[data-testid="desktop-session-item-${sessionId}"] ` +
-      `.desktop-session-status-slot--${slot} svg[aria-label='${slot === "running" ? "正在运行" : "等待确认"}']`,
+      `.desktop-session-status-slot--${slot} svg[aria-label='${STATUS_LABEL[slot]}']`,
   );
 
 describe("Desktop app shell", () => {

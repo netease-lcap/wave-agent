@@ -27,15 +27,16 @@ const projectName = (workdir?: string): string => {
  * 一条只出一个点，优先级 **待确认 > 运行中 > 有后台任务在跑**（spec
  * remote/remote-web.md「手机端的会话列表与删除」场景 2）：被审批卡住的对话不算
  * 「在跑」，而前台回合结束、后台任务还在转的对话必须标出来——那是「它还在动」的
- * 唯一信号。当前那条只标「运行中」（它自己的审批卡就弹在眼前，重复提醒没有意义）。
+ * 唯一信号。**三类标记都按会话渲染，含当前正在看的那条**（2026-12-16 起）：
+ * 待确认是「这条在等我点头」的状态事实，打开会话本身不清除它，只有请求被响应才
+ * 消失；只有绿点那种「打开即消失」才算未读语义，而远控页不做绿点（见 spec 场景 6）。
  */
 const statusMarker = (
   status: SessionListStatus | undefined,
   sessionId: string,
-  isCurrent: boolean,
 ): React.ReactNode => {
   if (!status) return null;
-  if (!isCurrent && status.waiting.includes(sessionId))
+  if (status.waiting.includes(sessionId))
     return <StatusDotIcon color="#E6A23C" label="等待确认" size={16} />;
   if (status.running.includes(sessionId)) return <LoadingRingIcon size={16} />;
   if (status.background?.includes(sessionId))
@@ -377,7 +378,7 @@ export const RemoteSessionListPage: React.FC<RemoteSessionListPageProps> = ({
         >
           {filtered.map((session) => {
             const isCurrent = session.id === currentSession?.id;
-            const marker = statusMarker(sessionStatus, session.id, isCurrent);
+            const marker = statusMarker(sessionStatus, session.id);
             const meta = [
               projectName(session.workdir),
               formatLastActive(session.lastActiveAt),

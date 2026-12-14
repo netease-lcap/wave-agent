@@ -25,10 +25,11 @@ export interface SessionListProps {
 
 /**
  * 会话行的状态标记。规则与桌面端侧栏一致（spec remote/remote-web.md「待确认只在它
- * 自己的对话里弹，对话状态在会话列表标出来」场景 5/6）：
- * - **当前那条**只标「运行中」——它自己的待确认请求已经作为卡片弹在它眼前，再标
- *   一次就是重复提醒；
- * - **其余会话**两种都标，优先级 **待确认 > 运行中**（一条只出一个标记，不叠两个）；
+ * 自己的对话里弹，对话状态在会话列表标出来」场景 1/2/6）：
+ * - **每条会话都标，含当前正在看的那条**——待确认 / 运行中 / 有后台任务在跑都是
+ *   「这条此刻是什么状态」的事实，不是未读提醒，打开对话不清除它们（2026-12-16
+ *   起；此前当前那条只标「运行中」）；
+ * - 优先级 **待确认 > 运行中 > 有后台任务在跑**（一条只出一个标记，不叠两个）；
  * - 「已完成」不标：绿点是「完成但没看」，桌面端靠打开会话消掉，这一页没有等价
  *   的已读状态来源，宁可不标（场景 6）。
  * 没有标记时返回 null —— 调用方据此整块不渲染，宿主不传 `sessionStatus` 时行的
@@ -37,11 +38,12 @@ export interface SessionListProps {
 const sessionStatusMarker = (
   status: SessionListStatus,
   sessionId: string,
-  isCurrent: boolean,
 ): React.ReactNode => {
-  if (!isCurrent && status.waiting.includes(sessionId))
+  if (status.waiting.includes(sessionId))
     return <StatusDotIcon color="#E6A23C" label="等待确认" size={16} />;
   if (status.running.includes(sessionId)) return <LoadingRingIcon size={16} />;
+  if (status.background?.includes(sessionId))
+    return <StatusDotIcon color="#409EFF" label="有后台任务在跑" size={16} />;
   return null;
 };
 
@@ -119,7 +121,7 @@ export const SessionList: React.FC<SessionListProps> = ({
           {sessions.map((session, i) => {
             const isCurrent = session.id === currentSession?.id;
             const marker = sessionStatus
-              ? sessionStatusMarker(sessionStatus, session.id, isCurrent)
+              ? sessionStatusMarker(sessionStatus, session.id)
               : null;
             return (
               <li

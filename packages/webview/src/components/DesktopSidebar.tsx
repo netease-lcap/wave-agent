@@ -606,24 +606,21 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
     // A session displayed in a non-focused pane gets the weak highlight.
     const isVisible =
       !isCurrent && (visibleSessionIds?.includes(session.sessionId) ?? false);
-    // 状态点优先级：等待确认(琥珀点) > 运行中(loading 环) > 已完成未读(绿点)，
-    // Figma 13656:5470 会话行规格（行右端 24px 槽）。
-    // 等待确认/已完成未读只在「后台」会话提示：会话已打开（激活）或正显示在其它
-    // pane 时不重复提醒——对应「已完成打开后绿点消失」。运行中例外：任何正在生成
-    // 的会话都渲染 loading 环，含当前激活会话与正显示在其它 pane 的会话（用户拍板
-    // 「选中的对话也应显示 loading」）。
-    const status =
-      !isCurrent && !isVisible
-        ? waiting
-          ? "waiting"
-          : running
-            ? "running"
-            : session.newCompleted === true
-              ? "completed"
-              : null
-        : running
-          ? "running"
-          : null;
+    // 状态点优先级：等待确认(琥珀点) > 运行中(loading 环) > 有后台任务在跑(蓝点)
+    // > 已完成未读(绿点)，Figma 13656:5470 会话行规格（行右端 24px 槽）。
+    // 前三者说的是「这条会话此刻是什么状态」，**对每条会话都渲染**，含当前激活
+    // 对话与正显示在其它 pane 的会话（2026-12-16 拍板，与远控页统一到同一口径；
+    // 此前「运行中」是唯一例外）。绿点是唯一带未读语义的标记：仍旧只给后台会话，
+    // 会话被打开/聚焦即视为已读——「已完成打开后绿点消失」说的是它。
+    const status = waiting
+      ? "waiting"
+      : running
+        ? "running"
+        : session.runningBackgroundWork === true
+          ? "background"
+          : !isCurrent && !isVisible && session.newCompleted === true
+            ? "completed"
+            : null;
     const isRenaming = renameTarget?.sessionId === session.sessionId;
     // 宿主探测到该会话的目录已不存在（只有探测过且探到不存在才置 true；探测失败
     // 留空，见 SessionMetadata 的字段注释）。
@@ -725,6 +722,9 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
               <StatusDotIcon color="#E6A23C" label="等待确认" />
             ) : status === "running" ? (
               <LoadingRingIcon />
+            ) : status === "background" ? (
+              // 蓝点与远控页会话列表同一个颜色与说法（HeaderIcons.StatusDotIcon）。
+              <StatusDotIcon color="#409EFF" label="有后台任务在跑" />
             ) : (
               <StatusDotIcon color="#16A34A" label="有新完成" />
             )}

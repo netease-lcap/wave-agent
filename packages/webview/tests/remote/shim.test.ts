@@ -1050,9 +1050,18 @@ describe("remote page shim — talking to the host", () => {
         sessionId: "s1",
       },
     ]);
-    // Nothing was asked, so nothing is pending: no 20 s timeout, and no
-    // rejection swallowed into a warning the phone can never see.
-    expect(page.requests().length).toBe(askedBefore);
+    // 答案本身没当成请求发出去（没有 id ⇒ 不会等 20 s 回执、也不会把回包错误
+    // 吞成一条手机看不见的警告）；唯一多出来的是答完之后那次
+    // `listPendingPermissions` 重读，用来立刻撤掉会话列表上的「待确认」标记。
+    expect(
+      page.requests().filter((frame) => frame.method === "permissionResponse"),
+    ).toEqual([]);
+    expect(
+      page
+        .requests()
+        .slice(askedBefore)
+        .map((frame) => frame.method),
+    ).toEqual(["listPendingPermissions"]);
     expect(page.warns).toEqual([]);
   });
 

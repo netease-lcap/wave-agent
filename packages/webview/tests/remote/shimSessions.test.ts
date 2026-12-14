@@ -853,6 +853,7 @@ describe("remote page shim", () => {
     // Answered on the computer (the desktop window, or another host): the request
     // is one, the cards are one per client, so the machine says which one is gone
     // and this page takes only that card down.
+    const readsBefore = page.requests("listPendingPermissions");
     page.socket.receive({
       method: "permissionResolved",
       params: { requestId: BASH_PENDING.requestId },
@@ -861,6 +862,16 @@ describe("remote page shim", () => {
     expect(lastPosted(page)).toMatchObject({
       command: "hideConfirmation",
       confirmationId: BASH_PENDING.requestId,
+    });
+
+    // 2026-12-16 起当前会话自己在列表里也标「待确认」，所以这一支不能只撤卡：
+    // 不重读一次，那行琥珀点会一直亮到下一次整读（spec remote-web.md 场景 1）。
+    await flush();
+    expect(page.requests("listPendingPermissions")).toBe(readsBefore + 1);
+    await page.answer("listPendingPermissions", { requests: [] });
+    expect(lastPosted(page)).toMatchObject({
+      command: "updateSessionStatus",
+      waiting: [],
     });
   });
 
