@@ -96,6 +96,38 @@
   padding: 12px 4px;
 }
 
+/* 「任务文件读不出来」：与「还没有任务」那种灰字不同，这条要能看见是个问题。 */
+.scheduled-tasks-unavailable {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(200, 60, 60, 0.4);
+  background: rgba(200, 60, 60, 0.06);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.scheduled-tasks-unavailable-title {
+  margin: 0;
+  font-weight: 600;
+  color: var(--vscode-errorForeground, #c83c3c);
+}
+
+.scheduled-tasks-unavailable-path {
+  margin: 0;
+  font-family: var(--vscode-editor-font-family, monospace);
+  font-size: 11px;
+  word-break: break-all;
+}
+
+.scheduled-tasks-unavailable-hint {
+  margin: 0;
+  color: var(--vscode-descriptionForeground, #6b7280);
+}
+
 .scheduled-tasks-list {
   list-style: none;
   margin: 0;
@@ -153,6 +185,14 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 下次运行：与状态徽标同一行，数字用等宽数字免得每次推送都跳一下。 */
+.scheduled-task-next {
+  font-size: 11px;
+  white-space: nowrap;
+  color: var(--vscode-descriptionForeground, #6b7280);
+  font-variant-numeric: tabular-nums;
 }
 
 /* 状态徽标六档：运行中 / 等你处理要能一眼挑出来，其余三档是同族的灰。 */
@@ -340,6 +380,25 @@
   white-space: nowrap;
 }
 
+/* 没跑成的那种：原因全文（换行，不省略）+ 重试。 */
+.scheduled-run-detail {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 0 6px 10px;
+}
+
+.scheduled-run-error {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--vscode-errorForeground, #c83c3c);
+}
+
 .scheduled-run-alert {
   margin: 0 0 4px 10px;
   font-size: 11px;
@@ -437,6 +496,19 @@
   );
   border-color: transparent;
   font-weight: 600;
+}
+
+/* 表单里替换 worktree 那一行的那句说明。 */
+.scheduled-tasks-form-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--vscode-descriptionForeground, #6b7280);
+}
+
+.scheduled-tasks-primary:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 .scheduled-tasks-check {

@@ -443,6 +443,7 @@ export default {
               text: "3.2 定时循环任务（loop）",
               link: "/desktop#_3-2-定时循环任务-loop",
             },
+            { text: "3.3 定时任务", link: "/desktop#_3-3-定时任务" },
           ],
         },
         {

@@ -179,6 +179,7 @@ import {
 } from "./deepLink";
 import { TerminalManager } from "./terminal";
 import { ScheduledTasksStore } from "./scheduledTasks/store";
+import { RUN_FAILURE_REASON_MAX } from "./scheduledTasks/types";
 import {
   ScheduledTaskScheduler,
   type RunRequest,
@@ -6172,8 +6173,15 @@ export class DesktopHost {
   private async handleListGitBranches(
     workdir: string,
     paneId?: string,
+    /**
+     * 指定主机：定时任务表单要按**任务**绑的那台主机问（任务可能跑在 WSL / SSH
+     * 上，跟当前 pane 无关），回执也带回这个字段 —— 分屏的分支缓存按 workdir
+     * 键控，表单的探测不能被它吃掉，同一路径在另一台主机上的结论也不该互相污染。
+     */
+    host?: string,
   ): Promise<void> {
-    const h = this.hostForPane(paneId);
+    const h = host ?? this.hostForPane(paneId);
+    const scope = host ? { host } : {};
     try {
       // A fresh launch's first query (webview mount) can land before
       // webviewReady has spawned the stdio client. Await the client instead of
@@ -6188,6 +6196,7 @@ export class DesktopHost {
         command: "desktopGitBranches",
         workdir,
         paneId,
+        ...scope,
         result,
       });
     } catch {
@@ -6195,6 +6204,7 @@ export class DesktopHost {
         command: "desktopGitBranches",
         workdir,
         paneId,
+        ...scope,
         result: null,
       });
     } finally {
@@ -6556,7 +6566,7 @@ export class DesktopHost {
       // 「没跑的那一次」）。具体原因照实写进运行记录。
       return {
         skipReason: "host_unavailable",
-        error: `连不上这台主机：${oneLine(errorMessage(error))}`,
+        error: `连不上这台主机：${oneLine(errorMessage(error), RUN_FAILURE_REASON_MAX)}`,
       };
     }
 
@@ -6591,8 +6601,13 @@ export class DesktopHost {
         };
       } catch (error) {
         // 建不出来就**不跑**：退回主工作副本会把本该隔离的改动落到用户的目录里
-        // （规格故事「让每次运行在自己的 worktree 里」场景 2）。
-        return { error: `新建 worktree 失败：${oneLine(errorMessage(error))}` };
+        // （规格故事「让每次运行在自己的 worktree 里」场景 2）。原因单独记一档
+        // `worktree_failed`：它和「指令跑错了」不是一回事，用户改完基线分支就能
+        // 直接重试（详情页那颗「立即运行」）。
+        return {
+          skipReason: "worktree_failed",
+          error: `新建 worktree 失败：${oneLine(errorMessage(error), RUN_FAILURE_REASON_MAX)}`,
+        };
       }
     }
 
@@ -6610,7 +6625,7 @@ export class DesktopHost {
       // 是规格边界情况里的一条原因，不是任务跑错了（那才是「失败」）。
       return {
         skipReason: "start_failed",
-        error: `起会话失败：${oneLine(errorMessage(error))}`,
+        error: `起会话失败：${oneLine(errorMessage(error), RUN_FAILURE_REASON_MAX)}`,
       };
     }
 
@@ -6635,7 +6650,10 @@ export class DesktopHost {
       }
       await agent.sendMessage(task.prompt, undefined, false);
     } catch (error) {
-      return { sessionId, error: oneLine(errorMessage(error)) };
+      return {
+        sessionId,
+        error: oneLine(errorMessage(error), RUN_FAILURE_REASON_MAX),
+      };
     } finally {
       // 跑完就把映射撤掉：会话之后可能被用户接着用，那已经不是「这次运行」了。
       if (sessionId) this.scheduledRunBySession.delete(sessionId);
@@ -6679,6 +6697,12 @@ export class DesktopHost {
           this.showToast({ message: result.error, type: "error" });
         break;
       }
+
+      // 任务文件读不出来之后的重试：用户改好 / 移走文件再点「重新读取」，
+      // 读到什么就推什么（读不出来还是那一条报错，不会把空表当成没任务）。
+      case "desktopScheduledTasksReload":
+        this.ensureScheduledTasks().reload();
+        break;
 
       case "desktopScheduledTasksDelete":
         if (!this.ensureScheduledTasks().remove(msg.id as string)) {
@@ -7169,6 +7193,7 @@ export class DesktopHost {
         await this.handleListGitBranches(
           msg.workdir as string,
           msg.paneId as string | undefined,
+          msg.host as string | undefined,
         );
         break;
 

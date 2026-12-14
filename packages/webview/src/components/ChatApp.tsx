@@ -2621,6 +2621,10 @@ export const ChatApp: React.FC<ChatAppProps> = ({
         dispatch({ type: "SET_WORKDIR", payload: message.workdir });
         break;
       case "desktopGitBranches":
+        // 带 host 的回执是定时任务表单的问题（宿主按任务那台主机问的），不是
+        // 分屏选择器的那一份：它不进按 workdir 键控的分屏缓存，否则同一路径在
+        // 另一台主机上的结论会覆盖这里（spec automation/scheduled-tasks.md）。
+        if (message.host !== undefined) break;
         // Per-pane branch list reply (FR-052). Routed by paneId so a sibling
         // pane's reply never overwrites this pane's selector. The result is
         // keyed by the workdir it was queried for (null = not a git repo), so

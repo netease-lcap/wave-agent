@@ -40,6 +40,21 @@ function task(
   };
 }
 
+/** 页面显示的本机钟点（断言里算一遍，避免写死 UTC 偏移）。 */
+function localStamp(iso: string): string {
+  const date = new Date(iso);
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return (
+    pad(date.getMonth() + 1) +
+    "-" +
+    pad(date.getDate()) +
+    " " +
+    pad(date.getHours()) +
+    ":" +
+    pad(date.getMinutes())
+  );
+}
+
 const HOSTS: ScheduledTaskHostOption[] = [
   { id: "local", label: "本机" },
   { id: "wsl:Ubuntu-24.04", label: "Ubuntu-24.04 (WSL)" },
@@ -60,16 +75,23 @@ function renderPage() {
     vscode.postMessage.mock.calls.map(
       ([message]) => message as Record<string, unknown>,
     );
-  /** 宿主推一份整快照（任务 + 运行记录 + 主机名表）。 */
+  /** 宿主推一份整快照（任务 + 运行记录 + 主机名表 + 文件不可用的现场）。 */
   const push = (
     tasks: ScheduledTaskView[],
     runs: ScheduledTaskRunView[] = [],
     hosts: ScheduledTaskHostOption[] = HOSTS,
+    unavailable?: { path: string; error: string },
   ) => {
     act(() => {
       window.dispatchEvent(
         new MessageEvent("message", {
-          data: { command: "desktopScheduledTasks", tasks, runs, hosts },
+          data: {
+            command: "desktopScheduledTasks",
+            tasks,
+            runs,
+            hosts,
+            unavailable,
+          },
         }),
       );
     });
@@ -266,5 +288,156 @@ describe("定时任务整页", () => {
     });
     // 整页盖在 pane 行上面：不收起的话宿主把会话切到背后，用户看不见。
     expect(page.onBack).toHaveBeenCalledTimes(1);
+  });
+
+  it("列表行带下次运行时间；没有下一次的态不编时间", () => {
+    const page = renderPage();
+    const nextRunAt = "2026-12-04T01:07:00.000Z";
+    page.push([
+      task({ id: "a", nextRunAt }),
+      // 暂停：没有下一次（宿主把 nextRunAt 清掉），状态徽标已经说了「已暂停」。
+      task({ id: "b", enabled: false, status: "paused" }),
+    ]);
+
+    // 规格故事「创建并看到一条定时任务」场景 1：列表要能看见下次什么时候跑。
+    expect(screen.getByTestId("scheduled-task-next-a")).toHaveTextContent(
+      "下次 " + localStamp(nextRunAt),
+    );
+    expect(screen.queryByTestId("scheduled-task-next-b")).toBeNull();
+  });
+
+  it("建 worktree 失败与指令失败分得开：分类 + 原因全文 + 重试", () => {
+    const page = renderPage();
+    page.push(
+      [task({ id: "a" })],
+      [
+        {
+          id: "r1",
+          taskId: "a",
+          trigger: "schedule",
+          startedAt: "2026-12-03T01:07:00.000Z",
+          status: "skipped",
+          skipReason: "worktree_failed",
+          error: "新建 worktree 失败：基线分支不存在",
+        },
+        {
+          id: "r2",
+          taskId: "a",
+          trigger: "schedule",
+          startedAt: "2026-12-02T01:07:00.000Z",
+          status: "failed",
+          sessionId: "s2",
+          error: "起会话后这一轮报错：模型返回 400",
+        },
+      ],
+    );
+    fireEvent.click(screen.getByTestId("scheduled-task-a"));
+
+    // 分类文案：建树失败不是「跳过」那种笼统说法，也不是「失败」。
+    expect(
+      within(screen.getByTestId("scheduled-run-r1")).getByText(
+        "没能建出 worktree",
+      ),
+    ).toBeInTheDocument();
+    // 指令失败那一行：状态徽标与那一行小字都是「失败」（全文在下面那块）。
+    expect(
+      within(screen.getByTestId("scheduled-run-r2")).getByText("失败", {
+        selector: ".scheduled-run-note",
+      }),
+    ).toBeInTheDocument();
+
+    // 原因全文单独一块（行内那行小字是省略号，详情里要看得全）。
+    expect(screen.getByTestId("scheduled-run-error-r1")).toHaveTextContent(
+      "新建 worktree 失败：基线分支不存在",
+    );
+    expect(screen.getByTestId("scheduled-run-error-r2")).toHaveTextContent(
+      "起会话后这一轮报错：模型返回 400",
+    );
+
+    // 建树失败那次根本没有会话，那一行点不开：补救入口是「立即运行」。
+    expect(screen.getByTestId("scheduled-run-r1")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("scheduled-run-retry-r1"));
+    expect(page.sent()).toContainEqual({
+      command: "desktopScheduledTasksRunNow",
+      id: "a",
+    });
+  });
+
+  it("目录不是 git 仓库：藏掉 worktree 那一行、说明原因，提交也不带这个开关", async () => {
+    const page = renderPage();
+    page.push([task({ id: "a" })]);
+    fireEvent.click(screen.getByTestId("scheduled-tasks-new"));
+
+    // 目录一有值就去问宿主「这是不是 git 仓库」——问的是**任务**那台主机。
+    await vi.waitFor(() => {
+      expect(page.sent()).toContainEqual({
+        command: "desktopListGitBranches",
+        workdir: "C:/work/demo",
+        host: "local",
+      });
+    });
+    expect(
+      screen.getByTestId("scheduled-task-form-worktree"),
+    ).toBeInTheDocument();
+
+    // 宿主回 null = 不是仓库（与分屏选择器同一条探测）。
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: {
+            command: "desktopGitBranches",
+            workdir: "C:/work/demo",
+            host: "local",
+            result: null,
+          },
+        }),
+      );
+    });
+
+    // 整行不出现（不是置灰）：这个目录根本没有分支可切。
+    expect(screen.queryByTestId("scheduled-task-form-worktree")).toBeNull();
+    expect(screen.getByTestId("scheduled-task-form-not-git")).toHaveTextContent(
+      "这个目录不是 git 仓库，会在原目录里直接跑。",
+    );
+
+    fireEvent.change(screen.getByTestId("scheduled-task-form-name"), {
+      target: { value: "每日冒烟" },
+    });
+    fireEvent.change(screen.getByTestId("scheduled-task-form-prompt"), {
+      target: { value: "跑一下冒烟" },
+    });
+    fireEvent.click(screen.getByTestId("scheduled-task-form-submit"));
+    // 界面上选不了的开关不能被偷偷发出去。
+    expect(
+      page.sent().find((m) => m.command === "desktopScheduledTasksCreate")
+        ?.input,
+    ).toMatchObject({ useWorktree: false, sourceBranch: undefined });
+  });
+
+  it("任务文件读不出来：显式报错 + 路径 + 重新读取，不当成没有任务", () => {
+    const page = renderPage();
+    const path = "C:/Users/me/AppData/wave-desktop/scheduled-tasks.json";
+    page.push([], [], HOSTS, {
+      path,
+      error: "文件内容不是一份任务表（版本或结构认不出来）",
+    });
+
+    expect(screen.getByTestId("scheduled-tasks-unavailable")).toHaveTextContent(
+      path,
+    );
+    // 两种空态必须分开：同一句「还没有定时任务」会让人以为任务被删了。
+    expect(screen.queryByTestId("scheduled-tasks-empty")).toBeNull();
+    // 这时候建了也落不了盘（宿主不会覆盖那个文件），入口关掉。
+    expect(screen.getByTestId("scheduled-tasks-new")).toBeDisabled();
+
+    fireEvent.click(screen.getByTestId("scheduled-tasks-reload"));
+    expect(page.sent()).toContainEqual({
+      command: "desktopScheduledTasksReload",
+    });
+
+    // 修好之后宿主推一份正常快照：报错消失、任务回到列表。
+    page.push([task({ id: "a" })]);
+    expect(screen.queryByTestId("scheduled-tasks-unavailable")).toBeNull();
+    expect(screen.getByTestId("scheduled-task-a")).toBeInTheDocument();
   });
 });

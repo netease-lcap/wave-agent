@@ -15,6 +15,12 @@ import { EMPTY_FILE, type ScheduledTasksFile } from "./types.js";
 export class ScheduledTasksStore {
   private readonly filePath: string;
   private data: ScheduledTasksFile = { ...EMPTY_FILE };
+  /**
+   * 文件存在、但读不出任务列表时的现场。非空期间**一个字节都不写回**：那个
+   * 文件里可能还有用户手写的内容，覆盖掉就等于替他删了（规格边界情况「任务
+   * 由文件承载」）。
+   */
+  private unavailableError: { path: string; error: string } | null = null;
 
   constructor(filePath?: string) {
     this.filePath =
@@ -26,6 +32,11 @@ export class ScheduledTasksStore {
     return this.filePath;
   }
 
+  /** 任务文件不可用的现场；null = 文件正常（或本来就没有）。 */
+  get unavailable(): { path: string; error: string } | null {
+    return this.unavailableError;
+  }
+
   read(): ScheduledTasksFile {
     return this.data;
   }
@@ -33,6 +44,14 @@ export class ScheduledTasksStore {
   /** 每次变更都整体落盘 —— 数据量小（任务 ≤ 50，运行记录每条任务 ≤ 50）。 */
   write(next: ScheduledTasksFile): void {
     this.data = next;
+    // 读不出来的那份文件先留着：用户还可能手工救回来，覆盖掉就没了。
+    if (this.unavailableError) {
+      console.error(
+        "[scheduledTasks] 任务文件不可用，本次不写回:",
+        this.unavailableError.error,
+      );
+      return;
+    }
     const dir = path.dirname(this.filePath);
     try {
       fs.mkdirSync(dir, { recursive: true });
@@ -46,12 +65,17 @@ export class ScheduledTasksStore {
     }
   }
 
+  /** 「重新读取」：文件被改好 / 移走之后手动再试一次（界面上的重试入口）。 */
+  reload(): void {
+    this.load();
+  }
+
   private load(): void {
     try {
       const text = fs.readFileSync(this.filePath, "utf-8");
       const parsed = JSON.parse(text) as ScheduledTasksFile;
       if (!parsed || parsed.version !== 1 || !Array.isArray(parsed.tasks)) {
-        throw new Error("unexpected shape");
+        throw new Error("文件内容不是一份任务表（版本或结构认不出来）");
       }
       this.data = {
         version: 1,
@@ -59,14 +83,25 @@ export class ScheduledTasksStore {
         runs: Array.isArray(parsed.runs) ? parsed.runs : [],
         lastSweepAt: parsed.lastSweepAt,
       };
+      this.unavailableError = null;
     } catch (error) {
       const missing = (error as NodeJS.ErrnoException)?.code === "ENOENT";
-      if (!missing) {
-        // 文件被外部改坏 / 格式不认识：从头开始，但**不要**覆盖原文件 —— 用户
-        // 还可能手工救回来（规格：「任务文件不可用」时条目保留，别静默消失）。
-        console.error("[scheduledTasks] 任务表无法解析，按空表启动:", error);
-      }
       this.data = { ...EMPTY_FILE };
+      if (missing) {
+        // 还没用过：没有文件就是「没有任务」，不是「文件坏了」。
+        this.unavailableError = null;
+        return;
+      }
+      // 文件在、但读不出来：按空表起步，**但记住这件事**并且不覆盖原文件 ——
+      // 静默清空会让人以为任务被删了（规格边界情况「任务由文件承载」）。
+      this.unavailableError = {
+        path: this.filePath,
+        error: error instanceof Error ? error.message : String(error),
+      };
+      console.error(
+        "[scheduledTasks] 任务表无法解析，按空表启动（不改动原文件）:",
+        error,
+      );
     }
   }
 }

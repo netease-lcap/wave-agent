@@ -120,6 +120,7 @@ const SKIP_LABEL: Record<string, string> = {
   folder_not_trusted: "目录不受信任",
   folder_missing: "目录不存在",
   start_failed: "启动失败",
+  worktree_failed: "没能建出 worktree",
   not_available: "当前不可用",
   app_closed: "应用没在运行",
   too_late: "错过了，已过期太久",
@@ -143,6 +144,9 @@ const SCHEDULE_PRESETS = [
   { label: "每周一 09:00", cron: "0 9 * * 1" },
   { label: "每月 1 日 09:00", cron: "0 9 1 * *" },
 ];
+
+/** 表单目录停手多久之后去问「是不是 git 仓库」（目录是自由文本，别逐字发）。 */
+const GIT_PROBE_DELAY_MS = 400;
 
 function pad(value: number): string {
   return String(value).padStart(2, "0");
@@ -184,6 +188,23 @@ function toLocalInputValue(iso?: string): string {
 function dirName(path: string): string {
   const parts = path.split(/[\\/]/).filter(Boolean);
   return parts[parts.length - 1] ?? path;
+}
+
+/**
+ * 这次没跑成、而且没有会话可以点进去看的那几种：详情里给原因全文和「立即运行」
+ * 重试入口（对齐 Claude Code 那张「建不出 worktree」的卡给 Run now）。
+ */
+function retryableRun(run: ScheduledTaskRunView): boolean {
+  return (
+    run.status === "failed" ||
+    (run.status === "skipped" && run.skipReason === "worktree_failed")
+  );
+}
+
+/** 表单里那句「这个目录是不是 git 仓库」的回答（按主机 + 目录键控）。 */
+interface GitProbe {
+  key: string;
+  isRepo: boolean;
 }
 
 interface TaskFormState {
@@ -257,6 +278,13 @@ export const ScheduledTasksPage: React.FC<ScheduledTasksPageProps> = ({
   const [form, setForm] = useState<TaskFormState | null>(null);
   /** 表单里当场报的错（不关表单，改完再提交）。 */
   const [formError, setFormError] = useState<string | null>(null);
+  /** 任务文件读不出来时的现场（路径 + 原因）；null = 文件正常。 */
+  const [unavailable, setUnavailable] = useState<{
+    path: string;
+    error: string;
+  } | null>(null);
+  /** 表单那次「这个目录是不是 git 仓库」的探测结果，按主机 + 目录键控。 */
+  const [gitProbe, setGitProbe] = useState<GitProbe | null>(null);
   /** 上一份快照里有哪些任务（`null` = 还没收到过，用于认出「刚新建的那条」）。 */
   const knownTaskIds = useRef<Set<string> | null>(null);
 
@@ -266,7 +294,21 @@ export const ScheduledTasksPage: React.FC<ScheduledTasksPageProps> = ({
   }, [vscode]);
 
   useHostMessage((message) => {
+    // 表单的「是不是 git 仓库」探测回执。带 host 的只属于这里（分屏选择器那份
+    // 不带），宿主按任务那台主机问，所以判据是主机 + 目录一起对上。
+    if (message?.command === "desktopGitBranches") {
+      if (message.host === undefined) return;
+      setGitProbe({
+        key: message.host + "\n" + message.workdir,
+        isRepo: message.result !== null && message.result !== undefined,
+      });
+      return;
+    }
     if (message?.command !== "desktopScheduledTasks") return;
+    setUnavailable(
+      (message.unavailable as { path: string; error: string } | undefined) ??
+        null,
+    );
     const nextTasks = (message.tasks ?? []) as ScheduledTaskView[];
     const known = knownTaskIds.current;
     knownTaskIds.current = new Set(nextTasks.map((task) => task.id));
@@ -309,6 +351,30 @@ export const ScheduledTasksPage: React.FC<ScheduledTasksPageProps> = ({
     [runs, selected],
   );
 
+  // 表单里「这个目录是不是 git 仓库」：走宿主已有的分支探测（`desktopListGitBranches`
+  // 非 git 时回 result: null），按**任务**绑的那台主机问。目录是自由文本，每敲一个
+  // 字都问一次的话远端主机上会被一路拉起 client —— 停手一会儿再问。
+  const formHost = form?.host ?? "";
+  const formWorkdir = form?.workdir.trim() ?? "";
+  const formGitKey =
+    formHost && formWorkdir ? formHost + "\n" + formWorkdir : "";
+  useEffect(() => {
+    if (!vscode || !formGitKey) return;
+    if (gitProbe?.key === formGitKey) return;
+    const timer = setTimeout(() => {
+      vscode.postMessage({
+        command: "desktopListGitBranches",
+        workdir: formWorkdir,
+        host: formHost,
+      });
+    }, GIT_PROBE_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [vscode, formGitKey, formHost, formWorkdir, gitProbe]);
+
+  /** 目录是不是 git 仓库：null = 还不知道（探测没回来），false = 整行不出现。 */
+  const formIsRepo: boolean | null =
+    gitProbe && gitProbe.key === formGitKey ? gitProbe.isRepo : null;
+
   const openCreateForm = useCallback(() => {
     setFormError(null);
     setForm(emptyForm(defaultHost, defaultWorkdir));
@@ -341,6 +407,10 @@ export const ScheduledTasksPage: React.FC<ScheduledTasksPageProps> = ({
       setFormError(invalid);
       return;
     }
+    // 不是 git 仓库时那一行整行不出现（规格边界情况「非 git 仓库」）：表单里
+    // 可能还留着编辑时带进来的勾，这里一并落成 false，别把一个界面上没法选的
+    // 开关偷偷发出去。
+    const useWorktree = formIsRepo === false ? false : form.useWorktree;
     const input: Record<string, unknown> = {
       name: form.name,
       prompt: form.prompt,
@@ -348,8 +418,8 @@ export const ScheduledTasksPage: React.FC<ScheduledTasksPageProps> = ({
       workdir: form.workdir,
       model: form.model || undefined,
       permissionMode: form.permissionMode || undefined,
-      useWorktree: form.useWorktree,
-      sourceBranch: form.useWorktree
+      useWorktree,
+      sourceBranch: useWorktree
         ? form.sourceBranch.trim() || undefined
         : undefined,
     };
@@ -366,7 +436,7 @@ export const ScheduledTasksPage: React.FC<ScheduledTasksPageProps> = ({
     );
     setForm(null);
     setFormError(null);
-  }, [form, vscode]);
+  }, [form, formIsRepo, vscode]);
 
   const runNow = useCallback(
     (id: string) => {
@@ -455,6 +525,9 @@ export const ScheduledTasksPage: React.FC<ScheduledTasksPageProps> = ({
             type="button"
             className="scheduled-tasks-primary"
             onClick={openCreateForm}
+            // 任务文件读不出来时建了也落不了盘（宿主不会覆盖那个文件），
+            // 关掉入口比让人存完再消失诚实。
+            disabled={unavailable !== null}
             data-testid="scheduled-tasks-new"
           >
             新建任务
@@ -492,7 +565,37 @@ export const ScheduledTasksPage: React.FC<ScheduledTasksPageProps> = ({
             ))}
           </div>
 
-          {visibleTasks.length === 0 ? (
+          {unavailable ? (
+            // 「文件读不出来」和「没有任务」必须分开说：同一句「还没有定时任务」
+            // 会让人以为任务被删了（规格边界情况「任务由文件承载」）。
+            <div
+              className="scheduled-tasks-unavailable"
+              role="alert"
+              data-testid="scheduled-tasks-unavailable"
+            >
+              <p className="scheduled-tasks-unavailable-title">
+                任务文件读不出来，任务列表暂时不可用。
+              </p>
+              <p className="scheduled-tasks-unavailable-path">
+                {unavailable.path}
+              </p>
+              <p className="scheduled-tasks-unavailable-hint">
+                原文件没有被改动。修好或移走它，再重新读取一次。
+              </p>
+              <button
+                type="button"
+                className="scheduled-tasks-action"
+                onClick={() =>
+                  vscode?.postMessage({
+                    command: "desktopScheduledTasksReload",
+                  })
+                }
+                data-testid="scheduled-tasks-reload"
+              >
+                重新读取
+              </button>
+            </div>
+          ) : visibleTasks.length === 0 ? (
             <div
               className="scheduled-tasks-empty"
               data-testid="scheduled-tasks-empty"
@@ -521,6 +624,18 @@ export const ScheduledTasksPage: React.FC<ScheduledTasksPageProps> = ({
                         {dirName(task.workdir)}
                       </span>
                     </span>
+                    {/* 下次运行（规格故事「创建并看到一条定时任务」场景 1）。只有
+                        真的排着下一次的才写时间：暂停 / 一次性已跑完 / 从没排上过
+                        的那几种没有下一次，状态徽标已经说了它们是什么情况，这里
+                        不编一个时间出来。 */}
+                    {task.enabled && task.nextRunAt ? (
+                      <span
+                        className="scheduled-task-next"
+                        data-testid={"scheduled-task-next-" + task.id}
+                      >
+                        下次 {formatStamp(task.nextRunAt)}
+                      </span>
+                    ) : null}
                     <span
                       className={"scheduled-task-status is-" + task.status}
                       data-testid={"scheduled-task-status-" + task.id}
@@ -651,16 +766,21 @@ export const ScheduledTasksPage: React.FC<ScheduledTasksPageProps> = ({
                         </span>
                         <span className="scheduled-run-note">
                           {run.status === "skipped"
-                            ? [
-                                SKIP_LABEL[run.skipReason ?? ""] ?? "跳过",
-                                // 具体到「连不上这台主机：Connection refused」
-                                // 的那一句：跳过原因只是分类，用户要看的是这条。
-                                run.error,
-                              ]
-                                .filter(Boolean)
-                                .join(" · ")
+                            ? run.skipReason === "worktree_failed"
+                              ? // 完整原因在下面那块单独显示（会换行，不是一行
+                                // 省略号），这里只写分类，别同一句话写两遍。
+                                SKIP_LABEL.worktree_failed
+                              : [
+                                  SKIP_LABEL[run.skipReason ?? ""] ?? "跳过",
+                                  // 具体到「连不上这台主机：Connection refused」
+                                  // 的那一句：跳过原因只是分类，用户要看的是这条。
+                                  run.error,
+                                ]
+                                  .filter(Boolean)
+                                  .join(" · ")
                             : run.status === "failed"
-                              ? (run.error ?? "失败")
+                              ? // 同上：全文在下面那块。
+                                "失败"
                               : run.needsInput
                                 ? "等你处理"
                                 : run.branch
@@ -676,6 +796,26 @@ export const ScheduledTasksPage: React.FC<ScheduledTasksPageProps> = ({
                             ? "这次运行在等你处理权限或问题"
                             : "错过了 " + formatStamp(run.dueAt) + "，正在运行"}
                         </span>
+                      ) : null}
+                      {/* 没跑成、又没有会话可以点进去的那种：原因全文 + 重试
+                          （对齐 Claude Code 那张「建不出 worktree」的卡给 Run now）。 */}
+                      {retryableRun(run) ? (
+                        <div className="scheduled-run-detail">
+                          <p
+                            className="scheduled-run-error"
+                            data-testid={"scheduled-run-error-" + run.id}
+                          >
+                            {run.error ?? "没有留下原因。"}
+                          </p>
+                          <button
+                            type="button"
+                            className="scheduled-tasks-action"
+                            onClick={() => runNow(selected.id)}
+                            data-testid={"scheduled-run-retry-" + run.id}
+                          >
+                            立即运行
+                          </button>
+                        </div>
                       ) : null}
                     </li>
                   ))}
@@ -849,29 +989,44 @@ export const ScheduledTasksPage: React.FC<ScheduledTasksPageProps> = ({
                 </select>
               </label>
             </div>
-            <label className="scheduled-tasks-check">
-              <input
-                type="checkbox"
-                checked={form.useWorktree}
-                onChange={(event) =>
-                  setForm({ ...form, useWorktree: event.target.checked })
-                }
-                data-testid="scheduled-task-form-worktree"
-              />
-              <span>每次运行新建 worktree（每轮都在干净的隔离副本里跑）</span>
-            </label>
-            {form.useWorktree && (
-              <label className="scheduled-tasks-field">
-                <span>基线分支</span>
-                <input
-                  value={form.sourceBranch}
-                  onChange={(event) =>
-                    setForm({ ...form, sourceBranch: event.target.value })
-                  }
-                  placeholder="留空按工作树设置（默认 origin 的默认分支）"
-                  data-testid="scheduled-task-form-branch"
-                />
-              </label>
+            {/* 非 git 目录整行不出现（规格边界情况「非 git 仓库」）：置灰的开关会
+                让人以为改个设置就能开，其实这个目录根本没有分支可切。 */}
+            {formIsRepo === false ? (
+              <p
+                className="scheduled-tasks-form-note"
+                data-testid="scheduled-task-form-not-git"
+              >
+                这个目录不是 git 仓库，会在原目录里直接跑。
+              </p>
+            ) : (
+              <>
+                <label className="scheduled-tasks-check">
+                  <input
+                    type="checkbox"
+                    checked={form.useWorktree}
+                    onChange={(event) =>
+                      setForm({ ...form, useWorktree: event.target.checked })
+                    }
+                    data-testid="scheduled-task-form-worktree"
+                  />
+                  <span>
+                    每次运行新建 worktree（每轮都在干净的隔离副本里跑）
+                  </span>
+                </label>
+                {form.useWorktree && (
+                  <label className="scheduled-tasks-field">
+                    <span>基线分支</span>
+                    <input
+                      value={form.sourceBranch}
+                      onChange={(event) =>
+                        setForm({ ...form, sourceBranch: event.target.value })
+                      }
+                      placeholder="留空按工作树设置（默认 origin 的默认分支）"
+                      data-testid="scheduled-task-form-branch"
+                    />
+                  </label>
+                )}
+              </>
             )}
             {formError && (
               <p

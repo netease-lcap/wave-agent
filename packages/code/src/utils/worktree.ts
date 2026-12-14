@@ -223,6 +223,22 @@ export async function createWorktree(
   return session;
 }
 
+/**
+ * 递归 mkdir 会顺手补出上级目录：返回**这次**会新建的最高一级（本来就存在的
+ * 那一级不算），全都存在则返回 null。建树失败时按它收掉，只清本次新建的东西。
+ */
+function topmostMissingDir(dir: string): string | null {
+  let topmost: string | null = null;
+  let current = path.resolve(dir);
+  while (!fs.existsSync(current)) {
+    topmost = current;
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  return topmost;
+}
+
 async function createWorktreeInternal(
   name: string,
   cwd: string,
@@ -237,9 +253,25 @@ async function createWorktreeInternal(
 
   // Ensure parent directory exists
   const parentDir = path.dirname(worktreePath);
-  if (!fs.existsSync(parentDir)) {
+  // 建 `<repo>/.wave/worktrees/` 可能是递归补出来的（`.wave/` 也不在）。
+  // 下面建树失败时要把这次新建的这几级一并收掉：`getGitMainRepoRoot` 在非 git
+  // 目录上会退回 cwd，于是「不是仓库」的一次尝试会在用户目录里留下一棵空树，
+  // 之后再打开这个目录还看得见 `.wave/worktrees/`。
+  const createdParent = topmostMissingDir(parentDir);
+  if (createdParent) {
     fs.mkdirSync(parentDir, { recursive: true });
   }
+
+  /** 建不出来就把这次顺手建出来的目录收掉，再把错误原样抛回去。 */
+  const failWithCreatedDirs = (error: Error): Error => {
+    if (!createdParent) return error;
+    try {
+      fs.rmSync(createdParent, { recursive: true, force: true });
+    } catch {
+      // 删不掉（权限 / 被占用）不该盖住真正的失败原因。
+    }
+    return error;
+  };
 
   // Check if worktree already exists
   if (fs.existsSync(worktreePath)) {
@@ -297,8 +329,10 @@ async function createWorktreeInternal(
           isNew: true,
         };
       } catch (innerError: unknown) {
-        throw new Error(
-          `Failed to add existing worktree branch: ${(innerError as Error).message}`,
+        throw failWithCreatedDirs(
+          new Error(
+            `Failed to add existing worktree branch: ${(innerError as Error).message}`,
+          ),
         );
       }
     }
@@ -356,14 +390,18 @@ async function createWorktreeInternal(
             isNew: true,
           };
         } catch {
-          throw new Error(
-            `Failed to create worktree: ${(error as Error).message}\n${stderr}`,
+          throw failWithCreatedDirs(
+            new Error(
+              `Failed to create worktree: ${(error as Error).message}\n${stderr}`,
+            ),
           );
         }
       }
     }
-    throw new Error(
-      `Failed to create worktree: ${(error as Error).message}\n${stderr}`,
+    throw failWithCreatedDirs(
+      new Error(
+        `Failed to create worktree: ${(error as Error).message}\n${stderr}`,
+      ),
     );
   }
 }

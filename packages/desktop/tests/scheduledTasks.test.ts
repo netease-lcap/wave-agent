@@ -37,6 +37,7 @@ import {
 } from "../src/main/scheduledTasks/cron";
 import {
   ScheduledTaskScheduler,
+  stableJitterMs,
   type RunRequest,
   type RunResult,
 } from "../src/main/scheduledTasks/scheduler";
@@ -528,6 +529,153 @@ describe("失败与未运行", () => {
     expect(run.skipReason).toBe("host_unavailable");
     expect(run.error).toContain("Connection refused");
     const task = s.list().tasks[0];
+    expect(task.enabled).toBe(true);
+    expect(task.nextRunAt).toBeDefined();
+  });
+});
+
+describe("下次运行时间与派发抖动", () => {
+  it("nextRunAt 存的就是时间表说的那个钟点，重算不会漂", () => {
+    const s = makeScheduler();
+    const created = s.create({
+      name: "每天九点零七",
+      prompt: "跑一遍",
+      host: "local",
+      workdir: "/repo",
+      cron: "7 9 * * *",
+    });
+    expect(created.ok).toBe(true);
+    const first = s.list().tasks[0].nextRunAt;
+    const at = new Date(first!);
+    // 抖动不落盘：秒位必须是 cron 的 0，否则列表上那个钟点就是假的。
+    expect(at.getMinutes()).toBe(7);
+    expect(at.getHours()).toBe(9);
+    expect(at.getSeconds()).toBe(0);
+    expect(at.getMilliseconds()).toBe(0);
+
+    // 暂停再恢复要算出同一个时点（以前 Math.random 写进秒位，每算一次漂一次）。
+    const id = created.ok ? created.task.id : "";
+    s.setEnabled(id, false);
+    s.setEnabled(id, true);
+    expect(s.list().tasks[0].nextRunAt).toBe(first);
+  });
+
+  it("抖动在派发那一刻施加，且按任务 id 稳定", async () => {
+    const s = makeScheduler();
+    const created = s.create({
+      name: "每分钟都跑",
+      prompt: "跑一遍",
+      host: "local",
+      workdir: "/repo",
+      cron: "* * * * *",
+    });
+    expect(created.ok).toBe(true);
+    const id = created.ok ? created.task.id : "";
+    const due = s.list().tasks[0].nextRunAt!;
+    const offset = stableJitterMs(id);
+    // 同一任务每次算出来都一样：这是「可复现」的全部意义。
+    expect(stableJitterMs(id)).toBe(offset);
+    expect(offset).toBeGreaterThanOrEqual(0);
+    expect(offset).toBeLessThan(120_000);
+
+    s.start();
+    // cron 那个钟点之后、抖动还没过完：这一刻不该起会话。
+    const beforeDispatch = new Date(due).getTime() + offset - Date.now() - 1;
+    await ticking(beforeDispatch);
+    expect(fired).toHaveLength(0);
+
+    // 抖动过完后的一个轮询周期内一定触发，且记的是 cron 那个钟点。
+    await ticking(21_000);
+    expect(fired).toHaveLength(1);
+    expect(fired[0].dueAt).toBe(due);
+    expect(fired[0].trigger).toBe("schedule");
+  });
+});
+
+describe("任务文件不可用", () => {
+  it("读不出来时保留文件、报出路径，修好后重读恢复", () => {
+    // store / write 都会往 console.error 报一句：这一组断言的是它们的契约，
+    // 别让这几行字混进其它用例的输出里。
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const broken = "{ 这不是任务表";
+    h.files.set(store.path, broken);
+    const brokenStore = new ScheduledTasksStore(store.path);
+
+    // 列表是空的，但**不是**「没有任务」：页面要能说清是文件读不出来。
+    expect(brokenStore.read().tasks).toEqual([]);
+    expect(brokenStore.unavailable?.path).toBe(store.path);
+    expect(brokenStore.unavailable?.error).toBeTruthy();
+
+    const s = new ScheduledTaskScheduler({ store: brokenStore, run });
+    scheduler = s;
+    expect(s.list().unavailable?.path).toBe(store.path);
+
+    // 一个字节都不写回：那份文件里可能还有用户手写的内容。
+    brokenStore.write({
+      version: 1,
+      tasks: [],
+      runs: [],
+      lastSweepAt: new Date().toISOString(),
+    });
+    expect(h.files.get(store.path)).toBe(broken);
+
+    // 用户修好文件之后点「重新读取」：恢复成任务列表，不再是不可用。
+    const task = seedDueTask(new Date(Date.now() + 60_000).toISOString());
+    h.files.set(
+      store.path,
+      JSON.stringify({ version: 1, tasks: [task], runs: [] }),
+    );
+    s.reload();
+    expect(brokenStore.unavailable).toBeNull();
+    expect(s.list().unavailable).toBeUndefined();
+    expect(s.list().tasks).toHaveLength(1);
+
+    errorSpy.mockRestore();
+  });
+
+  it("版本认不出来也算不可用（不能当空表覆盖掉）", () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const future = JSON.stringify({ version: 2, tasks: [], runs: [] });
+    h.files.set(store.path, future);
+    const brokenStore = new ScheduledTasksStore(store.path);
+    expect(brokenStore.unavailable).not.toBeNull();
+    brokenStore.write({ version: 1, tasks: [], runs: [] });
+    expect(h.files.get(store.path)).toBe(future);
+    errorSpy.mockRestore();
+  });
+});
+
+describe("建 worktree 失败", () => {
+  it("记「跳过」+ 单独一档原因，任务保持启用、下一次照常", async () => {
+    const failing = vi.fn(
+      async (): Promise<RunResult> => ({
+        skipReason: "worktree_failed",
+        error: "新建 worktree 失败：基线分支不存在",
+      }),
+    );
+    const s = makeScheduler(failing);
+    const created = s.create({
+      name: "每轮新建树",
+      prompt: "跑一遍",
+      host: "local",
+      workdir: "/repo",
+      cron: "0 9 * * *",
+      useWorktree: true,
+    });
+    expect(created.ok).toBe(true);
+    const id = created.ok ? created.task.id : "";
+    await s.runNow(id);
+    await ticking(1_000);
+
+    const run = s.list().runs[0];
+    // 与「指令跑错了」（failed）分开：这次根本没起会话，原因单独一档。
+    expect(run.status).toBe("skipped");
+    expect(run.skipReason).toBe("worktree_failed");
+    expect(run.error).toContain("基线分支不存在");
+    expect(run.sessionId).toBeUndefined();
+
+    const task = s.list().tasks[0];
+    // 任务本身没毛病：不暂停、下一次照常尝试。
     expect(task.enabled).toBe(true);
     expect(task.nextRunAt).toBeDefined();
   });

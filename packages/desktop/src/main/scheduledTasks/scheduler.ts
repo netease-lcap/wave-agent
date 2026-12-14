@@ -1,4 +1,4 @@
-import { randomUUID } from "crypto";
+import { createHash, randomUUID } from "crypto";
 import { describeCron, nextRun, parseCron } from "./cron.js";
 import type { ScheduledTasksStore } from "./store.js";
 import {
@@ -73,6 +73,12 @@ export interface ScheduledTaskView extends ScheduledTask {
 export interface ScheduledTasksSnapshot {
   tasks: ScheduledTaskView[];
   runs: ScheduledTaskRun[];
+  /**
+   * 任务文件读不出来时的现场（路径 + 原因）。界面据此把空列表说成「任务文件
+   * 不可用」而不是「没有任务」—— 后者会让人以为任务被删了（规格边界情况
+   * 「任务由文件承载」）。
+   */
+  unavailable?: { path: string; error: string };
 }
 
 /** 轮询间隔：cron 的最小粒度是分钟，20 秒足够准又不会太吵。 */
@@ -84,6 +90,20 @@ const TICK_MS = 20_000;
 const ON_TIME_GRACE_MS = 90_000;
 /** 循环任务的随机延迟上限（秒）—— 别让一堆任务挤在同一秒起会话。 */
 const MAX_JITTER_SECONDS = 120;
+
+/**
+ * 派发那一刻施加的延迟：按任务 id 的 sha256 算，同一个任务每次算出来都一样。
+ *
+ * 不落进 `nextRunAt`：那样「下次运行」在每次重算（改名字、暂停再恢复、重启）
+ * 之后都会往后漂，用户看到的钟点和真正触发的钟点也对不上。只在派发时加，列表
+ * 上显示的就是时间表说的那个钟点（对齐 Claude Code 的 `sha256(taskId) % N`）。
+ */
+export function stableJitterMs(taskId: string): number {
+  const digest = createHash("sha256").update(taskId).digest();
+  // 取前 4 字节当无符号整数再取模：等价于 sha256 % N，但不受 JS 数字精度
+  // 影响（整段 hash 当大整数读会丢低位）。
+  return digest.readUInt32BE(0) % (MAX_JITTER_SECONDS * 1000);
+}
 
 export class ScheduledTaskScheduler {
   private timer: NodeJS.Timeout | null = null;
@@ -116,7 +136,14 @@ export class ScheduledTaskScheduler {
       const byTask = (order.get(a.taskId) ?? 0) - (order.get(b.taskId) ?? 0);
       return byTask !== 0 ? byTask : b.startedAt.localeCompare(a.startedAt);
     });
-    return { tasks, runs };
+    const unavailable = this.deps.store.unavailable;
+    return unavailable ? { tasks, runs, unavailable } : { tasks, runs };
+  }
+
+  /** 「重新读取」：文件被修好 / 移走之后再试一次，读到什么就推什么。 */
+  reload(): void {
+    this.deps.store.reload();
+    this.deps.onChange?.(this.deps.store.read());
   }
 
   create(
@@ -290,9 +317,12 @@ export class ScheduledTaskScheduler {
         this.patchTask(task.id, { nextRunAt: due.toISOString() });
         continue;
       }
-      if (due.getTime() > now.getTime()) continue;
+      // 迟到的判据也按「抖动之后的那一刻」算：抖动最多 120 秒，比准时宽限
+      // （90 秒）还长，拿原始时点算会把抖动大的任务全都误判成补跑。
+      const dispatchAt = due.getTime() + this.dispatchJitterMs(task);
+      if (dispatchAt > now.getTime()) continue;
 
-      const lateBy = now.getTime() - due.getTime();
+      const lateBy = now.getTime() - dispatchAt;
       if (lateBy <= ON_TIME_GRACE_MS) {
         this.fire(task, "schedule", due.toISOString());
         continue;
@@ -436,6 +466,14 @@ export class ScheduledTaskScheduler {
     });
   }
 
+  /**
+   * 这一次派发该往后错开多少：循环任务按任务 id 的稳定 hash 摊开，一次性任务
+   * 说了几点就几点（规格边界情况「随机延迟」）。
+   */
+  private dispatchJitterMs(task: ScheduledTask): number {
+    return task.schedule.cron ? stableJitterMs(task.id) : 0;
+  }
+
   private computeNextRun(task: ScheduledTask, from?: Date): Date | null {
     const now = from ?? this.now();
     if (task.schedule.fireAt) {
@@ -444,12 +482,9 @@ export class ScheduledTaskScheduler {
       return at.getTime() > now.getTime() ? at : null;
     }
     if (!task.schedule.cron) return null;
-    const next = nextRun(task.schedule.cron, now);
-    if (!next) return null;
-    // 随机延迟：只给循环任务加，一次性任务说了几点就几点。
-    const jitterSeconds = Math.floor(Math.random() * MAX_JITTER_SECONDS);
-    next.setSeconds(jitterSeconds, 0);
-    return next;
+    // 原样存时间表说的那个钟点：随机延迟在派发时现算（`dispatchJitterMs`），
+    // 落在这儿会让「下次运行」每重算一次就漂一次。
+    return nextRun(task.schedule.cron, now);
   }
 
   private markInvalidSchedule(task: ScheduledTask): void {

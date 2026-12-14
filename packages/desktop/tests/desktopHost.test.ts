@@ -18472,3 +18472,92 @@ describe("环境卡「+ 添加目录」", () => {
     );
   });
 });
+
+describe("定时任务运行失败的原因", () => {
+  // git 的原文很长：真正有用的 fatal 落在 120 字之后，而它是「该改哪个基线分支」
+  // 的唯一线索（规格「让每次运行在自己的 worktree 里」场景 2）。
+  const LONG_GIT_ERROR = [
+    "Command failed: git worktree add /work/a/.wave/worktrees/calm-silver-fox -b",
+    "worktree-calm-silver-fox verify/baseline",
+    "Preparing worktree (new branch 'worktree-calm-silver-fox')",
+    "fatal: invalid reference: verify/baseline",
+  ].join("\n");
+  // 模型侧的报错一样会长：尾巴那句 request_id 是排查时要拿的东西。
+  const LONG_MODEL_ERROR = [
+    "模型返回 400 (invalid request)",
+    "messages.0.content: string too long: 6142 > 4096",
+    "messages.7.content: string too long: 5120 > 4096",
+    "messages: 8214 tokens > 8000 maximum allowed",
+    "request_id=req_011CUu2n1XbwTf9mRkQz",
+  ].join("\n");
+
+  const TASK = {
+    id: "task-1",
+    name: "每轮新建树",
+    prompt: "跑一遍",
+    host: "local",
+    workdir: "/work/a",
+    enabled: true,
+    schedule: { cron: "0 9 * * *" },
+    createdAt: new Date(0).toISOString(),
+    updatedAt: new Date(0).toISOString(),
+  };
+
+  /** 直接调宿主的私有 runScheduledTask —— 这些原因被套 oneLine 的只有这一处。 */
+  async function runTask(
+    host: Awaited<ReturnType<typeof readyHost>>["host"],
+    task: Record<string, unknown>,
+  ) {
+    return (
+      host as unknown as {
+        runScheduledTask: (request: unknown) => Promise<{
+          sessionId?: string;
+          skipReason?: string;
+          error?: string;
+        }>;
+      }
+    ).runScheduledTask({ runId: "run-1", trigger: "manual", task });
+  }
+
+  it("建 worktree 失败：保留 git 的 fatal 行，不被 oneLine 默认的 120 字切掉", async () => {
+    const { host } = await readyHost();
+    h.worktreeError = new Error(LONG_GIT_ERROR);
+
+    const result = await runTask(host, {
+      ...TASK,
+      useWorktree: true,
+      sourceBranch: "verify/baseline",
+    });
+
+    expect(result.skipReason).toBe("worktree_failed");
+    // 尾巴丢了就等于没给原因：用户不知道该把基线分支改成什么。
+    expect(result.error).toContain("fatal: invalid reference: verify/baseline");
+  });
+
+  it("起会话后这一轮报错：原因同样按长预算给出（request_id 留在尾巴上）", async () => {
+    const { host } = await readyHost();
+    let releaseInit!: () => void;
+    h.initializeGate = new Promise<void>((resolve) => {
+      releaseInit = resolve;
+    });
+
+    // readyHost 自己起过分屏会话，先记下数目：等的是这次运行新起的那一个。
+    const spawnedBefore = h.agentInstances.length;
+    const pending = runTask(host, { ...TASK, useWorktree: false });
+    // initialize 被按住，趁这时候把 sendMessage 换成会拒绝的（真 RPC 是整轮结束
+    // 才 resolve，这里直接抛错就是同一个结果）。
+    await vi.waitFor(() => {
+      expect(h.agentInstances.length).toBeGreaterThan(spawnedBefore);
+    });
+    lastAgent().sendMessage = vi.fn(async () => {
+      throw new Error(LONG_MODEL_ERROR);
+    });
+    h.initializeGate = null;
+    releaseInit();
+
+    const result = await pending;
+    expect(result.sessionId).toBeDefined();
+    expect(result.error).toContain("8214 tokens > 8000 maximum allowed");
+    expect(result.error).toContain("request_id=req_011CUu2n1XbwTf9mRkQz");
+  });
+});

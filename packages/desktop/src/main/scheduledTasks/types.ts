@@ -44,9 +44,10 @@ export interface ScheduledTask {
   /** 最近一次**真正起过会话**的时间（一次性任务据此判定「已跑完」）。 */
   lastRunAt?: string;
   /**
-   * 下一次触发时刻。调度器每次触发/跳过之后立刻前移，所以「应用关着时错过的那一次」
-   * 就是它停在过去 —— 启动时据此补跑或记「未运行」。不落这个字段就要靠"上次检查时间"
-   * 反推，多一个时间源就多一种不一致。
+   * 下一次触发时刻 = 时间表说的那个钟点，**不含**派发时的随机延迟（抖动每次
+   * 派发现算，见 scheduler.ts 的 stableJitterMs）。调度器每次触发/跳过之后立刻
+   * 前移，所以「应用关着时错过的那一次」就是它停在过去 —— 启动时据此补跑或记
+   * 「未运行」。不落这个字段就要靠"上次检查时间"反推，多一个时间源就多一种不一致。
    */
   nextRunAt?: string;
 }
@@ -65,6 +66,12 @@ export type SkipReason =
   | "folder_not_trusted"
   | "folder_missing"
   | "start_failed"
+  /**
+   * 这次没能建出 worktree（任务开着「每次运行新建 worktree」）。与「指令跑错了」
+   * 分开：任务本身没问题，是工作副本建不出来，用户改完基线分支可以直接重试
+   * （规格故事「让每次运行在自己的 worktree 里」场景 2）。
+   */
+  | "worktree_failed"
   | "not_available"
   /** 应用没在运行，错过了那次（补跑窗口内会被改用 catch_up 起一次）。 */
   | "app_closed"
@@ -86,7 +93,10 @@ export interface ScheduledTaskRun {
   /** 起出来的会话 id —— 历史行点进去就打开它。 */
   sessionId?: string;
   skipReason?: SkipReason;
-  /** 失败原因（一句话，已过 `oneLine` 处理）。 */
+  /**
+   * 失败原因：已过 `oneLine` 压成一行，长度按 `RUN_FAILURE_REASON_MAX` 截断
+   * （详情页要能看见宿主原文的尾巴，默认的 120 字不够）。
+   */
   error?: string;
   /**
    * 这次运行正在等人点头（权限确认 / 提问）。会话没被打开时确认框不弹，任务列表
@@ -120,3 +130,12 @@ export const MAX_SCHEDULED_TASKS = 50;
 export const MAX_RUNS_PER_TASK = 50;
 /** 错过多久以内还值得补跑（超过就记「未运行（已过期太久）」）。 */
 export const CATCH_UP_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * 运行失败原因的长度预算（`oneLine` 的第二个参数）。
+ *
+ * 详情页要把宿主原文照读出来：建 worktree 失败时最有用的尾巴是 git 那句
+ * `fatal: invalid reference: <基线分支>`——按 `oneLine` 默认的 120 字正好把它切掉，
+ * 用户就看不出该改哪个分支（规格「让每次运行在自己的 worktree 里」场景 2）。
+ */
+export const RUN_FAILURE_REASON_MAX = 500;
