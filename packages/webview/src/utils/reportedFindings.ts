@@ -86,6 +86,83 @@ export function squashFindingLabel(finding: {
   return trimTrailing(cut, "\n\r.,;:!?。，；：！？") + "…";
 }
 
+/** 一段文本里的行内片段：`code` 为反引号包住的片段，已去掉反引号。 */
+export interface InlineFindingSegment {
+  text: string;
+  code: boolean;
+}
+
+/** 一对反引号包住、且不跨行的片段。 */
+const CODE_SPAN = /`[^`\n]+`/g;
+
+/** `Fix:` 前面能算句末的标点：英文那套 + 中文全角（模型写中文摘要用 。！？）。 */
+const SENTENCE_END = ".!?)。！？）";
+
+/**
+ * 把模型写的一段文本切成「行内代码 / 原文」。
+ *
+ * 只认反引号，不解析块级 markdown：展开区是一条发现的散文，摊成段落、列表或
+ * 标题会把「一屏能扫完的目录」重新撑开。文本里连续出现两个反引号时整段原样
+ * 输出，让作者能关掉着色（与 CC 桌面端清单卡同一口径）。
+ */
+export function parseInlineFindingText(text: string): InlineFindingSegment[] {
+  if (text.includes("``")) return [{ text, code: false }];
+  const segments: InlineFindingSegment[] = [];
+  let end = 0;
+  for (const match of text.matchAll(CODE_SPAN)) {
+    const start = match.index ?? 0;
+    if (start > end)
+      segments.push({ text: text.slice(end, start), code: false });
+    segments.push({ text: match[0].slice(1, -1), code: true });
+    end = start + match[0].length;
+  }
+  if (end < text.length) segments.push({ text: text.slice(end), code: false });
+  return segments;
+}
+
+/**
+ * `summary` 里能当作分段点的那处 `Fix:`：前面必须是句末标点加空格、或紧跟
+ * 在换行之后，且不能落在反引号片段内部（`Fix: ` 可能是代码里的字符串）。
+ */
+function fixMarkerIndex(text: string): number | undefined {
+  const spans = Array.from(text.matchAll(CODE_SPAN), (match) => {
+    const start = match.index ?? 0;
+    return { start, end: start + match[0].length };
+  });
+  for (const match of text.matchAll(/Fix:\s/g)) {
+    const index = match.index ?? 0;
+    if (index < 2) continue;
+    const after = text[index - 1];
+    const before = text[index - 2] ?? "";
+    // 中文摘要用全角句读，所以除了 CC 用的 .!?) 还认 。！？）
+    const atBoundary =
+      (after === " " && SENTENCE_END.includes(before)) ||
+      (after === "\n" && !/\s/.test(before));
+    if (!atBoundary) continue;
+    if (spans.some((span) => span.start < index && index < span.end)) continue;
+    return index;
+  }
+  return undefined;
+}
+
+/**
+ * 把 `summary` 拆成「问题」与「修复」两段（`Fix:` 归在修复段），两段在界面上
+ * 分别着色。没有 `Fix:` 时就只有问题段 —— 模型不一定按「问题… Fix: 改法」写。
+ */
+export function splitFindingSummary(summary: string): {
+  problem: string;
+  fix?: string;
+} {
+  // 连着两个反引号是「整段原样显示」的开关，此时连分段也不做。
+  const index = summary.includes("``") ? undefined : fixMarkerIndex(summary);
+  if (index === undefined) return { problem: summary };
+  const fix = summary.slice(index).trim();
+  return {
+    problem: summary.slice(0, index).trim(),
+    fix: fix === "" ? undefined : fix,
+  };
+}
+
 function readFinding(entry: unknown): ReportedFinding | undefined {
   const item = asRecord(entry);
   const file = asText(item.file);

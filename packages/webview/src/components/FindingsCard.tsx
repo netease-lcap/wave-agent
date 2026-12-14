@@ -5,7 +5,9 @@ import {
   applyFindingsPrompt,
   findingBadge,
   findingLocation,
+  parseInlineFindingText,
   rerunReviewCommand,
+  splitFindingSummary,
   type ReportedFinding,
   type ReportedFindings,
 } from "../utils/reportedFindings";
@@ -33,6 +35,24 @@ function headline(findings: ReportedFindings): string {
   const scope = findings.level ? `${findings.level} · ` : "";
   return `${scope}${findings.count} 个发现`;
 }
+
+/**
+ * 一条发现里的文本：反引号片段渲染成行内代码，其余原样（换行靠 CSS 的
+ * `white-space: pre-wrap` 保住）。清单卡不做块级 markdown。
+ */
+const InlineFindingText: React.FC<{ text: string }> = ({ text }) => (
+  <>
+    {parseInlineFindingText(text).map((segment, index) =>
+      segment.code ? (
+        <code className="finding-inline-code" key={index}>
+          {segment.text}
+        </code>
+      ) : (
+        <React.Fragment key={index}>{segment.text}</React.Fragment>
+      ),
+    )}
+  </>
+);
 
 /**
  * `/code-review` 的结构化清单卡（spec ui/findings-card.md）。
@@ -125,6 +145,7 @@ export const FindingsCard: React.FC<FindingsCardProps> = ({
               const key = `${groupIndex}:${findingIndex}`;
               const isOpen = expanded.has(key);
               const badge = findingBadge(finding);
+              const { problem, fix } = splitFindingSummary(finding.summary);
               return (
                 <div className="finding-row" key={key}>
                   <button
@@ -141,7 +162,7 @@ export const FindingsCard: React.FC<FindingsCardProps> = ({
                       </span>
                     )}
                     <span className="finding-row-label" title={finding.summary}>
-                      {finding.label}
+                      <InlineFindingText text={finding.label} />
                     </span>
                     {/* 折叠图标与思考块 / 压缩块 / 聚焦卡同一颗（QueueChevronIcon，
                         16px 盒、展开 rotate(90deg) 朝下），不用文字三角。 */}
@@ -152,11 +173,16 @@ export const FindingsCard: React.FC<FindingsCardProps> = ({
                   {isOpen && (
                     <div className="finding-detail">
                       <div className="finding-detail-summary">
-                        {finding.summary}
+                        <InlineFindingText text={problem} />
                       </div>
                       {finding.failureScenario && (
                         <div className="finding-detail-scenario">
-                          {finding.failureScenario}
+                          <InlineFindingText text={finding.failureScenario} />
+                        </div>
+                      )}
+                      {fix && (
+                        <div className="finding-detail-fix">
+                          <InlineFindingText text={fix} />
                         </div>
                       )}
                       {onOpenFile ? (
