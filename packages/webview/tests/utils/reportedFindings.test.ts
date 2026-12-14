@@ -4,8 +4,10 @@ import {
   applyFindingsPrompt,
   findingBadge,
   findingLocation,
+  parseInlineFindingText,
   readReportedFindings,
   rerunReviewCommand,
+  splitFindingSummary,
   squashFindingLabel,
 } from "../../src/utils/reportedFindings";
 
@@ -194,6 +196,64 @@ describe("applyFindingsPrompt", () => {
     expect(prompt).toContain("2 条发现");
     expect(prompt).toContain("`a.ts:12` — 空指针：传 null 时崩溃");
     expect(prompt).toContain("`b.ts` — 泄漏");
+  });
+});
+
+describe("parseInlineFindingText", () => {
+  it("反引号片段切出来，其余按原文，反引号本身不进文本", () => {
+    expect(parseInlineFindingText("让 `foo()` 返回 undefined")).toEqual([
+      { text: "让 ", code: false },
+      { text: "foo()", code: true },
+      { text: " 返回 undefined", code: false },
+    ]);
+  });
+
+  it("没配对的或跨行的反引号原样留着，不当代码片段", () => {
+    expect(parseInlineFindingText("半截 `abc 没收")).toEqual([
+      { text: "半截 `abc 没收", code: false },
+    ]);
+  });
+
+  it("连续两个反引号时整段原样输出（作者用它关掉着色）", () => {
+    expect(parseInlineFindingText("写 `` 就是不解析 `foo`")).toEqual([
+      { text: "写 `` 就是不解析 `foo`", code: false },
+    ]);
+  });
+});
+
+describe("splitFindingSummary", () => {
+  it("句末标点加空格后的 Fix: 拆成问题与修复两段，Fix: 归在修复段", () => {
+    expect(splitFindingSummary("遇到坏输入会崩。 Fix: 先判空再取值。")).toEqual(
+      { problem: "遇到坏输入会崩。", fix: "Fix: 先判空再取值。" },
+    );
+  });
+
+  it("换行之后的 Fix: 也拆，且换行本身留在各自那段的边界上", () => {
+    expect(splitFindingSummary("遇到坏输入会崩\nFix: 先判空再取值。")).toEqual({
+      problem: "遇到坏输入会崩",
+      fix: "Fix: 先判空再取值。",
+    });
+  });
+
+  it("句中或反引号片段里的 Fix: 不算分段点", () => {
+    expect(splitFindingSummary("日志写的是 Fix: 之后的返回值")).toEqual({
+      problem: "日志写的是 Fix: 之后的返回值",
+    });
+    expect(splitFindingSummary("让 `a。 Fix: b` 这一段不要拆。")).toEqual({
+      problem: "让 `a。 Fix: b` 这一段不要拆。",
+    });
+  });
+
+  it("连着两个反引号时既不着色也不分段", () => {
+    expect(splitFindingSummary("照原样显示 `` 和 Fix: 这个词。")).toEqual({
+      problem: "照原样显示 `` 和 Fix: 这个词。",
+    });
+  });
+
+  it("没有 Fix: 时就只有问题段", () => {
+    expect(splitFindingSummary("少一个 await")).toEqual({
+      problem: "少一个 await",
+    });
   });
 });
 

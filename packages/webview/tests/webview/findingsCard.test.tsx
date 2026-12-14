@@ -135,6 +135,58 @@ describe("代码审查清单卡", () => {
     expect(screen.queryByText("传入 null 时崩溃")).toBeNull();
   });
 
+  it("展开细节只做行内代码与 Fix: 分段，不解析块级 markdown", () => {
+    renderFindings({
+      data: {
+        count: 1,
+        findings: [
+          {
+            file: "packages/a.ts",
+            line: 3,
+            summary: "把 `a.ts:3` 的值判空，**必现**。\nFix: 提前 return。",
+            short_summary: "判空",
+            failure_scenario: "`null` 传进来会崩",
+          },
+        ],
+      },
+    });
+    const row = screen.getByText("判空").closest("button") as HTMLElement;
+    fireEvent.click(row);
+    const detail = row.parentElement as HTMLElement;
+    // 反引号片段换成行内代码，反引号本身不再出现在文本里。
+    expect(
+      Array.from(detail.querySelectorAll("code"), (code) => code.textContent),
+    ).toEqual(["a.ts:3", "null"]);
+    expect(detail.textContent).not.toContain("`");
+    // Fix: 之后自成一段；** 不解析，原样留在文本里。
+    expect(screen.getByText(/^Fix: 提前 return。$/)).toBeTruthy();
+    expect(screen.getByText(/的值判空/)).toBeTruthy();
+    expect(detail.textContent).toContain("**必现**");
+  });
+
+  it("没写 Fix: 时换行原样留在同一段里", () => {
+    renderFindings({
+      data: {
+        count: 1,
+        findings: [
+          {
+            file: "packages/a.ts",
+            summary: "第一行说问题\n第二行说位置",
+            short_summary: "两行",
+            failure_scenario: "传入 null\n第二次调用也崩",
+          },
+        ],
+      },
+    });
+    const row = screen.getByText("两行").closest("button") as HTMLElement;
+    fireEvent.click(row);
+    const detail = row.parentElement as HTMLElement;
+    expect(screen.getByText(/第一行说问题/)).toBeTruthy();
+    // 换行不被 JS 侧折叠，显示交给 CSS 的 pre-wrap。
+    expect(detail.textContent).toContain("第一行说问题\n第二行说位置");
+    expect(detail.textContent).toContain("传入 null\n第二次调用也崩");
+  });
+
   it("点分组标题或展开后的 path:line 都把路径交给 onOpenFile", () => {
     const { onOpenFile } = renderFindings();
     fireEvent.click(screen.getByText("packages/b.ts"));

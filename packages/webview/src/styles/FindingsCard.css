@@ -204,6 +204,8 @@ button.findings-group-file:hover {
   line-height: 20px;
   color: var(--vscode-foreground);
   overflow-wrap: anywhere;
+  /* 模型写的换行（问题… / Fix: …）原样保留，不摊成一段。 */
+  white-space: pre-wrap;
 }
 
 .finding-detail-scenario {
@@ -211,10 +213,33 @@ button.findings-group-file:hover {
   line-height: 18px;
   color: var(--vscode-descriptionForeground);
   overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* `Fix:` 之后那段：与问题同字号同色，但单独成段。 */
+.finding-detail-fix {
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--vscode-foreground);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* 反引号片段：不解析块级 markdown，只把代码片段换成等宽底片。 */
+.finding-inline-code {
+  padding: 0 3px;
+  border-radius: 3px;
+  font-family: Menlo, monospace;
+  font-size: 0.92em;
+  background: var(--vscode-textCodeBlock-background, rgba(128, 128, 128, 0.12));
 }
 
 .finding-detail-location {
   align-self: flex-start;
+  /* 路径必须读全、又是可点入口：按可用宽度折行，不省略也不撑破卡片 ——
+     与工具卡头的 .write-tool-path 同一条口径（spec ui/findings-card.md 场景 5）。 */
+  max-width: 100%;
+  overflow-wrap: anywhere;
   padding: 0;
   border: 0;
   background: transparent;
