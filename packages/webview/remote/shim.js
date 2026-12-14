@@ -2139,6 +2139,10 @@
         if (typeof p.requestId !== "string" || !p.requestId) return;
         delete shownApprovals[p.requestId];
         post({ command: "hideConfirmation", confirmationId: p.requestId });
+        // 2026-12-16 起当前会话自己在列表里也标「待确认」（spec 场景 1/2），所以
+        // 这一支不能只撤卡：本页答的和电脑上答的都走到这里，不重读一次「这个会话
+        // 还有没有待审批」，那行琥珀点会一直亮到下一次整读（切会话 / 重连 / 回前台）。
+        void refreshPending();
         return;
       case "sessionIdChange":
         sessionId = p.sessionId;
@@ -3408,6 +3412,10 @@
         delete shownApprovals[msg.confirmationId];
         if (sessionId) approval.sessionId = sessionId;
         send(approval);
+        // 本页答掉的那条立刻重读一次待审批：会话列表上的「待确认」标记是读出来
+        // 的事实（spec 场景 1），不等宿主的 permissionResolved 回程——老宿主 /
+        // 前台 TUI 那条通路未必发它，而这一行现在也标当前会话（2026-12-16）。
+        void refreshPending();
         return;
       }
 

@@ -219,7 +219,9 @@ export function useRemoteControl(
   const announced = useRef<Set<string>>(new Set());
   useEffect(() => {
     const pending = latest.current.pending;
-    if (!sink || pending.length === 0) return;
+    // 没有 sink 才没法说；**空列表也要走一遍**——「最后一条也被答掉了」正是要
+    // 广播 permissionResolved 的时刻（下面那一轮清理）。
+    if (!sink) return;
     for (const request of pending) {
       if (announced.current.has(request.requestId)) continue;
       announced.current.add(request.requestId);
@@ -231,7 +233,15 @@ export function useRemoteControl(
     }
     const alive = new Set(pending.map((request) => request.requestId));
     for (const id of [...announced.current]) {
-      if (!alive.has(id)) announced.current.delete(id);
+      if (alive.has(id)) continue;
+      announced.current.delete(id);
+      // 远端页拿它撤「待确认」标记（spec remote/remote-web.md 场景 1）：答完不
+      // 广播，那行琥珀点会一直亮到下一次整读，还会按优先级压住「运行中」。
+      sink.sendNotification(
+        "permissionResolved",
+        remoteWire.permissionResolved(id),
+        sessionId,
+      );
     }
   }, [sink, options.pending, sessionId]);
 

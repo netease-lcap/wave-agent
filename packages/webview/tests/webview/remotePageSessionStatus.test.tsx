@@ -4,9 +4,9 @@
  * 自己的对话里弹，对话状态在会话列表标出来」+「手机端的会话列表与删除」场景 2).
  * This pins the rendering rule those stories state:
  *
- * - 运行中 marks every generating session **including the one on screen**;
- * - 待确认 marks only the *other* ones — the current conversation already has its
- *   card in front of it, so repeating it in the list adds nothing;
+ * - 运行中 / 待确认 / 有后台任务在跑 mark **every** conversation, including the one
+ *   on screen (2026-12-16: 待确认 used to skip the current row — it is a state
+ *   fact, not a read receipt, and only the desktop's green dot is a read receipt);
  * - one marker per row, 待确认 > 运行中 > 有后台任务在跑;
  * - and none of it exists when the host sends no status (an older machine).
  */
@@ -75,23 +75,22 @@ afterEach(() => {
 });
 
 describe("remote page session status markers", () => {
-  it("marks the other conversation as waiting and the current one as running", () => {
+  it("marks the current conversation too — 待确认 no longer skips the row on screen", () => {
     const page = openPage({
       waiting: ["session-1", "session-2"],
       running: ["session-2"],
     });
 
-    // Both sets contain the current conversation, but it shows only its 运行中
-    // ring: its own wait is already a card on screen, so a second reminder in the
-    // list carries no information.
+    // 2026-12-16：待确认是「这条在等我点头」的状态事实，不是未读提醒，所以当前
+    // 正在看的那条也标。它在等确认、又在生成 ⇒ 按优先级只出示「等待确认」。
     expect(
       within(slot(page, "session-1")).getByLabelText("等待确认"),
     ).toBeInTheDocument();
     expect(
-      within(slot(page, "session-2")).getByLabelText("正在运行"),
+      within(slot(page, "session-2")).getByLabelText("等待确认"),
     ).toBeInTheDocument();
     expect(
-      within(slot(page, "session-2")).queryByLabelText("等待确认"),
+      within(slot(page, "session-2")).queryByLabelText("正在运行"),
     ).not.toBeInTheDocument();
   });
 
@@ -122,15 +121,22 @@ describe("remote page session status markers", () => {
   it("marks a foreground-idle session that still owns a background task", () => {
     // 「看起来静止、其实还在干活」—— 前台回合结束、后台任务还在跑，这是「它还在动」
     // 的唯一信号，不能显示成静止（spec 场景 2）。
+    // 当前正在看的那条（session-2）同样标——三类标记都不看是不是当前视图。
     const page = openPage({
       waiting: [],
       running: [],
-      background: ["session-1"],
+      background: ["session-1", "session-2"],
     });
 
     expect(
       within(slot(page, "session-1")).getByLabelText("有后台任务在跑"),
     ).toBeInTheDocument();
+    expect(
+      within(slot(page, "session-2")).getByLabelText("有后台任务在跑"),
+    ).toBeInTheDocument();
+    expect(
+      within(slot(page, "session-2")).queryByLabelText("正在运行"),
+    ).not.toBeInTheDocument();
   });
 
   it("puts 运行中 above 有后台任务在跑 for the same row", () => {

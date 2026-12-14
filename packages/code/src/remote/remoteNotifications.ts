@@ -180,6 +180,14 @@ export const remoteWire = {
   }),
 
   /**
+   * 这条请求已经不在待审批表里了（终端里答的、或本页答的）。远控页靠它撤掉
+   * 对应会话列表上的「待确认」标记——标记是**读**出来的事实，但读要有触发点，
+   * 而前台 TUI 宿主没有别的通路发这条（spec remote/remote-web.md 场景 1：
+   * 「只有该请求被响应后才消失」）。形状与 bridge 的同名通知一致。
+   */
+  permissionResolved: (requestId: string) => ({ requestId }),
+
+  /**
    * `messagesChange` has exactly one shape now — content-free, on **every** path
    * (spec「messagesChange 只有一种形态」): the bridge's re-attach push, the
    * foreground CLI's structural notice and the relay's fan-out all carry `{}`.

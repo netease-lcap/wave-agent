@@ -1323,10 +1323,8 @@ describe("DesktopApp", () => {
       expect(waiting.querySelector("svg.loading-ring")).toBeNull();
 
       const current = screen.getByTestId("desktop-session-item-s2");
-      // The focused session streaming in the active chat carries the loader too
-      // (2026-09-09 decision: a generating selected conversation shows loading);
-      // waiting/completed dots stay background-only, so a current session only
-      // ever shows the running ring.
+      // 当前会话与后台会话渲染同一个 loading 环（2026-09-09 拍板）。s2 上没有待确认，
+      // 所以这里确实没有 waiting 槽——「当前会话也标待确认」由下一条用例单独钉住。
       expect(current.className).toContain("desktop-session-item--status");
       expect(
         current.querySelector(
@@ -1335,6 +1333,93 @@ describe("DesktopApp", () => {
       ).not.toBeNull();
       expect(
         current.querySelector(".desktop-session-status-slot--waiting"),
+      ).toBeNull();
+    });
+
+    it("marks the session in the active chat as waiting too — 待确认 is a state fact, not a read receipt", () => {
+      renderDesktopApp();
+      sendCommand("desktopWorkdirState", {
+        workdir: "/work/a",
+        recentWorkdirs: ["/work/a"],
+      });
+      sendCommand("setInitialState", { messages: [] });
+      sendCommand("desktopSessionTree", {
+        groups: [
+          {
+            host: "local",
+            workdir: "/work/a",
+            sessions: [
+              { ...session("s1", "waiting here"), waitingConfirmation: true },
+              session("s2", "idle elsewhere"),
+            ],
+          },
+        ],
+      });
+      sendCommand("desktopPanes", {
+        panes: [{ paneId: "pane-1", sessionId: "s1", host: "local", row: 0 }],
+        focusedPaneId: "pane-1",
+      });
+
+      const current = screen.getByTestId("desktop-session-item-s1");
+      expect(current.className).toContain("desktop-session-item--current");
+      // 2026-12-16 拍板：打开会话不清除它，只有该会话的确认请求被响应后才消失
+      // （spec desktop-sessions.md 场景 5）。
+      expect(
+        current.querySelector(
+          ".desktop-session-status-slot--waiting svg[aria-label='等待确认']",
+        ),
+      ).not.toBeNull();
+    });
+
+    it("shows the blue dot for a foreground-idle session that still owns background work — current row included", () => {
+      renderDesktopApp();
+      sendCommand("desktopWorkdirState", {
+        workdir: "/work/a",
+        recentWorkdirs: ["/work/a"],
+      });
+      sendCommand("setInitialState", { messages: [] });
+      sendCommand("desktopSessionTree", {
+        groups: [
+          {
+            host: "local",
+            workdir: "/work/a",
+            sessions: [
+              {
+                ...session("s1", "background run"),
+                runningBackgroundWork: true,
+                running: true,
+              },
+              {
+                ...session("s2", "background idle"),
+                runningBackgroundWork: true,
+              },
+            ],
+          },
+        ],
+      });
+      // 把 s2 绑到聚焦分屏，让它成为「当前会话」：蓝点不该因为它在屏上而消失。
+      sendCommand("desktopPanes", {
+        panes: [{ paneId: "pane-1", sessionId: "s2", host: "local", row: 0 }],
+        focusedPaneId: "pane-1",
+      });
+
+      const active = screen.getByTestId("desktop-session-item-s2");
+      // 前台回合结束、后台任务还在跑 ⇒ 蓝点（spec 场景 26）；当前正在看的那条也标。
+      expect(
+        active.querySelector(
+          ".desktop-session-status-slot--background svg[aria-label='有后台任务在跑']",
+        ),
+      ).not.toBeNull();
+
+      const streaming = screen.getByTestId("desktop-session-item-s1");
+      // 同一条行上又在生成 ⇒ 优先级让给 loading 环，蓝点不叠加。
+      expect(
+        streaming.querySelector(
+          ".desktop-session-status-slot--running svg[aria-label='正在运行']",
+        ),
+      ).not.toBeNull();
+      expect(
+        streaming.querySelector(".desktop-session-status-slot--background"),
       ).toBeNull();
     });
 

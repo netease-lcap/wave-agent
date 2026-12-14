@@ -717,9 +717,11 @@ html[data-theme="dark"] .desktop-sidebar-new-chat.is-active {
   color: inherit;
 }
 
-/* 行右端状态槽（waiting 琥珀点 / running loading 环 / completed 绿点）。
-   waiting/completed 仅后台会话渲染；running 例外——任何正在生成的会话都渲染
-   含当前激活/分屏可见会话（2026-09-09 决策「选中的对话也应显示 loading」）。 */
+/* 行右端状态槽（waiting 琥珀点 / running loading 环 / background 蓝点 /
+   completed 绿点）。前三个是状态事实，每条会话都渲染，含当前激活/分屏可见的
+   会话（running 自 2026-09-09、waiting 与 background 自 2026-12-16）；只有
+   completed 绿点是未读语义，仍仅后台会话渲染（打开即消失）。四类共用一个槽与
+   同一套几何，颜色由 HeaderIcons.StatusDotIcon 的 color 决定。 */
 .desktop-session-status-slot {
   position: absolute;
   top: 50%;

@@ -605,6 +605,11 @@ export interface DesktopSessionEntry {
   hasWorktree: boolean;
   /** True while this session is generating — drives the per-session running dot (FR-031). */
   running?: boolean;
+  /** True when the front turn is over but the session still has background work
+   *  running (backgrounded shell / subagent / workflow) — drives the blue dot
+   *  (spec desktop-sessions.md 场景 26). Same kind of state fact as `running`:
+   *  rendered for every session, including the one open in a pane. */
+  runningBackgroundWork?: boolean;
   /** True while a confirmation request (tool/plan/question) awaits the user — drives the waiting dot. */
   waitingConfirmation?: boolean;
   /** True when the session finished with new output the user has not viewed yet —
@@ -1454,13 +1459,14 @@ export interface ConfirmationDecision {
 
 /**
  * 会话列表的状态标记（远控 Web 页专用，spec remote/remote-web.md「待确认只在它
- * 自己的对话里弹，对话状态在会话列表标出来」）：哪些对话在等确认、哪些正在生成。
- * 两个 id 集合分别来自宿主的两次重读（`listPendingPermissions` /
- * `listDaemonSessions`），不是每会话元数据上的字段——它们描述的是「进程级事实」，
- * 而不是某条会话自己的属性。
+ * 自己的对话里弹，对话状态在会话列表标出来」）：哪些对话在等确认、哪些正在生成、
+ * 哪些前台空着但后台还有活在跑。
+ * 三个 id 集合分别来自宿主的两次重读（`waiting` 来自 `listPendingPermissions`，
+ * `running` 与 `background` 同出 `listDaemonSessions`），不是每会话元数据上的
+ * 字段——它们描述的是「进程级事实」，而不是某条会话自己的属性。
  */
 export interface SessionListStatus {
-  /** 有待确认请求的会话 id（含当前会话；标记是否渲染由列表按「当前不重复提醒」定）。 */
+  /** 有待确认请求的会话 id（含当前会话；列表对每条都渲染，2026-12-16 起）。 */
   waiting: string[];
   /** 正在生成的会话 id（含当前会话）。 */
   running: string[];
