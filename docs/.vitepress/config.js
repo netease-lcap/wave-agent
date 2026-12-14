@@ -103,7 +103,7 @@ export default {
       ],
       "/tutorials": [
         {
-          text: "一、用 deep-wiki 给仓库生成 AI Wiki",
+          text: "一、用 deep-wiki 给仓库生成 Wiki",
           link: "/tutorials#deep-wiki",
           collapsed: false,
           items: [
