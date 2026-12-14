@@ -103,42 +103,25 @@ export default {
       ],
       "/tutorials": [
         {
-          text: "一、研发场景实用工具推荐",
-          link: "/tutorials#一、研发场景实用工具推荐",
+          text: "一、用 deep-wiki 给仓库生成 AI Wiki",
+          link: "/tutorials#deep-wiki",
           collapsed: false,
           items: [
-            { text: "需求与规划", link: "/tutorials#_1-需求与规划" },
-            { text: "编码实现", link: "/tutorials#_2-编码实现" },
-            { text: "代码质量与提交", link: "/tutorials#_3-代码质量与提交" },
-            { text: "测试与调试", link: "/tutorials#_4-测试与调试" },
-            { text: "文档与知识沉淀", link: "/tutorials#_5-文档与知识沉淀" },
-            { text: "调研与日常效率", link: "/tutorials#_6-调研与日常效率" },
+            { text: "安装 deep-wiki", link: "/tutorials#deep-wiki-install" },
+            {
+              text: "生成：三个子代理接力",
+              link: "/tutorials#deep-wiki-generate",
+            },
+            { text: "产物结构", link: "/tutorials#deep-wiki-output" },
+            {
+              text: "单独打包、问答与 llms.txt",
+              link: "/tutorials#deep-wiki-more",
+            },
           ],
         },
         {
-          text: "二、将 Figma 设计稿转化为前端代码",
-          link: "/tutorials#二、将-figma-设计稿转化为前端代码",
-          collapsed: false,
-          items: [
-            {
-              text: "准备：获取 Figma Access Token",
-              link: "/tutorials#_1-准备-获取-figma-access-token",
-            },
-            {
-              text: "在 CodeWave IDE 中添加 Figma MCP 服务器",
-              link: "/tutorials#_2-在-codewave-ide-中添加-figma-mcp-服务器",
-            },
-            {
-              text: "对话中粘贴设计稿链接，提出需求",
-              link: "/tutorials#_3-对话中粘贴设计稿链接-提出需求",
-            },
-            { text: "预览与迭代", link: "/tutorials#_4-预览与迭代" },
-            { text: "常见问题", link: "/tutorials#常见问题" },
-          ],
-        },
-        {
-          text: "三、SDD开发案例",
-          link: "/tutorials#三、sdd开发案例",
+          text: "二、SDD开发案例",
+          link: "/tutorials#二、sdd开发案例",
           collapsed: false,
           items: [
             { text: "启用 SDD 插件", link: "/tutorials#_1-启用-sdd-插件" },
@@ -149,8 +132,8 @@ export default {
           ],
         },
         {
-          text: "四、实现端到端自动化测试",
-          link: "/tutorials#四、实现端到端自动化测试",
+          text: "三、实现端到端自动化测试",
+          link: "/tutorials#三、实现端到端自动化测试",
           collapsed: false,
           items: [
             {
@@ -168,7 +151,7 @@ export default {
           ],
         },
         {
-          text: "五、云端编程：远程主机上的后台会话",
+          text: "四、云端编程：远程主机上的后台会话",
           link: "/tutorials#cloud-programming",
           collapsed: false,
           items: [
@@ -181,11 +164,7 @@ export default {
           ],
         },
         {
-          text: "六、接入本地模型",
-          link: "/tutorials#local-model",
-        },
-        {
-          text: "七、研发知识库：团队知识如何进入 AI",
+          text: "五、研发知识库：团队知识如何进入 AI",
           link: "/tutorials#knowledge-base",
           collapsed: false,
           items: [
@@ -204,7 +183,7 @@ export default {
           ],
         },
         {
-          text: "八、研发效能度量与治理",
+          text: "六、研发效能度量与治理",
           link: "/tutorials#metrics-governance",
           collapsed: false,
           items: [
@@ -220,7 +199,7 @@ export default {
           ],
         },
         {
-          text: "九、代码安全",
+          text: "七、代码安全",
           link: "/tutorials#code-security",
           collapsed: false,
           items: [
@@ -237,7 +216,7 @@ export default {
           ],
         },
         {
-          text: "十、自定义工作流：多 Agent 编排",
+          text: "八、自定义工作流：多 Agent 编排",
           link: "/tutorials#custom-workflow",
           collapsed: false,
           items: [
@@ -256,7 +235,7 @@ export default {
           ],
         },
         {
-          text: "十一、代码评审",
+          text: "九、代码评审",
           link: "/tutorials#code-review",
           collapsed: false,
           items: [
@@ -271,7 +250,7 @@ export default {
           ],
         },
         {
-          text: "十二、老代码现代化",
+          text: "十、老代码现代化",
           link: "/tutorials#code-modernization",
           collapsed: false,
           items: [
