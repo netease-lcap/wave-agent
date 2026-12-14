@@ -41,20 +41,20 @@ CodeWave IDE提供多种产品形态，满足从个人开发者到企业团队�
     <p>AGENTS.md 分项目、用户、子目录三层记忆，记忆规则按 paths 匹配，自动记忆提炼经验、worktree 共用，上下文快满自动压缩。</p>
   </div>
   <div class="feature-card">
-    <div class="feature-card-title">工具按需加载</div>
-    <p>基于 Code Mode 的工具按需加载，挂上百个 MCP 工具上下文也不会爆炸，响应更快、更省 token。</p>
+    <div class="feature-card-title">REPL 沙箱</div>
+    <p>模型把工具当函数写进脚本，循环、组合一次跑完；变量跨调用保留，中间结果不占上下文。工具用到才载入，上百个 MCP 也不撑爆。</p>
   </div>
   <div class="feature-card">
     <div class="feature-card-title">内置 SDD</div>
-    <p>无需额外安装插件，开箱即用规格驱动开发，需求先落规格再动代码，自动生成详细规格文档，减少返工、提升可维护性。</p>
+    <p>SessionStart 钩子注入上下文自动触发，阶段规则拆进技能按需加载；specify 定稿交给 execute，收尾再接 code-review。</p>
   </div>
   <div class="feature-card">
     <div class="feature-card-title">评审与验证</div>
-    <p>内置 /code-review 与 /verify：评审只报经核实的问题，带文件:行号与严重程度；验证把应用跑起来点一遍，判定是否真生效。</p>
+    <p>/code-review 派子代理分方面并行评审、只报核实过的问题；/verify 不信单测与类型检查，真把应用跑起来点一遍。</p>
   </div>
   <div class="feature-card">
     <div class="feature-card-title">代码现代化</div>
-    <p>插件市场装 code-modernization：先评估、出计划、人拍板才动代码，再用可复算的证据证明新旧行为一致。</p>
+    <p>先把老系统扫成依赖图，再用 workflow 沿图分片并行分析、按依赖顺序改造；人拍板才动代码，脚本复算证明新旧行为一致。</p>
   </div>
   <div class="feature-card">
     <div class="feature-card-title">随时随地使用</div>
