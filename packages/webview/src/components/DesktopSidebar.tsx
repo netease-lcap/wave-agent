@@ -207,6 +207,13 @@ const SessionItemMenu: React.FC<{
   );
 };
 
+/** 定时任务入口那盏点读出来是什么（进 aria-label；视觉上只有一颗点 / 一个环）。 */
+const SCHEDULED_TASKS_BADGE_LABEL = {
+  running: "有任务在运行",
+  needsInput: "有任务等你处理",
+  failed: "上次运行失败",
+} as const;
+
 export interface DesktopSidebarProps {
   onNewSession: () => void;
   /** Cmd/Ctrl+Click on the 新对话 button: start the new session in an additional pane. */
@@ -276,6 +283,9 @@ export interface DesktopSidebarProps {
   /** 定时任务整页（spec automation/scheduled-tasks.md）：「创作集」下方的入口，
    *  开关语义同前几者 —— 未打开则打开，已打开则关闭。 */
   scheduledTasksActive?: boolean;
+  /** 入口上的状态点：有任务在跑 / 等你处理 / 上次失败（spec 边界情况「两种状态
+   *  别混」——不打开页面也得能看出来）。null = 不显示。 */
+  scheduledTasksBadge?: "running" | "needsInput" | "failed" | null;
   onToggleScheduledTasks?: () => void;
 }
 
@@ -348,6 +358,7 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
   artifactsActive = false,
   onToggleArtifacts,
   scheduledTasksActive = false,
+  scheduledTasksBadge = null,
   onToggleScheduledTasks,
 }) => {
   // 「创作集」入口的可见性（spec desktop/desktop-artifacts.md 场景 14）：创作集
@@ -1092,11 +1103,41 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
           }
           onClick={onToggleScheduledTasks}
           data-testid="desktop-scheduled-tasks"
-          aria-label="定时任务"
+          aria-label={
+            scheduledTasksBadge
+              ? "定时任务（" +
+                SCHEDULED_TASKS_BADGE_LABEL[scheduledTasksBadge] +
+                "）"
+              : "定时任务"
+          }
           aria-pressed={scheduledTasksActive}
         >
           <ClockIcon className="" />
           <span>定时任务</span>
+          {scheduledTasksBadge ? (
+            <span
+              className={
+                "desktop-scheduled-tasks-badge is-" + scheduledTasksBadge
+              }
+              aria-hidden="true"
+              data-testid={
+                "desktop-scheduled-tasks-badge-" + scheduledTasksBadge
+              }
+            >
+              {scheduledTasksBadge === "running" ? (
+                <LoadingRingIcon />
+              ) : (
+                <StatusDotIcon
+                  color={
+                    scheduledTasksBadge === "needsInput"
+                      ? "#E6A23C"
+                      : "var(--vscode-errorForeground, #c83c3c)"
+                  }
+                  label=""
+                />
+              )}
+            </span>
+          ) : null}
         </button>
       )}
       {onToggleArtifacts && artifactsEntryVisible && (

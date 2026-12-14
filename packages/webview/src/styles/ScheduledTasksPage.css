@@ -220,6 +220,45 @@
   color: var(--vscode-errorForeground, #c83c3c);
 }
 
+/* 工作位置不能用了（规格边界情况「工作位置被移除」）：条目与历史都保留，到点
+   记一条跳过。与「未运行」分开——那不是一次运行的结论，是这条任务现在跑不了；
+   用虚线边框提示「改绑之后就能恢复」，不跟失败抢红色。 */
+.scheduled-task-status.is-hostMissing {
+  border-style: dashed;
+  color: var(--vscode-descriptionForeground, #6b7280);
+}
+
+/* 详情页里「这个位置用不了」的一条横幅：原因一段 + 一个动作。中性色 —— 这只
+   是需要用户改一下绑定，不是错误（Claude Code 桌面端对这类等待也用 neutral）。 */
+.scheduled-tasks-wait {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0 0 14px;
+  padding: 8px 10px;
+  border: 1px solid var(--vscode-panel-border, rgba(0, 0, 0, 0.12));
+  border-radius: 6px;
+  background: var(--vscode-list-hoverBackground, rgba(0, 0, 0, 0.03));
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.scheduled-tasks-wait-text {
+  flex: 1;
+  min-width: 0;
+}
+
+/* 第一行是原因 + 路径（用户要认的是哪个位置），第二行才是要去做什么。 */
+.scheduled-tasks-wait-reason {
+  display: block;
+  word-break: break-word;
+}
+
+.scheduled-tasks-wait-detail {
+  display: block;
+  color: var(--vscode-descriptionForeground, #6b7280);
+}
+
 .scheduled-tasks-hint {
   margin: 8px 4px 0;
   font-size: 11px;
@@ -302,10 +341,23 @@
   white-space: pre-wrap;
 }
 
+.scheduled-tasks-history-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0 0 8px;
+}
+
 .scheduled-tasks-history-title {
   font-size: 13px;
   font-weight: 600;
-  margin: 0 0 8px;
+  margin: 0;
+}
+
+/* 「旧的会被清掉并说明」里的那半句说明（规格「列表与历史的杂项」）。 */
+.scheduled-tasks-history-hint {
+  font-size: 11px;
+  color: var(--vscode-descriptionForeground, #6b7280);
 }
 
 .scheduled-tasks-history {

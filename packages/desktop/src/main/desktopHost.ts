@@ -179,7 +179,10 @@ import {
 } from "./deepLink";
 import { TerminalManager } from "./terminal";
 import { ScheduledTasksStore } from "./scheduledTasks/store";
-import { RUN_FAILURE_REASON_MAX } from "./scheduledTasks/types";
+import {
+  MAX_RUNS_PER_TASK,
+  RUN_FAILURE_REASON_MAX,
+} from "./scheduledTasks/types";
 import {
   ScheduledTaskScheduler,
   type RunRequest,
@@ -483,6 +486,17 @@ interface PluginListRow {
  *   pane 里报过（`新建对话失败: …`），调用方只需别接着往下做。
  */
 type NewSessionOutcome = "ok" | "no-workdir" | "failed";
+
+/**
+ * 定时任务快照里的工作位置表（与 webview 的 ScheduledTaskHostOption 同形）。
+ * 两个包各留一份：宿主不该为了一个类型去 import webview 的组件模块。
+ */
+interface ScheduledHostOption {
+  id: string;
+  label: string;
+  /** 任务还引用着、但这台机器上已经没有的位置。 */
+  missing?: "connection" | "distro";
+}
 
 export class DesktopHost {
   /**
@@ -2043,6 +2057,10 @@ export class DesktopHost {
       this.pushedRecentWorkdirs.get(host) ??
         this.configStore.getRecentWorkdirsForHost(host),
     );
+    // 定时任务快照里的主机表也来自这里（本机 + WSL + SSH）：探测完成、连接被
+    // 删/改之后必须整份重推，否则界面还拿着旧表去判「这条任务的位置还能不能用」。
+    // 任务还没启动时它自己会 return。
+    this.postScheduledTasks();
   }
 
   /**
@@ -6515,15 +6533,25 @@ export class DesktopHost {
       ...snapshot,
       // 主机名随快照下发：webview 拿到的 host id 是 `local` / `wsl:<distro>` /
       // SSH 连接 id，后者是 uuid，界面不能自己拼出人话（也不能按 id 反查）。
-      hosts: this.scheduledHostOptions(),
+      hosts: this.scheduledHostOptions(snapshot.tasks),
+      // 运行历史的保留上限：裁剪在调度器里，页面只负责把这件事说出来（规格
+      // 「列表与历史的杂项」）。两边读同一个常量，别让页面自己写死一个 50。
+      maxRunsPerTask: MAX_RUNS_PER_TASK,
     });
   }
 
-  /** 表单里能选的工作位置：本机 + WSL distro + SSH 连接。 */
-  private scheduledHostOptions(): Array<{ id: string; label: string }> {
-    const options: Array<{ id: string; label: string }> = [
-      { id: LOCAL_HOST, label: "本机" },
-    ];
+  /**
+   * 工作位置表：本机 + WSL distro + SSH 连接，**再加上任务里引用、但已经不在
+   * 这台机器上的主机**（SSH 连接被删 / distro 不认识）。
+   *
+   * 后者不能省：界面要说明「这条任务原来的位置为什么不能用了」，而它手上只有
+   * 一个 host id（SSH 连接 id 是 uuid，前端不能反查）。理由与显示名都在宿主侧
+   * 算好（Claude Code 桌面端同样把等待原因算在宿主侧），界面只按 missing 渲染。
+   */
+  private scheduledHostOptions(
+    tasks: readonly { host: string }[],
+  ): ScheduledHostOption[] {
+    const options: ScheduledHostOption[] = [{ id: LOCAL_HOST, label: "本机" }];
     for (const distro of this.wslDistros) {
       const id = wslHostId(distro.name);
       options.push({ id, label: hostDisplayLabel(id) });
@@ -6532,6 +6560,17 @@ export class DesktopHost {
       options.push({
         id: connection.id,
         label: connection.name || connection.host || connection.id,
+      });
+    }
+    const known = new Set(options.map((option) => option.id));
+    for (const task of tasks) {
+      const host = task.host || LOCAL_HOST;
+      if (known.has(host)) continue;
+      known.add(host);
+      options.push({
+        id: host,
+        label: this.displayLabelForHost(host),
+        missing: isWslHost(host) ? "distro" : "connection",
       });
     }
     return options;

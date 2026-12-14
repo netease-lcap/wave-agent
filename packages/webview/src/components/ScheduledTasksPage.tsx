@@ -7,6 +7,7 @@ import React, {
 } from "react";
 import { SidebarExpandIcon } from "./HeaderIcons";
 import { Tooltip } from "./Tooltip";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { useHostMessage } from "../utils/useHostMessage";
 import "../styles/DesktopPage.css";
 import "../styles/ScheduledTasksPage.css";
@@ -69,6 +70,8 @@ export interface ScheduledTaskRunView {
 export interface ScheduledTaskHostOption {
   id: string;
   label: string;
+  /** 任务还引用着、但这台机器上已经没有的位置（理由由宿主判定，界面不反推）。 */
+  missing?: "connection" | "distro";
 }
 
 export interface ScheduledTasksPageProps {
@@ -243,6 +246,87 @@ function validateForm(form: TaskFormState): string | null {
   return null;
 }
 
+/** 把一条任务铺成表单初值：编辑就是它本身，复制是同内容换个名字的新任务。 */
+function formFromTask(task: ScheduledTaskView): TaskFormState {
+  return {
+    mode: "edit",
+    id: task.id,
+    name: task.name,
+    prompt: task.prompt,
+    host: task.host,
+    workdir: task.workdir,
+    kind: task.schedule.fireAt ? "once" : "cron",
+    cron: task.schedule.cron ?? SCHEDULE_PRESETS[0].cron,
+    fireAt: toLocalInputValue(task.schedule.fireAt),
+    model: task.model ?? "",
+    permissionMode: task.permissionMode ?? "",
+    useWorktree: task.useWorktree === true,
+    sourceBranch: task.sourceBranch ?? "",
+  };
+}
+
+/**
+ * 删除确认里的那句后果说明。两件事要同时说清：任务连它的运行记录一起删（记录
+ * 里有条目链接），但它起过的会话**留在会话列表里**、只是不再与任务关联 ——
+ * 删除任务不动会话本身（规格「删除任务」）。
+ */
+function deleteDescription(
+  task: ScheduledTaskView,
+  runs: ScheduledTaskRunView[],
+): string {
+  const own = runs.filter((run) => run.taskId === task.id);
+  const sessions = own.filter((run) => run.sessionId).length;
+  const head = own.length
+    ? `这条任务和它的 ${own.length} 条运行记录会一起删掉。`
+    : "这条任务会删掉。";
+  // 只说「不会被删」、不承诺「还在列表里」：页面只按运行记录里的 sessionId 数
+  // 得出来，用户可能早就在侧栏把那些会话删了（运行记录不随会话删除而清理）。
+  // Claude Code 桌面端的删除确认也是这个口径（"…won’t be affected."）。
+  return sessions
+    ? head + `它起过的 ${sessions} 个会话不会被删掉，只是不再与这条任务关联。`
+    : head;
+}
+
+/** 侧栏入口徽标的三档（规格边界情况「两种状态别混」）。 */
+export type ScheduledTasksBadge = "running" | "needsInput" | "failed";
+
+/**
+ * 不打开页面也要能看出「有任务在跑 / 有任务等你处理 / 上次失败了」。
+ *
+ * 优先级：等你处理 > 在跑 > 上次失败 —— 前者最需要人动手，后两者只是信息。
+ * 运行记录由宿主头插（新的在前），每条任务的第一条就是最近一次。
+ */
+export function scheduledTasksBadgeOf(
+  tasks: ScheduledTaskView[],
+  runs: ScheduledTaskRunView[],
+): ScheduledTasksBadge | null {
+  if (tasks.some((task) => task.status === "needsInput")) return "needsInput";
+  if (tasks.some((task) => task.status === "running")) return "running";
+  // 「上次失败了」用的是与页面里那个重试入口同一个判据（failed，或建不出
+  // worktree 的 skipped）：两处各写一套，迟早出现「侧栏说有失败、进去找不到
+  // 哪条失败」。位置不可用那种 skipped 不算失败——它不是任务本身的问题。
+  const latest = new Map<string, ScheduledTaskRunView>();
+  for (const run of runs) {
+    if (!latest.has(run.taskId)) latest.set(run.taskId, run);
+  }
+  return tasks.some((task) => {
+    const run = latest.get(task.id);
+    return run ? retryableRun(run) : false;
+  })
+    ? "failed"
+    : null;
+}
+
+/** 复制出来的新任务叫什么：`X 副本`，重名再往后加序号。 */
+function copyName(name: string, tasks: ScheduledTaskView[]): string {
+  const taken = new Set(tasks.map((task) => task.name));
+  let candidate = name + " 副本";
+  for (let index = 2; taken.has(candidate); index += 1) {
+    candidate = name + " 副本 " + index;
+  }
+  return candidate;
+}
+
 function emptyForm(host: string, workdir: string): TaskFormState {
   return {
     mode: "create",
@@ -287,6 +371,13 @@ export const ScheduledTasksPage: React.FC<ScheduledTasksPageProps> = ({
   const [gitProbe, setGitProbe] = useState<GitProbe | null>(null);
   /** 上一份快照里有哪些任务（`null` = 还没收到过，用于认出「刚新建的那条」）。 */
   const knownTaskIds = useRef<Set<string> | null>(null);
+  /** 运行历史的保留上限（宿主下发，与宿主的 MAX_RUNS_PER_TASK 是同一个数）。
+   *  null = 还没收到快照：这时候不编一个数字出来（写死 50 会在宿主改常量后过期）。 */
+  const [maxRunsPerTask, setMaxRunsPerTask] = useState<number | null>(null);
+  /** 删除确认：非空时弹 ConfirmDialog —— 删任务会连运行记录一起删，得先问一句。 */
+  const [pendingDelete, setPendingDelete] = useState<ScheduledTaskView | null>(
+    null,
+  );
 
   // 页面刚打开：要一份快照（之后的更新都是宿主推过来的）。
   useEffect(() => {
@@ -315,6 +406,11 @@ export const ScheduledTasksPage: React.FC<ScheduledTasksPageProps> = ({
     setTasks(nextTasks);
     setRuns((message.runs ?? []) as ScheduledTaskRunView[]);
     setHosts((message.hosts ?? []) as ScheduledTaskHostOption[]);
+    setMaxRunsPerTask(
+      typeof message.maxRunsPerTask === "number"
+        ? message.maxRunsPerTask
+        : null,
+    );
     setSelectedId((prev) => {
       // 选中的那条还在（或已经选中一条）：不动。被删掉了就退回列表，别让详情区
       // 留着一份幽灵数据。
@@ -380,24 +476,63 @@ export const ScheduledTasksPage: React.FC<ScheduledTasksPageProps> = ({
     setForm(emptyForm(defaultHost, defaultWorkdir));
   }, [defaultHost, defaultWorkdir]);
 
+  /** 任务绑的位置已经不能用了（SSH 连接被删、distro 不认识）。
+   *
+   *  判据是宿主在主机表里打的 missing，**不是**「这个 id 不在表里」：WSL 探测
+   *  完成前那份表本来就不全，按「不在表里」会把好任务误判成不能用（宿主补推
+   *  一份新表才纠正过来）。 */
+  const hostMissing = useCallback(
+    (task: ScheduledTaskView) =>
+      hosts.some((host) => host.id === task.host && host.missing !== undefined),
+    [hosts],
+  );
+
+  /** 行上空位只有一句话：主机侧的原因原话（Claude Code 桌面端同样只给一短句）。 */
+  const missingReason = useCallback(
+    (task: ScheduledTaskView) =>
+      hosts.find((host) => host.id === task.host)?.missing === "distro"
+        ? "WSL 发行版不可用"
+        : "连接已删除",
+    [hosts],
+  );
+
+  /** 这条任务还在等那个位置：位置没了，而且它本来还有下一次。
+   *
+   *  已经跑完的一次性任务不算 —— 它没有「下一个时间点」，横幅里那句「改绑之后
+   *  照常触发」对它是假的，行上也不该把「已跑完」换成主机侧的原因。 */
+  const hostWaiting = useCallback(
+    (task: ScheduledTaskView) =>
+      task.status !== "completed" && hostMissing(task),
+    [hostMissing],
+  );
+
   const openEditForm = useCallback((task: ScheduledTaskView) => {
     setFormError(null);
-    setForm({
-      mode: "edit",
-      id: task.id,
-      name: task.name,
-      prompt: task.prompt,
-      host: task.host,
-      workdir: task.workdir,
-      kind: task.schedule.fireAt ? "once" : "cron",
-      cron: task.schedule.cron ?? SCHEDULE_PRESETS[0].cron,
-      fireAt: toLocalInputValue(task.schedule.fireAt),
-      model: task.model ?? "",
-      permissionMode: task.permissionMode ?? "",
-      useWorktree: task.useWorktree === true,
-      sourceBranch: task.sourceBranch ?? "",
-    });
+    setForm(formFromTask(task));
   }, []);
+
+  /** 「复制成新任务」：新建表单预填这份内容，名字加「副本」（重名往后加序号）。 */
+  const openCopyForm = useCallback(
+    (task: ScheduledTaskView) => {
+      setFormError(null);
+      const base = formFromTask(task);
+      // 一次性任务的时间点照抄过来多半已经过去了（复制一条跑完的任务），那样
+      // 点「创建」只会被「时间点要在将来」挡回来 —— 跟着新建表单的默认值走。
+      if (base.kind === "once") {
+        const at = new Date(base.fireAt);
+        if (Number.isNaN(at.getTime()) || at.getTime() <= Date.now()) {
+          base.fireAt = toLocalInputValue();
+        }
+      }
+      setForm({
+        ...base,
+        mode: "create",
+        id: undefined,
+        name: copyName(task.name, tasks),
+      });
+    },
+    [tasks],
+  );
 
   const submitForm = useCallback(() => {
     if (!form || !vscode) return;
@@ -619,8 +754,15 @@ export const ScheduledTasksPage: React.FC<ScheduledTasksPageProps> = ({
                   >
                     <span className="scheduled-task-row-main">
                       <span className="scheduled-task-name">{task.name}</span>
+                      {/* 位置不能用的那几条**直接把主机摘掉**：留着它只能再写一遍
+                          「不可用」，行尾的状态词已经说了原因（Claude Code 桌面端
+                          也是把主机 chip 拿掉、只留一句原因）。 */}
                       <span className="scheduled-task-meta">
-                        {task.scheduleText} · {hostLabel(task.host)} ·{" "}
+                        {task.scheduleText}
+                        {hostWaiting(task) ? null : (
+                          <> · {hostLabel(task.host)}</>
+                        )}
+                        {" · "}
                         {dirName(task.workdir)}
                       </span>
                     </span>
@@ -628,7 +770,7 @@ export const ScheduledTasksPage: React.FC<ScheduledTasksPageProps> = ({
                         真的排着下一次的才写时间：暂停 / 一次性已跑完 / 从没排上过
                         的那几种没有下一次，状态徽标已经说了它们是什么情况，这里
                         不编一个时间出来。 */}
-                    {task.enabled && task.nextRunAt ? (
+                    {task.enabled && task.nextRunAt && !hostWaiting(task) ? (
                       <span
                         className="scheduled-task-next"
                         data-testid={"scheduled-task-next-" + task.id}
@@ -637,10 +779,15 @@ export const ScheduledTasksPage: React.FC<ScheduledTasksPageProps> = ({
                       </span>
                     ) : null}
                     <span
-                      className={"scheduled-task-status is-" + task.status}
+                      className={
+                        "scheduled-task-status is-" +
+                        (hostWaiting(task) ? "hostMissing" : task.status)
+                      }
                       data-testid={"scheduled-task-status-" + task.id}
                     >
-                      {STATUS_LABEL[task.status]}
+                      {hostWaiting(task)
+                        ? missingReason(task)
+                        : STATUS_LABEL[task.status]}
                     </span>
                   </button>
                 </li>
@@ -667,6 +814,9 @@ export const ScheduledTasksPage: React.FC<ScheduledTasksPageProps> = ({
                   {selected.name}
                 </h2>
                 <div className="scheduled-tasks-detail-actions">
+                  {/* 位置不能用时**不禁用**：点下去宿主会记一条「跳过 · 工作位置
+                      不可用」的运行记录，用户看得见发生了什么；把它禁掉只是把人
+                      堵在这里（Claude Code 桌面端同样不因位置问题禁用 Run now）。 */}
                   <button
                     type="button"
                     className="scheduled-tasks-action"
@@ -686,6 +836,14 @@ export const ScheduledTasksPage: React.FC<ScheduledTasksPageProps> = ({
                   <button
                     type="button"
                     className="scheduled-tasks-action"
+                    onClick={() => openCopyForm(selected)}
+                    data-testid="scheduled-task-copy"
+                  >
+                    复制
+                  </button>
+                  <button
+                    type="button"
+                    className="scheduled-tasks-action"
                     onClick={() => toggleEnabled(selected)}
                     data-testid="scheduled-task-toggle"
                   >
@@ -694,7 +852,7 @@ export const ScheduledTasksPage: React.FC<ScheduledTasksPageProps> = ({
                   <button
                     type="button"
                     className="scheduled-tasks-action is-danger"
-                    onClick={() => removeTask(selected)}
+                    onClick={() => setPendingDelete(selected)}
                     data-testid="scheduled-task-delete"
                   >
                     删除
@@ -702,11 +860,40 @@ export const ScheduledTasksPage: React.FC<ScheduledTasksPageProps> = ({
                 </div>
               </div>
 
+              {/* 位置不能用了：一条横幅说原因 + 一个动作（改绑），不排一排按钮。
+                  与 Claude Code 桌面端那张 host-wait 横幅同一形状。 */}
+              {hostWaiting(selected) ? (
+                <div
+                  className="scheduled-tasks-wait"
+                  role="status"
+                  data-testid="scheduled-task-host-wait"
+                >
+                  <span className="scheduled-tasks-wait-text">
+                    <span className="scheduled-tasks-wait-reason">
+                      {missingReason(selected)}：{selected.workdir}
+                    </span>
+                    <span className="scheduled-tasks-wait-detail">
+                      这个位置用不了，到点不会运行；改成能用的位置后，下一个时间点照常触发。
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    className="scheduled-tasks-action"
+                    onClick={() => openEditForm(selected)}
+                    data-testid="scheduled-task-host-wait-edit"
+                  >
+                    改绑位置
+                  </button>
+                </div>
+              ) : null}
+
               <dl className="scheduled-tasks-facts">
                 <dt>时间表</dt>
                 <dd>
                   {selected.scheduleText}
-                  {selected.nextRunAt && selected.enabled ? (
+                  {selected.nextRunAt &&
+                  selected.enabled &&
+                  !hostWaiting(selected) ? (
                     <span className="scheduled-tasks-next">
                       {" "}
                       · 下次 {formatStamp(selected.nextRunAt)}
@@ -715,7 +902,14 @@ export const ScheduledTasksPage: React.FC<ScheduledTasksPageProps> = ({
                 </dd>
                 <dt>工作位置</dt>
                 <dd>
-                  {hostLabel(selected.host)} · {selected.workdir}
+                  {/* 原因上面那条横幅已经说过一遍，这里不再重复「（连接已删除）」。 */}
+                  {hostWaiting(selected) ? (
+                    selected.workdir
+                  ) : (
+                    <>
+                      {hostLabel(selected.host)} · {selected.workdir}
+                    </>
+                  )}
                 </dd>
                 <dt>指令</dt>
                 <dd className="scheduled-tasks-prompt">{selected.prompt}</dd>
@@ -737,7 +931,19 @@ export const ScheduledTasksPage: React.FC<ScheduledTasksPageProps> = ({
                 </dd>
               </dl>
 
-              <h3 className="scheduled-tasks-history-title">运行历史</h3>
+              <div className="scheduled-tasks-history-head">
+                <h3 className="scheduled-tasks-history-title">运行历史</h3>
+                {/* 规格「列表与历史的杂项」：旧的会被清掉**并说明** —— 不能让人
+                    以为记录是自己丢的。上限由宿主下发，与它的裁剪是同一个数。 */}
+                {maxRunsPerTask !== null ? (
+                  <span
+                    className="scheduled-tasks-history-hint"
+                    data-testid="scheduled-tasks-history-limit"
+                  >
+                    每条任务只保留最近 {maxRunsPerTask} 条
+                  </span>
+                ) : null}
+              </div>
               {selectedRuns.length === 0 ? (
                 <div className="scheduled-tasks-history-empty">
                   还没有跑过。
@@ -872,13 +1078,21 @@ export const ScheduledTasksPage: React.FC<ScheduledTasksPageProps> = ({
                   }
                   data-testid="scheduled-task-form-host"
                 >
-                  {hosts.map((host) => (
-                    <option key={host.id} value={host.id}>
-                      {host.label}
-                    </option>
-                  ))}
-                  {hosts.every((host) => host.id !== form.host) && (
-                    <option value={form.host}>{form.host}</option>
+                  {/* 失效的主机只在任务里留着（用来解释那条任务为什么跑不了），
+                      不能在这里被选中。 */}
+                  {hosts
+                    .filter((host) => !host.missing)
+                    .map((host) => (
+                      <option key={host.id} value={host.id}>
+                        {host.label}
+                      </option>
+                    ))}
+                  {/* 正在编辑一条绑在失效位置上的任务：原位置不在可选列表里，
+                      回落一项显示它的名字（不是 uuid），用户看得出改的是什么。 */}
+                  {hosts.every(
+                    (host) => host.missing || host.id !== form.host,
+                  ) && (
+                    <option value={form.host}>{hostLabel(form.host)}</option>
                   )}
                 </select>
               </label>
@@ -1060,6 +1274,23 @@ export const ScheduledTasksPage: React.FC<ScheduledTasksPageProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {/* 删除确认（复用会话删除那张 ConfirmDialog）：任务会连运行记录一起消失，
+          而它起过的会话只脱钩、不被删 —— 这两件事在点之前说清。 */}
+      {pendingDelete && (
+        <ConfirmDialog
+          title={`删除「${pendingDelete.name}」？`}
+          description={deleteDescription(pendingDelete, runs)}
+          confirmText="删除"
+          destructive
+          onConfirm={() => {
+            const target = pendingDelete;
+            setPendingDelete(null);
+            removeTask(target);
+          }}
+          onCancel={() => setPendingDelete(null)}
+        />
       )}
     </div>
   );

@@ -1,7 +1,10 @@
 import { describe, it, expect, vi } from "vitest";
 import { render, fireEvent, screen, act, within } from "@testing-library/react";
 import React from "react";
-import { ScheduledTasksPage } from "../../src/components/ScheduledTasksPage";
+import {
+  ScheduledTasksPage,
+  scheduledTasksBadgeOf,
+} from "../../src/components/ScheduledTasksPage";
 import type {
   ScheduledTaskHostOption,
   ScheduledTaskRunView,
@@ -81,6 +84,7 @@ function renderPage() {
     runs: ScheduledTaskRunView[] = [],
     hosts: ScheduledTaskHostOption[] = HOSTS,
     unavailable?: { path: string; error: string },
+    maxRunsPerTask?: number,
   ) => {
     act(() => {
       window.dispatchEvent(
@@ -91,6 +95,7 @@ function renderPage() {
             runs,
             hosts,
             unavailable,
+            maxRunsPerTask,
           },
         }),
       );
@@ -439,5 +444,251 @@ describe("定时任务整页", () => {
     page.push([task({ id: "a" })]);
     expect(screen.queryByTestId("scheduled-tasks-unavailable")).toBeNull();
     expect(screen.getByTestId("scheduled-task-a")).toBeInTheDocument();
+  });
+
+  it("位置不能用了：行上摘掉主机、只留原因，详情给一条横幅且不禁用运行", () => {
+    const page = renderPage();
+    page.push(
+      [
+        task({
+          id: "gone",
+          host: "ssh-deleted-conn",
+          nextRunAt: "2026-12-17T01:07:00.000Z",
+        }),
+      ],
+      [],
+      [
+        { id: "local", label: "本机" },
+        {
+          id: "ssh-deleted-conn",
+          label: "abc（连接已删除）",
+          missing: "connection",
+        },
+      ],
+    );
+
+    const row = screen.getByTestId("scheduled-task-gone");
+    // 主机段整段摘掉：不写「不可用」、也不把内部 id 甩给用户。
+    expect(row.textContent).not.toContain("ssh-deleted-conn");
+    // 原因只说一遍（行尾状态词），meta 段里不再重复第二遍。
+    expect(row.textContent?.split("连接已删除")).toHaveLength(2);
+    // 位置没了，排着的时间点没有意义。
+    expect(screen.queryByTestId("scheduled-task-next-gone")).toBeNull();
+    expect(screen.getByTestId("scheduled-task-status-gone").textContent).toBe(
+      "连接已删除",
+    );
+
+    fireEvent.click(row);
+    // 原因只在横幅里说一遍：详情的位置段就只剩目录本身（host 标签里那句
+    // 「（连接已删除）」不再跟着一起出现）。
+    expect(
+      screen.getByTestId("scheduled-tasks-detail").textContent,
+    ).not.toContain("（连接已删除）");
+    // 一条横幅说原因 + 一个改绑动作。
+    expect(
+      screen.getByTestId("scheduled-task-host-wait").textContent,
+    ).toContain("连接已删除");
+    expect(
+      screen.getByTestId("scheduled-task-host-wait-edit"),
+    ).toBeInTheDocument();
+    // 位置问题不禁用「立即运行」：点下去宿主记一条跳过，用户看得见结果。
+    const runNow = screen.getByTestId(
+      "scheduled-task-run-now",
+    ) as HTMLButtonElement;
+    expect(runNow.disabled).toBe(false);
+    fireEvent.click(runNow);
+    expect(page.sent()).toContainEqual({
+      command: "desktopScheduledTasksRunNow",
+      id: "gone",
+    });
+  });
+
+  it("WSL 发行版不可用：原因写「发行版」那一档，不误报成连接被删", () => {
+    const page = renderPage();
+    page.push(
+      [task({ id: "w", host: "wsl:Gone" })],
+      [],
+      [
+        { id: "local", label: "本机" },
+        { id: "wsl:Gone", label: "Gone (WSL)", missing: "distro" },
+      ],
+    );
+
+    expect(screen.getByTestId("scheduled-task-status-w").textContent).toBe(
+      "WSL 发行版不可用",
+    );
+  });
+
+  it("已经跑完的一次性任务：主机没了也不挂横幅，行上照样写「已跑完」", () => {
+    const page = renderPage();
+    page.push(
+      [
+        task({
+          id: "once",
+          host: "ssh-deleted-conn",
+          schedule: { fireAt: "2026-12-01T01:00:00.000Z" },
+          scheduleText: "只跑一次 · 2026-12-01 09:00",
+          lastRunAt: "2026-12-01T01:00:30.000Z",
+          status: "completed",
+        }),
+      ],
+      [],
+      [
+        { id: "local", label: "本机" },
+        {
+          id: "ssh-deleted-conn",
+          label: "abc（连接已删除）",
+          missing: "connection",
+        },
+      ],
+    );
+
+    // 它本来就没有下一个时间点，横幅那句「改绑之后照常触发」对它是假的；
+    // 把「已跑完」换成主机侧的原因也是把有用的信息弄丢了。
+    expect(screen.getByTestId("scheduled-task-status-once").textContent).toBe(
+      "已跑完",
+    );
+    fireEvent.click(screen.getByTestId("scheduled-task-once"));
+    expect(screen.queryByTestId("scheduled-task-host-wait")).toBeNull();
+    // 位置照样写着（带原因后缀），信息不丢。
+    expect(screen.getByTestId("scheduled-tasks-detail").textContent).toContain(
+      "（连接已删除）",
+    );
+  });
+
+  it("复制成新任务：表单预填同一份内容，名字加「副本」且重名往后加序号", () => {
+    const page = renderPage();
+    page.push([
+      task({ id: "a", name: "依赖检查" }),
+      task({ id: "b", name: "依赖检查 副本" }),
+    ]);
+    fireEvent.click(screen.getByTestId("scheduled-task-a"));
+    fireEvent.click(screen.getByTestId("scheduled-task-copy"));
+
+    expect(
+      (screen.getByTestId("scheduled-task-form-name") as HTMLInputElement)
+        .value,
+    ).toBe("依赖检查 副本 2");
+    expect(
+      (screen.getByTestId("scheduled-task-form-prompt") as HTMLTextAreaElement)
+        .value,
+    ).toBe("跑一下冒烟");
+
+    // 走「新建」而不是「更新」——复制不覆盖原任务。
+    fireEvent.click(screen.getByTestId("scheduled-task-form-submit"));
+    expect(page.sent()).toContainEqual(
+      expect.objectContaining({ command: "desktopScheduledTasksCreate" }),
+    );
+  });
+
+  it("删除先确认：说明运行记录会删、会话只脱钩，不确认就不发命令", () => {
+    const page = renderPage();
+    page.push(
+      [task({ id: "a" })],
+      [
+        {
+          id: "r1",
+          taskId: "a",
+          trigger: "schedule",
+          startedAt: "2026-12-03T01:07:00.000Z",
+          status: "succeeded",
+          sessionId: "s1",
+        },
+        {
+          id: "r2",
+          taskId: "a",
+          trigger: "schedule",
+          startedAt: "2026-12-02T01:07:00.000Z",
+          status: "failed",
+          sessionId: "s2",
+        },
+      ],
+    );
+    fireEvent.click(screen.getByTestId("scheduled-task-a"));
+    fireEvent.click(screen.getByTestId("scheduled-task-delete"));
+
+    expect(page.sent()).not.toContainEqual(
+      expect.objectContaining({ command: "desktopScheduledTasksDelete" }),
+    );
+    const dialog = screen.getByTestId("confirm-dialog-overlay");
+    expect(dialog.textContent).toContain("2 条运行记录会一起删掉");
+    expect(dialog.textContent).toContain("2 个会话不会被删掉");
+
+    fireEvent.click(screen.getByTestId("confirm-dialog-confirm"));
+    expect(page.sent()).toContainEqual({
+      command: "desktopScheduledTasksDelete",
+      id: "a",
+    });
+  });
+
+  it("删除确认的两条退路都不发删除命令：点取消、按 Esc", () => {
+    const page = renderPage();
+    page.push([task({ id: "a" })]);
+    fireEvent.click(screen.getByTestId("scheduled-task-a"));
+
+    // 点取消：对话框关掉，什么都没发。
+    fireEvent.click(screen.getByTestId("scheduled-task-delete"));
+    fireEvent.click(screen.getByTestId("confirm-dialog-cancel"));
+    expect(screen.queryByTestId("confirm-dialog-overlay")).toBeNull();
+
+    // 按 Esc：同上。
+    fireEvent.click(screen.getByTestId("scheduled-task-delete"));
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByTestId("confirm-dialog-overlay")).toBeNull();
+
+    expect(page.sent()).not.toContainEqual(
+      expect.objectContaining({ command: "desktopScheduledTasksDelete" }),
+    );
+  });
+
+  it("运行历史标题旁说明保留上限，数字取宿主下发的那份", () => {
+    const page = renderPage();
+    page.push([task({ id: "a" })], [], HOSTS, undefined, 20);
+    fireEvent.click(screen.getByTestId("scheduled-task-a"));
+    expect(
+      screen.getByTestId("scheduled-tasks-history-limit").textContent,
+    ).toContain("最近 20 条");
+  });
+});
+
+describe("侧栏徽标推导", () => {
+  const run = (
+    taskId: string,
+    status: ScheduledTaskRunView["status"],
+  ): ScheduledTaskRunView => ({
+    id: "run-" + taskId + "-" + status,
+    taskId,
+    trigger: "schedule",
+    startedAt: "2026-12-03T01:07:00.000Z",
+    status,
+  });
+
+  it("等你处理压过在跑，在跑压过上次失败；最近一次不是失败就不报", () => {
+    expect(
+      scheduledTasksBadgeOf(
+        [
+          task({ id: "a", status: "needsInput" }),
+          task({ id: "b", status: "running" }),
+        ],
+        [run("a", "running")],
+      ),
+    ).toBe("needsInput");
+    expect(
+      scheduledTasksBadgeOf([task({ id: "b", status: "running" })], []),
+    ).toBe("running");
+    // 运行记录由宿主头插：第一条就是最近一次。
+    expect(
+      scheduledTasksBadgeOf(
+        [task({ id: "c", status: "active" })],
+        [run("c", "failed"), run("c", "succeeded")],
+      ),
+    ).toBe("failed");
+    expect(
+      scheduledTasksBadgeOf(
+        [task({ id: "c", status: "active" })],
+        [run("c", "succeeded"), run("c", "failed")],
+      ),
+    ).toBeNull();
+    expect(scheduledTasksBadgeOf([], [])).toBeNull();
   });
 });

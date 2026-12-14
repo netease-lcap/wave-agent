@@ -79,6 +79,10 @@ interface DesktopShellProps {
   onCloseScheduledTasks?: () => void;
   scheduledTasks?: React.ReactNode;
   scheduledTasksActive?: boolean;
+  /** 侧栏入口徽标：不打开页面也能看出有任务在跑 / 等你处理 / 上次失败。
+   *  null = 不显示（由 ChatApp 从任务快照里算好，见 ScheduledTasksPage 的
+   *  `scheduledTasksBadgeOf`）。 */
+  scheduledTasksBadge?: "running" | "needsInput" | "failed" | null;
   onToggleScheduledTasks?: () => void;
   /**
    * root 设置页「新建/编辑」预填提示词请求（FR-032：root 不挂 MessageInput）。
@@ -145,6 +149,7 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
   onCloseScheduledTasks,
   scheduledTasks,
   scheduledTasksActive = false,
+  scheduledTasksBadge = null,
   onToggleScheduledTasks,
   prefillRequest = null,
   onPrefillApplied,
@@ -786,6 +791,7 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
         artifactsActive={artifactsActive}
         onToggleArtifacts={onToggleArtifacts}
         scheduledTasksActive={scheduledTasksActive}
+        scheduledTasksBadge={scheduledTasksBadge}
         onToggleScheduledTasks={onToggleScheduledTasks}
       />
       <div

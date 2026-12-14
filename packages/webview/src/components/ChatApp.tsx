@@ -64,7 +64,13 @@ import type {
 } from "wave-agent-sdk/types";
 import { PluginMarketPage } from "./PluginMarketPage";
 import { ArtifactsPage } from "./ArtifactsPage";
-import { ScheduledTasksPage } from "./ScheduledTasksPage";
+import {
+  ScheduledTasksPage,
+  scheduledTasksBadgeOf,
+  type ScheduledTaskRunView,
+  type ScheduledTaskView,
+  type ScheduledTasksBadge,
+} from "./ScheduledTasksPage";
 import { DesktopWorkdirSelector } from "./DesktopWorkdirSelector";
 import { DesktopWorktreeControls } from "./DesktopWorktreeControls";
 import { PreviewPane, type PreviewPaneProps } from "./PreviewPane";
@@ -997,6 +1003,13 @@ export const ChatApp: React.FC<ChatAppProps> = ({
   // 定时任务整页（spec automation/scheduled-tasks.md）：与设置页 / 插件市场 /
   // 创作集一样是「替换 pane 行」的整页视图，四者互斥。
   const [scheduledTasksOpen, setScheduledTasksOpen] = useState(false);
+  /**
+   * 侧栏「定时任务」入口上的徽标（spec automation/scheduled-tasks.md 边界情况
+   * 「两种状态别混」）：页面只在打开时挂载，而这条广播是窗口级的、根实例常驻，
+   * 所以徽标在这里跟着快照算 —— 不打开页面也知道有任务在跑 / 等你处理 / 上次失败。
+   */
+  const [scheduledTasksBadge, setScheduledTasksBadge] =
+    useState<ScheduledTasksBadge | null>(null);
   // 桌面端主题偏好（host 为真源）：**只**由未打标签的窗口级广播
   // desktopThemeSource 驱动（启动时 host 会随其它窗口级状态推一次）。曾经的
   // setInitialState.theme 副本已删除——那是 pane 作用域消息，而渲染设置页的是
@@ -2619,6 +2632,15 @@ export const ChatApp: React.FC<ChatAppProps> = ({
       case "updateWorkdir":
         if (!forThisPane(message)) break;
         dispatch({ type: "SET_WORKDIR", payload: message.workdir });
+        break;
+      case "desktopScheduledTasks":
+        // 页面自己会用这份快照渲染列表；这里只挑出徽标那三档（见 state 注释）。
+        setScheduledTasksBadge(
+          scheduledTasksBadgeOf(
+            (message.tasks ?? []) as ScheduledTaskView[],
+            (message.runs ?? []) as ScheduledTaskRunView[],
+          ),
+        );
         break;
       case "desktopGitBranches":
         // 带 host 的回执是定时任务表单的问题（宿主按任务那台主机问的），不是
@@ -8702,6 +8724,10 @@ export const ChatApp: React.FC<ChatAppProps> = ({
             onCloseScheduledTasks={handleCloseScheduledTasks}
             scheduledTasks={scheduledTasks}
             scheduledTasksActive={scheduledTasksOpen}
+            // 页面开着就能直接看到状态，徽标这时是重复信息。
+            scheduledTasksBadge={
+              scheduledTasksOpen ? null : scheduledTasksBadge
+            }
             onToggleScheduledTasks={handleToggleScheduledTasks}
             prefillRequest={pendingPrefill}
             onPrefillApplied={handlePrefillApplied}

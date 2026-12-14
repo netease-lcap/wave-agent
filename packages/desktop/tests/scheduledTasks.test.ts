@@ -437,6 +437,40 @@ describe("管理与状态", () => {
     expect(s.list().tasks[0].status).toBe("active");
   });
 
+  it("上一次运行等到过确认，不会把下一次运行也标成「等你处理」", async () => {
+    const releases: Array<() => void> = [];
+    const blocking = vi.fn(async (): Promise<RunResult> => {
+      await new Promise<void>((resolve) => {
+        releases.push(resolve);
+      });
+      return { sessionId: "session" };
+    });
+    const s = makeScheduler(blocking);
+    const created = s.create({
+      name: "要权限",
+      prompt: "跑一遍",
+      host: "local",
+      workdir: "/repo",
+      cron: "0 9 * * *",
+    });
+    const id = created.ok ? created.task.id : "";
+
+    const first = await s.runNow(id);
+    await ticking(1_000);
+    s.noteNeedsInput(first.runId!);
+    expect(s.list().tasks[0].status).toBe("needsInput");
+    releases.shift()!();
+    await ticking(1_000);
+
+    // 第二次运行：还没人点确认 —— 不该继承上一轮那句「等你处理」。
+    await s.runNow(id);
+    await ticking(1_000);
+    expect(s.list().tasks[0].status).toBe("running");
+    releases.shift()!();
+    await ticking(1_000);
+    expect(s.list().tasks[0].status).toBe("active");
+  });
+
   it("每条任务只保留最近 50 条运行记录", async () => {
     const s = makeScheduler();
     const created = s.create({

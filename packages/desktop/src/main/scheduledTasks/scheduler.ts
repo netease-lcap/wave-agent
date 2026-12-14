@@ -558,7 +558,10 @@ export class ScheduledTaskScheduler {
       b.startedAt.localeCompare(a.startedAt),
     )[0];
     let status: TaskStatus;
-    if (this.activeTaskId === task.id && runs.some((r) => r.needsInput)) {
+    // 只看**这一次**运行：needsInput 标在那条 run 上之后就再没清过（那次运行
+    // 结束时它也不会自己变回 false），用「历史里任意一条弹过确认」判会把之后
+    // 每一轮都标成「等你处理」——侧栏徽标跟着常驻误报。
+    if (this.activeTaskId === task.id && latest?.needsInput) {
       status = "needsInput";
     } else if (this.activeTaskId === task.id) {
       status = "running";
