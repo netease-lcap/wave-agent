@@ -20,8 +20,9 @@
  * 2. **Waiting is not spending.** The sync budget (`timeout`) is enforced inside
  *    the sandbox, per synchronous segment, so an approval dialog costs nothing.
  *    The *ask* permission modes are the deliberate exception: there the script is
- *    kept alive at most `REPL_ASK_MODE_TOTAL_MS` from start, counting the wait,
- *    because a prompt nobody answers would otherwise pin the context forever.
+ *    kept alive at most `REPL_ASK_MODE_TOTAL_MS` from start, not counting the time
+ *    spent waiting on permission prompts (the clock freezes while a prompt is
+ *    open), matching Claude Code 2.1.331+.
  * 3. **Never reject.** Every failure mode comes back as `{ ok: false, error }`:
  *    a script throw, a budget, an abort, a watchdog or a dispatch. A runaway
  *    script is stopped by *not answering* its calls, never by killing the
@@ -85,6 +86,7 @@ import {
   type ReplSandboxHost,
 } from "./replSandbox.js";
 import type { ReplBudgetKind } from "./replBoundary.js";
+import { runWithHostAsked } from "./permissionWait.js";
 
 export interface RunReplOptions {
   code: string;
@@ -224,6 +226,10 @@ interface ReplFrame {
   consoleDroppedChars: number;
   /** Nested calls currently in flight; drives the `running()` state. */
   waiting: number;
+  /** Permission prompts currently open for this script's nested calls. */
+  permissionHolds: number;
+  /** The ask-mode total, frozen while a permission prompt is open. */
+  askWindow?: HoldableTimer;
   /** In-flight calls that hold a foreground task the user could background. */
   backgroundableCalls: number;
   /** What the block was last told, so only transitions are written. */
@@ -243,7 +249,7 @@ interface ReplFrame {
   timers: {
     window?: ReturnType<typeof setTimeout>;
     background?: ReturnType<typeof setTimeout>;
-    watchdog?: Set<ReturnType<typeof setTimeout>>;
+    watchdog?: Set<HoldableTimer>;
   };
   abortSignal?: AbortSignal;
   abortListener?: () => void;
@@ -475,6 +481,138 @@ function clearTimer(timer: ReturnType<typeof setTimeout> | undefined): void {
 }
 
 /**
+ * A countdown whose remaining budget can be frozen while the host is asking the
+ * user something.
+ *
+ * Claude Code's script wall clock is a holdable timer the same way, and
+ * `holdWhileHostIsAsked` freezes it while a permission prompt is open. A plain
+ * `setTimeout` would keep counting the person's answer time and stop a script
+ * that was never running.
+ */
+interface HoldableTimer {
+  /** Freeze the countdown (ref-counted: two prompts are two holds). */
+  hold(): void;
+  /** Resume the countdown from its remaining budget. */
+  release(): void;
+  /** Drop the timer for good; later holds/releases are no-ops. */
+  clear(): void;
+}
+
+function createHoldableTimer(
+  delayMs: number,
+  onFire: () => void,
+): HoldableTimer {
+  let remaining = delayMs;
+  let startedAt = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let holds = 0;
+  let done = false;
+  const arm = () => {
+    if (done || holds > 0 || timer !== undefined) return;
+    startedAt = Date.now();
+    timer = unrefTimer(
+      setTimeout(() => {
+        timer = undefined;
+        done = true;
+        remaining = 0;
+        onFire();
+      }, remaining),
+    );
+  };
+  const pause = () => {
+    if (timer === undefined) return;
+    clearTimeout(timer);
+    timer = undefined;
+    remaining = Math.max(0, remaining - (Date.now() - startedAt));
+  };
+  arm();
+  return {
+    hold() {
+      if (done) return;
+      holds += 1;
+      if (holds === 1) pause();
+    },
+    release() {
+      if (done || holds === 0) return;
+      holds -= 1;
+      if (holds === 0) arm();
+    },
+    clear() {
+      done = true;
+      holds = 0;
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    },
+  };
+}
+
+/**
+ * Mark that a prompt is open on behalf of `frame`: the ask-mode total freezes
+ * while at least one prompt is up, and resumes from its remaining budget when the
+ * last one is answered. When `callTimer` is given, that call's own watchdog is
+ * frozen too, so a prompt cannot cost the call its budget.
+ */
+function holdWhileHostIsAsked(
+  frame: ReplFrame,
+  callTimer?: HoldableTimer,
+): () => void {
+  frame.permissionHolds += 1;
+  if (frame.permissionHolds === 1) frame.askWindow?.hold();
+  callTimer?.hold();
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    frame.permissionHolds -= 1;
+    if (frame.permissionHolds === 0) frame.askWindow?.release();
+    callTimer?.release();
+  };
+}
+
+/**
+ * The `holdWhileHostIsAsked` handle installed in AsyncLocalStorage for one
+ * nested call. The storage propagates to async descendants (a background
+ * subagent, a slow hook that runs after its caller settled), so the handle has
+ * a lifetime: once the call is over, `revoke` makes every later prompt asked
+ * through it a no-op instead of freezing the parent script's timers.
+ *
+ * Claude Code passes the same hold through its tool context rather than a
+ * storage, so it never leaks to descendants; the gate gives our storage binding
+ * the same scoping. Any hold still open at settlement is released as well —
+ * the call is no longer waiting on anything.
+ */
+interface HostAskedGate {
+  handler: () => () => void;
+  revoke: () => void;
+}
+
+function createHostAskedGate(
+  frame: ReplFrame,
+  callTimer?: HoldableTimer,
+): HostAskedGate {
+  let live = true;
+  const releases = new Set<() => void>();
+  return {
+    handler: () => {
+      if (!live) return () => {};
+      const release = holdWhileHostIsAsked(frame, callTimer);
+      releases.add(release);
+      return () => {
+        if (!releases.delete(release)) return;
+        release();
+      };
+    },
+    revoke: () => {
+      live = false;
+      for (const release of releases) release();
+      releases.clear();
+    },
+  };
+}
+
+/**
  * Run one nested call under its watchdog, or — when the tool gets none — just run
  * it.
  *
@@ -486,9 +624,13 @@ function clearTimer(timer: ReturnType<typeof setTimeout> | undefined): void {
  * rejection and keeps going, where Claude Code's one shared controller fails the
  * whole run.
  *
- * The caller's own signal is merged in rather than replaced (`AbortSignal.any`),
- * so an abort of the run still reaches the tool. A late rejection is absorbed by
- * the already-settled race, so nothing surfaces as an unhandled rejection.
+ * The signals merged in rather than replaced (`AbortSignal.any`) cover both the
+ * turn's abort and the script's own controller: stopping or discarding the
+ * script aborts `frame.controller`, which must reach nested calls in flight (a
+ * pending Edit then refuses to write once a late approval arrives). Claude Code
+ * gives each eval its own child controller and aborts it when the script stops.
+ * A late rejection is absorbed by the already-settled race, so nothing surfaces
+ * as an unhandled rejection.
  */
 async function withWatchdog<T>(
   frame: ReplFrame,
@@ -496,12 +638,16 @@ async function withWatchdog<T>(
   watchdog: WatchdogPlan | undefined,
   label: string,
 ): Promise<T> {
-  const outer = frame.context.abortSignal;
+  const outer = frame.context.abortSignal
+    ? AbortSignal.any([frame.context.abortSignal, frame.controller.signal])
+    : frame.controller.signal;
   frame.waiting += 1;
   if (watchdog === undefined) {
+    const gate = createHostAskedGate(frame);
     try {
-      return await call(outer);
+      return await runWithHostAsked(gate.handler, () => call(outer));
     } finally {
+      gate.revoke();
       frame.waiting -= 1;
     }
   }
@@ -512,29 +658,34 @@ async function withWatchdog<T>(
   const signal = outer
     ? AbortSignal.any([outer, cancel.signal])
     : cancel.signal;
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  // The budget freezes while a permission prompt is open: a watchdog that
+  // counted the user's thinking time would cancel a call the user is about to
+  // approve (Claude Code arms its own watchdog only in the `executing` phase,
+  // after authorization, for the same reason).
+  let timer: HoldableTimer | undefined;
+  let gate: HostAskedGate | undefined;
   try {
     return await new Promise<T>((resolve, reject) => {
-      timer = unrefTimer(
-        setTimeout(() => {
-          cancel.abort(
-            new Error(`${label} was cancelled by the REPL watchdog`),
-          );
-          reject(
-            new Error(
-              `${label} did not return within ${limitMs} ms ` +
-                `(watchdog: ${formula}). ` +
-                "That call was cancelled and the script continues — a shorter " +
-                "timeout on the tool itself is the usual fix.",
-            ),
-          );
-        }, limitMs),
-      );
-      if (timer !== undefined) frame.timers.watchdog?.add(timer);
-      call(signal).then(resolve, reject);
+      timer = createHoldableTimer(limitMs, () => {
+        cancel.abort(new Error(`${label} was cancelled by the REPL watchdog`));
+        reject(
+          new Error(
+            `${label} did not return within ${limitMs} ms ` +
+              `(watchdog: ${formula}). ` +
+              "That call was cancelled and the script continues — a shorter " +
+              "timeout on the tool itself is the usual fix.",
+          ),
+        );
+      });
+      frame.timers.watchdog?.add(timer);
+      gate = createHostAskedGate(frame, timer);
+      runWithHostAsked(gate.handler, () => {
+        call(signal).then(resolve, reject);
+      });
     });
   } finally {
-    clearTimeout(timer);
+    gate?.revoke();
+    timer?.clear();
     if (timer !== undefined) frame.timers.watchdog?.delete(timer);
     frame.waiting -= 1;
   }
@@ -1600,7 +1751,9 @@ function activeCount(key: string): number {
 function clearFrameTimers(frame: ReplFrame): void {
   clearTimer(frame.timers.window);
   clearTimer(frame.timers.background);
-  for (const timer of frame.timers.watchdog ?? []) clearTimeout(timer);
+  frame.askWindow?.clear();
+  frame.askWindow = undefined;
+  for (const timer of frame.timers.watchdog ?? []) timer.clear();
   frame.timers.watchdog?.clear();
   frame.timers.window = undefined;
   frame.timers.background = undefined;
@@ -1868,6 +2021,7 @@ export function runReplScript(options: RunReplOptions): Promise<ReplRunResult> {
     consoleText: "",
     consoleDroppedChars: 0,
     waiting: 0,
+    permissionHolds: 0,
     backgroundableCalls: 0,
     backgroundableMark: false,
     stopped: false,
@@ -1909,26 +2063,25 @@ export function runReplScript(options: RunReplOptions): Promise<ReplRunResult> {
   // versus "how long does this call hold the turn" — and using one number for both
   // let `timeout: 600000` occupy a whole turn for ten minutes. Past the window the
   // script keeps running and its result arrives as an event. Ask mode is the
-  // deliberate exception: the script is kept at most the ask-mode total *and* that
-  // total counts the time spent on approval prompts, so the window is that ceiling
-  // and it terminates instead of dispatching.
+  // deliberate exception: the script is kept at most the ask-mode total and it
+  // terminates instead of dispatching — but that total is a *holdable* timer:
+  // while an approval prompt is open it is frozen, so answering a prompt costs
+  // the script no budget (Claude Code 2.1.331+: "not counting the time spent
+  // waiting on permission prompts").
   if (!options.detach) {
-    frame.timers.window = unrefTimer(
-      setTimeout(
-        () => {
-          if (askMode) {
-            stopScript(
-              frame,
-              `REPL script stopped ${REPL_ASK_MODE_TOTAL_MS} ms after it starts, counting the time spent waiting on permission prompts. ` +
-                "Tool calls that already completed still apply; variables and functions are kept.",
-            );
-            return;
-          }
-          sendDispatchReceipt(frame);
-        },
-        askMode ? REPL_ASK_MODE_TOTAL_MS : REPL_SYNC_WAIT_MS,
-      ),
-    );
+    if (askMode) {
+      frame.askWindow = createHoldableTimer(REPL_ASK_MODE_TOTAL_MS, () => {
+        stopScript(
+          frame,
+          `REPL script stopped ${REPL_ASK_MODE_TOTAL_MS} ms after it starts, not counting the time spent waiting on permission prompts. ` +
+            "Tool calls that already completed still apply; variables and functions are kept.",
+        );
+      });
+    } else {
+      frame.timers.window = unrefTimer(
+        setTimeout(() => sendDispatchReceipt(frame), REPL_SYNC_WAIT_MS),
+      );
+    }
   }
 
   let sandbox: ReplSandbox;

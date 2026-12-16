@@ -162,22 +162,6 @@ When to use: creating a new file, or fully replacing one you've already ${READ_T
         };
       }
 
-      // Ensure directory exists
-      const fileDir = dirname(resolvedPath);
-      try {
-        await mkdir(fileDir, { recursive: true });
-      } catch (mkdirError) {
-        // Ignore directory already exists error
-        if (
-          mkdirError instanceof Error &&
-          !mkdirError.message.includes("EEXIST")
-        ) {
-          logger.warn(
-            `Failed to create directory ${fileDir}: ${mkdirError.message}`,
-          );
-        }
-      }
-
       // Permission check after validation but before real operation
       if (context.permissionManager) {
         try {
@@ -207,6 +191,33 @@ When to use: creating a new file, or fully replacing one you've already ${READ_T
         }
       }
 
+      // An "allow" that arrives after the call was cancelled must not let a
+      // finished call write the file anyway (same rule as Edit).
+      if (context.abortSignal?.aborted) {
+        return {
+          success: false,
+          content: "",
+          error: "Write was cancelled before the file was written",
+        };
+      }
+
+      // Ensure directory exists only once the call will actually write: a denied
+      // or cancelled call must not leave a directory behind either.
+      const fileDir = dirname(resolvedPath);
+      try {
+        await mkdir(fileDir, { recursive: true });
+      } catch (mkdirError) {
+        // Ignore directory already exists error
+        if (
+          mkdirError instanceof Error &&
+          !mkdirError.message.includes("EEXIST")
+        ) {
+          logger.warn(
+            `Failed to create directory ${fileDir}: ${mkdirError.message}`,
+          );
+        }
+      }
+
       // Record snapshot for reversion
       let snapshotId: string | undefined;
       if (context.reversionManager && context.messageId) {
@@ -215,6 +226,16 @@ When to use: creating a new file, or fully replacing one you've already ${READ_T
           resolvedPath,
           isExistingFile ? "modify" : "create",
         );
+      }
+
+      // Snapshot reading the old file is async too: a cancellation that lands
+      // while it is in flight must still stop the write.
+      if (context.abortSignal?.aborted) {
+        return {
+          success: false,
+          content: "",
+          error: "Write was cancelled before the file was written",
+        };
       }
 
       // Write file (atomic: temp file + rename, so concurrent readers never

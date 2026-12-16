@@ -519,6 +519,68 @@ describe("editTool", () => {
     );
   });
 
+  it("should not write when the call is aborted before approval lands", async () => {
+    vi.mocked(readFile).mockResolvedValue("some content");
+    const controller = new AbortController();
+    const mockPermissionManager = {
+      createContext: vi.fn().mockReturnValue({}),
+      checkPermission: vi.fn().mockImplementation(async () => {
+        controller.abort();
+        return { behavior: "allow" };
+      }),
+    };
+
+    const result = await editTool.execute(
+      {
+        file_path: "/test/file.js",
+        old_string: "some",
+        new_string: "other",
+      },
+      {
+        ...mockContext,
+        abortSignal: controller.signal,
+        permissionManager:
+          mockPermissionManager as unknown as ToolContext["permissionManager"],
+      },
+    );
+
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("cancelled before the file was written");
+    expect(atomicWriteFile).not.toHaveBeenCalled();
+  });
+
+  it("should not write when the call is aborted while recording the snapshot", async () => {
+    vi.mocked(readFile).mockResolvedValue("some content");
+    const controller = new AbortController();
+    const mockReversionManager = {
+      recordSnapshot: vi.fn().mockImplementation(async () => {
+        controller.abort();
+        return "snapshot-123";
+      }),
+      commitSnapshot: vi.fn().mockResolvedValue(undefined),
+    };
+
+    const result = await editTool.execute(
+      {
+        file_path: "/test/file.js",
+        old_string: "some",
+        new_string: "other",
+      },
+      {
+        ...mockContext,
+        abortSignal: controller.signal,
+        reversionManager:
+          mockReversionManager as unknown as ToolContext["reversionManager"],
+        messageId: "msg-123",
+      },
+    );
+
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("cancelled before the file was written");
+    expect(atomicWriteFile).not.toHaveBeenCalled();
+    expect(mockReversionManager.commitSnapshot).not.toHaveBeenCalled();
+  });
+
   it("should handle permission check failure", async () => {
     const mockContent = "some content";
     vi.mocked(readFile).mockResolvedValue(mockContent);

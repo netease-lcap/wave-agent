@@ -18,6 +18,7 @@ import type {
 import { Container } from "../../src/utils/container.js";
 import { logger } from "../../src/utils/globalLogger.js";
 import type { ConfigurationService } from "../../src/services/configurationService.js";
+import { runWithHostAsked } from "../../src/repl/permissionWait.js";
 
 // `Write` 的确认屏要带被覆盖文件的原文（见 PermissionManager
 // .withWriteOldContent）：只替换 readFile，其余 fs 导出保持真实实现。
@@ -142,6 +143,43 @@ describe("PermissionManager", () => {
 
       expect(readFileMock).not.toHaveBeenCalled();
       expect(seen[0].oldContent).toBeUndefined();
+    });
+  });
+
+  describe("审批弹窗期间的 hold 接线", () => {
+    it("回调挂起期间持有一次，作答后释放", async () => {
+      readFileMock.mockRejectedValue(new Error("ENOENT"));
+      let answer: ((decision: PermissionDecision) => void) | undefined;
+      const callback = vi.fn(
+        () =>
+          new Promise<PermissionDecision>((resolve) => {
+            answer = resolve;
+          }),
+      );
+      const context = permissionManager.createContext(
+        "Write",
+        "default",
+        callback,
+        { file_path: "/repo/new.ts", content: "x\n" },
+      );
+      let holds = 0;
+      const check = runWithHostAsked(
+        () => {
+          holds += 1;
+          return () => {
+            holds -= 1;
+          };
+        },
+        () => permissionManager.checkPermission(context),
+      );
+
+      await vi.waitFor(() => expect(callback).toHaveBeenCalledTimes(1));
+      expect(holds).toBe(1);
+
+      answer?.({ behavior: "allow" });
+      const decision = await check;
+      expect(decision.behavior).toBe("allow");
+      expect(holds).toBe(0);
     });
   });
 

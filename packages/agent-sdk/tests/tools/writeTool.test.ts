@@ -466,6 +466,60 @@ describe("writeTool", () => {
       );
     });
 
+    it("should not write when the call is aborted before approval lands", async () => {
+      const controller = new AbortController();
+      const mockPermissionManager = {
+        createContext: vi.fn().mockReturnValue({}),
+        checkPermission: vi.fn().mockImplementation(async () => {
+          controller.abort();
+          return { behavior: "allow" };
+        }),
+      };
+
+      const result = await writeTool.execute(
+        { file_path: "/test/file.txt", content: "test" },
+        {
+          ...mockContext,
+          abortSignal: controller.signal,
+          permissionManager:
+            mockPermissionManager as unknown as ToolContext["permissionManager"],
+        },
+      );
+
+      expect(result.success).toBe(false);
+      expect(result.error).toContain("cancelled before the file was written");
+      expect(atomicWriteFile).not.toHaveBeenCalled();
+      expect(mkdir).not.toHaveBeenCalled();
+    });
+
+    it("should not write when the call is aborted while recording the snapshot", async () => {
+      const controller = new AbortController();
+      const mockReversionManager = {
+        recordSnapshot: vi.fn().mockImplementation(async () => {
+          controller.abort();
+          return "snap-1";
+        }),
+        commitSnapshot: vi.fn().mockResolvedValue(undefined),
+      };
+      vi.mocked(readFile).mockResolvedValue("old content");
+
+      const result = await writeTool.execute(
+        { file_path: "/test/existing.txt", content: "new content" },
+        {
+          ...mockContext,
+          abortSignal: controller.signal,
+          reversionManager:
+            mockReversionManager as unknown as ToolContext["reversionManager"],
+          messageId: "msg-1",
+        },
+      );
+
+      expect(result.success).toBe(false);
+      expect(result.error).toContain("cancelled before the file was written");
+      expect(atomicWriteFile).not.toHaveBeenCalled();
+      expect(mockReversionManager.commitSnapshot).not.toHaveBeenCalled();
+    });
+
     it("should handle permission check failure", async () => {
       const mockPermissionManager = {
         createContext: vi.fn().mockImplementation(() => {

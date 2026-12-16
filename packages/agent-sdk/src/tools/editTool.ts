@@ -273,6 +273,17 @@ Usage:
         }
       }
 
+      // The call may have been cancelled while the user was looking at the
+      // prompt (a watchdog or the turn's abort): an "allow" that arrives late
+      // must not let a finished call write the file anyway.
+      if (context.abortSignal?.aborted) {
+        return {
+          success: false,
+          content: "",
+          error: `${EDIT_TOOL_NAME} was cancelled before the file was written`,
+        };
+      }
+
       // Record snapshot for reversion
       let snapshotId: string | undefined;
       if (context.reversionManager && context.messageId) {
@@ -281,6 +292,16 @@ Usage:
           resolvedPath,
           "modify",
         );
+      }
+
+      // Snapshot reading the old file is async too: a cancellation that lands
+      // while it is in flight must still stop the write.
+      if (context.abortSignal?.aborted) {
+        return {
+          success: false,
+          content: "",
+          error: `${EDIT_TOOL_NAME} was cancelled before the file was written`,
+        };
       }
 
       // Write file (atomic: temp file + rename, so concurrent readers never
