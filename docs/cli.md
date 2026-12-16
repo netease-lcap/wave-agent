@@ -184,6 +184,9 @@ wave daemon respond <sessionId> <requestId> --deny --reason "原因"
 # 中断会话正在生成的回复（含子代理、bash 命令与排队消息）
 wave daemon abort <sessionId>
 
+# 销毁会话（幂等：已不存在也算成功；--remove-worktree 一并删掉该会话的 worktree）
+wave daemon destroy <sessionId> [--remove-worktree]
+
 # 优雅关闭 daemon（各会话存盘收尾后进程退出；未运行时幂等成功）
 wave daemon stop
 
@@ -210,38 +213,50 @@ wave daemon restart
 - `wave daemon abort` 中断指定会话正在生成的回复（含子代理与 bash 命令），不清除已完成的对话历史，**也不丢弃**排队中的用户消息（中断后队列自行续跑，所以「打断并立刻换方向」用 `send --now`）；对空闲会话是幂等 no-op（仍成功退出）；sessionId 不存在时以非零退出码报错；attach 是短暂访问、随用随断，中断后会话在 daemon 中继续存活
 - `wave daemon stop` 优雅关闭 daemon（非强杀）：先销毁全部托管会话（各自存盘收尾）再退出；daemon 未运行时幂等成功（不自动拉起）；`wave daemon restart` 先优雅停掉旧 daemon、再以当前 CLI 拉起新 daemon（未运行时等价于直接拉起）——CLI 升级后运行它让 daemon 跑新代码
 
+### 3.4 远程控制 {#remote-control-command}
+
+```bash
+# 开启 / 关闭 / 查看本机的远程控制（把会话服务给已配对的手机，经 wave daemon 托管）
+wave remote-control [on|off|status] [name]
+```
+
+`name` 是这台机器在手机端「切换电脑」里显示的名字。等价于在会话里执行 `/remote-control`；页面地址与二维码、手机端界面见 [Web 端（远程控制）使用文档](/web)。
+
 ---
 
 ## 4. 斜杠命令 {#slash-commands}
 
 在交互模式中，输入 `/` 可触发命令选择器，快速调用以下内置命令：
 
-| 命令               | 描述                                                           |
-| ------------------ | -------------------------------------------------------------- |
-| `/help`            | 显示帮助和快捷键                                               |
-| `/status`          | 显示 Agent 状态和配置信息                                      |
-| `/context`         | 查看上下文窗口的构成（各来源占多少 Token）                     |
-| `/model`           | 切换 AI 模型                                                   |
-| `/tasks`           | 管理后台任务                                                   |
-| `/mcp`             | 管理 MCP 服务器连接                                            |
-| `/plugin`          | 管理插件                                                       |
-| `/reload-plugins`  | 就地重新加载插件（不重启会话）                                 |
-| `/workflows`       | 在后台任务面板里查看工作流运行（与 `/tasks` 同一个面板）       |
-| `/rewind`          | 回滚到历史检查点                                               |
-| `/resume`          | 恢复历史对话（会话内切换，无需退出进程）                       |
-| `/rename`          | 给当前对话设自定义标题                                         |
-| `/login`           | SSO 企业认证登录                                               |
-| `/logout`          | 清除 SSO 认证                                                  |
-| `/clear`           | 清除当前对话历史                                               |
-| `/compact`         | 压缩对话历史，减少 Token 占用                                  |
-| `/focus [on\|off]` | 切换聚焦视图（正文全留、过程折一行）；裸 `/focus` 取反，不落盘 |
-| `/agents`          | 查看当前会话可见的所有 agent（子代理）定义，按来源分组展示     |
-| `/skills`          | 查看当前会话可见的所有技能，按来源分组展示并可查看详情         |
-| `/hooks`           | 查看当前生效的钩子配置                                         |
-| `/plan`            | 进入计划模式，或查看当前会话的计划文件                         |
-| `/diff`            | 查看未提交改动与每一轮的改动（由内置 `diff` 插件提供）         |
-| `/btw`             | 旁路提问，不调用工具的快速问答                                 |
-| `/subtask`         | 把任务连同当前对话的完整上下文派给后台子任务，结果回到这里     |
+| 命令                 | 描述                                                                  |
+| -------------------- | --------------------------------------------------------------------- |
+| `/help`              | 显示帮助和快捷键                                                      |
+| `/status`            | 显示 Agent 状态和配置信息                                             |
+| `/context`           | 查看上下文窗口的构成（各来源占多少 Token）                            |
+| `/model`             | 切换 AI 模型                                                          |
+| `/tasks`             | 管理后台任务                                                          |
+| `/mcp`               | 管理 MCP 服务器连接                                                   |
+| `/plugin`            | 管理插件                                                              |
+| `/reload-plugins`    | 就地重新加载插件（不重启会话）                                        |
+| `/workflows`         | 在后台任务面板里查看工作流运行（与 `/tasks` 同一个面板）              |
+| `/rewind`            | 回滚到历史检查点                                                      |
+| `/resume`            | 恢复历史对话（会话内切换，无需退出进程）                              |
+| `/branch [name]`     | 把当前对话复制到新会话并切过去（不给名字按 `<原标题> (Branch)` 命名） |
+| `/rename`            | 给当前对话设自定义标题                                                |
+| `/remote-control`    | 把本机终端会话服务给手机（页面地址与二维码）                          |
+| `/export [filename]` | 导出当前会话；给文件名直接落盘，不给则弹出选择                        |
+| `/login`             | SSO 企业认证登录                                                      |
+| `/logout`            | 清除 SSO 认证                                                         |
+| `/clear`             | 清除当前对话历史                                                      |
+| `/compact`           | 压缩对话历史，减少 Token 占用                                         |
+| `/focus [on\|off]`   | 切换聚焦视图（正文全留、过程折一行）；裸 `/focus` 取反，不落盘        |
+| `/agents`            | 查看当前会话可见的所有 agent（子代理）定义，按来源分组展示            |
+| `/skills`            | 查看当前会话可见的所有技能，按来源分组展示并可查看详情                |
+| `/hooks`             | 查看当前生效的钩子配置                                                |
+| `/plan`              | 进入计划模式，或查看当前会话的计划文件                                |
+| `/diff`              | 查看未提交改动与每一轮的改动（由内置 `diff` 插件提供）                |
+| `/btw`               | 旁路提问，不调用工具的快速问答                                        |
+| `/subtask`           | 把任务连同当前对话的完整上下文派给后台子任务，结果回到这里            |
 
 > 了解更多：详见[功能规格说明：斜杠命令](/specs/commands/slash-commands)
 
@@ -603,11 +618,11 @@ jobs:
 
 CI 里不用登录态，三个环境变量就够：
 
-| 变量            | 必填 | 说明                                                     |
-| --------------- | ---- | -------------------------------------------------------- |
-| `WAVE_API_KEY`  | 是   | 模型服务的 API Key                                       |
-| `WAVE_MODEL`    | 是   | 模型名，如 `deepseek-flash`。**CI 里没有本地配置可继承** |
-| `WAVE_BASE_URL` | 否   | 模型网关地址，留空则用 CLI 默认                          |
+| 变量            | 必填 | 说明                                                        |
+| --------------- | ---- | ----------------------------------------------------------- |
+| `WAVE_API_KEY`  | 是   | 模型服务的 API Key                                          |
+| `WAVE_MODEL`    | 是   | 模型名，如 `deepseek-v4-flash`。**CI 里没有本地配置可继承** |
+| `WAVE_BASE_URL` | 否   | 模型网关地址，留空则用 CLI 默认                             |
 
 三个变量都会进入 SDK 的配置解析链，与本地 `~/.wave/settings.json` 里的同名键等价；少给 `WAVE_MODEL` 时 CLI 会直接报 `Agent configuration requires model`。
 
@@ -656,7 +671,7 @@ CI 里没有人在旁边点「允许」，所以要用一套不需要交互就�
 | `is-error`    | `true` 表示这次运行失败              |
 | `result-file` | 结果 JSON 在工作区里的路径           |
 
-`model` / `base-url` 留空时会读**调用方仓库的 Variables**，所以绝大多数仓库只需要配一次 `WAVE_MODEL` 变量 + 一个 `WAVE_API_KEY` secret，调用方 `with:` 里只写 `prompt`。想写死也可以显式传 `with: { model: deepseek-flash }`。
+`model` / `base-url` 留空时会读**调用方仓库的 Variables**，所以绝大多数仓库只需要配一次 `WAVE_MODEL` 变量 + 一个 `WAVE_API_KEY` secret，调用方 `with:` 里只写 `prompt`。想写死也可以显式传 `with: { model: deepseek-v4-flash }`。
 
 用输出串联下游 job：
 
@@ -704,7 +719,7 @@ jobs:
       - name: Review
         env:
           WAVE_API_KEY: ${{ secrets.WAVE_API_KEY }}
-          WAVE_MODEL: ${{ vars.WAVE_MODEL }} # 如 deepseek-flash；CI 里没有本地配置可继承
+          WAVE_MODEL: ${{ vars.WAVE_MODEL }} # 如 deepseek-v4-flash；CI 里没有本地配置可继承
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           wave -p '/code-review' \
@@ -748,7 +763,7 @@ wave-review:
   variables:
     WAVE_VERSION: "latest" # 生产请 pin 具体版本
     WAVE_PROMPT: "/code-review"
-    WAVE_MODEL: "deepseek-flash"
+    WAVE_MODEL: "deepseek-v4-flash"
     WAVE_TOOLS: "Read,Glob,Grep,Bash"
     GIT_DEPTH: "0"
   rules:
