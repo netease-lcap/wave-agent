@@ -19,6 +19,8 @@
  */
 
 import * as net from "net";
+import * as http from "http";
+import * as https from "https";
 import { type ChildProcess } from "child_process";
 import { spawnHidden } from "wave-agent-sdk/host";
 
@@ -30,7 +32,88 @@ const MAX_PORT_ATTEMPTS = 20;
 const READY_TIMEOUT_MS = 15_000;
 /** Probe interval while waiting for the tunnel's local port to accept. */
 const READY_PROBE_MS = 200;
+/** How long one preview leg may take to answer the loopback probe. */
+const LEG_PROBE_TIMEOUT_MS = 2_500;
 const MAX_PORT = 65_535;
+
+/**
+ * What one preview leg told us. `live` = an HTTP response came back through
+ * it; `dead` = the connection was reset (ssh tore the channel down because
+ * nothing listens on that remote loopback family); `unknown` = timed out, so
+ * the service may exist but be slow or not speak HTTP.
+ */
+export type LegProbe = "live" | "dead" | "unknown";
+
+/** Probe one preview leg (injectable so tests never touch real sockets). */
+export type LegProber = (
+  protocol: "http:" | "https:",
+  localPort: number,
+  path: string,
+) => Promise<LegProbe>;
+
+/**
+ * The scheme of a URL acquire already accepted. Parsed, not string-matched:
+ * `new URL` lower-cases the scheme, and an upper-case link must probe the same
+ * way whichever acquire path it takes.
+ */
+function protocolOf(url: string): "http:" | "https:" {
+  return new URL(url).protocol === "https:" ? "https:" : "http:";
+}
+
+/**
+ * Ask a local forward leg for `path` and report whether anything answered.
+ *
+ * This is how we tell which remote loopback family the dev server actually
+ * bound: sshd does not fall back between `::1` and `127.0.0.1` (that is why
+ * preview tunnels forward both, see `ForwardEntry.kind`), so a leg whose remote
+ * end has no listener is reset the moment the channel opens. `ECONNREFUSED`
+ * means the local end itself is not listening (a leg ssh never bound), which
+ * says nothing about the remote family — that is `unknown`, not `dead`.
+ */
+function probeLeg(
+  protocol: "http:" | "https:",
+  localPort: number,
+  path: string,
+): Promise<LegProbe> {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (result: LegProbe): void => {
+      if (done) return;
+      done = true;
+      resolve(result);
+    };
+    const options = {
+      host: "127.0.0.1",
+      port: localPort,
+      path,
+      method: "HEAD",
+      timeout: LEG_PROBE_TIMEOUT_MS,
+      headers: { Connection: "close" },
+    };
+    const req =
+      protocol === "https:"
+        ? https.request({ ...options, rejectUnauthorized: false })
+        : http.request(options);
+    req.on("response", (res) => {
+      res.resume();
+      finish("live");
+      req.destroy();
+    });
+    req.on("timeout", () => {
+      finish("unknown");
+      req.destroy();
+    });
+    req.on("error", (err) =>
+      finish(
+        (err as NodeJS.ErrnoException).code === "ECONNREFUSED"
+          ? "unknown"
+          : "dead",
+      ),
+    );
+    req.end();
+  });
+}
+
 /**
  * How long an MCP authorization tunnel may sit unused before it is closed
  * (spec ecosystem/mcp.md 场景 37). Same order as the authorization flow's own
@@ -52,8 +135,10 @@ export interface ForwardEntry {
    * 这条转发是哪一种 —— 三种的远端地址、就绪判据与回给调用方的 URL 各不相同，
    * 靠它在一处决定，别再靠「entry 在哪个 Map 里」反查。
    *
-   * - `preview`：预览面板，远端 `localhost`（服务可能只绑 IPv6/任意回环），
-   *   URL 改写成 `127.0.0.1:<本地端口>`。
+   * - `preview`：预览面板，一条 ssh 同时转发远端 `127.0.0.1` 与 `[::1]`
+   *   两个回环族（远端端点绝不写 `localhost`：sshd 把它解析成 `::1` 后不回落，
+   *   只绑 `127.0.0.1` 的服务会得到空响应），两路各占一个本地端口，
+   *   URL 改写成 `127.0.0.1:<响应得了的那个本地端口>`。
    * - `auth`：SSO 登录回调，远端 `127.0.0.1`，URL 的 `callback_url` 改写成本地端口。
    * - `mcp`：MCP 授权回调，远端 `127.0.0.1`、本地端口必须与远端**相同**，
    *   URL 原样返回（redirect_uri 是注册字符串）。
@@ -61,7 +146,10 @@ export interface ForwardEntry {
   kind: TunnelKind;
   host: string;
   remotePort: number;
+  /** IPv4 leg (the only leg for auth/mcp). */
   localPort: number;
+  /** Preview only: local port of the remote `[::1]` leg. */
+  ipv6LocalPort?: number;
   /** Session ids referencing this tunnel — the tunnel dies when the set empties. */
   sessionIds: Set<string>;
   state: ForwardState;
@@ -134,7 +222,13 @@ export function mcpAuthorizationCallbackPort(url: string): number | undefined {
   return port;
 }
 
+export interface PortForwardDeps {
+  /** Reports whether a preview leg answers (defaults to {@link probeLeg}). */
+  probeLeg?: LegProber;
+}
+
 export class PortForwardManager {
+  private readonly probeLeg: LegProber;
   /** Session-scoped preview tunnels (acquire/releaseSession). */
   private entries = new Map<string, ForwardEntry>();
   /** One-shot SSO callback tunnels (forwardAuthCallback), closed on login settle. */
@@ -143,6 +237,10 @@ export class PortForwardManager {
   private mcpEntries = new Map<string, ForwardEntry>();
   /** Idle timer per MCP tunnel key, cleared together with its entry. */
   private mcpTimers = new Map<string, NodeJS.Timeout>();
+
+  constructor(deps: PortForwardDeps = {}) {
+    this.probeLeg = deps.probeLeg ?? probeLeg;
+  }
 
   private key(host: string, remotePort: number): string {
     return `${host}\u0000${remotePort}`;
@@ -181,11 +279,13 @@ export class PortForwardManager {
   ): Promise<ForwardResult> {
     if (host === LOCAL_HOST) return Promise.resolve({ url, originalUrl: url });
     let remotePort: number;
+    let protocol: "http:" | "https:" = "http:";
     try {
       const parsed = new URL(url);
       if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
         return Promise.reject(new Error("仅支持 http/https 链接"));
       }
+      protocol = parsed.protocol;
       remotePort = Number(
         parsed.port || (parsed.protocol === "https:" ? 443 : 80),
       );
@@ -204,8 +304,10 @@ export class PortForwardManager {
     if (existing && existing.state !== "failed") {
       // Idempotent per session — re-clicking the same link does not double-count.
       if (sessionId) existing.sessionIds.add(sessionId);
+      // Re-probed on every reuse (scenario 16): the dev server may have
+      // started after the tunnel came up, or moved to the other loopback family.
       if (existing.state === "ready")
-        return Promise.resolve(this.resultFor(existing, url));
+        return this.resolveForward(existing, url, protocol);
       // Connecting — park on the shared waiter list; resolved/rejected when the
       // tunnel settles.
       return new Promise<ForwardResult>((resolve, reject) => {
@@ -225,7 +327,59 @@ export class PortForwardManager {
       waiters: [],
     };
     this.entries.set(key, entry);
-    return this.startForward(entry).then(() => this.resultFor(entry, url));
+    return this.startForward(entry).then(() =>
+      this.resolveForward(entry, url, protocol),
+    );
+  }
+
+  /** Resolve a preview acquire — probes which forwarded leg answers. */
+  private async resolveForward(
+    entry: ForwardEntry,
+    url: string,
+    protocol: "http:" | "https:",
+  ): Promise<ForwardResult> {
+    const localPort = await this.pickActiveLocalPort(entry, protocol, url);
+    // The tunnel may have died (or been released) while the probe was in
+    // flight — reject like any other tunnel failure instead of handing back a
+    // URL nothing listens on (scenario 16).
+    this.assertStillReady(entry);
+    return this.resultFor(entry, url, localPort);
+  }
+
+  /** Throw if the entry stopped being a live tunnel of this manager. */
+  private assertStillReady(entry: ForwardEntry): void {
+    if (entry.state === "ready" && this.isTracked(entry)) return;
+    throw new Error(entry.error ?? "转发建立失败");
+  }
+
+  /**
+   * Pick the local port of the preview leg that actually answers.
+   *
+   * Preview tunnels forward both remote loopback families on two local ports
+   * (see `planForwards`), and only one of them usually has the dev server
+   * behind it. A leg with no remote listener is reset by ssh right after the
+   * channel opens (`dead`); a leg that times out (`unknown`) may still be a
+   * slow service, so it is not treated as absent. When neither answers, the
+   * IPv4 leg wins — the tunnel may simply be up before the server is.
+   */
+  private async pickActiveLocalPort(
+    entry: ForwardEntry,
+    protocol: "http:" | "https:",
+    url: string,
+  ): Promise<number> {
+    const ipv6LocalPort = entry.ipv6LocalPort;
+    if (ipv6LocalPort === undefined) return entry.localPort;
+    const parsed = new URL(url);
+    const path = parsed.pathname + parsed.search;
+    // IPv4 wins whenever it answers, so probe it first and skip the second
+    // request entirely in the common case — waiting for both would let a
+    // stalled IPv6 leg hold up a preview that is already ready.
+    const v4 = await this.probeLeg(protocol, entry.localPort, path);
+    if (v4 === "live") return entry.localPort;
+    const v6 = await this.probeLeg(protocol, ipv6LocalPort, path);
+    if (v6 === "live") return ipv6LocalPort;
+    if (v4 === "dead" && v6 !== "dead") return ipv6LocalPort;
+    return entry.localPort;
   }
 
   /**
@@ -395,8 +549,12 @@ export class PortForwardManager {
     for (const entry of [...this.mcpEntries.values()]) this.stopForward(entry);
   }
 
-  private resultFor(entry: ForwardEntry, url: string): ForwardResult {
-    return { url: rewriteForwardedUrl(url, entry.localPort), originalUrl: url };
+  private resultFor(
+    entry: ForwardEntry,
+    url: string,
+    localPort: number = entry.localPort,
+  ): ForwardResult {
+    return { url: rewriteForwardedUrl(url, localPort), originalUrl: url };
   }
 
   /**
@@ -404,10 +562,14 @@ export class PortForwardManager {
    * `redirect_uri` is the registered string and must keep pointing at the same
    * port, so rewriting it would defeat the whole forward.
    */
-  private resultForEntry(entry: ForwardEntry, url: string): ForwardResult {
+  private resultForEntry(
+    entry: ForwardEntry,
+    url: string,
+    localPort?: number,
+  ): ForwardResult {
     // MCP hands the URL back untouched (see ForwardEntry.kind).
     if (entry.kind === "mcp") return { url, originalUrl: url };
-    return this.resultFor(entry, url);
+    return this.resultFor(entry, url, localPort);
   }
 
   private async startForward(entry: ForwardEntry): Promise<void> {
@@ -426,17 +588,7 @@ export class PortForwardManager {
       localPort?: number;
     } = {},
   ): Promise<void> {
-    const localPort =
-      options.localPort ?? (await this.pickLocalPort(entry.remotePort));
-    entry.localPort = localPort;
-    // The SSO and MCP callback servers bind the remote 127.0.0.1 explicitly, so
-    // their remote end must be 127.0.0.1 (not localhost, which ssh may resolve
-    // to ::1 and miss an IPv4-only listener). Preview tunnels use localhost (the
-    // service may listen on either loopback).
-    const remoteEnd =
-      entry.kind === "preview"
-        ? `localhost:${entry.remotePort}`
-        : `127.0.0.1:${entry.remotePort}`;
+    const forwards = await this.planForwards(entry, options);
     // MCP needs the bind report (see waitForBindSignal); its tunnel is also the
     // only one whose local port must be exactly the remote one, so it is the one
     // that must fail loudly instead of idling.
@@ -449,7 +601,7 @@ export class PortForwardManager {
       "ssh",
       // `-N -L` are ssh OPTIONS and must precede the hostname — buildSshSpawnArgs
       // (remote-command form) is not applicable here.
-      buildSshPortForwardArgs(entry.host, `127.0.0.1:${localPort}`, remoteEnd, {
+      buildSshPortForwardArgs(entry.host, forwards, {
         exitOnForwardFailure: wantsBindSignal,
         verbose: wantsBindSignal,
       }),
@@ -490,18 +642,82 @@ export class PortForwardManager {
     if (entry.state !== "connecting")
       throw new Error(entry.error ?? "转发建立失败");
     entry.state = "ready";
-    for (const w of entry.waiters) w.resolve(this.resultForEntry(entry, w.url));
+    const waiters = entry.waiters;
     entry.waiters = [];
+    for (const w of waiters) {
+      // Waiters were taken off the entry before probing, so a failure during
+      // the probe reaches them here instead of through failForward().
+      void this.resolveWaiter(entry, w).catch((err: unknown) =>
+        w.reject(err instanceof Error ? err : new Error(String(err))),
+      );
+    }
   }
 
   /**
-   * Wait until the tunnel's local port accepts connections. ssh binds the
-   * local end as soon as the session is established, so a successful connect
-   * means the tunnel is up (scenario 15).
+   * Decide the local ends / remote ends of this tunnel's `-L` legs and record
+   * the local ports on the entry.
+   *
+   * Preview tunnels forward BOTH remote loopback families, each on its own
+   * local port. The remote end must not be `localhost`: sshd resolves it to
+   * one family (`::1` on many hosts) and never falls back, so a dev server
+   * bound to 127.0.0.1 alone fails every channel open and the browser shows an
+   * empty response. The SSO and MCP callback servers do bind the remote
+   * 127.0.0.1 explicitly, so they need a single 127.0.0.1 leg.
+   */
+  private async planForwards(
+    entry: ForwardEntry,
+    options: { localPort?: number },
+  ): Promise<Array<{ localEnd: string; remoteEnd: string }>> {
+    const localPort =
+      options.localPort ?? (await this.pickLocalPort(entry.remotePort));
+    entry.localPort = localPort;
+    const forwards = [
+      {
+        localEnd: `127.0.0.1:${localPort}`,
+        remoteEnd: `127.0.0.1:${entry.remotePort}`,
+      },
+    ];
+    if (entry.kind === "preview") {
+      const ipv6LocalPort = await this.pickEphemeralLocalPort();
+      entry.ipv6LocalPort = ipv6LocalPort;
+      forwards.push({
+        localEnd: `127.0.0.1:${ipv6LocalPort}`,
+        remoteEnd: `[::1]:${entry.remotePort}`,
+      });
+    }
+    return forwards;
+  }
+
+  /** Resolve a parked acquire once the tunnel is up, probing its legs first. */
+  private async resolveWaiter(
+    entry: ForwardEntry,
+    waiter: ForwardWaiter,
+  ): Promise<void> {
+    let localPort: number | undefined;
+    if (entry.kind === "preview") {
+      localPort = await this.pickActiveLocalPort(
+        entry,
+        protocolOf(waiter.url),
+        waiter.url,
+      );
+    }
+    this.assertStillReady(entry);
+    waiter.resolve(this.resultForEntry(entry, waiter.url, localPort));
+  }
+
+  /**
+   * Wait until every local leg of the tunnel accepts connections. ssh binds
+   * the local ends as soon as the session is established, so a successful
+   * connect means the tunnel is up (scenario 15). Both legs are checked: the
+   * hidden IPv6 leg binds in the same ssh loop, and probing it before it is
+   * bound would read "nothing listens" into a leg that is merely late.
    */
   private waitForReady(entry: ForwardEntry): Promise<void> {
     return new Promise((resolve, reject) => {
       const deadline = Date.now() + READY_TIMEOUT_MS;
+      const ports = [entry.localPort, entry.ipv6LocalPort].filter(
+        (port): port is number => port !== undefined,
+      );
       const attempt = (): void => {
         if (entry.state !== "connecting") {
           reject(new Error(entry.error ?? "转发建立失败"));
@@ -515,18 +731,23 @@ export class PortForwardManager {
           reject(new Error(entry.error));
           return;
         }
-        const socket = net.connect({
-          host: "127.0.0.1",
-          port: entry.localPort,
-        });
-        socket.once("connect", () => {
-          socket.destroy();
-          resolve();
-        });
-        socket.once("error", () => {
-          socket.destroy();
-          setTimeout(attempt, READY_PROBE_MS);
-        });
+        let pending = ports.length;
+        let failed = false;
+        for (const port of ports) {
+          const socket = net.connect({ host: "127.0.0.1", port });
+          socket.once("connect", () => {
+            socket.destroy();
+            if (failed) return;
+            pending -= 1;
+            if (pending === 0) resolve();
+          });
+          socket.once("error", () => {
+            socket.destroy();
+            if (failed) return;
+            failed = true;
+            setTimeout(attempt, READY_PROBE_MS);
+          });
+        }
       };
       attempt();
     });
@@ -580,6 +801,35 @@ export class PortForwardManager {
     });
   }
 
+  /**
+   * Pick the local port of the hidden IPv6 leg. That port never reaches the
+   * user, so take whatever the OS hands out instead of scanning upward from
+   * the remote port like the URL-visible leg does: the scan would squat the
+   * adjacent ports (a preview to 5173 would also hold 5174, which an MCP
+   * callback tunnel may need *exactly*) and fail outright at the top of the
+   * range (remote port 65535).
+   */
+  private async pickEphemeralLocalPort(): Promise<number> {
+    for (let i = 0; i < MAX_PORT_ATTEMPTS; i++) {
+      const port = await this.bindEphemeral();
+      if (port !== undefined && !this.isLocalPortTaken(port)) return port;
+    }
+    throw new Error("本地端口分配失败：无法为 IPv6 转发腿分配临时端口");
+  }
+
+  /** Ask the OS for a free loopback port, release it, and return its number. */
+  private bindEphemeral(): Promise<number | undefined> {
+    return new Promise((resolve) => {
+      const server = net.createServer();
+      server.once("error", () => resolve(undefined));
+      server.listen({ host: "127.0.0.1", port: 0 }, () => {
+        const address = server.address();
+        const port = typeof address === "object" && address ? address.port : 0;
+        server.close(() => resolve(port > 0 ? port : undefined));
+      });
+    });
+  }
+
   private async pickLocalPort(preferred: number): Promise<number> {
     for (let i = 0; i < MAX_PORT_ATTEMPTS; i++) {
       const candidate = preferred + i;
@@ -592,10 +842,11 @@ export class PortForwardManager {
     );
   }
 
-  /** Ports already assigned to live tunnels of this manager (preview + auth). */
+  /** Ports already assigned to live tunnels of this manager (preview + auth + mcp). */
   private isLocalPortTaken(port: number): boolean {
     for (const entry of this.entries.values()) {
-      if (entry.state !== "failed" && entry.localPort === port) return true;
+      if (entry.state === "failed") continue;
+      if (entry.localPort === port || entry.ipv6LocalPort === port) return true;
     }
     for (const entry of this.authEntries.values()) {
       if (entry.state !== "failed" && entry.localPort === port) return true;

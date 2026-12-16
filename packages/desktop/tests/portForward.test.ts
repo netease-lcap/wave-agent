@@ -10,6 +10,8 @@ const h = vi.hoisted(() => ({
   connectResults: new Map<number, boolean>(),
   /** per-port bind result for canBind (absent = bind succeeds) */
   listenResults: new Map<number, boolean>(),
+  /** next port handed out by listen({ port: 0 }) — the hidden IPv6 leg */
+  nextEphemeralPort: 60_000,
 }));
 
 class FakeChild extends EventEmitter {
@@ -28,12 +30,23 @@ class FakeSocket extends EventEmitter {
 }
 
 class FakeServer extends EventEmitter {
-  listen(opts: { port: number }, cb: () => void): void {
+  private boundPort = 0;
+  listen(opts: { port: number }, cb?: () => void): void {
+    if (opts.port === 0) {
+      // OS-assigned port for the hidden IPv6 leg
+      this.boundPort = h.nextEphemeralPort++;
+      cb?.();
+      return;
+    }
     if (h.listenResults.get(opts.port) ?? true) {
-      cb();
+      this.boundPort = opts.port;
+      cb?.();
     } else {
       this.emit("error", new Error("EADDRINUSE"));
     }
+  }
+  address(): { port: number } {
+    return { port: this.boundPort };
   }
   close(cb?: () => void): void {
     cb?.();
@@ -59,15 +72,36 @@ import {
   PortForwardManager,
   mcpAuthorizationCallbackPort,
   rewriteForwardedUrl,
+  type LegProbe,
+  type LegProber,
 } from "../src/main/portForward";
 
 const lastChild = (): FakeChild =>
   h.spawn.mock.results.at(-1)?.value as FakeChild;
 
+/**
+ * Preview acquires probe their two forwarded legs over loopback; tests must
+ * never open a real socket, so every manager gets a fake prober. The default
+ * answers "live" on both legs, i.e. the IPv4 leg wins.
+ */
+const newManager = (probeLeg: LegProber = async () => "live") =>
+  new PortForwardManager({ probeLeg });
+
+/** Prober whose answer depends on the local port each leg was given. */
+const probesByPort = (
+  results: Map<number, LegProbe>,
+): { probeLeg: LegProber; probeLegSpy: ReturnType<typeof vi.fn> } => {
+  const probeLegSpy = vi.fn(
+    async (...args: unknown[]) => results.get(args[1] as number) ?? "unknown",
+  );
+  return { probeLeg: probeLegSpy as unknown as LegProber, probeLegSpy };
+};
+
 beforeEach(() => {
   h.spawn.mockReset();
   h.connectResults.clear();
   h.listenResults.clear();
+  h.nextEphemeralPort = 60_000;
   h.spawn.mockImplementation(() => new FakeChild());
 });
 
@@ -78,7 +112,7 @@ afterEach(() => {
 
 describe("PortForwardManager.acquire", () => {
   it("passes local hosts through without spawning ssh", async () => {
-    const manager = new PortForwardManager();
+    const manager = newManager();
     await expect(
       manager.acquire(LOCAL_HOST, "http://localhost:5173/x"),
     ).resolves.toEqual({
@@ -90,7 +124,7 @@ describe("PortForwardManager.acquire", () => {
   });
 
   it("rejects non-http(s) schemes and unparseable URLs", async () => {
-    const manager = new PortForwardManager();
+    const manager = newManager();
     await expect(manager.acquire("prod", "file:///etc/passwd")).rejects.toThrow(
       "仅支持 http/https",
     );
@@ -101,7 +135,7 @@ describe("PortForwardManager.acquire", () => {
   });
 
   it("spawns ssh -N -L bound to 127.0.0.1 and returns the rewritten URL", async () => {
-    const manager = new PortForwardManager();
+    const manager = newManager();
     const result = await manager.acquire(
       "prod",
       "http://localhost:5173/proto?x=1#top",
@@ -117,8 +151,12 @@ describe("PortForwardManager.acquire", () => {
         "-o",
         "ServerAliveCountMax=4",
         "-N",
+        // 远端两个回环族各一条腿，远端端点不写 localhost（sshd 会解析成 ::1
+        // 且不回落，只绑 127.0.0.1 的服务会得到空响应）。
         "-L",
-        "127.0.0.1:5173:localhost:5173",
+        "127.0.0.1:5173:127.0.0.1:5173",
+        "-L",
+        "127.0.0.1:60000:[::1]:5173",
         "prod",
       ],
       { stdio: "ignore", windowsHide: true },
@@ -131,24 +169,24 @@ describe("PortForwardManager.acquire", () => {
   });
 
   it("defaults https URLs to port 443", async () => {
-    const manager = new PortForwardManager();
+    const manager = newManager();
     const result = await manager.acquire("prod", "https://example.test/");
-    expect(h.spawn.mock.calls[0][1]).toContain("127.0.0.1:443:localhost:443");
+    expect(h.spawn.mock.calls[0][1]).toContain("127.0.0.1:443:127.0.0.1:443");
     expect(result.url).toBe("https://127.0.0.1:443/");
     manager.dispose();
   });
 
   it("increments to the first free local port when the preferred one is taken", async () => {
-    const manager = new PortForwardManager();
+    const manager = newManager();
     h.listenResults.set(5173, false);
     const result = await manager.acquire("prod", "http://localhost:5173/app");
-    expect(h.spawn.mock.calls[0][1]).toContain("127.0.0.1:5174:localhost:5173");
+    expect(h.spawn.mock.calls[0][1]).toContain("127.0.0.1:5174:127.0.0.1:5173");
     expect(result.url).toBe("http://127.0.0.1:5174/app");
     manager.dispose();
   });
 
   it("reuses a ready tunnel: repeated acquires do not spawn again", async () => {
-    const manager = new PortForwardManager();
+    const manager = newManager();
     const first = await manager.acquire(
       "prod",
       "http://localhost:5173/a",
@@ -173,7 +211,7 @@ describe("PortForwardManager.acquire", () => {
   });
 
   it("shares a single tunnel between concurrent acquires while connecting", async () => {
-    const manager = new PortForwardManager();
+    const manager = newManager();
     // Both acquires run before the ready probe resolves, so the second must
     // park on the first entry's waiter list.
     const [a, b] = await Promise.all([
@@ -187,9 +225,164 @@ describe("PortForwardManager.acquire", () => {
   });
 });
 
+describe("PortForwardManager preview loopback selection", () => {
+  // 两条腿的本地端口：IPv4 腿 5173、IPv6 腿取 OS 临时端口（FakeServer 发 60000）。
+  const V4 = 5173;
+  const V6 = 60_000;
+
+  it("loads the IPv6 leg's local port when only that remote loopback answers", async () => {
+    const { probeLeg } = probesByPort(
+      new Map([
+        [V4, "dead"],
+        [V6, "live"],
+      ]),
+    );
+    const manager = newManager(probeLeg);
+    const result = await manager.acquire("prod", "http://localhost:5173/app");
+    expect(result.url).toBe(`http://127.0.0.1:${V6}/app`);
+    manager.dispose();
+  });
+
+  it("keeps the IPv4 leg when both answer or neither does", async () => {
+    const cases: Array<Map<number, LegProbe>> = [
+      new Map([
+        [V4, "live"],
+        [V6, "live"],
+      ]),
+      new Map([
+        [V4, "dead"],
+        [V6, "dead"],
+      ]),
+      // 超时不算「没服务」：服务可能只是慢，仍按 IPv4 返回
+      new Map([
+        [V4, "unknown"],
+        [V6, "unknown"],
+      ]),
+    ];
+    for (const results of cases) {
+      h.nextEphemeralPort = V6;
+      const { probeLeg } = probesByPort(results);
+      const manager = newManager(probeLeg);
+      const result = await manager.acquire("prod", "http://localhost:5173/");
+      expect(result.url).toBe(`http://127.0.0.1:${V4}/`);
+      manager.dispose();
+    }
+  });
+
+  it("falls back to the IPv6 leg when IPv4 is reset but IPv6 times out", async () => {
+    const { probeLeg } = probesByPort(
+      new Map([
+        [V4, "dead"],
+        [V6, "unknown"],
+      ]),
+    );
+    const manager = newManager(probeLeg);
+    const result = await manager.acquire("prod", "http://localhost:5173/");
+    expect(result.url).toBe(`http://127.0.0.1:${V6}/`);
+    manager.dispose();
+  });
+
+  it("re-probes an already ready tunnel on reuse and keeps one ssh process", async () => {
+    // 服务晚于隧道启动：第一次两边都没有（默认 IPv4），重试时 IPv6 腿起来了。
+    const results = new Map<number, LegProbe>([
+      [V4, "dead"],
+      [V6, "dead"],
+    ]);
+    const { probeLeg } = probesByPort(results);
+    const manager = newManager(probeLeg);
+    const first = await manager.acquire(
+      "prod",
+      "http://localhost:5173/a",
+      "s1",
+    );
+    expect(first.url).toBe(`http://127.0.0.1:${V4}/a`);
+
+    results.set(V6, "live");
+    const retry = await manager.acquire(
+      "prod",
+      "http://localhost:5173/a",
+      "s1",
+    );
+    expect(retry.url).toBe(`http://127.0.0.1:${V6}/a`);
+    expect(h.spawn).toHaveBeenCalledTimes(1);
+    manager.dispose();
+  });
+
+  it("probes the legs for a concurrent waiter parked on the same tunnel", async () => {
+    const { probeLeg } = probesByPort(
+      new Map([
+        [V4, "dead"],
+        [V6, "live"],
+      ]),
+    );
+    const manager = newManager(probeLeg);
+    const [a, b] = await Promise.all([
+      manager.acquire("prod", "http://localhost:5173/a", "s1"),
+      manager.acquire("prod", "http://localhost:5173/b", "s2"),
+    ]);
+    expect(h.spawn).toHaveBeenCalledTimes(1);
+    expect(a.url).toBe(`http://127.0.0.1:${V6}/a`);
+    expect(b.url).toBe(`http://127.0.0.1:${V6}/b`);
+    manager.dispose();
+  });
+
+  it("does not squat the adjacent port an MCP callback may need exactly", async () => {
+    // 隐藏的 IPv6 腿拿 OS 临时端口，不再从远端端口往上扫：5173 的预览不会顺手
+    // 占掉 5174，redirect_uri 固定为 5174 的 MCP 回调隧道仍然建得起来。
+    const manager = newManager();
+    await manager.acquire("prod", "http://localhost:5173/");
+    h.spawn.mockImplementation(() => {
+      const child = new FakeChild();
+      queueMicrotask(() =>
+        child.stderr.emit(
+          "data",
+          "debug1: Local forwarding listening on 127.0.0.1 port 5174.\n",
+        ),
+      );
+      return child;
+    });
+    await expect(
+      manager.forwardMcpCallback("prod", mcpAuthUrl(5174)),
+    ).resolves.toEqual({
+      url: mcpAuthUrl(5174),
+      originalUrl: mcpAuthUrl(5174),
+    });
+    manager.dispose();
+  });
+
+  it("probes with the parsed scheme even when the link spells it uppercase", async () => {
+    const protocols: string[] = [];
+    const manager = newManager(async (protocol, localPort) => {
+      protocols.push(protocol);
+      return localPort === V6 ? "live" : "dead";
+    });
+    const [a, b] = await Promise.all([
+      manager.acquire("prod", "HTTPS://localhost:5173/a", "s1"),
+      manager.acquire("prod", "HTTPS://localhost:5173/b", "s2"),
+    ]);
+    expect(h.spawn).toHaveBeenCalledTimes(1);
+    expect(a.url).toBe(`https://127.0.0.1:${V6}/a`);
+    expect(b.url).toBe(`https://127.0.0.1:${V6}/b`);
+    expect(protocols.length).toBeGreaterThan(0);
+    expect(protocols.every((p) => p === "https:")).toBe(true);
+    manager.dispose();
+  });
+
+  it("rejects when the tunnel dies while the legs are being probed", async () => {
+    const manager = newManager(async () => {
+      lastChild().emit("exit", 255, null);
+      return "dead";
+    });
+    await expect(
+      manager.acquire("prod", "http://localhost:5173/"),
+    ).rejects.toThrow("转发连接已断开");
+    manager.dispose();
+  });
+});
+
 describe("PortForwardManager lifecycle", () => {
   it("kills the ssh process when the referencing session is deleted", async () => {
-    const manager = new PortForwardManager();
+    const manager = newManager();
     await manager.acquire("prod", "http://localhost:5173/", "s1");
     expect(lastChild().kill).not.toHaveBeenCalled();
     manager.releaseSession("s1");
@@ -201,7 +394,7 @@ describe("PortForwardManager lifecycle", () => {
   });
 
   it("acquiring from the same session is idempotent — one release kills the tunnel", async () => {
-    const manager = new PortForwardManager();
+    const manager = newManager();
     await manager.acquire("prod", "http://localhost:5173/", "s1");
     await manager.acquire("prod", "http://localhost:5173/", "s1");
     manager.releaseSession("s1");
@@ -211,7 +404,7 @@ describe("PortForwardManager lifecycle", () => {
   });
 
   it("releasing a session with no references is a no-op", async () => {
-    const manager = new PortForwardManager();
+    const manager = newManager();
     await manager.acquire("prod", "http://localhost:5173/", "s1");
     manager.releaseSession("s2");
     expect(lastChild().kill).not.toHaveBeenCalled();
@@ -219,7 +412,7 @@ describe("PortForwardManager lifecycle", () => {
   });
 
   it("fails the forward when the ssh process exits on its own (remote unreachable)", async () => {
-    const manager = new PortForwardManager();
+    const manager = newManager();
     await manager.acquire("prod", "http://localhost:5173/");
     const child = lastChild();
     child.emit("exit", 255, null);
@@ -231,7 +424,7 @@ describe("PortForwardManager lifecycle", () => {
   });
 
   it("rejects with an actionable error when the ssh process fails to spawn", async () => {
-    const manager = new PortForwardManager();
+    const manager = newManager();
     // Keep the ready check open so the error lands while the entry is still
     // 'connecting' (a successful probe would resolve the acquire first).
     h.connectResults.set(5173, false);
@@ -253,7 +446,7 @@ describe("PortForwardManager lifecycle", () => {
   it("fails with a timeout error when the tunnel never comes up (remote service down)", async () => {
     vi.useFakeTimers();
     try {
-      const manager = new PortForwardManager();
+      const manager = newManager();
       h.connectResults.set(5173, false);
       const p = manager.acquire("prod", "http://localhost:5173/");
       // attach the rejection handler BEFORE advancing timers, or the timeout
@@ -273,7 +466,7 @@ describe("PortForwardManager lifecycle", () => {
   });
 
   it("dispose kills every live tunnel", async () => {
-    const manager = new PortForwardManager();
+    const manager = newManager();
     await manager.acquire("prod", "http://localhost:5173/");
     await manager.acquire("prod", "http://localhost:8080/");
     const children = h.spawn.mock.results.map((r) => r.value as FakeChild);
@@ -302,7 +495,7 @@ describe("PortForwardManager.forwardAuthCallback", () => {
     `https://sso.example.test/login?client_id=x&callback_url=${encodeURIComponent(`http://127.0.0.1:${port}`)}`;
 
   it("spawns a 127.0.0.1→127.0.0.1 tunnel and rewrites callback_url to the local port", async () => {
-    const manager = new PortForwardManager();
+    const manager = newManager();
     const forward = await manager.forwardAuthCallback("prod", authUrl());
     expect(h.spawn).toHaveBeenCalledWith(
       "ssh",
@@ -334,7 +527,7 @@ describe("PortForwardManager.forwardAuthCallback", () => {
   });
 
   it("increments to the first free local port when the preferred one is taken", async () => {
-    const manager = new PortForwardManager();
+    const manager = newManager();
     h.listenResults.set(3456, false);
     const forward = await manager.forwardAuthCallback("prod", authUrl());
     expect(h.spawn.mock.calls[0][1]).toContain("127.0.0.1:3457:127.0.0.1:3456");
@@ -346,7 +539,7 @@ describe("PortForwardManager.forwardAuthCallback", () => {
   });
 
   it("avoids colliding with a live preview tunnel on the same local port", async () => {
-    const manager = new PortForwardManager();
+    const manager = newManager();
     await manager.forwardAuthCallback("prod", authUrl(5173));
     // same (host, remote port) key, but a different map — the preview tunnel
     // must still not reuse the auth tunnel's local port 5173
@@ -356,7 +549,7 @@ describe("PortForwardManager.forwardAuthCallback", () => {
   });
 
   it("rejects auth URLs without callback_url, with non-http protocol, or unparseable", async () => {
-    const manager = new PortForwardManager();
+    const manager = newManager();
     await expect(
       manager.forwardAuthCallback("prod", "https://sso.example.test/login"),
     ).rejects.toThrow("缺少 callback_url");
@@ -374,7 +567,7 @@ describe("PortForwardManager.forwardAuthCallback", () => {
   });
 
   it("close() tears the tunnel down and a later login starts a fresh one", async () => {
-    const manager = new PortForwardManager();
+    const manager = newManager();
     const forward = await manager.forwardAuthCallback("prod", authUrl());
     const child = lastChild();
     forward.close();
@@ -385,7 +578,7 @@ describe("PortForwardManager.forwardAuthCallback", () => {
   });
 
   it("fails the tunnel when the ssh process dies on its own before the login settles", async () => {
-    const manager = new PortForwardManager();
+    const manager = newManager();
     const forward = await manager.forwardAuthCallback("prod", authUrl());
     lastChild().emit("exit", 255, null);
     // entry is gone — a retry re-spawns
@@ -396,7 +589,7 @@ describe("PortForwardManager.forwardAuthCallback", () => {
   });
 
   it("dispose kills the callback tunnel", async () => {
-    const manager = new PortForwardManager();
+    const manager = newManager();
     await manager.forwardAuthCallback("prod", authUrl(3456));
     const child = lastChild();
     manager.dispose();
@@ -404,7 +597,7 @@ describe("PortForwardManager.forwardAuthCallback", () => {
   });
 
   it("rejects with an actionable error when ssh fails to spawn", async () => {
-    const manager = new PortForwardManager();
+    const manager = newManager();
     h.connectResults.set(3456, false);
     const p = manager.forwardAuthCallback("prod", authUrl());
     await vi.waitFor(() => expect(h.spawn).toHaveBeenCalledTimes(1));
@@ -464,7 +657,7 @@ describe("PortForwardManager.forwardMcpCallback", () => {
   });
 
   it("tunnels the remote 127.0.0.1 port into the SAME local port", async () => {
-    const manager = new PortForwardManager();
+    const manager = newManager();
     const result = await manager.forwardMcpCallback("prod", mcpAuthUrl());
 
     // The local port must equal the remote one: redirect_uri (registered with DCR)
@@ -494,7 +687,7 @@ describe("PortForwardManager.forwardMcpCallback", () => {
   });
 
   it("refuses a taken local port instead of trying the next one", async () => {
-    const manager = new PortForwardManager();
+    const manager = newManager();
     h.listenResults.set(41234, false);
 
     await expect(
@@ -505,7 +698,7 @@ describe("PortForwardManager.forwardMcpCallback", () => {
   });
 
   it("rejects URLs whose redirect_uri is not a loopback callback", async () => {
-    const manager = new PortForwardManager();
+    const manager = newManager();
     await expect(
       manager.forwardMcpCallback("prod", "https://as.example.com/authorize"),
     ).rejects.toThrow("没有可转发的本机回调地址");
@@ -514,7 +707,7 @@ describe("PortForwardManager.forwardMcpCallback", () => {
   });
 
   it("reuses one tunnel per (host, port) across repeated authorizations", async () => {
-    const manager = new PortForwardManager();
+    const manager = newManager();
     await manager.forwardMcpCallback("prod", mcpAuthUrl());
     await manager.forwardMcpCallback("prod", mcpAuthUrl());
     expect(h.spawn).toHaveBeenCalledTimes(1);
@@ -522,7 +715,7 @@ describe("PortForwardManager.forwardMcpCallback", () => {
   });
 
   it("two authorizations racing share one tunnel and both keep the URL", async () => {
-    const manager = new PortForwardManager();
+    const manager = newManager();
     // 连点两下「去授权」：第二份必须等第一份的隧道（不能另起一条 ssh）。
     const [first, second] = await Promise.all([
       manager.forwardMcpCallback("prod", mcpAuthUrl()),
@@ -536,7 +729,7 @@ describe("PortForwardManager.forwardMcpCallback", () => {
   });
 
   it("a failed forward rejects the concurrent waiter too", async () => {
-    const manager = new PortForwardManager();
+    const manager = newManager();
     h.listenResults.set(41234, false);
     const [first, second] = await Promise.allSettled([
       manager.forwardMcpCallback("prod", mcpAuthUrl()),
@@ -551,7 +744,7 @@ describe("PortForwardManager.forwardMcpCallback", () => {
   it("closes an idle tunnel and rebuilds it on the next authorization", async () => {
     vi.useFakeTimers();
     try {
-      const manager = new PortForwardManager();
+      const manager = newManager();
       await manager.forwardMcpCallback("prod", mcpAuthUrl());
       const child = lastChild();
       await vi.advanceTimersByTimeAsync(MCP_AUTH_TUNNEL_IDLE_MS);
@@ -566,7 +759,7 @@ describe("PortForwardManager.forwardMcpCallback", () => {
   });
 
   it("dispose kills the MCP tunnel too", async () => {
-    const manager = new PortForwardManager();
+    const manager = newManager();
     await manager.forwardMcpCallback("prod", mcpAuthUrl());
     const child = lastChild();
     manager.dispose();
