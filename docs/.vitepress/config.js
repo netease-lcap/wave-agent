@@ -52,7 +52,8 @@ export default {
   // /wave-agent/」的分裂。
   base: process.env.DOCS_BASE || "/wave-agent/",
   title: "CodeWave IDE",
-  description: "AI 辅助编程工具链 — SDK、CLI、VS Code 扩展与 JetBrains 插件",
+  description:
+    "AI 辅助编程工具链 — 桌面端、VS Code / JetBrains 插件、Web 端（远程控制）、CLI、SDK",
   // rollup 给虚拟模块生成的 chunk 名带 `@` 前缀（vite 本地搜索索引即
   // `@localSearchIndexroot.<hash>.js`）。运维平台的文档包上传接口按
   // `[A-Za-z0-9._\-/]` 校验包内路径，`@` 判成非法会让整包 400 拒收。
@@ -410,6 +411,10 @@ export default {
               text: "2.11 工作流（WorkFlow）",
               link: "/desktop#_2-11-工作流-workflow",
             },
+            {
+              text: "2.12 远程控制（手机接管）",
+              link: "/desktop#_2-12-远程控制-手机接管",
+            },
           ],
         },
         {
@@ -493,6 +498,7 @@ export default {
             { text: "3.1 插件管理", link: "/cli#plugin-commands" },
             { text: "3.2 更新", link: "/cli#update-command" },
             { text: "3.3 Daemon 客户端命令", link: "/cli#daemon-commands" },
+            { text: "3.4 远程控制", link: "/cli#remote-control-command" },
           ],
         },
         {

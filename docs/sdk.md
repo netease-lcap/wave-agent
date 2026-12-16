@@ -124,7 +124,7 @@ await Agent.create({ continueLastSession: true, workdir });
 // 运行时切换
 await agent.restoreSession("another-session-id");
 
-// 不进 Agent 也能查：listSessions / loadSessionFromJsonl / getSessionFilePath / deleteSession
+// 不进 Agent 也能查：listSessions / loadSessionFromJsonl / deleteSession
 ```
 
 保留期与清理策略见[功能规格说明：会话保留](/specs/core/session-retention)。
@@ -135,12 +135,13 @@ await agent.restoreSession("another-session-id");
 
 ## 3. 公开入口 {#entrypoints}
 
-| 入口                       | 给谁用                         | 内容                                                     |
-| -------------------------- | ------------------------------ | -------------------------------------------------------- |
-| `wave-agent-sdk`           | 进程内嵌 agent（CLI 这类）     | 完整能力：`Agent`、工具、会话、记忆、插件                |
-| `wave-agent-sdk/host`      | 通过 JSON-RPC 驱动子进程的宿主 | `StdioAgent`、`NotificationRouter`、共享字面量与协议类型 |
-| `wave-agent-sdk/types`     | 纯 UI / 仅需类型               | 消息与协议类型（类型擦除，零运行时）                     |
-| `wave-agent-sdk/constants` | 纯 UI / 仅需常量               | 工具名等共享字面量                                       |
+| 入口                       | 给谁用                         | 内容                                                        |
+| -------------------------- | ------------------------------ | ----------------------------------------------------------- |
+| `wave-agent-sdk`           | 进程内嵌 agent（CLI 这类）     | 完整能力：`Agent`、工具、会话、记忆、插件                   |
+| `wave-agent-sdk/host`      | 通过 JSON-RPC 驱动子进程的宿主 | `StdioAgent`、`NotificationRouter`、共享字面量与协议类型    |
+| `wave-agent-sdk/types`     | 纯 UI / 仅需类型               | 消息与协议类型（类型擦除，零运行时）                        |
+| `wave-agent-sdk/constants` | 纯 UI / 仅需常量               | 工具名等共享字面量                                          |
+| `wave-agent-sdk/mods`      | 插件 mod 作者                  | mod 的书写面：`Box` / `Text` / `Button` 等组件与 props 类型 |
 
 宿主请只从 `/host` 取——桶入口会把整套运行时（工具、供应商 SDK、可选原生包）连进宿主进程，代价是启动体积与求值期崩溃风险。
 
