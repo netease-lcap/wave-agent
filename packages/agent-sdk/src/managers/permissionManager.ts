@@ -22,6 +22,7 @@ import {
   USER_INTERACTION_REQUIRED_TOOLS,
 } from "../types/permissions.js";
 import type { Logger } from "../types/index.js";
+import { waitOnHostAnswer } from "../repl/permissionWait.js";
 import { entrypointOf } from "../telemetry/entrypoint.js";
 import { logOTelEvent } from "../telemetry/events.js";
 import { beginUserWait, endUserWait } from "../telemetry/activity.js";
@@ -1132,12 +1133,17 @@ export class PermissionManager {
     try {
       // Write 覆盖已有文件时补上原文，让卡片能显示真实差异（新建文件不带）。
       const promptContext = await this.withWriteOldContent(context);
-      const answered = await canUseToolCallback(
-        // 一行插件给的提示走 `warning` 这条现成的通道（宿主把它画在卡片上）；
-        // 不动调用方那份 context。
-        cardReason === undefined
-          ? promptContext
-          : { ...promptContext, warning: cardReason },
+      // 等用户作答期间，外层若是一次 REPL 嵌套调用，会把该调用的看门狗与
+      // 询问模式墙钟冻住（Claude Code 的 `holdWhileHostIsAsked`——等人的时间
+      // 不算脚本预算）；不是嵌套调用时这是空操作。
+      const answered = await waitOnHostAnswer(() =>
+        canUseToolCallback(
+          // 一行插件给的提示走 `warning` 这条现成的通道（宿主把它画在卡片上）；
+          // 不动调用方那份 context。
+          cardReason === undefined
+            ? promptContext
+            : { ...promptContext, warning: cardReason },
+        ),
       );
       if (answered.behavior !== "allow") {
         logger?.debug("Custom callback returned decision", {

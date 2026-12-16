@@ -23,6 +23,7 @@ import {
   type RunReplOptions,
   type ReplRunResult,
 } from "../../src/repl/replRuntime.js";
+import { waitOnHostAnswer } from "../../src/repl/permissionWait.js";
 import { setReplStepBudget } from "../../src/repl/replSandbox.js";
 import type { ToolContext, ToolResult } from "../../src/tools/types.js";
 import { buildPersistedOutputMessage } from "../../src/utils/toolResultStorage.js";
@@ -1561,7 +1562,7 @@ describe("termination reasons are distinguishable", () => {
     expect(result.error).not.toContain("wall clock");
   });
 
-  it("stops an ask-mode script at 600000 ms, counting the wait", async () => {
+  it("stops an ask-mode script at 600000 ms when no prompt is open", async () => {
     vi.useFakeTimers();
     const h = harness(() => blocked());
 
@@ -1577,8 +1578,9 @@ describe("termination reasons are distinguishable", () => {
       settled = true;
     });
 
-    // One millisecond short of the ceiling the script is still being waited on —
-    // the time spent on the approval prompt is part of the budget, not free.
+    // One millisecond short of the ceiling the script is still being waited on.
+    // With no permission prompt open the clock runs from the start; a prompt
+    // freezes it (covered below).
     await vi.advanceTimersByTimeAsync(REPL_ASK_MODE_TOTAL_MS - 1);
     await settleFake();
     expect(settled).toBe(false);
@@ -1590,6 +1592,148 @@ describe("termination reasons are distinguishable", () => {
     expect(result.error).toContain("600000 ms");
     expect(result.error).toContain("permission prompts");
     expect(result.error).toContain("variables and functions are kept");
+  });
+
+  it("does not count time spent on an approval prompt against the watchdog", async () => {
+    vi.useFakeTimers();
+    let answer: (() => void) | undefined;
+    let releaseTool: ((result: ToolResult) => void) | undefined;
+    const h = harness((name) => {
+      if (name !== "Grep") return ok("echo");
+      return waitOnHostAnswer(
+        () =>
+          new Promise<void>((resolve) => {
+            answer = resolve;
+          }),
+      ).then(
+        () =>
+          new Promise<ToolResult>((resolve) => {
+            releaseTool = resolve;
+          }),
+      );
+    });
+
+    let settled = false;
+    const run = runRepl(
+      h,
+      `try { await Grep({ pattern: "x" }); } catch (e) { self.log(e.message); } return "after";`,
+      {
+        pool: [...POOL, { name: "Grep", description: "Search file contents" }],
+        permissionMode: "default",
+      },
+    );
+    void run.then(() => {
+      settled = true;
+    });
+
+    // Let the call reach the prompt, then spend far more than its 20000 ms budget
+    // waiting for an answer that has not come yet.
+    await settleFake();
+    await vi.advanceTimersByTimeAsync(500000);
+    await settleFake();
+    expect(settled).toBe(false);
+
+    answer?.();
+    await settleFake();
+    expect(releaseTool).toBeDefined();
+    // 19999 ms of *executing* time is still inside the budget...
+    await vi.advanceTimersByTimeAsync(19999);
+    await settleFake();
+    expect(settled).toBe(false);
+
+    // ...and the next millisecond is not.
+    await vi.advanceTimersByTimeAsync(1);
+    const result = await run;
+    expect(result.ok).toBe(true);
+    expect(result.value).toBe("after");
+    expect(result.logs[0]).toContain("Grep did not return within 20000 ms");
+  });
+
+  it("does not count time spent on an approval prompt against the ask-mode ceiling", async () => {
+    vi.useFakeTimers();
+    let answer: (() => void) | undefined;
+    const h = harness(() =>
+      waitOnHostAnswer(
+        () =>
+          new Promise<void>((resolve) => {
+            answer = resolve;
+          }),
+      ).then(() => blocked()),
+    );
+
+    let settled = false;
+    const run = runRepl(h, `await Slow({ timeout: 500000 }); return "done";`, {
+      permissionMode: "default",
+    });
+    void run.then(() => {
+      settled = true;
+    });
+
+    await settleFake();
+    // More than the whole 600000 ms ceiling spent waiting on the prompt.
+    await vi.advanceTimersByTimeAsync(REPL_ASK_MODE_TOTAL_MS);
+    await settleFake();
+    expect(settled).toBe(false);
+
+    answer?.();
+    await settleFake();
+    // The clock resumes with the full budget still left.
+    await vi.advanceTimersByTimeAsync(REPL_ASK_MODE_TOTAL_MS - 1);
+    await settleFake();
+    expect(settled).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(1);
+    const result = await run;
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain("600000 ms");
+    expect(result.error).toContain(
+      "not counting the time spent waiting on permission prompts",
+    );
+    expect(result.error).toContain("variables and functions are kept");
+  });
+
+  it("does not freeze the ask-mode clock for a prompt asked after its call finished", async () => {
+    // Only the timers the runtime arms are faked: the late prompt is triggered
+    // from a real macrotask, which carries the AsyncLocalStorage context of the
+    // tool call that scheduled it (a background subagent or slow hook shape).
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    let markFired: (() => void) | undefined;
+    const fired = new Promise<void>((resolve) => {
+      markFired = resolve;
+    });
+    const h = harness((name) => {
+      if (name !== "Slow") return ok("echo");
+      setImmediate(() => {
+        // A prompt opened by a descendant of a call that already settled: its
+        // hold must not freeze the parent script.
+        void waitOnHostAnswer(() => new Promise<void>(() => {}));
+        markFired?.();
+      });
+      return ok("slow");
+    });
+
+    let settled = false;
+    const run = runRepl(
+      h,
+      `await Slow({}); await new Promise((resolve) => setTimeout(resolve, 1000000)); return "done";`,
+      { permissionMode: "default" },
+    );
+    void run.then(() => {
+      settled = true;
+    });
+
+    await fired;
+
+    // The revoked handle left the 600000 ms ceiling running.
+    await vi.advanceTimersByTimeAsync(REPL_ASK_MODE_TOTAL_MS);
+    await settleFake();
+    expect(settled).toBe(true);
+    const result = await run;
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain("600000 ms");
+    expect(result.error).toContain(
+      "not counting the time spent waiting on permission prompts",
+    );
   });
 });
 
@@ -1953,6 +2097,31 @@ describe("the async lane", () => {
     expect(events[0].evalId).toBe(receipt.evalId);
     expect(events[0].result.ok).toBe(false);
     expect(events[0].result.error).toContain("aborted");
+  });
+
+  it("propagates a script stop to the signal of a nested call in flight", async () => {
+    const h = harness(() => blocked());
+
+    const receipt = await runRepl(h, `await Slow({}); return "never";`, {
+      detach: true,
+      permissionMode: "bypassPermissions",
+    });
+    await settle();
+    expect(h.contexts).toHaveLength(1);
+    expect(h.contexts[0]?.abortSignal?.aborted).toBe(false);
+
+    const [script] = listRunningReplScripts();
+    script.abort();
+    // The script's own controller is merged into the call's signal, so stopping
+    // the script cancels what the nested call is doing right now (a pending Edit
+    // then refuses the late "allow" instead of writing).
+    expect(h.contexts[0]?.abortSignal?.aborted).toBe(true);
+
+    await settle();
+    const events = drainReplEvents();
+    expect(events).toHaveLength(1);
+    expect(events[0].evalId).toBe(receipt.evalId);
+    expect(events[0].result.ok).toBe(false);
   });
 
   it("stops reporting to the caller's row once the receipt is sent", async () => {

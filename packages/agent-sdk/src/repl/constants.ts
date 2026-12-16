@@ -116,10 +116,11 @@ export const REPL_SEARCH_MAX_RESULTS_LIMIT = 25;
 
 /**
  * Total budget for one script in ask permission mode, in milliseconds, counted
- * from start and *including* the time a human spends on an approval prompt.
- * Without it a dialog nobody answers keeps the context attached forever.
+ * from start and *not counting* the time a human spends on an approval prompt
+ * (the countdown is frozen while a prompt is open, Claude Code 2.1.331+).
  *
- * Provenance: Claude Code's 600000 ms ask-mode total.
+ * Provenance: Claude Code's 600000 ms ask-mode total (`not counting the time
+ * spent waiting on permission prompts`; 2.1.325's `counting` is obsolete).
  */
 export const REPL_ASK_MODE_TOTAL_MS = 600_000;
 
