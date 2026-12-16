@@ -285,13 +285,17 @@ export function buildSshTunnelArgs(
 }
 
 /**
- * Spawn args for a plain TCP forward — `ssh -N -L <localEnd>:<remoteEnd>`.
+ * Spawn args for one or more plain TCP forwards — `ssh -N -L <localEnd>:<remoteEnd>`
+ * per entry, all riding the same ssh process.
  *
- * Same tunnel shape as `buildSshTunnelArgs`, but the remote end is an address
- * (`127.0.0.1:<port>`) instead of a daemon unix socket, and the local end is
- * always `127.0.0.1:<port>`. `host` is a connection entry id, so the target is
- * resolved through `sshTargetArgs` — handing the id straight to ssh got away
- * with it only while hosts had no entries.
+ * Same tunnel shape as `buildSshTunnelArgs`, but the remote ends are addresses
+ * (`127.0.0.1:<port>` / `[::1]:<port>`) instead of a daemon unix socket, and the
+ * local ends are always `127.0.0.1:<port>`. `host` is a connection entry id, so
+ * the target is resolved through `sshTargetArgs` — handing the id straight to
+ * ssh got away with it only while hosts had no entries. Preview tunnels pass two
+ * entries (one per remote loopback family): the remote `localhost` is not
+ * usable because sshd resolves it to whichever family it picks and never falls
+ * back (see portForward.ts).
  *
  * `exitOnForwardFailure` makes ssh exit when it cannot bind the local end,
  * instead of idling with the failed forward quietly dropped: the caller then
@@ -307,8 +311,7 @@ export function buildSshTunnelArgs(
  */
 export function buildSshPortForwardArgs(
   host: string,
-  localEnd: string,
-  remoteEnd: string,
+  forwards: ReadonlyArray<{ localEnd: string; remoteEnd: string }>,
   options: {
     exitOnForwardFailure?: boolean;
     /**
@@ -331,8 +334,7 @@ export function buildSshPortForwardArgs(
     "ServerAliveCountMax=4",
     ...(options.verbose ? ["-v"] : []),
     "-N",
-    "-L",
-    `${localEnd}:${remoteEnd}`,
+    ...forwards.flatMap((f) => ["-L", `${f.localEnd}:${f.remoteEnd}`]),
     ...sshTargetArgs(host),
   ];
 }
