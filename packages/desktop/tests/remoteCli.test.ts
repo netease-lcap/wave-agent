@@ -30,6 +30,7 @@ vi.mock("fs", () => ({
 import {
   resolveRemoteWaveBinary,
   readRemoteFile,
+  readRemoteFileBytes,
   getRemoteHomeDir,
   REMOTE_FILE_MAX_LINES,
   REMOTE_FILE_MAX_BYTES,
@@ -927,5 +928,84 @@ describe("readRemoteFile", () => {
     // When `file` is missing entirely, common image extensions still count.
     expect(cmd).toContain("png) mime=image/png");
     expect(cmd).toContain("svg) mime=image/svg+xml");
+  });
+});
+
+// spec: desktop-preview.md「本地 HTML 文件预览」scene 3 — remote preview assets
+// are fetched byte-exact (css/js/png/fonts, beyond the file panel's 2 MB text
+// truncation and image-only binary handling) and never cached, so a reload
+// re-reads the remote file.
+describe("readRemoteFileBytes", () => {
+  const base64 = (s: string) => Buffer.from(s, "utf8").toString("base64");
+
+  it("returns the exact bytes behind the V1 marker", async () => {
+    const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2, 255]);
+    stubExec([
+      LOGIN_SHELL,
+      { stdout: `WAVE_REMOTE_BYTES_V1\n${bytes.toString("base64")}\n` },
+    ]);
+
+    const result = await readRemoteFileBytes("prod", "/home/user/a.png", 1024);
+    expect(result).toEqual({ status: "ok", bytes });
+  });
+
+  it("strips OSC markers and login banners before locating the marker", async () => {
+    stubExec([
+      LOGIN_SHELL,
+      {
+        stdout: `${OSC1337_PREFIX}Welcome\nWAVE_REMOTE_BYTES_V1\n${base64("body{}")}\n`,
+      },
+    ]);
+
+    const result = await readRemoteFileBytes("prod", "/s/a.css", 1024);
+    expect(result).toEqual({ status: "ok", bytes: Buffer.from("body{}") });
+  });
+
+  it("maps exit codes 3/4/5 to missing/unreadable/tooLarge", async () => {
+    for (const [code, status] of [
+      [3, "missing"],
+      [4, "unreadable"],
+      [5, "tooLarge"],
+    ] as const) {
+      resetRemoteShellCache();
+      const err = new Error("nope") as Error & { code?: number };
+      err.code = code;
+      stubExec([LOGIN_SHELL, { error: err }]);
+      await expect(
+        readRemoteFileBytes("prod", "/x/a.png", 1024),
+      ).resolves.toEqual({ status });
+    }
+  });
+
+  it("surfaces ssh transport failures and unrecognized responses as errors", async () => {
+    stubExec([
+      LOGIN_SHELL,
+      { error: CONNECT_FAIL, stderr: CONNECT_FAIL.message },
+    ]);
+    await expect(readRemoteFileBytes("prod", "/x/a.png", 1024)).rejects.toThrow(
+      "读取远端文件失败：ssh: connect to host failed",
+    );
+
+    stubExec([LOGIN_SHELL, { stdout: "ls: cannot access\n" }]);
+    await expect(readRemoteFileBytes("prod", "/x/a.png", 1024)).rejects.toThrow(
+      "远端返回了无法识别的响应",
+    );
+  });
+
+  it("caps the remote file size before base64 and budgets the ssh buffer", async () => {
+    stubExec([
+      LOGIN_SHELL,
+      { stdout: `WAVE_REMOTE_BYTES_V1\n${base64("ok")}\n` },
+    ]);
+    await readRemoteFileBytes("prod", "/home/user/big.png", 12345);
+    const call = h.execFile.mock.calls.at(-1)!;
+    const args = call[1] as string[];
+    const cmd = args[args.length - 1] as string;
+    expect(cmd).toContain('wc -c < "$p"');
+    expect(cmd).toContain('if [ "$size" -gt 12345 ]');
+    expect(cmd).toContain("WAVE_REMOTE_BYTES_V1");
+    expect(call[2]).toMatchObject({
+      maxBuffer: Math.ceil((12345 * 4) / 3) + 256 * 1024,
+    });
   });
 });

@@ -928,6 +928,62 @@ export async function readRemoteFile(
   }
 }
 
+/** How long one preview-asset pull over ssh may take (8 MB on a slow link). */
+const REMOTE_PREVIEW_BYTES_TIMEOUT_MS = 60_000;
+
+/** Outcome of a remote bytes fetch for the desktop preview server. */
+export type RemoteFileBytesResult =
+  | { status: "ok"; bytes: Buffer }
+  | { status: "missing" | "unreadable" | "tooLarge" };
+
+/**
+ * Read a remote file's exact bytes for the desktop preview server (spec:
+ * desktop-preview.md「本地 HTML 文件预览」scene 3 — remote directory-level
+ * re-hosting). Unlike readRemoteFile (file panel: text capped to 2 MB / 2000
+ * lines, images only), preview assets are arbitrary binaries — css / js /
+ * images / fonts / video — so the whole file is base64'd in one ssh round-trip
+ * up to the caller's cap. Nothing is cached: every request re-reads the remote
+ * file, which is what lets the preview's refresh button show the latest bytes.
+ */
+export async function readRemoteFileBytes(
+  host: string,
+  remotePath: string,
+  maxBytes: number,
+): Promise<RemoteFileBytesResult> {
+  const command =
+    `p=${shellQuote(remotePath)}; ` +
+    `case "$p" in '~') p="$HOME";; '~/'*) p="$HOME` +
+    "${p#'~'}" +
+    `";; esac; ` +
+    `test -f "$p" || { echo '文件不存在' >&2; exit 3; }; ` +
+    `test -r "$p" || { echo '文件不可读' >&2; exit 4; }; ` +
+    `size=$(wc -c < "$p" | tr -d ' '); ` +
+    `if [ "$size" -gt ${maxBytes} ]; then echo '文件过大' >&2; exit 5; fi; ` +
+    `printf 'WAVE_REMOTE_BYTES_V1\\n'; base64 "$p" | tr -d '\\n'`;
+  try {
+    const { stdout } = await execOnHost(host, command, {
+      timeout: REMOTE_PREVIEW_BYTES_TIMEOUT_MS,
+      // base64 inflates the payload by 4/3 — leave headroom for the marker and
+      // any login-shell banner ahead of it.
+      maxBuffer: Math.ceil((maxBytes * 4) / 3) + 256 * 1024,
+    });
+    const all = stripAnsiEscapes(stdout).split("\n");
+    const start = all.indexOf("WAVE_REMOTE_BYTES_V1");
+    if (start < 0) throw new Error("远端返回了无法识别的响应");
+    const payload = all
+      .slice(start + 1)
+      .join("")
+      .replace(/\s+/g, "");
+    return { status: "ok", bytes: Buffer.from(payload, "base64") };
+  } catch (error) {
+    const e = error as { code?: number };
+    if (e.code === 3) return { status: "missing" };
+    if (e.code === 4) return { status: "unreadable" };
+    if (e.code === 5) return { status: "tooLarge" };
+    throw new Error(`读取远端文件失败：${describeError(error)}`);
+  }
+}
+
 // ── Remote daemon (后台模式) ─────────────────────────────────────
 //
 // 远端 daemon = `nohup <托管运行时> <shim> --daemon <socket>` 常驻进程（nohup+

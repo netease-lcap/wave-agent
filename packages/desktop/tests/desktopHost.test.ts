@@ -782,12 +782,21 @@ const htmlPreviewMock = vi.hoisted(() => ({
     async (_paneId: string, rootDir: string, servePath: string) =>
       `http://127.0.0.1:45000/${path.basename(servePath)}`,
   ),
+  acquireRemote: vi.fn(
+    async (
+      _paneId: string,
+      _host: string,
+      _rootDir: string,
+      servePath: string,
+    ) => `http://127.0.0.1:45000/${path.posix.basename(servePath)}`,
+  ),
   release: vi.fn(),
   dispose: vi.fn(),
 }));
 vi.mock("../src/main/htmlPreviewServer", () => {
   class MockHtmlPreviewServer {
     acquire = htmlPreviewMock.acquire;
+    acquireRemote = htmlPreviewMock.acquireRemote;
     release = htmlPreviewMock.release;
     dispose = htmlPreviewMock.dispose;
   }
@@ -1275,6 +1284,7 @@ beforeEach(() => {
   h.pendingPermissionRequests = [];
   h.artifactResponses.clear();
   htmlPreviewMock.acquire.mockClear();
+  htmlPreviewMock.acquireRemote.mockClear();
   htmlPreviewMock.release.mockClear();
   htmlPreviewMock.dispose.mockClear();
   // sshHosts 的连接库是模块级注册表：上一个用例装进去的条目不能漏到下一条
@@ -16719,9 +16729,9 @@ describe("file panel", () => {
 // spec: docs/specs/desktop/desktop-preview.md「本地 HTML 文件预览」— the host
 // re-hosts a .html file on the (mocked) loopback server and replies with its
 // URL keyed by requestId; errors reply with `error` so the webview falls back
-// to the file panel (scenario 4). Remote sessions are content-level: bytes
-// land in a userData cache dir keyed by host + parent-dir hash, which becomes
-// the serve root (scenario 3).
+// to the file panel (scenario 4). Remote sessions get the same
+// directory-level re-hosting: the remote parent dir is the serve root and the
+// loopback server pulls each requested file over ssh on demand (scenario 3).
 describe("html preview (desktopPreviewFile)", () => {
   it("local file: serves the file's own directory and replies with the URL", async () => {
     const { host, sent } = await readyHost();
@@ -16789,7 +16799,7 @@ describe("html preview (desktopPreviewFile)", () => {
     });
   });
 
-  it("remote file: reads via ssh, caches under host+dir-hash, serves the cache dir", async () => {
+  it("remote file: validates via ssh, then serves the remote directory (no local cache)", async () => {
     seedSshConfig("Host prod\n  HostName 10.0.0.1\n");
     const { host, sent } = createHost();
     await host.handleWebviewMessage({
@@ -16813,37 +16823,28 @@ describe("html preview (desktopPreviewFile)", () => {
       "prod",
       "/remote/site/report.html",
     );
-    // The bytes landed in the userData cache (content-level re-hosting);
-    // the dir segment is the sha1 of the remote parent directory.
-    const dirHash = createHash("sha1")
-      .update("/remote/site")
-      .digest("hex")
-      .slice(0, 10);
-    // userData lives on the local disk, so the cache path is built with the
-    // platform separator (the host does the same via path.join).
-    const cacheDir = path.join(
-      "/tmp/wave-desktop-test-userData",
-      "html-preview-cache",
-      "prod",
-      dirHash,
-    );
-    expect(h.files.get(path.join(cacheDir, "report.html"))).toBe(
-      "<html>remote</html>",
-    );
-    // The release key stays the clicked path, not the cache path.
-    expect(htmlPreviewMock.acquire).toHaveBeenCalledWith(
+    // Directory-level re-hosting: the serve root is the remote parent dir and
+    // the loopback server pulls the html + its relative resources over ssh on
+    // demand — nothing is cached under userData (refresh re-reads the latest
+    // remote bytes).
+    expect(htmlPreviewMock.acquire).not.toHaveBeenCalled();
+    expect(htmlPreviewMock.acquireRemote).toHaveBeenCalledWith(
       "pane-1",
-      cacheDir,
-      path.join(cacheDir, "report.html"),
+      "prod",
+      "/remote/site",
+      "/remote/site/report.html",
       "/remote/site/report.html",
     );
+    expect(
+      [...h.files.keys()].filter((p) => p.includes("html-preview-cache")),
+    ).toEqual([]);
     expect(sent("desktopPreviewFileResult").at(-1)).toMatchObject({
       requestId: "req-3",
       url: "http://127.0.0.1:45000/report.html",
     });
   });
 
-  it("remote same-basename files in different dirs use distinct cache dirs", async () => {
+  it("remote same-basename files in different dirs use distinct serve roots", async () => {
     seedSshConfig("Host prod\n  HostName 10.0.0.1\n");
     const { host } = createHost();
     await host.handleWebviewMessage({
@@ -16868,8 +16869,8 @@ describe("html preview (desktopPreviewFile)", () => {
       requestId: "r2",
     });
 
-    const roots = htmlPreviewMock.acquire.mock.calls.map((c) => c[1]);
-    expect(roots[0]).not.toBe(roots[1]);
+    const roots = htmlPreviewMock.acquireRemote.mock.calls.map((c) => c[2]);
+    expect(roots).toEqual(["/remote/a", "/remote/b"]);
   });
 
   it("remote binary or oversized files reply with an error", async () => {

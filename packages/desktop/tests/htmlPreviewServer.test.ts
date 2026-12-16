@@ -387,3 +387,160 @@ describe("HtmlPreviewServer", () => {
     expect(() => server.release("pane-1", "/nope.html")).not.toThrow();
   });
 });
+
+// spec: desktop-preview.md「本地 HTML 文件预览」scene 3 — remote sessions get
+// the same directory-level re-hosting as local ones: the remote html's parent
+// dir is the serve root and every request (the html + its relative
+// css/js/img) is pulled from the remote host on demand. Nothing is cached, so
+// a reload (the refresh button) observes the latest remote bytes.
+describe("HtmlPreviewServer remote roots", () => {
+  const REMOTE_ROOT = "/remote/site";
+
+  function fetcherFor(files: Map<string, Buffer>) {
+    return vi.fn(
+      async (_host: string, remotePath: string, maxBytes: number) => {
+        const data = files.get(remotePath);
+        if (data === undefined) return { status: "missing" as const };
+        if (data.byteLength > maxBytes) return { status: "tooLarge" as const };
+        return { status: "ok" as const, bytes: data };
+      },
+    );
+  }
+
+  async function acquireReport(
+    server: HtmlPreviewServer,
+    host = "prod",
+    file = "report.html",
+    paneId = "pane-1",
+  ): Promise<string> {
+    const path = `${REMOTE_ROOT}/${file}`;
+    return server.acquireRemote(paneId, host, REMOTE_ROOT, path, path);
+  }
+
+  it("serves the html and its relative resources through the fetcher", async () => {
+    const files = new Map<string, Buffer>([
+      ["/remote/site/report.html", Buffer.from("<html>remote</html>")],
+      ["/remote/site/style.css", Buffer.from("body{}")],
+      ["/remote/site/img/logo.png", Buffer.from([1, 2, 3])],
+    ]);
+    const fetch = fetcherFor(files);
+    const server = new HtmlPreviewServer(fetch);
+
+    const url = await acquireReport(server);
+    expect(url).toBe("http://127.0.0.1:45000/report.html");
+    expect(hf.servers[0].listen).toHaveBeenCalledWith(
+      0,
+      "127.0.0.1",
+      expect.any(Function),
+    );
+
+    const html = await serve(0, "GET", "/report.html");
+    expect(html.statusCode).toBe(200);
+    expect(html.setHeader).toHaveBeenCalledWith(
+      "Content-Type",
+      "text/html; charset=utf-8",
+    );
+    expect(html.end).toHaveBeenCalledWith(Buffer.from("<html>remote</html>"));
+
+    const css = await serve(0, "GET", "/style.css");
+    expect(css.statusCode).toBe(200);
+    expect(css.setHeader).toHaveBeenCalledWith(
+      "Content-Type",
+      "text/css; charset=utf-8",
+    );
+
+    const img = await serve(0, "GET", "/img/logo.png");
+    expect(img.statusCode).toBe(200);
+    expect(img.setHeader).toHaveBeenCalledWith("Content-Type", "image/png");
+    expect(img.end).toHaveBeenCalledWith(Buffer.from([1, 2, 3]));
+
+    expect(fetch).toHaveBeenCalledWith(
+      "prod",
+      "/remote/site/img/logo.png",
+      8 * 1024 * 1024,
+    );
+  });
+
+  it("re-reads on every request so a reload sees the latest remote bytes (refresh)", async () => {
+    const files = new Map<string, Buffer>([
+      ["/remote/site/report.html", Buffer.from("v1")],
+    ]);
+    const server = new HtmlPreviewServer(fetcherFor(files));
+    await acquireReport(server);
+
+    expect((await serve(0, "GET", "/report.html")).end).toHaveBeenCalledWith(
+      Buffer.from("v1"),
+    );
+
+    files.set("/remote/site/report.html", Buffer.from("v2"));
+    expect((await serve(0, "GET", "/report.html")).end).toHaveBeenCalledWith(
+      Buffer.from("v2"),
+    );
+  });
+
+  it("rejects directory traversal without touching the remote host", async () => {
+    const fetch = fetcherFor(new Map());
+    const server = new HtmlPreviewServer(fetch);
+    await acquireReport(server);
+
+    const escapes = [
+      "/../secret.txt",
+      "/..%2Fsecret.txt",
+      "/img/../../etc/hosts",
+    ];
+    for (const url of escapes) {
+      const res = await serve(0, "GET", url);
+      expect(res.statusCode).toBe(404);
+      expect(res.end).toHaveBeenCalledWith();
+    }
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("maps missing/unreadable to 404 and oversized to 413", async () => {
+    const fetch = vi.fn(async (_host: string, remotePath: string) => {
+      if (remotePath.endsWith("missing.css")) {
+        return { status: "missing" as const };
+      }
+      if (remotePath.endsWith("secret.css")) {
+        return { status: "unreadable" as const };
+      }
+      return { status: "tooLarge" as const };
+    });
+    const server = new HtmlPreviewServer(fetch);
+    await acquireReport(server);
+
+    expect((await serve(0, "GET", "/missing.css")).statusCode).toBe(404);
+    expect((await serve(0, "GET", "/secret.css")).statusCode).toBe(404);
+    expect((await serve(0, "GET", "/big.css")).statusCode).toBe(413);
+  });
+
+  it("shares one server per (host, dir) and closes it with the last reference", async () => {
+    const server = new HtmlPreviewServer(fetcherFor(new Map()));
+    await acquireReport(server);
+    await server.acquireRemote(
+      "pane-2",
+      "prod",
+      REMOTE_ROOT,
+      "/remote/site/other.html",
+      "/remote/site/other.html",
+    );
+    await acquireReport(server, "staging", "report.html", "pane-3");
+
+    // Same host + dir → one server; a different host is a different root.
+    expect(hf.servers).toHaveLength(2);
+
+    server.release("pane-1", "/remote/site/report.html");
+    expect(hf.servers[0].close).not.toHaveBeenCalled();
+    server.release("pane-2", "/remote/site/other.html");
+    expect(hf.servers[0].close).toHaveBeenCalledTimes(1);
+    expect(hf.servers[1].close).not.toHaveBeenCalled();
+  });
+
+  it("acquireRemote without a fetcher fails loudly instead of opening a broken server", async () => {
+    const server = new HtmlPreviewServer();
+    await expect(acquireReport(server)).rejects.toThrow(
+      "预览服务未配置远端取数器",
+    );
+    expect(hf.servers).toHaveLength(0);
+  });
+});

@@ -120,6 +120,7 @@ import {
 import {
   RemoteHostUnreachableError,
   readRemoteFile,
+  readRemoteFileBytes,
   ensureRemoteDaemon,
   connectRemoteDaemon,
   ensureRemoteCliUpToDate,
@@ -979,7 +980,7 @@ export class DesktopHost {
 
   /** Loopback static server re-hosting local .html files for the preview pane
    *  (spec: desktop-preview.md「本地 HTML 文件预览」); dies with its last tab. */
-  private htmlPreviewServer = new HtmlPreviewServer();
+  private htmlPreviewServer = new HtmlPreviewServer(readRemoteFileBytes);
 
   /** One-shot SSO callback tunnels per host — closed when that host's login settles. */
   private pendingAuthTunnels = new Map<string, AuthCallbackForward>();
@@ -12053,12 +12054,13 @@ export class DesktopHost {
 
   /**
    * Re-host a .html file on the loopback preview server and reply with its
-   * URL (spec: desktop-preview.md「本地 HTML 文件预览」). Local sessions serve
-   * the file's real directory (relative css/js/img references resolve);
-   * remote sessions are content-level only — the fetched bytes land in a
-   * userData cache dir which becomes the serve root, so missing siblings
-   * degrade inside the page (scenario 3). Errors reply with `error` and the
-   * webview falls back to the file panel (scenario 4).
+   * URL (spec: desktop-preview.md「本地 HTML 文件预览」). Both local and remote
+   * sessions serve the file's own directory as the root, so relative css/js/img
+   * references resolve (scenario 1/3): local sessions read that directory off
+   * disk, remote sessions pull each requested file over the session's host on
+   * demand (no local cache — the page's refresh reloads the latest remote
+   * bytes). Errors reply with `error` and the webview falls back to the file
+   * panel (scenario 4).
    */
   private async handlePreviewFile(
     paneId: string,
@@ -12075,54 +12077,36 @@ export class DesktopHost {
     if (!filePath || !requestId) return;
     const host = this.hostForPane(paneId);
     try {
-      let rootDir: string;
-      let servePath: string;
+      let url: string;
       if (host === LOCAL_HOST) {
         const stat = await fs.promises.stat(filePath).catch(() => null);
         if (!stat || !stat.isFile()) throw new Error(`文件不存在：${filePath}`);
-        rootDir = path.dirname(filePath);
-        servePath = filePath;
+        url = await this.htmlPreviewServer.acquire(
+          paneId,
+          path.dirname(filePath),
+          filePath,
+          filePath,
+        );
       } else {
-        // Content-level: fetch the bytes once, cache them locally, serve that.
-        // The cache path is namespaced by the remote parent directory's hash —
-        // same-basename files in different remote dirs must not overwrite each
-        // other while both are being previewed.
+        // Validate the clicked file through the file panel's own reader
+        // (missing / non-text / oversized → error reply → file-panel
+        // fallback), then serve the remote directory: the html itself and
+        // every relative resource come from the remote host on demand.
         const result = await readRemoteFile(host, filePath);
         if (result.type === "binary" || result.type === "image") {
           throw new Error("该文件不是可预览的 HTML 文本");
         }
-        const content = Buffer.from(
-          result.contentBase64 ?? "",
-          "base64",
-        ).toString("utf8");
         if (result.truncated) {
           throw new Error("文件过大，无法预览");
         }
-        const dirHash = createHash("sha1")
-          .update(path.dirname(filePath))
-          .digest("hex")
-          .slice(0, 10);
-        const cacheDir = path.join(
-          app.getPath("userData"),
-          "html-preview-cache",
-          host.replace(/[^A-Za-z0-9._-]+/g, "_"),
-          dirHash,
+        url = await this.htmlPreviewServer.acquireRemote(
+          paneId,
+          host,
+          path.posix.dirname(filePath),
+          filePath,
+          filePath,
         );
-        const fileName = path.basename(filePath) || "index.html";
-        await fs.promises.mkdir(cacheDir, { recursive: true });
-        servePath = path.join(cacheDir, fileName);
-        await fs.promises.writeFile(servePath, content, "utf8");
-        rootDir = cacheDir;
       }
-      // requestPath (the clicked path) is the release key, not the local
-      // servePath — a remote fetch re-homes the bytes, but release comes back
-      // with the path the webview tab remembers.
-      const url = await this.htmlPreviewServer.acquire(
-        paneId,
-        rootDir,
-        servePath,
-        filePath,
-      );
       reply({ url });
     } catch (error) {
       reply({
