@@ -148,7 +148,7 @@ export const workflowTool: ToolPlugin = {
           name: {
             type: "string",
             description:
-              "Invocation name of an existing workflow script — a bare name from the script library, or '<plugin>:<name>' for one a plugin ships. Prefer this over rewriting a script that already exists. Pass exactly one of 'script', 'scriptPath' or 'name'.",
+              "Invocation name of an existing workflow script — a bare name from the script library or built-in workflows, or '<plugin>:<name>' for one a plugin ships. Prefer this over rewriting a script that already exists. Pass exactly one of 'script', 'scriptPath' or 'name'.",
           },
           args: {
             description:
@@ -238,6 +238,16 @@ export const workflowTool: ToolPlugin = {
     } else if (name) {
       const named = workflowManager.resolveNamedWorkflow(name);
       if (!named) {
+        const unavailableReason =
+          workflowManager.unavailableNamedWorkflowReason?.(name);
+        if (unavailableReason) {
+          return {
+            success: false,
+            content: "",
+            error: `Workflow "${name}" is unavailable: ${unavailableReason}`,
+            shortResult: "Workflow unavailable",
+          };
+        }
         const available = workflowManager
           .listNamedWorkflows()
           .map((workflow) => workflow.name)
@@ -249,18 +259,29 @@ export const workflowTool: ToolPlugin = {
             `Workflow "${name}" not found. ` +
             (available.length > 0
               ? `Available: ${available.join(", ")}.`
-              : "No saved or plugin workflows are available."),
+              : "No workflows are available."),
           shortResult: "Workflow not found",
         };
       }
-      try {
-        const fs = await import("fs/promises");
-        scriptText = await fs.readFile(named.path, "utf-8");
-      } catch (error) {
+      if (typeof named.script === "string") {
+        scriptText = named.script;
+      } else if (named.path) {
+        try {
+          const fs = await import("fs/promises");
+          scriptText = await fs.readFile(named.path, "utf-8");
+        } catch (error) {
+          return {
+            success: false,
+            content: "",
+            error: `Failed to read workflow "${name}" at ${named.path}: ${error instanceof Error ? error.message : String(error)}`,
+            shortResult: "Workflow script read failed",
+          };
+        }
+      } else {
         return {
           success: false,
           content: "",
-          error: `Failed to read workflow "${name}" at ${named.path}: ${error instanceof Error ? error.message : String(error)}`,
+          error: `Workflow "${name}" has no script source`,
           shortResult: "Workflow script read failed",
         };
       }

@@ -343,10 +343,21 @@ export class WorkflowManager {
   /**
    * Resolve a `Workflow({name})` invocation to its script: `<plugin>:<name>`
    * against the plugins loaded in this session, a bare name against the script
-   * library (`project` then `user`). `undefined` means "no such name".
+   * library (`project` then `user`) with a built-in fallback. `undefined` means
+   * "no such name" or "built-in blocked by an unmet prerequisite" — consult
+   * `unavailableNamedWorkflowReason` to tell them apart.
    */
   resolveNamedWorkflow(name: string): NamedWorkflow | undefined {
     return this.workflowRegistry?.resolve(name);
+  }
+
+  /**
+   * Why a built-in workflow of that name is unavailable (unmet prerequisite),
+   * or `undefined` when the name is not a blocked built-in. Library scripts
+   * with the same name are unaffected and still resolve.
+   */
+  unavailableNamedWorkflowReason(name: string): string | undefined {
+    return this.workflowRegistry?.unavailableReason(name);
   }
 
   /** Every resolvable script name, for listings and "did you mean" text. */

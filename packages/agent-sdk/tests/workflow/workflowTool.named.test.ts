@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import * as fsPromises from "fs/promises";
 import { workflowTool } from "../../src/tools/workflowTool.js";
+import { DEEP_RESEARCH_WORKFLOW_SCRIPT } from "../../src/builtin/workflows/deep-research.js";
 import type { ToolContext } from "../../src/tools/types.js";
 
 vi.mock("fs/promises", () => ({
@@ -32,6 +33,7 @@ function createManager(
       path: "/project/.wave/workflows/code-review.js",
       meta: { name: "saved", description: "A saved workflow" },
     }),
+    unavailableNamedWorkflowReason: vi.fn().mockReturnValue(undefined),
     listNamedWorkflows: vi
       .fn()
       .mockReturnValue([
@@ -58,6 +60,32 @@ describe("workflowTool named entry point", () => {
     });
   });
 
+  it("runs a built-in workflow from its inline script without reading disk", async () => {
+    vi.mocked(fsPromises.readFile).mockClear();
+    const manager = createManager({
+      resolveNamedWorkflow: vi.fn().mockReturnValue({
+        name: "deep-research",
+        description: "Deep research harness",
+        source: "built-in",
+        script: DEEP_RESEARCH_WORKFLOW_SCRIPT,
+        meta: { name: "deep-research", description: "Deep research harness" },
+      }),
+    });
+
+    const result = await workflowTool.execute(
+      { name: "deep-research", args: "question" },
+      createContext(manager),
+    );
+
+    expect(result.success).toBe(true);
+    expect(fsPromises.readFile).not.toHaveBeenCalled();
+    expect(manager.createRun).toHaveBeenCalledWith(
+      DEEP_RESEARCH_WORKFLOW_SCRIPT,
+      "question",
+      { resumeFromRunId: undefined },
+    );
+  });
+
   it("reports the missing name together with the available ones", async () => {
     const manager = createManager({
       resolveNamedWorkflow: vi.fn().mockReturnValue(undefined),
@@ -75,6 +103,35 @@ describe("workflowTool named entry point", () => {
     expect(result.success).toBe(false);
     expect(result.error).toContain('Workflow "my-plugin:scan-nope" not found');
     expect(result.error).toContain("code-review, my-plugin:scan");
+  });
+
+  it("reports why a built-in workflow is unavailable instead of not found", async () => {
+    const manager = createManager({
+      resolveNamedWorkflow: vi.fn().mockReturnValue(undefined),
+      unavailableNamedWorkflowReason: vi
+        .fn()
+        .mockReturnValue(
+          "WebSearch is off in this workspace (set enableWebSearch: true to enable it).",
+        ),
+      listNamedWorkflows: vi
+        .fn()
+        .mockReturnValue([
+          { name: "code-review", description: "", source: "project" },
+        ]),
+    });
+
+    const result = await workflowTool.execute(
+      { name: "deep-research" },
+      createContext(manager),
+    );
+
+    expect(result.success).toBe(false);
+    expect(result.error).toBe(
+      'Workflow "deep-research" is unavailable: WebSearch is off in this workspace (set enableWebSearch: true to enable it).',
+    );
+    expect(result.error).not.toContain("not found");
+    expect(result.error).not.toContain("Available:");
+    expect(result.shortResult).toBe("Workflow unavailable");
   });
 
   it("rejects two script sources instead of silently preferring one", async () => {
