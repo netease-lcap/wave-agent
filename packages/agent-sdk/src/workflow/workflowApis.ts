@@ -6,7 +6,7 @@ import * as fs from "fs";
 import * as path from "path";
 import { ConcurrencyLimiter } from "./concurrencyLimiter.js";
 import type { TurnBudgetLedger } from "../managers/turnBudgetLedger.js";
-import { ProgressReporter } from "./progressReporter.js";
+import { ProgressReporter, type AgentStartHandle } from "./progressReporter.js";
 import { Journal } from "./journal.js";
 import type { BudgetInfo, AgentMeta, WorkflowAgentState } from "./types.js";
 import { WORKFLOW_AGENT_PREVIEW_CHARS } from "../constants/workflowLimits.js";
@@ -394,6 +394,12 @@ export function createWorkflowApis(ctx: WorkflowApiContext): WorkflowApis {
     }
 
     const index = agentCounter++;
+    // Bound when agent() is CALLED, not when it later finishes: a concurrent
+    // agent can outlive a phase() switch, and an explicit opts.phase names the
+    // group for THIS agent only (it does not switch the current phase for
+    // subsequent agents — see the workflow authoring reference).
+    const agentPhase =
+      opts?.phase ?? ctx.progressReporter.getCurrentPhaseTitle();
     // Built here, before any report: the manager UPSERTS the agent entry by
     // index, so every report has to carry the fields the UI shows — a terminal
     // report that omitted the preview made a completed agent lose the Prompt
@@ -420,7 +426,7 @@ export function createWorkflowApis(ctx: WorkflowApiContext): WorkflowApis {
       // `agents_done` (which counts the cached result) and with the run's own
       // progress view, or a fully cached resume reports "0 agents, 2 done".
       // Their tokens are NOT re-added — that spend was the previous run's.
-      ctx.progressReporter.agentStarted();
+      ctx.progressReporter.agentStarted(agentPhase);
       countAgentResult(cached);
       // A cached agent does not run again, so its tool count can only come from
       // the journal — otherwise a resumed run would report 0 tool uses for work
@@ -432,7 +438,7 @@ export function createWorkflowApis(ctx: WorkflowApiContext): WorkflowApis {
         index,
         label: opts?.label,
         agentType: opts?.agentType || "general-purpose",
-        phase: opts?.phase ?? ctx.progressReporter.getCurrentPhaseTitle(),
+        phase: agentPhase,
         model: opts?.model,
         status: "completed",
         endTime: Date.now(),
@@ -459,6 +465,12 @@ export function createWorkflowApis(ctx: WorkflowApiContext): WorkflowApis {
     // Hoisted out of the try so the failure path can still close this agent's
     // activity log when the error came from anything after instance creation.
     let agentInstance: SubagentInstance | undefined;
+    // The slot agentStarted() handed out for this agent: completion/failure
+    // bookkeeping and the agent_started/agent_completed/agent_failed events
+    // are filed under the phase bound at call time, even if the script has
+    // switched phases by the time the agent finishes. Undefined only when this
+    // call failed before agentStarted() ran (e.g. no subagent type available).
+    let agentStart: AgentStartHandle | undefined;
     const agentStartTime = Date.now();
 
     try {
@@ -477,11 +489,7 @@ export function createWorkflowApis(ctx: WorkflowApiContext): WorkflowApis {
         }
       }
 
-      // Set phase if specified
-      if (opts?.phase) {
-        ctx.progressReporter.setPhase(opts.phase);
-      }
-      ctx.progressReporter.agentStarted();
+      agentStart = ctx.progressReporter.agentStarted(agentPhase);
 
       // Create subagent instance
       const instance = await ctx.subagentManager.createInstance(configuration, {
@@ -504,7 +512,7 @@ export function createWorkflowApis(ctx: WorkflowApiContext): WorkflowApis {
         index,
         label: opts?.label,
         agentType: subagentType,
-        phase: opts?.phase ?? ctx.progressReporter.getCurrentPhaseTitle(),
+        phase: agentPhase,
         model: opts?.model,
         status: "running",
         startTime: agentStartTime,
@@ -575,7 +583,7 @@ export function createWorkflowApis(ctx: WorkflowApiContext): WorkflowApis {
         );
       }, 0);
       stats.toolUses += toolUses;
-      ctx.progressReporter.agentCompleted(tokens);
+      ctx.progressReporter.agentCompleted(tokens, agentStart);
 
       // Append to journal
       ctx.journal.append({
@@ -621,7 +629,7 @@ export function createWorkflowApis(ctx: WorkflowApiContext): WorkflowApis {
         index,
         label: opts?.label,
         agentType: subagentType,
-        phase: opts?.phase ?? ctx.progressReporter.getCurrentPhaseTitle(),
+        phase: agentPhase,
         model: opts?.model,
         status: "completed",
         startTime: agentStartTime,
@@ -646,7 +654,7 @@ export function createWorkflowApis(ctx: WorkflowApiContext): WorkflowApis {
       });
 
       // Emit progress event for agent failure
-      ctx.progressReporter.agentFailed(index);
+      ctx.progressReporter.agentFailed(index, agentStart);
 
       closeAgentLog(
         index,
@@ -657,7 +665,7 @@ export function createWorkflowApis(ctx: WorkflowApiContext): WorkflowApis {
         index,
         label: opts?.label,
         agentType: opts?.agentType || "general-purpose",
-        phase: opts?.phase ?? ctx.progressReporter.getCurrentPhaseTitle(),
+        phase: agentPhase,
         model: opts?.model,
         status: skip ? "skipped" : "failed",
         startTime: agentStartTime,

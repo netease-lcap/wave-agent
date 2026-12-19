@@ -122,4 +122,70 @@ describe("ProgressReporter", () => {
       vi.useRealTimers();
     }
   });
+
+  it("times each phase from its own entry, accumulating across re-entry", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-10-20T00:00:00Z"));
+      const reporter = new ProgressReporter({
+        ...testMeta,
+        phases: [{ title: "Research" }, { title: "Summarize" }],
+      });
+
+      vi.setSystemTime(new Date("2026-10-20T00:00:05Z"));
+      reporter.setPhase("Summarize");
+      expect(reporter.getPhaseStates()[0].elapsed).toBe(5000);
+
+      vi.setSystemTime(new Date("2026-10-20T00:00:08Z"));
+      reporter.setPhase("Research");
+
+      vi.setSystemTime(new Date("2026-10-20T00:00:12Z"));
+      reporter.finalize();
+
+      const phases = reporter.getPhaseStates();
+      // Research: 5s first visit + 4s second visit; Summarize: 3s.
+      expect(phases[0].elapsed).toBe(9000);
+      expect(phases[1].elapsed).toBe(3000);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps counting a phase's elapsed time after an agent completes in it", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-10-20T00:00:00Z"));
+      const reporter = new ProgressReporter(testMeta);
+      reporter.setPhase("Research");
+      reporter.agentStarted();
+
+      vi.setSystemTime(new Date("2026-10-20T00:00:03Z"));
+      reporter.agentCompleted(100);
+
+      vi.setSystemTime(new Date("2026-10-20T00:00:07Z"));
+      reporter.finalize();
+
+      expect(reporter.getPhaseStates()[0].elapsed).toBe(7000);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("finalize is idempotent and freezes the phase it settled", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-10-20T00:00:00Z"));
+      const reporter = new ProgressReporter(testMeta);
+      reporter.setPhase("Research");
+
+      vi.setSystemTime(new Date("2026-10-20T00:00:09Z"));
+      reporter.finalize();
+      vi.setSystemTime(new Date("2026-10-20T00:00:20Z"));
+      reporter.finalize();
+
+      expect(reporter.getPhaseStates()[0].elapsed).toBe(9000);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
