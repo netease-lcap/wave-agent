@@ -4,10 +4,18 @@ import { join } from "node:path";
 import type { PluginWorkflow } from "../types/plugins.js";
 import type { WorkflowMeta } from "./types.js";
 import { parseScript } from "./scriptRuntime.js";
+import {
+  BUILTIN_WORKFLOWS,
+  type BuiltinWorkflowRequirement,
+} from "../builtin/workflows/index.js";
+import {
+  isWebSearchAvailable,
+  isWebSearchEnabledBySettings,
+} from "../services/webSearchAvailability.js";
 import { logger } from "../utils/globalLogger.js";
 
 /** Where a named workflow script came from. */
-export type WorkflowSource = "plugin" | "project" | "user";
+export type WorkflowSource = "built-in" | "plugin" | "project" | "user";
 
 /** Scope of the on-disk script library. */
 export type WorkflowLibraryScope = "project" | "user";
@@ -18,14 +26,16 @@ export const WORKFLOW_LIBRARY_DIR_NAME = "workflows";
 /** File extension accepted for library and plugin scripts (same as Claude Code). */
 export const WORKFLOW_SCRIPT_EXTENSION = ".js";
 
-/** A script reachable by name — either from a plugin or from the on-disk library. */
+/** A script reachable by name — a built-in, a plugin, or the on-disk library. */
 export interface NamedWorkflow {
-  /** Invocation name: `<plugin>:<name>` for plugins, the bare name for the library. */
+  /** Invocation name: `<plugin>:<name>` for plugins, the bare name otherwise. */
   name: string;
   description: string;
   source: WorkflowSource;
-  /** Absolute path of the script file. */
-  path: string;
+  /** Absolute path of the script file; absent for `source: "built-in"`. */
+  path?: string;
+  /** Inline script source; present only for `source: "built-in"`. */
+  script?: string;
   meta?: WorkflowMeta;
   /** Owning plugin, present only when `source` is `"plugin"`. */
   pluginName?: string;
@@ -69,6 +79,8 @@ export function parseWorkflowName(name: string): {
  * points. Plugins are the first source; the on-disk library (`project` then
  * `user`) is resolved lazily by checking the filesystem, so a script saved in
  * this session is usable immediately without any directory scan or watcher.
+ * Built-in workflows are the last bare-name fallback, so a project/user script
+ * with the same name wins and an unreadable override falls back to the built-in.
  *
  * Runs are not scoped by this registry — only script *sources* are, so
  * `resumeFromRunId` stays same-session only.
@@ -124,17 +136,8 @@ export class WorkflowRegistry {
     );
   }
 
-  /**
-   * Resolve an invocation name to its script. `<plugin>:<name>` → plugin
-   * registry; a bare name → `project` library, then `user` library.
-   */
-  resolve(name: string): NamedWorkflow | undefined {
-    const { pluginName, bareName } = parseWorkflowName(name);
-    if (pluginName !== undefined) {
-      return this.pluginWorkflows.get(`${pluginName}:${bareName}`);
-    }
-
-    const scriptName = sanitizeWorkflowName(bareName);
+  /** Resolve a bare name through the on-disk library, project then user. */
+  private findLibraryWorkflow(scriptName: string): NamedWorkflow | undefined {
     for (const scope of ["project", "user"] as const) {
       const path = this.libraryPath(scriptName, scope);
       if (!existsSync(path)) {
@@ -155,22 +158,76 @@ export class WorkflowRegistry {
     return undefined;
   }
 
-  /** Every resolvable name: plugin entries plus both library scopes. */
+  /**
+   * Resolve an invocation name to its script. `<plugin>:<name>` → plugin
+   * registry; a bare name → `project` library, then `user` library, then a
+   * built-in workflow whose declared prerequisites the session meets.
+   */
+  resolve(name: string): NamedWorkflow | undefined {
+    const { pluginName, bareName } = parseWorkflowName(name);
+    if (pluginName !== undefined) {
+      return this.pluginWorkflows.get(`${pluginName}:${bareName}`);
+    }
+
+    const scriptName = sanitizeWorkflowName(bareName);
+    const library = this.findLibraryWorkflow(scriptName);
+    if (library) {
+      return library;
+    }
+
+    const builtin = listBuiltinWorkflows().find(
+      (entry) => entry.workflow.name === scriptName,
+    );
+    if (!builtin || builtinUnavailableReason(builtin, this.workdir)) {
+      return undefined;
+    }
+    return builtin.workflow;
+  }
+
+  /**
+   * Why a bare name that would otherwise resolve to a built-in is unavailable.
+   *
+   * Only built-ins are gated by prerequisites: a project/user script with the
+   * same name shadows the built-in and resolves normally, and a name that does
+   * not exist returns undefined so callers can tell "not found" apart from
+   * "blocked".
+   */
+  unavailableReason(name: string): string | undefined {
+    const { pluginName, bareName } = parseWorkflowName(name);
+    if (pluginName !== undefined) {
+      return undefined;
+    }
+
+    const scriptName = sanitizeWorkflowName(bareName);
+    if (this.findLibraryWorkflow(scriptName)) {
+      return undefined;
+    }
+
+    const builtin = listBuiltinWorkflows().find(
+      (entry) => entry.workflow.name === scriptName,
+    );
+    if (!builtin) {
+      return undefined;
+    }
+    return builtinUnavailableReason(builtin, this.workdir);
+  }
+
+  /** Every resolvable name: plugin entries, both library scopes, and built-ins. */
   list(): NamedWorkflow[] {
-    const entries = new Map<string, NamedWorkflow>(this.pluginWorkflows);
+    const sourced = new Map<string, NamedWorkflow>(this.pluginWorkflows);
 
     for (const scope of ["project", "user"] as const) {
       for (const file of listLibraryFiles(this.libraryDir(scope))) {
         const name = file.slice(0, -WORKFLOW_SCRIPT_EXTENSION.length);
         // Project wins over user for the same bare name.
-        if (entries.has(name)) {
+        if (sourced.has(name)) {
           continue;
         }
         const parsed = readLibraryScript(join(this.libraryDir(scope), file));
         if (!parsed) {
           continue;
         }
-        entries.set(name, {
+        sourced.set(name, {
           name,
           description: parsed.meta.description,
           source: scope,
@@ -178,6 +235,23 @@ export class WorkflowRegistry {
           meta: parsed.meta,
         });
       }
+    }
+
+    // Built-ins are listed last in precedence: a plugin or library entry with
+    // the same name shadows the built-in instead of colliding with it.
+    const entries = new Map<string, NamedWorkflow>();
+    for (const builtin of listBuiltinWorkflows()) {
+      const { workflow } = builtin;
+      if (sourced.has(workflow.name)) {
+        continue;
+      }
+      if (builtinUnavailableReason(builtin, this.workdir)) {
+        continue;
+      }
+      entries.set(workflow.name, workflow);
+    }
+    for (const [name, entry] of sourced) {
+      entries.set(name, entry);
     }
 
     return [...entries.values()];
@@ -189,6 +263,108 @@ export class WorkflowRegistry {
       .map((entry) => entry.name)
       .sort();
   }
+}
+
+interface CachedBuiltinWorkflow {
+  workflow: NamedWorkflow;
+  requires?: readonly BuiltinWorkflowRequirement[];
+}
+
+let builtinCache: CachedBuiltinWorkflow[] | undefined;
+
+type RequirementVerdict =
+  | { available: true }
+  | { available: false; reason: string };
+
+/**
+ * Evaluate one declarative prerequisite against the live session state. This
+ * deliberately runs per resolve/list call instead of inside the parse cache:
+ * `enableWebSearch` can change through settings or remote push, and a server
+ * 404 is remembered at runtime, so both are dynamic facts.
+ */
+function checkBuiltinRequirement(
+  requirement: BuiltinWorkflowRequirement,
+  workdir: string,
+): RequirementVerdict {
+  switch (requirement) {
+    case "web-search":
+      if (!isWebSearchEnabledBySettings(workdir)) {
+        return {
+          available: false,
+          reason:
+            "WebSearch is off in this workspace (set enableWebSearch: true to enable it).",
+        };
+      }
+      if (!isWebSearchAvailable()) {
+        return {
+          available: false,
+          reason: "WebSearch is not available on this server.",
+        };
+      }
+      return { available: true };
+    default: {
+      const unknown: never = requirement;
+      throw new Error(
+        `Unknown built-in workflow requirement: ${String(unknown)}`,
+      );
+    }
+  }
+}
+
+/** First unmet prerequisite's explanation, or undefined when all are met. */
+function builtinUnavailableReason(
+  builtin: CachedBuiltinWorkflow,
+  workdir: string,
+): string | undefined {
+  for (const requirement of builtin.requires ?? []) {
+    const verdict = checkBuiltinRequirement(requirement, workdir);
+    if (!verdict.available) {
+      return verdict.reason;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Parse the bundled workflow scripts once per process. The script ships as a
+ * TypeScript string in the SDK, so no filesystem materialization is needed to
+ * resolve or run it. This caches only static script/meta/requires data —
+ * prerequisite availability is evaluated per call at merge time.
+ */
+function listBuiltinWorkflows(): CachedBuiltinWorkflow[] {
+  if (builtinCache) {
+    return builtinCache;
+  }
+  const entries = new Map<string, CachedBuiltinWorkflow>();
+  for (const [rawName, descriptor] of Object.entries(BUILTIN_WORKFLOWS)) {
+    const name = sanitizeWorkflowName(rawName);
+    try {
+      const { meta } = parseScript(descriptor.script);
+      if (name !== rawName) {
+        logger?.warn(
+          `Built-in workflow key "${rawName}" is not canonical; registered as "${name}"`,
+        );
+      }
+      entries.set(name, {
+        workflow: {
+          name,
+          description: meta.description,
+          source: "built-in",
+          script: descriptor.script,
+          meta,
+        },
+        requires: descriptor.requires,
+      });
+    } catch (error) {
+      logger?.warn(
+        `Skipping built-in workflow ${rawName}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
+  }
+  builtinCache = [...entries.values()];
+  return builtinCache;
 }
 
 /** Read and parse one library script; an unusable file is skipped, not thrown. */

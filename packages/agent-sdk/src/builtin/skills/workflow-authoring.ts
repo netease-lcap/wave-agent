@@ -160,8 +160,8 @@ first (\`TaskStop\` with the run id) if it is still going.
 ## Reusing a script instead of rewriting one
 
 \`Workflow({ name })\` runs an existing script: a bare name from the script
-library (\`<workdir>/.wave/workflows\` or \`~/.wave/workflows\`), or
-\`<plugin>:<name>\` for a workflow a plugin ships. It is mutually exclusive with
+library (\`<workdir>/.wave/workflows\` or \`~/.wave/workflows\`) or a built-in
+workflow, or \`<plugin>:<name>\` for a workflow a plugin ships. It is mutually exclusive with
 \`script\` and \`scriptPath\` — pass exactly one of the three. Prefer this over
 rewriting a script that already exists; the error for an unknown name lists what
 is available.

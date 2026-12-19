@@ -78,7 +78,7 @@ order: 80
 4. **假设**脚本累计发起第 1001 个 `agent()`，**当**该调用发生时，**则**抛出 agent 数上限错误，文案提示"通常意味着未设预算的循环没有终止"。
 5. **假设**同一轮内主循环与多个工作流并发消耗，**当**脚本读取 `spent()` 时，**则**读到的是本轮共享的用量，而不是单个工作流自己的用量。
 6. **假设**脚本需要自查规模（自己限流，或如实说明砍掉了多少），**当**脚本调用 `getAgentCount()` 与 `getStats()` 时，**则**分别读到本运行已发起的 agent 数与本运行的计数明细（完成 / 失败 / 跳过 / 空结果 / 工具调用数）；两者与完成通知的 `<usage>` 同源。
-7. **假设**运行中的规模越过预警阈值，**当**越过时，**则**只在 `/workflows` 的运行行与详情里标出「运行过大」（给出当前规模、阈值与该界面既有的停止方式），**且不向模型上下文注入任何通知**——是否停止由人决定；每个运行最多标记一次，不重复刷屏。**2026-11-18 判据对齐 Claude Code 2.1.325**：判据是三条的并集——① **已调度的 agent 槽位数**超过阈值（`parallel()` / `pipeline()` 在入口就知道这次要跑多少个，所以不必等它们跑完才开始算；脚本用循环逐个 `agent()` 时没有槽位可报，该轴退化为已启动数）；② 累计 token 超过阈值；③ **投影 token** 超过阈值，即 `max(累计, round(每个已启动 agent 的均值 × 槽位数))`，还没有 agent 跑完时均值按 70k 估——这条的意义是「按现在的均价把已声明的槽位跑完会烧多少」，比「已经烧了多少」早得多。阈值为 25 个 agent / 1.5M tokens，可用环境变量 `WAVE_WORKFLOW_SIZE_WARNING_AGENTS` / `_TOKENS` 覆盖（只认正的有限数，0 与非数字被忽略）；`/workflows` 里显示的阈值是**生效值**而不是常量。**2026-10-16 口径变更**：原先此场景要求注入一条 `<task-notification>` 预警通知，文案还带「Stop it if this is not what the user asked for: TaskStop …」。理由是「模型看不到运行列表，需要被提醒」，实际后果是**每一次完整的多阶段调研都必然被打断**——完整一轮 ≈ 1 scope + 5 search + 15 fetch + 12 claims × 3 votes + 1 synth ≈ 58 个 agent，必然越过 25-agents 阈值，于是模型每次都会停下来向用户请示「要不要继续烧」，用户叫停后 Verify/Synthesize 两阶段根本没跑（2026-10-16 实测：6.3M tokens / 6 agents 触发，停在 Fetch 之后，24.3M 子代理 token 只换回 5 份未综合的中间结果；当时的驱动案例是内置 deep-research，它已随本次改动移出仓库——等 wave 有内建 web search 再上）。对齐 Claude Code：同阈值在 CC 中只作为工作流列表标记呈现（footer「Large workflow · /workflows to stop」+ 遥测），模型始终不知情，成本靠用户给的 token 目标与脚本自身上界控制，不靠"模型自觉停"。
+7. **假设**运行中的规模越过预警阈值，**当**越过时，**则**只在 `/workflows` 的运行行与详情里标出「运行过大」（给出当前规模、阈值与该界面既有的停止方式），**且不向模型上下文注入任何通知**——是否停止由人决定；每个运行最多标记一次，不重复刷屏。**2026-11-18 判据对齐 Claude Code 2.1.325**：判据是三条的并集——① **已调度的 agent 槽位数**超过阈值（`parallel()` / `pipeline()` 在入口就知道这次要跑多少个，所以不必等它们跑完才开始算；脚本用循环逐个 `agent()` 时没有槽位可报，该轴退化为已启动数）；② 累计 token 超过阈值；③ **投影 token** 超过阈值，即 `max(累计, round(每个已启动 agent 的均值 × 槽位数))`，还没有 agent 跑完时均值按 70k 估——这条的意义是「按现在的均价把已声明的槽位跑完会烧多少」，比「已经烧了多少」早得多。阈值为 25 个 agent / 1.5M tokens，可用环境变量 `WAVE_WORKFLOW_SIZE_WARNING_AGENTS` / `_TOKENS` 覆盖（只认正的有限数，0 与非数字被忽略）；`/workflows` 里显示的阈值是**生效值**而不是常量。**2026-10-16 口径变更**：原先此场景要求注入一条 `<task-notification>` 预警通知，文案还带「Stop it if this is not what the user asked for: TaskStop …」。理由是「模型看不到运行列表，需要被提醒」，实际后果是**每一次完整的多阶段调研都必然被打断**——完整一轮 ≈ 1 scope + 5 search + 15 fetch + 12 claims × 3 votes + 1 synth ≈ 58 个 agent，必然越过 25-agents 阈值，于是模型每次都会停下来向用户请示「要不要继续烧」，用户叫停后 Verify/Synthesize 两阶段根本没跑（2026-10-16 实测：6.3M tokens / 6 agents 触发，停在 Fetch 之后，24.3M 子代理 token 只换回 5 份未综合的中间结果；当时的驱动案例是内置 deep-research，它当时随改动移出仓库；wave 现有内建 WebSearch/WebFetch 后已作为内置工作流回归，见「内置 deep-research 工作流」）。对齐 Claude Code：同阈值在 CC 中只作为工作流列表标记呈现（footer「Large workflow · /workflows to stop」+ 遥测），模型始终不知情，成本靠用户给的 token 目标与脚本自身上界控制，不靠"模型自觉停"。
 8. **假设**工作流启动，**当**模型读启动回执时，**则**回执里给出本轮的约束信息——agent 数上限与 token 目标（用户未给目标时明说未设）——使模型在启动时就能向用户交代约束。
 
 ---
@@ -125,7 +125,7 @@ order: 80
 
 **验收场景**：
 
-1. **假设**要解析名字，**当**按名调用时，**则**按「项目级 `<workdir>/.wave/workflows/<name>.js` > 用户级 `~/.wave/workflows/<name>.js`」的顺序查找，同名时项目副本胜出；两处都没有时报 `Workflow "<name>" not found` 并列出当前可用的名字。库目录不做向上搜索（与技能的目录发现一致），也不读 `.claude/workflows`。
+1. **假设**要解析名字，**当**按名调用时，**则**按「项目级 `<workdir>/.wave/workflows/<name>.js` > 用户级 `~/.wave/workflows/<name>.js` > 内置工作流」的顺序查找，同名时项目副本胜出；三处都没有时报 `Workflow "<name>" not found` 并列出当前可用的名字（内置 `deep-research` 见「内置 deep-research 工作流」）。库目录不做向上搜索（与技能的目录发现一致），也不读 `.claude/workflows`。
 2. **假设**一个运行已结束，**当**用户在 CLI 的 `/workflows` 运行详情里按 `s`，**则**打开保存对话框：输入名字、用 `Tab` 在 `project` ⇄ `user` 之间切换 scope、确认覆盖；保存内容是该 run 目录里 `script.js` 的**原文**（逐字节复制，不重新序列化、不注入或改写 `meta`）。桌面端与插件端（VS Code / JetBrains）的 `/workflows` 详情本轮不提供保存动作，按名调用两端一致（见边界情况「保存入口本轮只在 CLI」）。
 3. **假设**用户输入的名字含空格或大写，**当**保存执行时，**则**文件名按 `toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "")` 规范化，为空时回退 `workflow`，写成 `<name>.js`；对话里回报的是规范化后的名字与落盘绝对路径。
 4. **假设**目标文件已存在且未确认覆盖，**当**保存执行时，**则**失败并原样给出 `Dynamic workflow "<name>" already exists at <path>. Use a different name or overwrite.`（对话框从这条消息反解路径展示）；确认覆盖后写入成功。
@@ -153,6 +153,26 @@ order: 80
 5. **假设**用户/项目脚本库里也有同名脚本，**当**按名调用时，**则**两者不冲突：插件来源必须写成 `<plugin>:<name>`，库来源写裸名字。
 6. **假设**技能的 `allowed-tools` 里写 `Workflow(my-plugin:scan)`，**当**模型以这个名字调用时，**则**规则命中并直接放行（括号规则支持非 Bash、非路径工具，且工具名/规则名允许 `:`）；同一处修复让 `Agent(<子代理>)` 这类带参规则也生效。括号里用**逗号分隔的多个名字**同样成立（`Agent(a, b, c)` 命中其中任意一个，未列出的名字不命中）——Claude Code 生态的插件就是这样一条规则授权整组子代理的，照搬过来必须能跑。
 7. **假设**名字不存在（插件已禁用、或插件里没这个文件），**当**调用时，**则**报 `Workflow "<plugin>:<name>" not found` 并列出可用名字，不退化成整工具失败。
+
+---
+
+### 用户故事：内置 deep-research 工作流（优先级：P2）
+
+作为用户，我希望按裸名字直接调用内置的 `deep-research` 工作流，以便不写脚本也能跑「Scope → Search → Fetch → Verify → Synthesize」的带引用调研。
+
+**为什么是这个优先级**：多阶段调研（拆角度、并行搜索、去重抓取、对抗验证、综合引用）每次让模型现写脚本既慢又易漂移；把它作为随 SDK 分发的内置工作流，用户点一次名就能跑，同时给内置工作流来源与覆盖语义立住契约。
+
+**独立测试**：在满足 WebSearch 前置条件且没有同名库脚本的会话里调用 `Workflow({ name: "deep-research", args: "<question>" })`，验证解析到内置来源并进入五个阶段；再关闭 `enableWebSearch`（或让服务端 404 记忆生效）验证解析不到且返回不可用原因；再在项目/用户脚本库放同名脚本，验证库副本覆盖内置、库脚本损坏时回退内置。
+
+**前提**：会话已启用 WebSearch（`enableWebSearch: true`）且当前服务端支持 WebSearch。判断口径为每次解析时动态检查 `isWebSearchEnabledBySettings(workdir) && isWebSearchAvailable()`——显式开关关闭，或当前服务端已被记为 404 不支持，任一不满足即不可用。WebSearch 不可用时内置 `deep-research` 按不可用处理：按名解析不到、不出现在可用名字列表，`Workflow({ name: "deep-research" })` 返回明确原因，而不是照常启动后返回空来源；project/user 脚本库中的同名脚本不受此限制。
+
+**验收场景**：
+
+1. **假设**会话满足 WebSearch 前置条件且没有同名库脚本或插件工作流，**当**调用 `Workflow({ name: "deep-research", args: "<question>" })`，**则**按名解析到内置来源（`source: "built-in"`）的脚本，脚本随 SDK 分发、不要求磁盘上存在该文件；可用名字列表包含 `deep-research`，被同名库脚本遮蔽时不重复列出。
+2. **假设**项目级或用户级脚本库存在同名 `deep-research`，**当**按名调用时，**则**库副本优先于内置（项目 > 用户 > 内置）；库文件 `meta` 非法或不可读时回退到内置脚本（内置本身可用时）；插件工作流仍只经 `<plugin>:<name>` 调用，不遮蔽内置裸名。
+3. **假设**内置脚本被执行，**当**运行时，**则**依次进入 Scope / Search / Fetch / Verify / Synthesize 五个阶段：先用结构化输出拆出 3-6 个搜索角度，再并行搜索、按归一化 URL 去重（高相关来源全部抓取，中/低相关最多占用 15 个抓取槽位）、对按重要度与来源质量排序后的前 25 条可证伪声明各做 3 票对抗验证（≥2 票反驳即淘汰，票数不足标记未验证并与基础设施失败区分；超出 25 条的声明不验证且不进入综合）、最后合并成带引用报告；无 `args` 时返回明确错误且不启动任何子代理。
+4. **假设**网页内容进入进度标签或子代理提示词（主机名、标题、声明、引用、来源 URL），**当**渲染标签与提示词时，**则**保留脚本内的安全防御：URL 归一化只用于去重（主机小写并忽略 `www.`/userinfo、保留端口、路径与查询大小写、剔除跟踪参数与尾部斜杠）、标签剔除控制/双向/零宽及引号族字符并对不确定主机加引号与截断、网页文本折叠换行并包裹不可信证据说明。
+5. **假设** WebSearch 不可用（显式开关关闭，或服务端 404 记忆导致 `isWebSearchAvailable()` 为 false），**当**解析内置 `deep-research` 时，**则** `WorkflowRegistry.resolve()` 返回 `undefined`、`WorkflowRegistry.list()` 不包含该内置条目，且 `Workflow({ name: "deep-research" })` 返回 `Workflow "deep-research" is unavailable: <原因>`（开关关闭：`WebSearch is off in this workspace (set enableWebSearch: true to enable it).`；服务端不支持：`WebSearch is not available on this server.`），与名字不存在的 `Workflow "<name>" not found` 明确区分；前置条件按每次解析动态求值，不进入内置脚本解析缓存；project/user 脚本库中的同名 `deep-research` 仍照常解析执行。
 
 ---
 
@@ -317,5 +337,6 @@ order: 80
 - **脚本的最终返回值随完成通知交给模型**：脚本 `return` 的对象写进 `run-state.json` 的 `result` 字段，同时随完成通知以 `<result>` 块发给模型——Claude Code 的 Workflow 调用把返回值当工具结果返回，wave 是"启动即返回"的后台形态，于是用完成通知补上这一步；超过 8000 字符时截断并给出状态文件路径，避免一次研究把上下文灌满。**给界面的运行快照每条最多带一档摘要**（`/workflows` 与 `/tasks` 读到的 `result` 超过 8000 字符才换成截断文本 + 状态文件路径，没超的原样交出，见「工作流管理入口（四个图形宿主与 CLI 都复用后台任务面）」场景 7）：四个界面都不渲染这个字段，而它是快照体积的全部——全文的出口是磁盘上的 `run-state.json` 与那条完成通知。
 - **三个脚本入口互斥、汇入同一个解析步**：`script`（内联）/ `scriptPath`（绝对路径）/ `name`（按名）最多给一个，多给即报错，不做静默择一；`name` 里带 `:` 视为插件来源、不带即库来源。解析出脚本文本后的校验、运行目录落盘、执行与上报对三个入口完全一致——不因为脚本来自库里或插件里就多一条特权路径。
 - **库只改变脚本来源，不改变运行的会话级隔离**：「脚本与运行目录按工作目录 + 会话隔离」这一条仍然成立——库让下一个会话能拿到同一段脚本，但拿不到上一个会话的运行；`resumeFromRunId` 依旧只在会话内可命中。
+- **内置工作流是裸名字的最低优先级来源**：脚本随 SDK 分发（`src/builtin/workflows/`），不依赖磁盘库文件即可解析与执行；同名时项目库 > 用户库 > 内置，库脚本 `meta` 非法时回退到内置而不报错，插件工作流始终是 `<plugin>:<name>`、不参与裸名冲突。内置工作流可在描述符里声明能力前置条件（当前 `deep-research` 声明 `requires: ["web-search"]`）：`WorkflowRegistry.resolve()` / `list()` 每次合并内置条目时动态判断 `isWebSearchEnabledBySettings(workdir) && isWebSearchAvailable()`，未满足的内置条目不参与解析与可用名字列表，且 `Workflow({ name })` 返回 `Workflow "<name>" is unavailable: <原因>` 而不是笼统的 `not found`；该限制只作用于内置条目，project/user 同名脚本不受影响。内置工作流不写进 Workflow 工具描述、也不枚举内置名字、不新增斜杠命令入口：发现靠用户点名，或在按名调用失败时列出的可用名字——对齐 Claude Code 内置工作流默认不向模型自动暴露（`disableModelInvocation`）的做法，同时保留 Workflow 工具按名解析本身不设闸门。
 - **插件工作流的名字取文件名**：注册名是 `<pluginName>:<文件名去 .js>`，`meta.name` 只作展示，两者不一致时不报错、以文件名寻址（插件作者改名靠改文件名，与 CC 一致）。
 - **保存入口只在 CLI，且随合并搬进了任务详情**：脚本库的落盘语义（目录、命名、冲突、scope、原文复制）是 SDK 层的单一实现，CLI 在选中 workflow 任务时按 `s` 直接调用它；桌面端与插件端的后台任务面只保留查看与停止，不提供保存动作——因此所有端都能按名调用同一个脚本，但只有 CLI 能把它存进库。补齐 webview 端的保存入口属于后续（要扩 `saveWorkflowScript` 的宿主命令路由与 webview 表单），不影响库本身。
