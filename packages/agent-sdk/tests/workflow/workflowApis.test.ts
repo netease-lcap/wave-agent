@@ -21,7 +21,10 @@ import type {
 } from "../../src/types/messaging.js";
 import * as fs from "fs/promises";
 import { WORKFLOW_AGENT_PREVIEW_CHARS } from "../../src/constants/workflowLimits.js";
-import type { WorkflowAgentState } from "../../src/workflow/types.js";
+import type {
+  WorkflowAgentState,
+  WorkflowProgressEvent,
+} from "../../src/workflow/types.js";
 import * as path from "path";
 import * as os from "os";
 
@@ -1244,6 +1247,171 @@ describe("createWorkflowApis", () => {
       await apis.agent("test prompt");
 
       expect(apis.getStats().toolUses).toBe(2);
+    });
+  });
+
+  describe("phase attribution under concurrency", () => {
+    /** One waiter per prompt, resolved explicitly by the test. */
+    function createPromptGates(prompts: string[]) {
+      const waits = new Map<string, Promise<void>>();
+      const resolvers = new Map<string, () => void>();
+      for (const prompt of prompts) {
+        let resolve!: () => void;
+        const promise = new Promise<void>((r) => {
+          resolve = r;
+        });
+        waits.set(prompt, promise);
+        resolvers.set(prompt, resolve);
+      }
+      return { waits, resolvers };
+    }
+
+    it("files concurrent agents under the phase they started in", async () => {
+      const { waits, resolvers } = createPromptGates(["a1", "a2", "b1"]);
+      const { ctx, subagentManager } = createTestContext(undefined, {
+        messages: () => [subagentMessage([])],
+      });
+      mockOf(subagentManager).executeAgent.mockImplementation(
+        async (_inst: unknown, prompt: string) => {
+          await waits.get(prompt);
+          return `result:${prompt}`;
+        },
+      );
+      const events: WorkflowProgressEvent[] = [];
+      ctx.progressReporter.onEvent((event) => events.push(event));
+      const apis = createWorkflowApis(ctx);
+
+      apis.phase("A");
+      const a1 = apis.agent("a1");
+      const a2 = apis.agent("a2");
+      await vi.waitFor(() => expect(ctx.progressReporter.totalAgents).toBe(2));
+
+      // Switch to the next phase while A's agents are still in flight, and
+      // start a B agent before they finish.
+      apis.phase("B");
+      const b1 = apis.agent("b1");
+      await vi.waitFor(() => expect(ctx.progressReporter.totalAgents).toBe(3));
+
+      resolvers.get("a1")!();
+      resolvers.get("a2")!();
+      await Promise.all([a1, a2]);
+      resolvers.get("b1")!();
+      await b1;
+
+      const phases = ctx.progressReporter.getPhaseStates();
+      expect(phases.map((p) => p.title)).toEqual(["A", "B"]);
+      expect(phases[0]).toMatchObject({ agentCount: 2, tokens: 100 });
+      expect(phases[1]).toMatchObject({ agentCount: 1, tokens: 50 });
+
+      const completed = events.filter((e) => e.type === "agent_completed");
+      expect(completed.map((e) => e.phaseIndex)).toEqual([0, 0, 1]);
+      // Completions in phase A were emitted with the reporter agent indices of
+      // the agents that started there (not "the most recently started" one).
+      expect(completed.map((e) => e.agentIndex).sort()).toEqual([0, 1, 2]);
+    });
+
+    it("files a queued agent under the phase it was dispatched in", async () => {
+      const { waits, resolvers } = createPromptGates(["first", "queued"]);
+      const { ctx, subagentManager } = createTestContext(
+        { concurrencyLimiter: new ConcurrencyLimiter(1) },
+        { messages: () => [subagentMessage([])] },
+      );
+      mockOf(subagentManager).executeAgent.mockImplementation(
+        async (_inst: unknown, prompt: string) => {
+          await waits.get(prompt);
+          return prompt;
+        },
+      );
+      const apis = createWorkflowApis(ctx);
+
+      apis.phase("A");
+      const first = apis.agent("first");
+      const queued = apis.agent("queued");
+      await vi.waitFor(() => expect(ctx.progressReporter.totalAgents).toBe(1));
+
+      // Switch phases while the second agent still waits for the concurrency
+      // slot; it must stay filed under the phase it was dispatched in.
+      apis.phase("B");
+      resolvers.get("first")!();
+      await vi.waitFor(() => expect(ctx.progressReporter.totalAgents).toBe(2));
+      resolvers.get("queued")!();
+      await Promise.all([first, queued]);
+
+      const phases = ctx.progressReporter.getPhaseStates();
+      expect(phases[0]).toMatchObject({
+        title: "A",
+        agentCount: 2,
+        tokens: 100,
+      });
+      expect(phases[1]).toMatchObject({
+        title: "B",
+        agentCount: 0,
+        tokens: 0,
+      });
+    });
+
+    it("files an agent with explicit opts.phase under that phase without hijacking the current phase", async () => {
+      const { ctx } = createTestContext(undefined, {
+        messages: () => [subagentMessage([])],
+      });
+      const events: WorkflowProgressEvent[] = [];
+      ctx.progressReporter.onEvent((event) => events.push(event));
+      const apis = createWorkflowApis(ctx);
+
+      apis.phase("A");
+      await apis.agent("explicit", { phase: "B" });
+
+      const phases = ctx.progressReporter.getPhaseStates();
+      expect(phases).toHaveLength(2);
+      expect(phases[0]).toMatchObject({
+        title: "A",
+        agentCount: 0,
+        tokens: 0,
+      });
+      expect(phases[1]).toMatchObject({
+        title: "B",
+        agentCount: 1,
+        tokens: 50,
+      });
+      // opts.phase assigns THIS agent to a group; it does not call phase().
+      expect(ctx.progressReporter.getCurrentPhaseTitle()).toBe("A");
+
+      const started = events.find((e) => e.type === "agent_started");
+      const completed = events.find((e) => e.type === "agent_completed");
+      expect(started?.phaseIndex).toBe(1);
+      expect(completed?.phaseIndex).toBe(1);
+    });
+
+    it("reports agent_failed under the phase the agent started in", async () => {
+      let fail!: () => void;
+      const gate = new Promise<void>((_resolve, reject) => {
+        fail = () => reject(new Error("boom"));
+      });
+      const { ctx, subagentManager } = createTestContext();
+      mockOf(subagentManager).executeAgent.mockImplementation(
+        async (_inst: unknown, prompt: string) => {
+          if (prompt === "bad") await gate;
+          return "ok";
+        },
+      );
+      const events: WorkflowProgressEvent[] = [];
+      ctx.progressReporter.onEvent((event) => events.push(event));
+      const apis = createWorkflowApis(ctx);
+
+      apis.phase("A");
+      const bad = apis.agent("bad");
+      await vi.waitFor(() => expect(ctx.progressReporter.totalAgents).toBe(1));
+      apis.phase("B");
+
+      const expectation = expect(bad).rejects.toThrow("boom");
+      fail();
+      await expectation;
+
+      const failed = events.find((e) => e.type === "agent_failed");
+      expect(failed?.phaseIndex).toBe(0);
+      const phases = ctx.progressReporter.getPhaseStates();
+      expect(phases[0].title).toBe("A");
+      expect(phases[0].agentCount).toBe(1);
     });
   });
 });
